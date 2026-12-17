@@ -1,0 +1,173 @@
+# Kiến trúc PHO Docs
+
+**English:** [ARCHITECTURE.en.md](ARCHITECTURE.en.md)
+
+**Cập nhật:** 2026-12-17. **Trạng thái:** kiến trúc dự kiến, chưa có mã nguồn. Thành phần, luồng dữ
+liệu, lưu trữ, bảo mật và bảng quyết định. Phạm vi sản phẩm ở [PRODUCT.vi.md](PRODUCT.vi.md); quy
+trình ở [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md); threat model chi tiết ở
+[SECURITY.vi.md](SECURITY.vi.md); thư viện ở [LIBRARIES.vi.md](LIBRARIES.vi.md); kế hoạch ở
+[BUILD-PLAN.vi.md](BUILD-PLAN.vi.md).
+
+## 1. Nguyên tắc
+
+1. **Local-first:** tài liệu là file trên đĩa; không tài khoản, không server.
+2. **Lõi LibreOffice là tiến trình riêng** (`pho-docs-core`), UI Rust nói chuyện qua IPC stdio;
+   crash của lõi không làm chết UI.
+3. **Không `unsafe` trong Rust:** `unsafe_code = "forbid"` cho toàn workspace; mọi FFI nằm trong
+   cầu nối C++ `pho-docs-core` (MIT OR Apache-2.0; liên kết/wrap LOK MPL-2.0).
+4. **Không tự xoá dữ liệu:** ghi atomic, từ chối ghi đè khi file đĩa đổi (`SourceChanged`),
+   recovery draft; không có hành động nào xoá file khi chưa xác nhận.
+5. **Macro luôn tắt; Java/Python scripting tắt; external link, `file://`, DDE/OLE và remote link
+   update không tự tải; hyperlink chỉ mở `http`/`https` sau xác nhận người dùng; không mạng khi
+   chưa được xem và xác nhận; không lưu/log secret.**
+6. **License:** mã PHO Docs (Rust, C++, docs) là `MIT OR Apache-2.0`; không link GPL/LGPL/AGPL vào
+   mã dự án. Runtime LibreOffice đóng gói (MPL-2.0 và thành phần đi kèm) tuân thủ theo audit ở P0:
+   loại thành phần GPL, quản lý LGPL (link động + notice + nguồn) và thông báo nguồn MPL-2.0 khi
+   phân phối binary.
+7. **Giao diện kiểu Office, clean-room:** giống bố cục/hành vi chức năng, không tài sản/nhãn hiệu
+   Microsoft.
+8. **Phiên bản ghim:** đóng gói runtime LibreOffice mặc định; chỉ nhận bản hệ thống khi khớp phiên
+   bản ghim và qua kiểm tra đường dẫn/toàn vẹn binary (A2, A3).
+
+## 2. Thành phần (dự kiến)
+
+```text
+apps/
+  pho-docs        desktop shell (eframe viewports hoặc craft-window, chốt ở P0); gọi ui-egui
+  pho-docs-core   cầu nối C++ dùng LibreOfficeKit (LOK); MIT OR Apache-2.0 (wrap LOK MPL-2.0);
+                  tiến trình riêng; allowlist
+                  `.uno:*` + schema args; cấu hình lo-profile tắt macro/script/link
+crates/
+  protocol        thông điệp IPC + giới hạn (khung độ dài, JSON lệnh/trạng thái, bytes cho tile;
+                  trần kích thước + hàng đợi có giới hạn để tránh deadlock ống)
+  core            tìm/khởi động LibreOffice/LOK, kiểm toàn vẹn bản hệ thống, supervisor nhóm tiến
+                  trình riêng, handshake phiên bản, profile theo instance, lọc env, timeout, kill
+                  cây, restart sau crash
+  engine          Session, command catalog, vòng đời tài liệu, autosave/recovery, recent, settings,
+                  xuất PDF
+  ui-egui         Backstage, ribbon, canvas tile, thanh trạng thái, hội thoại, theme, i18n, icons,
+                  tests
+```
+
+- **Mô hình cửa sổ:** mỗi tài liệu một cửa sổ native kiểu Office; một supervisor core dùng chung
+  hay một core mỗi tài liệu chốt ở P2 (A4). Nền đa cửa sổ (eframe viewports hay `craft-window`)
+  chốt ở P0; P0 thử nhiều tài liệu trong một tiến trình LOK.
+- **Command catalog:** mọi hành động UI (ribbon, phím tắt, menu, test) là một id trong
+  `engine::commands`, ánh xạ sang lệnh `.uno:*` trong allowlist của cầu nối — một nguồn duy nhất
+  cho ribbon, keymap, accessibility test và MCP sau này.
+- **Phụ thuộc một chiều:** `ui-egui → engine + protocol`; `engine → core + protocol`; `core →
+  protocol`; desktop app → `ui-egui`. `engine` không biết gì về UI.
+- **Định dạng file:** ODT (gốc), DOCX/RTF/TXT (nhập/xuất) qua filter của LibreOffice.
+
+## 3. Luồng chính (dự kiến)
+
+### 3.1. Mở tài liệu
+Người dùng chọn file → Rust **mở đường dẫn trước** trên Unix bằng `O_RDONLY | O_NOFOLLOW |
+O_NONBLOCK | O_CLOEXEC` (Windows: `FILE_FLAG_OPEN_REPARSE_POINT`, từ chối reparse point), kiểm
+`S_ISREG`/regular-file + trần kích thước trên chính handle đó (từ chối ngay nếu không phải file
+thường — FIFO không làm treo), ghi baseline danh tính (`SourceChanged`) từ handle đó, rồi sao bản sao vào
+`<state>/pho-docs/session/<id>/source.<ext>` (0700/0600, áp trần byte trong vòng đọc) từ **cùng
+handle** (không mở lại theo path) → `core` tạo profile LibreOffice theo instance
+`<state>/pho-docs/lo-profile/<id>/` (0700) → cấu hình profile tắt macro, Java/Python scripting,
+external link/remote link update, DDE/OLE, `file://` và khoá file (`UseLocking=false`) → spawn lõi
+với `TMPDIR`/`TEMP`/`TMP`/`HOME` trỏ vào `<state>/pho-docs/session/<id>/` → LOK chỉ load **bản
+sao trong session** (không mở trực tiếp file người dùng, không tạo `.~lock.*`) → trả tile theo
+định dạng pixel LOK báo (`getTileMode()`: BGRA/RGBA) và trạng thái ban đầu (trang, đếm từ, toggle
+định dạng, thuộc tính tài liệu).
+
+### 3.2. Sửa và lệnh
+UI gửi sự kiện phím/chuột (caret, chọn, IME) hoặc lệnh ví dụ `format.bold` → `.uno:Bold` (đã kiểm
+allowlist + schema args trong cầu nối) → LOK dispatch → callback trạng thái cập nhật toggle
+ribbon; tile đổi được ghép và vẽ lại. IME dùng `postKeyEvent` + `postExtTextInputEvent` và
+callback caret/surrounding-text (Telex/VNI). Click hyperlink đi qua callback: chỉ mở `http`/
+`https` sau xác nhận người dùng, bỏ qua scheme khác. Undo/redo và clipboard đi qua lệnh LOK;
+riêng clipboard: payload HTML/RTF được Rust/cầu nối kiểm và lọc trước khi đưa vào tài liệu (bỏ
+tham chiếu ngoài/`file://`, trần kích thước/ảnh) — không chuyển thẳng clipboard OS vào
+`.uno:Paste`.
+
+### 3.3. Lưu và khôi phục
+`pho-docs-core` chỉ xuất tài liệu vào thư mục session riêng
+`<state>/pho-docs/session/<id>/` (0700) hoặc stream qua IPC — **không ghi vào thư mục người
+dùng**. Rust ghi baseline danh tính file đích lúc mở qua handle `O_NOFOLLOW` (Unix thêm
+`O_NONBLOCK | O_CLOEXEC`, kiểm `S_ISREG`; Windows: từ chối reparse point; không `stat(path)`
+trước khi mở): Unix `(dev, ino, size, mtime)`; Windows `(file-index, size, mtime)` qua crate an
+toàn hoặc hash nội dung. Khi lưu, Rust **mở mới** file đích bằng `O_NOFOLLOW | O_NONBLOCK |
+O_CLOEXEC` + kiểm `S_ISREG` (Windows: từ chối reparse point) rồi so danh tính
+handle hiện tại với baseline — không giữ handle suốt phiên (tránh bỏ sót file bị thay bằng atomic
+rename và không chặn tiến trình khác ghi/xoá trên Windows); nếu khác thì từ chối ghi đè. Sau khi
+tạo file tạm cùng thư mục đích và rename atomic thành công, cập nhật baseline bằng danh tính file
+mới. Autosave (debounce, có thể tắt) ghi recovery draft
+`<state>/pho-docs/recovery/<hash>/`; file nguồn không bị chạm cho tới khi người dùng lưu. Lõi
+crash → `core` báo UI → UI khởi động lại lõi và mở lại recovery draft; sau 2 lần crash liên tiếp
+trên cùng draft thì dừng tự mở lại và hỏi người dùng. Tài liệu vượt trần recovery thì không tạo
+draft và cảnh báo người dùng.
+
+### 3.4. Xuất PDF / in
+LOK `storeToURL` chỉ ghi PDF tạm vào `<state>/pho-docs/session/<id>/` → Rust lưu atomic ra đích
+người dùng đã chọn; xem trước trong UI. In = xuất PDF tạm rồi in qua luồng in của OS/Rust
+(`craft-pdf`/spooler); không dựa vào dialog in gốc của LOK headless.
+
+### 3.5. Cửa sổ và vòng đời
+Mỗi cửa sổ tài liệu có một phiên tài liệu; đóng cửa sổ chưa lưu hỏi người dùng, không tự xoá.
+Thoát app khi còn tài liệu chưa lưu hỏi xác nhận. Một tiến trình UI mỗi lúc; lần mở file thứ
+hai chuyển đường dẫn cho tiến trình UI đang chạy để mở cửa sổ mới qua kênh **chỉ per-user**:
+macOS open-file event; Unix domain socket `0600`; Windows named pipe với DACL per-user +
+`PIPE_REJECT_REMOTE_CLIENTS`; không mở cổng mạng. Thông điệp có khung + trần kích thước; đường
+dẫn nhận được phải là đường dẫn tuyệt đối, không có thành phần `..` hoặc `.`, đúng extension tài
+liệu cho phép (ODT/DOCX/RTF/TXT) và không nằm trong `<state>/pho-docs/` — kiểm lexical với chuẩn
+hóa phân cách/hoa-thường theo OS, từ chối dạng Windows không chuẩn (`\\?\`, `\\.\`, UNC, drive-relative);
+sau đó mở trực tiếp bằng `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` + kiểm `S_ISREG` + trần kích thước
+(Windows: từ chối reparse point) — **không** `canonicalize()` trước khi mở (tránh đi theo symlink);
+sau khi mở, xác minh từ handle/thư mục cha đã kiểm rằng file không nằm dưới `<state>/pho-docs/`.
+
+## 4. Lưu trữ (dự kiến)
+
+| Dữ liệu | Vị trí | Ghi chú |
+|---|---|---|
+| Tài liệu người dùng | thư mục người dùng chọn | không tự xoá; Rust ghi temp + rename atomic |
+| Session export | `<state>/pho-docs/session/<id>/` | 0700, bản sao file người dùng + file tạm của lõi, dọn khi đóng/khởi động |
+| Recovery draft | `<state>/pho-docs/recovery/<hash>/` | 0700, ≤ 64 MiB mỗi draft, tổng ≤ 256 MiB; dọn khi đóng sạch/tắt autosave; vượt trần thì bỏ draft + cảnh báo; từ chối symlink/FIFO |
+| Recent | `<state>/pho-docs/recent.json` | 0600, ghi atomic, ≤ 2 MiB, từ chối symlink/FIFO |
+| Settings | `<state>/pho-docs/settings.json` | 0600, ghi atomic, ≤ 1 MiB, từ chối symlink/FIFO |
+| Profile LibreOffice | `<state>/pho-docs/lo-profile/<id>/` | 0700, mỗi instance một profile, tách khỏi profile người dùng; dọn khi đóng/khởi động |
+
+`<state>` là thư mục state theo người dùng của OS.
+
+## 5. Bảo mật (dự kiến)
+
+- Tài liệu mở từ đĩa là **dữ liệu không tin cậy**; parser là LibreOffice chạy trong tiến trình
+  riêng: macro/script tắt, `file://`/DDE/OLE/external link không tự tải.
+- Cầu nối chỉ nhận `.uno:*` trong allowlist + schema args; hyperlink chỉ `http`/`https` sau xác
+  nhận.
+- IPC chỉ qua stdio, có handshake phiên bản và trần kích thước/khung + hàng đợi có giới hạn;
+  không mở cổng mạng.
+- Spawn `pho-docs-core` bằng danh sách env cho phép (lọc `LD_PRELOAD`, `LD_LIBRARY_PATH`,
+  `DYLD_*`, `UNO_PATH`, `URE_BOOTSTRAP`, `HOME`, `HTTP_PROXY`, `JAVA_HOME`, `PYTHONPATH`);
+  `TMPDIR`/`TEMP`/`TMP`/`HOME` trỏ vào `<state>/pho-docs/session/<id>/`.
+- Mọi tiến trình con chạy trong nhóm riêng; cancel/timeout kill cả nhóm; sandbox theo OS có chặn
+  mạng (Linux Landlock/seccomp + deny network; macOS seatbelt `deny network`; Windows Job Object +
+  AppContainer/Restricted Token — đánh giá ở P0).
+- Mọi đường dẫn đọc/ghi đến từ file người dùng chọn hoặc thư mục state; từ chối symlink/FIFO.
+- Chi tiết threat model, bất biến và abuse case ở [SECURITY.vi.md](SECURITY.vi.md).
+
+## 6. Kiểm thử (dự kiến)
+
+- Unit test Rust; test protocol/IPC (sai khung, quá trần, version lệch, pipe deadlock).
+- Test lõi bằng tài liệu mẫu gốc (ODT/DOCX/RTF/TXT) có checksum; roundtrip.
+- C++ `pho-docs-core`: build + clang-tidy/clang-format + ASan/UBSan trong CI.
+- UI test headless qua AccessKit; render snapshot wgpu như PHO Typeset.
+- Test âm tính bắt buộc cho R2; smoke thủ công 3 OS cho release.
+
+## 7. Quyết định
+
+| ID | Quyết định | Lý do |
+|---|---|---|
+| A1 | LOK nhúng qua tiến trình cầu nối C++ `pho-docs-core`, IPC stdio | Bố cục/sửa thật của LibreOffice; crash không giết UI; Rust không `unsafe`; không mở cổng. Duyệt 2026-12-17 |
+| A2 | Đóng gói runtime LibreOffice làm mặc định; chỉ nhận bản hệ thống khi khớp phiên bản ghim và qua kiểm tra đường dẫn/toàn vẹn | Nhất quán 3 OS, cài là chạy, ghim phiên bản. Duyệt 2026-12-17 |
+| A3 | Ghim một phiên bản LibreOffice/LOK; handshake từ chối lệch | ABI/hành vi ổn định, một ma trận test; nâng cấp là PR R3 riêng. Duyệt 2026-12-17 |
+| A4 | Mỗi tài liệu một cửa sổ native kiểu Office; chốt dùng chung một core hay mỗi tài liệu ở P2 | Giống Office, đặt song song/2 màn hình được. Duyệt 2026-12-17 |
+| A5 | Mã PHO Docs cấp phép `MIT OR Apache-2.0`; không link GPL/LGPL/AGPL vào mã dự án; runtime LibreOffice đóng gói theo audit P0 (loại GPL, LGPL link động + notice + nguồn, MPL-2.0 source notice) | Khớp PHO Typeset, craft-libs và egui; dùng được LibreOffice MPL-2.0; giữ linh hoạt license. Duyệt 2026-12-17 |
+
+## 8. Nợ kỹ thuật
+
+Chưa có mã nguồn. Ghi nợ kỹ thuật và giới hạn đã biết từ P0 trở đi.

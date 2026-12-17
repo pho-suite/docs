@@ -1,0 +1,53 @@
+# Thư viện nền của PHO Docs
+
+**English:** [LIBRARIES.en.md](LIBRARIES.en.md)
+
+**Cập nhật:** 2026-12-17. **Trạng thái:** dự kiến, chưa ghim. Thư viện dùng gì từ
+`storytold/craft-libs`, egui fork, LibreOffice và các thư viện Rust khác; dùng về sau trong điều
+kiện nào.
+
+## 1. Dự kiến dùng (ghim trong `Cargo.toml` khi scaffold)
+
+| Thành phần (alias) | Rev / phiên bản | Dùng cho |
+|---|---|---|
+| `egui`/`eframe` (storytold fork) | cùng rev với PHO Typeset khi scaffold | Nền UI; **không** thêm egui/eframe từ crates.io |
+| `winit` (storytold fork) | cùng rev với PHO Typeset | Cửa sổ native |
+| `pho-ui` (package `craft-ui`) | craft-libs cùng rev | Runtime, button, badge, `IconButton`, `DialogHost`, `paint_icon`, bộ icon gốc |
+| `pho-theme` (package `craft-theme`) | craft-libs cùng rev | Token màu (theme.rs đọc mặc định suite theme) |
+| `pho-i18n`, `pho-i18n-build` (package `craft-i18n`, `craft-i18n-build`) | craft-libs cùng rev | Catalog tiếng Anh/tiếng Việt |
+| `pho-host`, `pho-window`, `pho-svg` (package `craft-*`) | craft-libs cùng rev | Host, cửa sổ, icon SVG; chỉ thêm `pho-window` nếu P0 chọn `craft-window` (nếu chọn eframe viewports thì không) |
+| `pho-pdf` (package `craft-pdf`) | craft-libs cùng rev | Xem trước PDF/print preview (hayro) |
+| `serde`, `serde_json` | phiên bản ghim khi scaffold | Giao thức IPC |
+| LibreOffice/LOK | một phiên bản ghim (A3), MPL-2.0 | Lõi xử lý; đóng gói runtime mặc định (A2) |
+
+Trong `Cargo.toml`, crate upstream `craft-*` được alias `pho-*` như PHO Typeset; tên package gốc
+giữ trong `Cargo.lock`, `NOTICE` và `ATTRIBUTION.md`. Nguồn: craft-libs
+<https://github.com/storytold/craft-libs>, egui fork storytold <https://github.com/storytold/egui>
+(fork của <https://github.com/emilk/egui>), winit fork storytold
+<https://github.com/storytold/winit>; mã PHO Docs là `MIT OR Apache-2.0`.
+
+## 2. Ứng viên (chưa dùng)
+
+| Thư viện | Thay / làm gì | Điều kiện |
+|---|---|---|
+| `craft-atomic` | Ghi file atomic tự viết | Không đổi hành vi lưu |
+| `craft-keymap`, `craft-menu` | Phím tắt và menu tự viết | Cần command catalog |
+| `craft-settings` | `settings.json` tự viết | Có migration khi cần |
+| `craft-proof` | Kiểm chính tả (nếu LOK không đủ) | Có từ điển, tích hợp i18n |
+| `craft-ai-core` | AI adapter | Ngoài v1; có scope mới |
+| `craft-control`, `craft-mcp*` | Tự động hóa/MCP | Mọi hành động UI đã là engine command |
+
+## 3. Không dùng
+
+- Crate cloud (`craft-cloud*`, `craft-suite-account`, `craft-esign`): PHO Docs local-first, đơn
+  người dùng; dùng cloud cần quyết định scope mới.
+- Mã GPL/LGPL/AGPL trong mã Rust/C++ của dự án; với runtime LibreOffice đóng gói: loại thành phần
+  GPL, LGPL link động + notice + nguồn, MPL-2.0 kèm thông báo nguồn; mọi thư viện phải qua audit
+  license ở P0.
+- `egui`/`eframe` từ crates.io.
+
+## 4. Điều kiện đổi pin
+
+- Mọi thay đổi dependency/rev/SHA-256 manifest/LOK manifest là **R3** (chỉ human, PR riêng).
+- Nâng rev craft-libs hoặc phiên bản LibreOffice phải chạy lại toàn bộ gate + test tài liệu mẫu +
+  smoke.

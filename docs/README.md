@@ -1,0 +1,24 @@
+# PHO Docs documentation
+
+**Updated:** 2026-12-17. Docs are in Vietnamese and English: each topic below has a `.vi.md` and
+`.en.md` pair.
+
+| Document | Tiếng Việt | English | Read it for |
+|---|---|---|---|
+| Product | [PRODUCT.vi.md](PRODUCT.vi.md) | [PRODUCT.en.md](PRODUCT.en.md) | What the app is, planned features, out of scope, quality criteria |
+| Architecture | [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md) | [ARCHITECTURE.en.md](ARCHITECTURE.en.md) | Components, flows, storage, decisions A1–A5, tech debt |
+| Security | [SECURITY.vi.md](SECURITY.vi.md) | [SECURITY.en.md](SECURITY.en.md) | Threat model, security invariants, abuse cases |
+| Libraries | [LIBRARIES.vi.md](LIBRARIES.vi.md) | [LIBRARIES.en.md](LIBRARIES.en.md) | Planned libraries, pin rules, candidates |
+| Build plan | [BUILD-PLAN.vi.md](BUILD-PLAN.vi.md) | [BUILD-PLAN.en.md](BUILD-PLAN.en.md) | Options compared, roadmap P0–P6, gates, risks, MVP |
+| Secure SDLC | [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md) | [SECURE-SDLC.en.md](SECURE-SDLC.en.md) | Risk classes, SSDLC phases and the AgentDLC 7-step lifecycle |
+
+Security reporting policy: [`SECURITY.md`](../SECURITY.md) (English).
+
+## Rules for these docs
+
+- Describe what exists now; mark planned work as planned.
+- One home per topic: decisions in ARCHITECTURE, plans in BUILD-PLAN, process in SECURE-SDLC. Link
+  instead of copying.
+- Update the "Updated" date and the facts when code changes. Delete a document when it stops being
+  true rather than keeping it as history.
+- Keep the Vietnamese and English versions in step; add both language links at the top of each pair.

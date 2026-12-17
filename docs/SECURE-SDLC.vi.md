@@ -1,0 +1,114 @@
+# Quy trình Secure SDLC và AgentDLC
+
+**English:** [SECURE-SDLC.en.md](SECURE-SDLC.en.md)
+
+**Cập nhật:** 2026-12-17. **Trạng thái:** quy trình đang áp dụng; repo chưa có mã nguồn nên chưa
+có gate máy móc — các gate sẽ được thêm cùng scaffold và ghi vào đây. Cách PHO Docs đảm bảo chất
+lượng và bảo mật cho mọi thay đổi, dù do người hay agent viết.
+
+## 1. Nguyên tắc
+
+- Mọi thay đổi đi qua cùng một bộ gate máy móc và ma trận duyệt theo **risk class**.
+- Agent là contributor không tin cậy: quyền tối thiểu, không tự duyệt/merge/publish, phải chứng
+  minh bằng output lệnh thật.
+- Reviewer độc lập: người khác hoặc agent khác với context sạch, nhận diff, không nhận kết luận của
+  author.
+- Gate fail-closed: thiếu công cụ hoặc thiếu bằng chứng thì dừng, không đoán.
+
+## 2. Risk class
+
+| Class | Phạm vi | Gate thêm |
+|---|---|---|
+| **R0** | docs, comment, test, UI cosmetic, i18n | gate thường |
+| **R1** | logic nội bộ engine/UI không chạm trust boundary | gate thường + 1 review |
+| **R2** | biên tin cậy: đọc/ghi file và tài liệu, gọi tiến trình ngoài, tải/giải nén/cài đặt, mạng/AI, MCP, lưu store/settings, `scripts/`, `.github/` | plan duyệt, threat-check 4 câu, negative/abuse test, review độc lập, human CODEOWNERS |
+| **R3** | dependency/rev/SHA-256 manifest, workflow CI/release, ký/phát hành, quyền mạng/xác nhận hyperlink hoặc tin cậy runtime | chỉ human; PR riêng; không gộp thay đổi thường |
+
+Đường dẫn cụ thể của crate R2 được ghi vào bảng này khi có scaffold (theo mẫu của PHO Typeset).
+
+## 3. Secure SDLC — các giai đoạn
+
+### 3.1. Intake
+- Issue/PR ghi risk class và 4 câu threat-check cho R2+:
+  1. Đầu vào không tin cậy là gì?
+  2. Nó có thể đi ra ngoài file/thư mục/tiến trình/dữ liệu không?
+  3. Người dùng có thể mất dữ liệu hoặc bị lộ bí mật không?
+  4. Test nào chứng minh chặn được?
+
+### 3.2. Design
+- Bất biến bảo mật ở [SECURITY.vi.md](SECURITY.vi.md) §3 là checklist thiết kế.
+- Một helper cho mỗi cơ chế: containment cho file/tài liệu, ghi atomic dùng chung, spawn process
+  qua một hàm duy nhất, offset có đơn vị (byte/char) rõ ràng.
+- Quyết định bảo mật mới ghi vào bảng quyết định của [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md) §7.
+
+### 3.3. Development
+- Chuẩn PHO cho mã Rust (khi có): `forbid(unsafe)`, clippy deny `unwrap_used`/`expect_used`, gate
+  UI/ratchet, chuỗi qua `i18n::t`. Không thêm `#[allow]` mới để né lint; nếu bắt buộc, ghi lý do
+  trong PR và giữ số `#[allow]` không tăng.
+- Cầu nối C++ `pho-docs-core` (khi có): build bằng CMake hoặc `cc` với C++20, cảnh báo mức cao
+  (`-Wall -Wextra -Werror` hoặc tương đương MSVC), hardening (`-fstack-protector-strong`,
+  `-D_FORTIFY_SOURCE=3`, PIE/RELRO khi có), clang-tidy + clang-format, ASan/UBSan trong CI; binary
+  tìm qua biến môi trường/cấu hình build để `cargo test` chạy được.
+- Bug fix có regression test tái hiện lỗi trước khi sửa. Bug bảo mật/biên thêm test âm tính.
+- Không trộn trong cùng PR: đổi pin dependency, sửa CI/release, nới trust/sandbox, xoá test.
+
+### 3.4. Verification
+- Hiện chưa có gate máy móc (repo chỉ có tài liệu). Ở scaffold P1: thêm `scripts/security-check.sh`
+  gói fmt, clippy `-D warnings`, test và `cargo deny check` (license/advisory/source); CI chạy
+  cùng script đó. Gate C++ (`build + clang-tidy + clang-format + ASan/UBSan`) được thêm vào
+  script ở P2 cùng `pho-docs-core`.
+- Đụng lõi tài liệu: chạy smoke mở–sửa–lưu–xuất PDF trên tài liệu mẫu gốc (`sample/*`), ghi rõ
+  phiên bản LibreOffice.
+- Fuzz/property cho parser và coverage floor cho crate R2 là việc mở rộng, không bật sẵn.
+- Release cần smoke thủ công 3 OS (cài → mở → sửa/lưu → xuất PDF → thoát/mở lại), ghi rõ
+  OS/package/phiên bản LibreOffice.
+
+### 3.5. Release
+- Khi thêm `release.yml`: gate chạy `security-check.sh`; chỉ publish khi mọi job package 3 OS xanh.
+- Đóng gói kèm license/attribution/`THIRD-PARTY-LICENSES.txt` và SHA-256; trạng thái chưa ký/notarized
+  ghi trong release note. Tag không sửa lại.
+
+### 3.6. Vận hành
+- Báo lỗi bảo mật theo [`SECURITY.md`](../SECURITY.md): advisory riêng tư qua
+  <https://github.com/pho-suite/docs/security/advisories/new>, xác nhận ≤ 72 giờ, bản vá trong
+  preview ≤ 30 ngày khi xác nhận; công bố sau khi có bản vá.
+- Dependency/advisory: kiểm tra trong CI khi có dependency; nâng rev là PR R3 riêng.
+
+### 3.7. Rà soát định kỳ (hàng quý)
+- Kiểm tài liệu khớp code và quy trình, cập nhật [SECURITY.vi.md](SECURITY.vi.md) §5, đo: số
+  HIGH/MEDIUM mở, thời gian đóng, số `#[allow]`, phủ test crate R2.
+
+## 4. AgentDLC
+
+### 4.1. Vòng đời 7 bước
+
+| Bước | Ai | Việc | Gate |
+|---|---|---|---|
+| 0. Cấu hình | Human | `CLAUDE.md`; quyền tối thiểu: mạng khi cần, không đọc/echo secret, không tự publish/tag | session xanh |
+| 1. Nhận task | Human/agent | Issue/PR nêu mục tiêu, risk class, acceptance, file dự kiến, điều cấm | risk class được gán |
+| 2. Kế hoạch | Agent | Invariant liên quan, test thêm (positive + negative), rollback; R2+ kèm 4 câu threat-check | human duyệt cho R2+ |
+| 3. Thực thi | Agent | Diff nhỏ, tái dùng helper, regression-first, không scope creep, không đổi dep/CI | chỉ chạm phạm vi |
+| 4. Tự kiểm | Agent | Chạy `./scripts/security-check.sh` (khi có) + smoke mở–sửa–lưu–xuất PDF khi đụng lõi; dán output thật vào PR | toàn bộ xanh + evidence |
+| 5. Review đối kháng | Agent khác (context sạch) hoặc human | Săn: byte/char offset, containment/TOCTOU/symlink/FIFO, atomic, kill process tree, cap, i18n, docs sync, `#[allow]` mới | 0 finding HIGH/MEDIUM |
+| 6. Duyệt & merge | Human | CODEOWNERS cho R2/R3; PR template đủ risk/evidence; commit attribution; squash merge; không auto-merge | R0: gate thường; R1: 1 review; R2: human + review độc lập; R3: chỉ human |
+| 7. Sau merge | Human/agent | Cập nhật docs cùng thay đổi hành vi, release note, ghi `docs/reviews/` nếu phát hiện lỗi quy trình | checklist đóng |
+
+### 4.2. Điều cấm với agent
+
+- Tự merge, tag, publish, đổi pin dependency/rev/CI khi chưa được duyệt R3.
+- Sửa/xoá test để pass, thêm `#[allow]` để né lint, tắt ratchet/màu/i18n guard.
+- Tắt xác nhận hyperlink/mạng, allowlist `.uno:*` của cầu nối, sandbox hoặc giới hạn kích thước.
+- Ghi key/secret vào file, log, commit hoặc prompt gửi dịch vụ ngoài.
+- Chạy script tải từ mạng (`curl | sh`) hoặc bật macro/script trong tài liệu không tin cậy.
+- Tuyên bố đã kiểm chứng khi không có output lệnh trong PR.
+
+### 4.3. Vai trò
+
+- **Author agent**: làm task, chạy gate.
+- **Reviewer agent**: chỉ đọc diff + mô tả, không sửa file; trả finding có file:line và kịch bản.
+- **Human maintainer**: duyệt R2/R3, giữ quyền merge/tag/advisory, chạy release smoke.
+
+### 4.4. Mẫu PR
+
+Dùng `.github/pull_request_template.md` (thêm cùng CODEOWNERS, PR R2): risk class, threat-check, mô
+tả, bằng chứng lệnh, tài liệu cập nhật, rollback/theo dõi.

@@ -1,0 +1,184 @@
+# PHO Docs build plan
+
+**Tiếng Việt:** [BUILD-PLAN.vi.md](BUILD-PLAN.vi.md)
+
+**Updated:** 2026-12-17. **Status:** plan, no source code yet. PHO Docs is the word processor app
+for PHO Suite: **LibreOffice** is the processing core, the UI/UX is written in **Rust**, and the
+layout and behaviour follow **Microsoft Office** (clean-room). The working process is in
+[SECURE-SDLC.en.md](SECURE-SDLC.en.md); architecture and data flows are in
+[ARCHITECTURE.en.md](ARCHITECTURE.en.md); threat model and invariants are in
+[SECURITY.en.md](SECURITY.en.md). All paths and tools below are planned and are recorded when code
+exists.
+
+## 1. Goals and scope
+
+- Local-first, single-user desktop app, Linux first then macOS/Windows; display name **PHO Docs**
+  (technical id `pho-docs`).
+- Open, edit and save documents on the LibreOffice core: ODT is the native format; DOCX/RTF/TXT
+  import and export.
+- Rust UI/UX on the storytold egui fork + `craft-ui`/`craft-theme`/`craft-i18n`: Backstage (File),
+  ribbon tabs, Quick Access Toolbar, status bar, contextual tabs, key tips and shortcuts like
+  Microsoft Office.
+- Local data; no account, no cloud; no network until the user has seen and confirmed the request;
+  **macros are always off**; never delete user data by itself (atomic writes, recovery drafts).
+- Licence: PHO Docs code is `MIT OR Apache-2.0` (A5).
+- **Out of scope for v1:** real-time/cloud collaboration, accounts, macros/VBA/extensions, web/
+  mobile, Mail Merge, AI (reopen later through `craft-ai-core`), telemetry, auto-update, auto-
+  fetching external links/embedded objects on open, multiple UI processes at once.
+
+## 2. Architecture
+
+Components, data flows and storage are in [ARCHITECTURE.en.md](ARCHITECTURE.en.md); invariants and
+abuse cases in [SECURITY.en.md](SECURITY.en.md); risk classes and threat checks in
+[SECURE-SDLC.en.md](SECURE-SDLC.en.md); libraries in [LIBRARIES.en.md](LIBRARIES.en.md).
+
+Decisions approved (2026-12-17, details in [ARCHITECTURE.en.md](ARCHITECTURE.en.md) §7):
+
+- **A1:** embedded LOK through the C++ bridge process `pho-docs-core` (MIT OR Apache-2.0, wraps
+  LOK MPL-2.0), stdio IPC; Rust stays `unsafe`-free.
+- **A2:** bundle the LibreOffice runtime by default; accept a system copy only when it matches the
+  pinned version (with path/integrity checks on the binary).
+- **A3:** pin one LibreOffice/LOK version; handshake refuses mismatch.
+- **A4:** one native window per document, Office-style; shared core vs one core per document
+  settled in P2 (P0 tests multiple documents in one LOK process).
+- **A5:** PHO Docs code `MIT OR Apache-2.0`; no GPL/LGPL/AGPL linked into project code; the
+  bundled LibreOffice runtime follows the P0 audit (exclude GPL components, LGPL dynamic link +
+  notice + source, MPL-2.0 source notice).
+
+## 3. Microsoft Office-style UI/UX
+
+- **Layout:** Backstage (File: New, Open, Info, Save, Save As, Print, Export PDF, Options, Recent),
+  Quick Access Toolbar, ribbon tabs **Home, Insert, Layout, References, Mailings (later), Review,
+  View**, contextual tabs (Table Design/Layout, Picture Format…), status bar (page, word count,
+  language, zoom), Navigation pane, Comments/Track changes pane, context menu.
+- **Behaviour:** collapsible ribbon, key tips (Alt), ScreenTips, Office-like shortcuts
+  (`Ctrl+B/I/U`, `Ctrl+Z/Y`, `Ctrl+S`, `Ctrl+F/H`, `Ctrl+P`, `F7`…), two-way toggle sync with
+  document state.
+- **Clean-room:** same layout and functional behaviour, **no** copied Microsoft assets — no
+  Microsoft icons, logos, fonts, images, colours or distinctive labels; original SVG icons via
+  `craft-ui`, colour/typography via `craft-theme` tokens; no "Office"/"Microsoft" wording in the
+  product name or UI. Review names/assets in `docs/feature-names.md` (planned for P1, before UI
+  strings/icons are written).
+- **Languages:** English + Vietnamese through `i18n::t`, `craft-i18n` catalogs; missing strings fall
+  back to English.
+- **Accessibility:** every control has an AccessKit name, full keyboard navigation of Backstage/
+  ribbon/dialogs, contrast passes in both themes. Document canvas: P0 checks whether LOK exposes
+  an accessible tree/text; if not, settle a minimal text fallback contract (AccessKit text +
+  keyboard navigation) before claiming compliance.
+
+## 4. Security and compliance
+
+Invariants, threat surface and abuse cases are in [SECURITY.en.md](SECURITY.en.md); risk classes
+and the 4-question threat check are in [SECURE-SDLC.en.md](SECURE-SDLC.en.md).
+
+- **R2** changes for this project: IPC/LOK bridge, supervisor/profile, user storage, packaging.
+- **R3** changes: dependency/rev/LOK manifest pins, CI/release (human only, separate PR).
+- P0 audits LibreOffice + bundled component licences; exclude GPL components from the bundled
+  runtime; handle LGPL (dynamic link + notice + source) and the MPL-2.0 source notice (A5).
+
+## 5. Roadmap
+
+| Phase | Work | Gate / done |
+|---|---|---|
+| **P0** Research & spike | On Linux with a display: pick a candidate LibreOffice/LOK version (starting point LibreOffice 26.8.3; record number + checksum) and original ODT/DOCX/RTF/TXT sample documents with checksums; prove load, `getTileMode()` + `paintTile` (correct BGRA/RGBA), `postKeyEvent` + `postExtTextInputEvent` with Vietnamese IME (Telex/VNI) + caret/surrounding-text callbacks, `postUnoCommand` + `.uno:*` allowlist, state callbacks, save into the session dir + PDF export, clipboard, accessible tree (or settle the text fallback); try multiple documents in one LOK process; measure latency; audit licences/third-party components; survey 3-OS packaging, sandbox with network denial, env scrubbing, the Windows sandbox mechanism (Job Object + AppContainer/Restricted Token), Windows file identity for `SourceChanged`; settle the multi-window stack (eframe viewports or `craft-window`). | Go if: all 4 sample formats load, tiles are correct, Vietnamese typing works via IME, save–open–export PDF loses no data, kill/restart works, licence audit clean of GPL; a blocking gap → revisit UNO or cut scope. Spike report + record decisions in ARCHITECTURE |
+| **P1** Scaffold & gates | Rust workspace following Typeset (storytold egui fork + pinned craft-libs rev, `cargo-deny`); `scripts/ui-check.sh`, `scripts/security-check.sh`; CI; `.github/pull_request_template.md`, CODEOWNERS; update `CLAUDE.md`, docs map; `docs/feature-names.md` for clean-room names/assets; UI shell: window, Backstage, ribbon frame, status bar, theme, i18n. | R2/R3 in separate PRs, gates green; app opens to the shell |
+| **P2** Document core | IPC framing + protocol; supervisor/find LibreOffice (integrity-check a system copy) + per-instance profile `<state>/pho-docs/lo-profile/<id>/`; `.uno:*` allowlist + arg schema inside the bridge; env scrubbing on spawn + `TMPDIR`/`TEMP`/`TMP`/`HOME` pinned to the session dir; C++ build + clang-tidy/clang-format + ASan/UBSan gate in `security-check.sh`/CI; open/save ODT/DOCX/RTF/TXT: Rust opens the path first on Unix with `O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` (Windows: refuse reparse points), checks `S_ISREG`/size + records the baseline + copies from that same handle into the session dir, the core loads only that copy (`UseLocking=false`, no `.~lock.*`) and exports only into the session dir; `SourceChanged` (baseline through `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` + `S_ISREG` (Windows: refuse reparse points) at open; at save freshly open the destination with `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` + `S_ISREG` (Windows: refuse reparse points) and compare — Unix dev/ino/size/mtime; Windows file-index/size/mtime or content hash) + temp + atomic rename; settle A4 (shared vs per-document core); tiles from `getTileMode()`; keys/mouse + `postExtTextInputEvent`; undo/redo, clipboard (filter HTML/RTF, size/image caps), dirty; autosave + recovery (crash-loop breaker, total cap, cleanup on clean close/autosave-off, over-cap documents skip the draft + warn); positive/negative tests: malformed/oversized IPC, pipe deadlock, crash mid-save, core hang, HTML/RTF clipboard, zip/XML bombs, `SourceChanged` TOCTOU. | Open–edit–save roundtrip loses no data; negative tests green; macros/Java-Python scripting/`file://`/DDE/OLE/hyperlinks never run automatically; C++ gate green |
+| **P3** Office-style editing UX | Working Home ribbon (font, size, B/I/U/S, colour, highlight, alignment, lists, styles gallery, line spacing, two-way toggle sync); selection/caret; Vietnamese IME; find/replace; zoom, page/word count; shortcuts + key tips; context menu; multi-window session polish (one window per document, hand off file paths to the running UI process) + handoff channel tests (socket/DACL permissions, oversized frames, traversal/symlink paths); text fallback for the canvas (AccessKit text + keyboard navigation). | Keyboard/AccessKit/contrast checklist passes; headless UI tests; text-writing demo |
+| **P4** Full ribbon | Insert (table, image, link, page break, header/footer, symbols), Layout (margins, orientation, size, columns), References (TOC, footnote/endnote), Review (spelling, track changes, comments), View (rulers, navigation, views); contextual tabs; print through PDF + OS/Rust print flow, PDF export. | Each tab has tests + behaviour check; PDF export correct |
+| **P5** Hardening & packaging | Per-OS sandbox for the core process (Linux Landlock/seccomp + network denial; macOS seatbelt `deny network`; Windows Job Object + AppContainer/Restricted Token), resource caps/timeout/kill; crash recovery UX; font fallback; set the performance budget; a11y audit; 3-OS packaging with licence/attribution/`THIRD-PARTY-LICENSES.txt`/SHA-256 (exclude GPL components, LGPL/MPL-2.0 notices). | Security review + full negative tests; manual smoke on 3 OSes |
+| **P6** Preview release | Release workflow (separate R3), tag `v0.1.0-preview.1`, release notes; advisory operations ≤ 72 hours, preview fix ≤ 30 days. | Release smoke passes; human tags/publishes |
+
+## 6. Tests and gates
+
+- Tests per [ARCHITECTURE.en.md](ARCHITECTURE.en.md) §6. Planned tooling: `cargo fmt --all
+  --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`,
+  `cargo deny check` (licence/advisory/source); C++ build + ASan/UBSan + clang-tidy/clang-format
+  for `pho-docs-core`.
+- `scripts/ui-check.sh`: blocks raw colours outside `theme.rs`, UI ratchet, i18n check, fmt,
+  clippy, tests. `scripts/security-check.sh` bundles the steps above + licence check + the C++
+  gate; CI runs the same script.
+- Original ODT/DOCX/RTF/TXT sample documents + checksums in `sample/`; negative tests mandatory for
+  every R2 change; manual 3-OS release smoke per [SECURE-SDLC.en.md](SECURE-SDLC.en.md) §3.4.
+
+## 7. Options compared
+
+### 7.1. A1 — How to integrate LibreOffice
+
+| Option | Pros | Cons |
+|---|---|---|
+| **LOK through a C++ bridge process (chosen)** | Real LibreOffice layout/editing; tile rendering lets the Rust UI draw its own chrome; core crash does not kill the UI; Rust stays `unsafe`-free; narrow stdio IPC, no open port; works offline | Must write/maintain a C++ bridge and build it per OS; LOK API surface is narrower than UNO (comments/track changes/a11y/print may need `.uno:*` commands); tile latency/memory tuning; must bridge IME/clipboard/a11y |
+| **LOK embedded in the Rust process (FFI)** | Fewest IPC layers, lowest latency, simplest data path | Violates `forbid(unsafe)`; a LOK crash takes the UI down; clashes with LOK's event loop/threads/signals; harder sandbox and packaging |
+| **`soffice --headless` + UNO** | Full UNO API (styles, track changes, filters, printing); already a separate process | No tile/caret rendering API → building the canvas is very hard; injecting keys/mouse into a headless editor is not equivalent; still needs a UNO client (C++/Python/FFI), so a bridge remains; localhost socket needs protection; higher latency |
+| **CLI conversion only (`--convert-to`)** | Simplest; no bridge | No interactive editing, undo/caret/selection → cannot be the word-processor core; useful only as an extra for PDF export/preview |
+
+**Chosen (2026-12-17):** LOK through the C++ bridge; P0 verifies the gaps (IME, a11y,
+comments/track changes).
+
+### 7.2. A2 — LibreOffice runtime
+
+| Option | Pros | Cons |
+|---|---|---|
+| **Use the copy installed on the machine** | Small app package; security updates via the distro; no repackaging/releasing of LibreOffice | Users on Windows/macOS may not have it; distros do not always ship LOK headers/libs; version mismatch → ABI/behaviour bugs; large test matrix; no control over patches |
+| **Bundle the runtime** | Fixed, tested pinned version; install and run offline; consistent behaviour on 3 OSes | Large package (hundreds of MB); MPL-2.0 + third-party licence obligations; we must ship security patches for the core; per-OS packaging/signing complexity |
+| **Hybrid: prefer bundled or system + setup with pinned SHA-256** | Flexible per machine; reuse the `setup` pattern from Typeset | Two version branches to test; adds a network download requiring confirmation + SHA-256 pinning; inconsistent experience |
+
+**Chosen (2026-12-17):** bundle the runtime by default; accept a system copy only when it matches
+the pinned version and passes path/integrity checks on the binary.
+
+### 7.3. A3 — Version policy
+
+| Option | Pros | Cons |
+|---|---|---|
+| **Pin one exact LibreOffice/LOK version** | Stable ABI/behaviour, test one matrix; upgrades are a separate R3 PR | Security patches lag unless updated proactively; forces bundling or rejecting different system copies |
+| **Minimum version range + runtime feature detection** | Works with many installed copies | Wide bug matrix, API drift, version-specific bugs; hard to reproduce user bugs |
+
+**Chosen (2026-12-17):** pin one version (together with A2 bundling), check the version at
+handshake and refuse clearly on mismatch.
+
+### 7.4. A4 — Window model
+
+| Option | Pros | Cons |
+|---|---|---|
+| **One window with tabs** | Compact, fast switching; simple single UI process; suits small screens | Unlike desktop Office (Word opens separate windows); hard to place two documents side by side/on two monitors; tab-close semantics |
+| **One window per document (Office-style)** | Closest to Office; side-by-side/two monitors; alt-tab per document | Complex multi-window/document-session management; recent/settings sync; more resources |
+| **Multiple native windows, one per document; shared vs per-document core settled in P2 (chosen)** | Office-like; simple for users; tidy core supervisor | Windows must own document lifetime on close; a few state-sync points across windows |
+
+**Chosen (2026-12-17):** multiple native windows, one per document (Office-style); shared core vs
+one core per document settled in P2; P0 tests multiple documents in one LOK process.
+
+### 7.5. A5 — Source licence
+
+| Option | Pros | Cons |
+|---|---|---|
+| **MIT OR Apache-2.0 (chosen)** | Rust ecosystem standard, matches PHO Typeset/craft-libs/egui fork; Apache-2.0 has a patent grant; combines with the MPL-2.0 LibreOffice runtime and LGPL libraries; keeps licence flexibility | Does not prevent fully closed forks |
+| **MPL-2.0** | File-level copyleft like LibreOffice, blocks closed forks; compatible with MIT/Apache dependencies | Not consistent with PHO Typeset; more complex for users reusing the code than MIT/Apache |
+| **GPL-3.0** | Can link GPL components; forces every distribution open | Whole app becomes strong copyleft, limits reuse; unlike the rest of the suite |
+| **LGPL / AGPL** | LGPL suits libraries; AGPL adds network obligations | Not a fit for a local-first desktop app |
+
+**Chosen (2026-12-17):** MIT OR Apache-2.0; the bundled LibreOffice runtime follows the P0 audit
+(exclude GPL components, LGPL dynamic link + notice + source, MPL-2.0 source notice).
+
+## 8. Risks
+
+- **LOK API coverage:** IME, accessible tree, track changes/comments, clipboard and printing may be
+  missing or vary by version; P0 has go/no-go criteria; if missing, revisit UNO or cut scope.
+- **"Exactly like Microsoft Office":** functional layout/behaviour only (clean-room), no Microsoft
+  assets or trademarks. Review names/assets in `docs/feature-names.md` from P1.
+- **Bundled LibreOffice (A2):** size (hundreds of MB), MPL-2.0/third-party licences, pinned
+  version and updates — still need a survey/licence audit in P0.
+- **Security surface:** LibreOffice is a large parser; macros/links/`file://`/DDE/OLE/network off
+  by default; sandboxing the core is best-effort per OS (Landlock alone does not block network) —
+  state the limits in `SECURITY.*` and `PRODUCT.*`.
+- **Performance:** typing/IME/tile latency and large-image memory — measure in P0/P2 before
+  choosing numeric budgets.
+
+## 9. MVP definition of done (through P4)
+
+- **Documents:** open/edit/save ODT, import/export DOCX/RTF/TXT without losing basic formatting; atomic
+  writes, crash recovery, on-disk change detection.
+- **UI:** Backstage + Home/Insert/Layout/References/Review/View ribbons + contextual tabs match
+  Office layout and behaviour, shortcuts + key tips, vi/en i18n, light/dark, AccessKit (or text
+  fallback for the canvas), print via PDF + Export PDF; no Microsoft assets.
+- **Safety:** macros never run, no hidden network; core is a separate process, timeout/kill group,
+  IPC/document caps; negative tests green.
+- **Gates green:** fmt, clippy, tests, ui-check, security-check; docs updated with behaviour.

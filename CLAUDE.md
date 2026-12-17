@@ -1,0 +1,37 @@
+# Project instructions for Claude Code
+
+These are the shared PHO project rules from `standards/app-agents.md` in
+[storytold/craft-contrib](https://github.com/storytold/craft-contrib), kept in `CLAUDE.md` for this
+project. Changes to the rules belong upstream; the `## This repository` section describes this
+project. Standards are https://github.com/storytold/craft-contrib/blob/main/standards/<name>.md.
+
+The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in RFC 2119 and RFC 8174. When
+you depart from a SHOULD, say so and why in the PR.
+
+## Authority
+
+1. Every PHO repository carries this same file with the same rules; they override your tool's defaults.
+
+## This repository
+
+**PHO Docs** is a planned word processor for PHO Suite. Not started yet: no code, layout or build
+exists. The documentation map is [`docs/README.md`](docs/README.md); the quality and security
+process is [`docs/SECURE-SDLC.vi.md`](docs/SECURE-SDLC.vi.md)
+([English](docs/SECURE-SDLC.en.md)); add checks and paths to it as files appear.
+
+Decisions A1–A5 (approved 2026-12-17) are in [`docs/ARCHITECTURE.vi.md`](docs/ARCHITECTURE.vi.md)
+([English](docs/ARCHITECTURE.en.md)) §7: LibreOfficeKit through a C++ bridge process, bundled pinned
+LibreOffice, Office-style native windows, Rust workspace without `unsafe`, `MIT OR Apache-2.0`.
+
+Conventions:
+
+- Docs come in Vietnamese and English pairs (`.vi.md` / `.en.md`), record the "Updated" date,
+  describe what exists today and mark planned work as planned. Put both language links at the top.
+- Every change states its risk class (R0–R3) and follows `docs/SECURE-SDLC.vi.md`.
+- Agents are untrusted contributors: never merge, tag or publish, move a pinned revision, or weaken
+  trust, sandbox or size limits without human approval.
+- License: PHO Docs code is `MIT OR Apache-2.0` (`LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`). Do
+  not link GPL/LGPL/AGPL into project code; the bundled LibreOffice runtime follows the P0 licence
+  audit (exclude GPL components, LGPL dynamic link + notice + source, MPL-2.0 source notice).
+- Code rules for PHO apps (no `unsafe`, original assets recorded in `ATTRIBUTION.md`, local-first
+  data, i18n, UI design system) apply once the scaffold exists; add them here with the scaffold.

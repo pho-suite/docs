@@ -1,0 +1,182 @@
+# Kế hoạch xây dựng PHO Docs
+
+**English:** [BUILD-PLAN.en.md](BUILD-PLAN.en.md)
+
+**Cập nhật:** 2026-12-17. **Trạng thái:** kế hoạch, chưa có mã nguồn. PHO Docs là ứng dụng văn
+phòng xử lý văn bản cho PHO Suite: lõi xử lý là **LibreOffice**, giao diện (UI/UX) viết bằng
+**Rust**, bố cục và hành vi theo **Microsoft Office** (clean-room). Quy trình làm việc ở
+[SECURE-SDLC.vi.md](SECURE-SDLC.vi.md); kiến trúc và luồng dữ liệu ở
+[ARCHITECTURE.vi.md](ARCHITECTURE.vi.md); threat model và bất biến ở
+[SECURITY.vi.md](SECURITY.vi.md). Mọi đường dẫn và công cụ dưới đây là dự kiến, ghi lại khi có
+mã nguồn.
+
+## 1. Mục tiêu và phạm vi
+
+- Ứng dụng desktop local-first, đơn người dùng, Linux trước rồi macOS/Windows; tên hiển thị
+  **PHO Docs** (id kỹ thuật `pho-docs`).
+- Mở, sửa, lưu tài liệu trên lõi LibreOffice: ODT là định dạng gốc; DOCX/RTF/TXT nhập và xuất.
+- UI/UX bằng Rust trên egui fork của storytold + `craft-ui`/`craft-theme`/`craft-i18n`: Backstage
+  (File), ribbon tab, Quick Access Toolbar, thanh trạng thái, contextual tab, key tips, phím tắt
+  như Microsoft Office.
+- Dữ liệu local; không tài khoản, không cloud; không dùng mạng khi người dùng chưa xem và xác
+  nhận; **macro luôn tắt**; không tự xoá dữ liệu (ghi atomic, recovery draft).
+- License: mã PHO Docs là `MIT OR Apache-2.0` (A5).
+- **Ngoài phạm vi v1:** cộng tác realtime/cloud, tài khoản, macro/VBA/extension, bản web/mobile,
+  Mail Merge, AI (mở lại sau qua `craft-ai-core`), telemetry, auto-update, tự tải external link/
+  đối tượng nhúng khi mở tài liệu, nhiều tiến trình UI cùng lúc.
+
+## 2. Kiến trúc
+
+Thành phần, luồng dữ liệu, lưu trữ ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md); bất biến và abuse
+case ở [SECURITY.vi.md](SECURITY.vi.md); risk class và threat-check ở
+[SECURE-SDLC.vi.md](SECURE-SDLC.vi.md); thư viện ở [LIBRARIES.vi.md](LIBRARIES.vi.md).
+
+Quyết định đã duyệt (2026-12-17, chi tiết ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md) §7):
+
+- **A1:** LOK nhúng qua tiến trình cầu nối C++ `pho-docs-core` (MIT OR Apache-2.0, wrap LOK
+  MPL-2.0), IPC stdio; Rust không `unsafe`.
+- **A2:** đóng gói runtime LibreOffice mặc định; chỉ nhận bản hệ thống khi khớp phiên bản ghim
+  (kèm kiểm tra đường dẫn/toàn vẹn binary).
+- **A3:** ghim một phiên bản LibreOffice/LOK; handshake từ chối phiên bản lệch.
+- **A4:** mỗi tài liệu một cửa sổ native kiểu Office; dùng chung một core hay một core mỗi tài
+  liệu chốt ở P2 (P0 thử nhiều tài liệu trong một tiến trình LOK).
+- **A5:** mã PHO Docs `MIT OR Apache-2.0`; không link GPL/LGPL/AGPL vào mã dự án; runtime
+  LibreOffice đóng gói theo audit P0 (loại thành phần GPL, LGPL link động + notice + nguồn,
+  thông báo nguồn MPL-2.0).
+
+## 3. UI/UX theo phong cách Microsoft Office
+
+- **Bố cục:** Backstage (File: New, Open, Info, Save, Save As, Print, Export PDF, Options, Recent),
+  Quick Access Toolbar, ribbon tab **Home, Insert, Layout, References, Mailings (sau), Review,
+  View**, contextual tab (Table Design/Layout, Picture Format…), thanh trạng thái (số trang, đếm
+  từ, ngôn ngữ, zoom), Navigation pane, Comments/Track changes pane, context menu.
+- **Hành vi:** ribbon thu gọn được, key tips (Alt), ScreenTips, phím tắt như Office (`Ctrl+B/I/U`,
+  `Ctrl+Z/Y`, `Ctrl+S`, `Ctrl+F/H`, `Ctrl+P`, `F7`…), toggle ribbon đồng bộ hai chiều với trạng
+  thái tài liệu.
+- **Clean-room:** giống về bố cục và hành vi chức năng, **không** sao chép tài sản Microsoft —
+  không icon, logo, font, ảnh, màu hay nhãn đặc trưng Microsoft; icon SVG gốc qua `craft-ui`,
+  màu/typography bằng token `craft-theme`; không dùng chữ "Office"/"Microsoft" trong tên sản phẩm
+  hay UI. Rà tên/tài sản trong `docs/feature-names.md` (dự kiến ở P1, trước khi đưa chuỗi/icon UI
+  vào).
+- **Ngôn ngữ:** tiếng Anh + tiếng Việt qua `i18n::t`, catalog `craft-i18n`; chuỗi thiếu dịch trả
+  về tiếng Anh.
+- **Accessibility:** mọi control có AccessKit name, điều hướng bàn phím toàn bộ Backstage/ribbon/
+  hội thoại, contrast đạt ở cả hai theme. Vùng canvas: P0 kiểm tra LOK có trả accessible tree/text
+  không; nếu không, chốt hợp đồng fallback chữ tối thiểu (AccessKit text + điều hướng bàn phím)
+  trước khi tuyên bố đạt.
+
+## 4. Bảo mật và tuân thủ
+
+Bất biến, bề mặt mối đe dọa và abuse case ở [SECURITY.vi.md](SECURITY.vi.md); risk class và 4 câu
+threat-check ở [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md).
+
+- Thay đổi **R2** của dự án: IPC/cầu nối LOK, supervisor/profile, lưu trữ người dùng, đóng gói.
+- Thay đổi **R3**: pin dependency/rev/LOK manifest, CI/release (chỉ human, PR riêng).
+- Audit license LibreOffice + thành phần đi kèm ở P0; loại thành phần GPL khỏi runtime đóng gói;
+  quản lý LGPL (link động + notice + nguồn) và thông báo nguồn MPL-2.0 (A5).
+
+## 5. Lộ trình
+
+| Phase | Nội dung | Gate / xong |
+|---|---|---|
+| **P0** Nghiên cứu & spike | Trên Linux có display: chọn phiên bản LibreOffice/LOK ứng viên (khởi điểm LibreOffice 26.8.3, ghi số + checksum) và tài liệu mẫu gốc ODT/DOCX/RTF/TXT có checksum; chứng minh load, `getTileMode()` + `paintTile` (đúng BGRA/RGBA), `postKeyEvent` + `postExtTextInputEvent` với IME tiếng Việt (Telex/VNI) + callback caret/surrounding-text, `postUnoCommand` + allowlist `.uno:*`, state callback, lưu vào thư mục session + xuất PDF, clipboard, accessible tree (hoặc chốt fallback chữ); thử nhiều tài liệu trong một tiến trình LOK; đo latency; kiểm kê license/third-party; khảo sát đóng gói 3 OS, sandbox có chặn mạng, lọc env, cơ chế sandbox Windows (Job Object + AppContainer/Restricted Token), nhận dạng file cho `SourceChanged` trên Windows; chốt nền đa cửa sổ (eframe viewports hay `craft-window`). | Go nếu: load đủ 4 định dạng mẫu, tile đúng định dạng, gõ tiếng Việt qua IME, lưu–mở–xuất PDF không mất dữ liệu, kill/restart lõi được, audit license sạch GPL; thiếu điểm chặn → xem lại UNO hoặc giảm phạm vi. Báo cáo spike + ghi quyết định vào ARCHITECTURE |
+| **P1** Scaffold & gate | Workspace Rust theo mẫu Typeset (egui fork storytold + craft-libs rev ghim, `cargo-deny`); `scripts/ui-check.sh`, `scripts/security-check.sh`; CI; `.github/pull_request_template.md`, CODEOWNERS; cập nhật `CLAUDE.md`, docs map; `docs/feature-names.md` cho tên/tài sản clean-room; UI shell: cửa sổ, Backstage, ribbon khung, thanh trạng thái, theme, i18n. | R2/R3 qua PR riêng, gate xanh; mở app thấy shell |
+| **P2** Lõi tài liệu | Framing + protocol IPC; supervisor/tìm LibreOffice (kiểm toàn vẹn bản hệ thống) + profile theo instance `<state>/pho-docs/lo-profile/<id>/`; allowlist `.uno:*` + schema args trong cầu nối; lọc env khi spawn + pin `TMPDIR`/`TEMP`/`TMP`/`HOME` vào session; build C++ + clang-tidy/clang-format + gate ASan/UBSan trong `security-check.sh`/CI; mở/lưu ODT/DOCX/RTF/TXT: Rust mở đường dẫn trước trên Unix bằng `O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` (Windows: từ chối reparse point), kiểm `S_ISREG`/trần + ghi baseline + sao bản sao từ cùng handle vào session, lõi chỉ load bản sao (`UseLocking=false`, không `.~lock.*`) và chỉ xuất vào session; `SourceChanged` (baseline qua `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` + `S_ISREG` (Windows: từ chối reparse point) lúc mở; lúc lưu mở mới đích bằng `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` + `S_ISREG` (Windows: từ chối reparse point) rồi so baseline — Unix dev/ino/size/mtime; Windows file-index/size/mtime hoặc hash nội dung) + temp + atomic rename; chốt A4 (core dùng chung hay mỗi tài liệu); tile theo `getTileMode()`; phím/chuột + `postExtTextInputEvent`; undo/redo, clipboard (lọc HTML/RTF, trần kích thước/ảnh), dirty; autosave + recovery (cầu dao chống vòng lặp crash, trần tổng, dọn khi đóng sạch/tắt autosave, tài liệu vượt trần bỏ draft + cảnh báo); test dương/âm: IPC hỏng/quá trần, pipe deadlock, crash giữa lưu, core hang, clipboard HTML/RTF, zip/XML bomb, `SourceChanged` TOCTOU. | Roundtrip mở–sửa–lưu không mất dữ liệu; test âm tính xanh; macro/Java-Python scripting/`file://`/DDE/OLE/hyperlink không tự chạy; gate C++ xanh |
+| **P3** UX soạn thảo kiểu Office | Home ribbon chạy thật (font, cỡ, B/I/U/S, màu, highlight, căn lề, list, styles gallery, line spacing, toggle đồng bộ trạng thái); chọn/caret; IME tiếng Việt; tìm/thay thế; zoom, đếm trang/từ; phím tắt + key tips; context menu; hoàn thiện phiên đa cửa sổ (mỗi tài liệu một cửa sổ, chuyển file cho tiến trình UI đang chạy) + test kênh handoff (quyền socket/DACL, khung quá trần, đường dẫn traversal/symlink); fallback chữ cho canvas (AccessKit text + điều hướng bàn phím). | Checklist keyboard/AccessKit/contrast đạt; UI test headless; demo soạn văn bản |
+| **P4** Ribbon đầy đủ | Insert (bảng, ảnh, link, page break, header/footer, ký hiệu), Layout (margins, orientation, size, columns), References (TOC, footnote/endnote), Review (spelling, track changes, comments), View (ruler, navigation, views); contextual tabs; in qua PDF + luồng in OS/Rust, xuất PDF. | Mỗi tab có test + đối chiếu hành vi; xuất PDF đúng |
+| **P5** Cứng hóa & đóng gói | Sandbox tiến trình core theo OS (Linux Landlock/seccomp + chặn mạng; macOS seatbelt `deny network`; Windows Job Object + AppContainer/Restricted Token), giới hạn tài nguyên/timeout/kill; crash recovery UX; font fallback; chốt performance budget; a11y audit; đóng gói 3 OS kèm license/attribution/`THIRD-PARTY-LICENSES.txt`/SHA-256 (loại thành phần GPL, notice LGPL/MPL-2.0). | Security review + test âm tính đầy đủ; smoke thủ công 3 OS |
+| **P6** Preview phát hành | Workflow release (R3 riêng), tag `v0.1.0-preview.1`, ghi chú phát hành; vận hành advisory ≤ 72 giờ, bản vá preview ≤ 30 ngày. | Release smoke đạt; human tag/publish |
+
+## 6. Kiểm thử và gate
+
+- Test theo [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md) §6. Tooling dự kiến: `cargo fmt --all
+  --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`,
+  `cargo deny check` (license/advisory/source); build C++ + ASan/UBSan + clang-tidy/clang-format
+  cho `pho-docs-core`.
+- `scripts/ui-check.sh`: chặn màu thô ngoài `theme.rs`, ratchet UI, kiểm i18n, fmt, clippy, test.
+  `scripts/security-check.sh` gói các bước trên + kiểm license + C++ gate; CI chạy cùng script.
+- Tài liệu mẫu gốc ODT/DOCX/RTF/TXT + checksum trong `sample/`; test âm tính bắt buộc cho mọi thay
+  đổi R2; release smoke thủ công 3 OS theo [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md) §3.4.
+
+## 7. So sánh phương án
+
+### 7.1. A1 — Cách tích hợp LibreOffice
+
+| Phương án | Ưu | Nhược |
+|---|---|---|
+| **LOK qua tiến trình cầu nối C++ (đã chọn)** | Bố cục/sửa thật của LibreOffice; tile render cho UI Rust tự vẽ chrome; lõi crash không giết UI; Rust không `unsafe`; IPC stdio hẹp, không mở cổng; chạy offline | Phải viết/bảo trì cầu nối C++ và build theo từng OS; bề mặt API LOK hẹp hơn UNO (comments/track changes/a11y/print có thể phải gọi lệnh `.uno:*`); cần tinh chỉnh latency/bộ nhớ tile; phải bắc cầu IME/clipboard/a11y |
+| **LOK nhúng trong tiến trình Rust (FFI)** | Ít tầng IPC, latency thấp nhất, đường dữ liệu đơn giản | Vi phạm `forbid(unsafe)`; LOK crash kéo sập UI; xung đột event loop/thread/signal của LOK; sandbox và đóng gói khó hơn |
+| **`soffice --headless` + UNO** | API UNO đầy đủ (style, track changes, filter, in); tách tiến trình sẵn | Không có API render tile/caret → dựng canvas rất khó; gửi phím/chuột vào editor headless không tương đương; vẫn cần UNO client (C++/Python/FFI) nên phải có cầu nối; socket localhost phải bảo vệ; latency cao hơn |
+| **Chỉ chuyển đổi bằng CLI (`--convert-to`)** | Đơn giản nhất; không cầu nối | Không sửa tương tác được, không undo/caret/chọn → không làm lõi word processor; chỉ dùng bổ sung cho xuất PDF/preview |
+
+**Đã chọn (2026-12-17):** LOK qua cầu nối C++; P0 xác minh các khoảng trống (IME, a11y,
+comments/track changes).
+
+### 7.2. A2 — Runtime LibreOffice
+
+| Phương án | Ưu | Nhược |
+|---|---|---|
+| **Dùng bản cài sẵn trên máy** | Gói app nhỏ; cập nhật bảo mật qua distro; không phải đóng gói/phát hành lại LibreOffice | Người dùng Windows/macOS có thể không có; distro không phải lúc nào cũng có header/lib LOK; phiên bản lệch → lỗi ABI/hành vi; ma trận test lớn; không kiểm soát bản vá |
+| **Đóng gói runtime** | Phiên bản ghim cố định, đã test; cài là chạy, offline; hành vi nhất quán 3 OS | Gói lớn (hàng trăm MB); nghĩa vụ MPL-2.0 + third-party license; phải tự phát hành bản vá bảo mật cho lõi; đóng gói/ký từng OS phức tạp |
+| **Hybrid: ưu tiên đóng gói hoặc hệ thống + setup có ghim SHA-256** | Linh hoạt theo máy; mẫu `setup` đã có ở Typeset | Hai nhánh phiên bản phải test; thêm luồng tải mạng cần xác nhận + ghim SHA-256; trải nghiệm không đồng nhất |
+
+**Đã chọn (2026-12-17):** đóng gói runtime làm mặc định; chỉ nhận bản hệ thống khi khớp phiên bản
+ghim và kiểm tra đường dẫn/toàn vẹn binary.
+
+### 7.3. A3 — Chính sách phiên bản
+
+| Phương án | Ưu | Nhược |
+|---|---|---|
+| **Ghim đúng một phiên bản LibreOffice/LOK** | ABI/hành vi ổn định, test một ma trận; nâng cấp là PR R3 riêng | Trễ bản vá bảo mật nếu không chủ động cập nhật; bắt buộc đóng gói runtime hoặc từ chối bản hệ thống khác |
+| **Dải phiên bản tối thiểu + dò tính năng lúc chạy** | Tương thích nhiều bản cài sẵn | Ma trận lỗi rộng, API trôi, bug đặc thù phiên bản; khó tái hiện bug người dùng |
+
+**Đã chọn (2026-12-17):** ghim một phiên bản (cùng với A2 đóng gói), kiểm tra phiên bản lúc
+handshake và từ chối rõ ràng nếu lệch.
+
+### 7.4. A4 — Mô hình cửa sổ
+
+| Phương án | Ưu | Nhược |
+|---|---|---|
+| **Một cửa sổ nhiều tab** | Gọn, chuyển nhanh; một tiến trình UI đơn giản; hợp màn hình nhỏ | Khác Office desktop (Word mở cửa sổ riêng); khó đặt song song 2 tài liệu/2 màn hình; ngữ nghĩa đóng tab |
+| **Mỗi tài liệu một cửa sổ (kiểu Office)** | Giống Office nhất; đặt cạnh nhau/2 màn hình; alt-tab theo tài liệu | Quản lý nhiều cửa sổ/phiên tài liệu phức tạp; đồng bộ recent/settings; nhiều tài nguyên hơn |
+| **Nhiều cửa sổ native, mỗi tài liệu một cửa sổ; core dùng chung hay mỗi tài liệu chốt ở P2 (đã chọn)** | Giống Office; UI đơn giản cho người dùng; core supervisor gọn | Cửa sổ phải quản lý vòng đời tài liệu khi đóng; vài điểm cần đồng bộ state giữa cửa sổ |
+
+**Đã chọn (2026-12-17):** nhiều cửa sổ native, mỗi tài liệu một cửa sổ (giống Office); một core
+dùng chung hay một core mỗi tài liệu chốt khi làm P2; P0 thử nhiều tài liệu trong một tiến trình
+LOK.
+
+### 7.5. A5 — License mã nguồn
+
+| Phương án | Ưu | Nhược |
+|---|---|---|
+| **MIT OR Apache-2.0 (đã chọn)** | Chuẩn hệ sinh thái Rust, khớp PHO Typeset/craft-libs/egui fork; Apache-2.0 có điều khoản patent; ghép được với runtime LibreOffice MPL-2.0 và thư viện LGPL; giữ linh hoạt license | Không ngăn được fork đóng hoàn toàn |
+| **MPL-2.0** | Copyleft theo file như LibreOffice, chặn fork đóng; tương thích dependency MIT/Apache | Không đồng nhất với PHO Typeset; phức tạp hơn MIT/Apache cho người dùng lại |
+| **GPL-3.0** | Có thể link thành phần GPL; buộc mọi bản phân phối mở | Cả app thành copyleft mạnh, hạn chế tái sử dụng; khác suite |
+| **LGPL / AGPL** | LGPL hợp thư viện; AGPL thêm nghĩa vụ mạng | Không phù hợp app desktop local-first |
+
+**Đã chọn (2026-12-17):** MIT OR Apache-2.0; runtime LibreOffice đóng gói tuân thủ audit P0
+(loại thành phần GPL, LGPL link động + notice + nguồn, thông báo nguồn MPL-2.0).
+
+## 8. Rủi ro
+
+- **LOK API coverage:** IME, accessible tree, track changes/comments, clipboard, print có thể thiếu
+  hoặc khác phiên bản; P0 có tiêu chí go/no-go, thiếu thì xem lại UNO hoặc giảm phạm vi.
+- **"Giống y hệt Microsoft Office":** chỉ bố cục/hành vi chức năng (clean-room); không tài sản,
+  nhãn hiệu Microsoft. Rà tên/tài sản ở `docs/feature-names.md` từ P1.
+- **Đóng gói LibreOffice (A2):** dung lượng (vài trăm MB), MPL-2.0/third-party license, phiên bản
+  ghim và cập nhật — vẫn cần khảo sát/kiểm kê license ở P0.
+- **Bề mặt bảo mật:** LibreOffice là parser lớn; macro/link/`file://`/DDE/OLE/mạng tắt mặc định;
+  sandbox core chỉ ở mức tốt nhất từng OS (Linux không chặn mạng chỉ bằng Landlock) — ghi rõ giới
+  hạn trong `SECURITY.*` và `PRODUCT.*`.
+- **Hiệu năng:** latency gõ/IME/tile và bộ nhớ ảnh lớn — đo ở P0/P2 rồi mới đặt budget số.
+
+## 9. Định nghĩa hoàn thành MVP (hết P4)
+
+- **Tài liệu:** mở/sửa/lưu ODT, nhập/xuất DOCX/RTF/TXT không mất định dạng cơ bản; ghi atomic,
+  recovery khi crash, phát hiện file đĩa đổi.
+- **UI:** Backstage + ribbon Home/Insert/Layout/References/Review/View + contextual tab giống
+  Office về bố cục và hành vi, phím tắt + key tips, i18n vi/en, light/dark, AccessKit (hoặc
+  fallback chữ cho canvas), in qua PDF + Export PDF; không tài sản Microsoft.
+- **An toàn:** macro không chạy, không mạng ngầm; core là tiến trình riêng, timeout/kill nhóm,
+  giới hạn IPC/tài liệu; test âm tính xanh.
+- **Gate xanh:** fmt, clippy, test, ui-check, security-check; docs cập nhật cùng hành vi.
