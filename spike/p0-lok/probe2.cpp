@@ -58,6 +58,10 @@ static void printSel(LibreOfficeKit* office, LibreOfficeKitDocument* d, const ch
 }
 
 int main(int argc, char** argv) {
+    if (argc < 5) {
+        std::fprintf(stderr, "usage: %s <install_program_dir> <profile_file_url> <session_dir> <out_dir>\n", argv[0]);
+        return 2;
+    }
     const std::string install = argv[1], profile = argv[2], sess = argv[3], out = argv[4];
     LibreOfficeKit* office = lok_init_2(install.c_str(), profile.c_str());
     if (!office) { std::fprintf(stderr, "init failed\n"); return 1; }
@@ -65,6 +69,7 @@ int main(int argc, char** argv) {
     // 1. Selection / text extraction
     Cb c1;
     LibreOfficeKitDocument* d = load(office, sess, "source.odt");
+    if (!d) return 1;
     d->pClass->registerCallback(d, cb, &c1);
     paint(d);
     dumpCb("after load+paint", c1);
@@ -83,6 +88,7 @@ int main(int argc, char** argv) {
     // 2. Paste text (clipboard) into fresh doc
     Cb c2;
     d = load(office, sess, "source.odt");
+    if (!d) return 1;
     d->pClass->registerCallback(d, cb, &c2);
     paint(d);
     bool pasted = d->pClass->paste(d, "text/plain;charset=utf-8", "PASTED-TOKEN", std::strlen("PASTED-TOKEN"));
@@ -94,6 +100,7 @@ int main(int argc, char** argv) {
     // 3. ExtTextInput (IME path) into fresh doc
     Cb c3;
     d = load(office, sess, "source.odt");
+    if (!d) return 1;
     d->pClass->registerCallback(d, cb, &c3);
     paint(d);
     d->pClass->postWindowExtTextInputEvent(d, 0, LOK_EXT_TEXTINPUT, "xin chào");
@@ -106,6 +113,7 @@ int main(int argc, char** argv) {
     // 4. postKeyEvent typing
     Cb c4;
     d = load(office, sess, "source.odt");
+    if (!d) return 1;
     d->pClass->registerCallback(d, cb, &c4);
     paint(d);
     for (char ch : std::string("XYZ")) {
@@ -119,6 +127,7 @@ int main(int argc, char** argv) {
     // 5. Bold toggle after SelectAll
     Cb c5;
     d = load(office, sess, "source.odt");
+    if (!d) return 1;
     d->pClass->registerCallback(d, cb, &c5);
     paint(d);
     d->pClass->postUnoCommand(d, ".uno:SelectAll", nullptr, false);
@@ -131,6 +140,7 @@ int main(int argc, char** argv) {
 
     // 6. State command values on fresh doc
     d = load(office, sess, "source.odt");
+    if (!d) return 1;
     printCv(office, d, ".uno:StateBold");
     printCv(office, d, ".uno:StateWordCount");
     printCv(office, d, ".uno:WordCount");

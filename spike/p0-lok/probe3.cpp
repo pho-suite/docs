@@ -13,6 +13,10 @@ static void cb(int t, const char* p, void*) {
 static std::string url(const std::string& p) { return "file://" + p; }
 
 int main(int argc, char** argv) {
+    if (argc < 4) {
+        std::fprintf(stderr, "usage: %s <install_program_dir> <profile_file_url> <session_dir>\n", argv[0]);
+        return 2;
+    }
     const std::string install = argv[1], profile = argv[2], sess = argv[3];
     LibreOfficeKit* office = lok_init_2(install.c_str(), profile.c_str());
     if (!office) { std::fprintf(stderr, "init failed\n"); return 1; }

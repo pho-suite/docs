@@ -57,7 +57,7 @@ struct DocResult {
     int docType = -1;
     int tileMode = -1;
     long width = 0, height = 0;
-    long paintMs = -1;
+    long long paintMs = -1;
     long nonZero = 0;
     bool saveOdt = false;
     bool savePdf = false;
@@ -118,11 +118,8 @@ DocResult runOne(LibreOfficeKit* office, const std::string& url, const std::stri
             "{\"Bold\":{\"type\":\"boolean\",\"value\":\"true\"}}", false);
     }
 
-    // ExtTextInput event (Vietnamese text, Telex-style payload).
-    if (doc->pClass->postWindowExtTextInputEvent) {
-        doc->pClass->postWindowExtTextInputEvent(doc, 0, LOK_EXT_TEXTINPUT, "xin chào");
-        doc->pClass->postWindowExtTextInputEvent(doc, 0, LOK_EXT_TEXTINPUT_END, "");
-    }
+    // ExtTextInput is probed on a fresh document in probe2.cpp; sending it here with
+    // the SelectAll selection above active would replace the whole document.
 
     // Save as ODT copy and PDF into outDir.
     if (doc->pClass->saveAs) {
@@ -198,7 +195,7 @@ int main(int argc, char** argv) {
     struct In { const char* name; const char* tag; const char* fmt; };
     In inputs[] = {
         {"source.odt", "odt", "odt"},
-        {"source.docx", "docx", "docx"},
+        {"source.docx", "docx", "odt"},
         {"source.rtf", "rtf", "odt"},
         {"source.txt", "txt", "odt"},
     };

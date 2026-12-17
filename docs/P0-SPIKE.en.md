@@ -8,12 +8,13 @@ processing core, initial performance numbers, and findings that feed the plan/ar
 
 ## 1. Verdict
 
-**Go** for direction A1 (LOK through a separate bridge process): LibreOffice 26.8.3.1 works
-embedded through `libreofficekit_hook_2` with all four sample formats (ODT/DOCX/RTF/TXT), tile
-rendering, text editing (including Vietnamese via `ExtTextInput`), selection/copy/paste, ODT save
-and PDF export, and multiple documents in one process. **Still open:** licence audit for the
-packaged runtime (§5), network sandbox could not be measured in this environment, and full key
-mapping/IME (Telex/VNI) remains P2 work.
+**Conditional go** for direction A1 (LOK through a separate bridge process): LibreOffice
+26.8.3.1 works embedded through `libreofficekit_hook_2` with all four sample formats
+(ODT/DOCX/RTF/TXT), tile rendering, text editing (including Vietnamese via `ExtTextInput`),
+selection/copy/paste, ODT save and PDF export, and multiple documents in one process. **Not a
+full Go yet:** P0 gates remain open — licence audit for a minimal package set (§5), a core
+kill/restart test (not run), network sandbox could not be measured in this environment, full key
+mapping/IME (Telex/VNI) remains P2 work, and the 3-OS survey has not run.
 
 ## 2. Environment and method
 
@@ -33,19 +34,22 @@ mapping/IME (Telex/VNI) remains P2 work.
   `file:///tmp/pho-docs-p0/session/run1/profile/run1`.
 - LOK init: `lok_init_2(<prefix>/program, <profile file URL>)`; `lok_init_2` needs the `program`
   directory (passing the install root made it look for `libmergedlo.so` in the wrong place).
-- Original fixtures are in [`sample/p0/`](../sample/p0/README.md) with `SHA256SUMS`.
+- Original fixtures are in [`sample/p0/`](../sample/p0/README.en.md) with `SHA256SUMS`.
 
 ## 3. Measurements
 
 | Format | Load (ms) | Tile mode | Paint 512×512 (ms) | Non-zero pixels (of 262144) | Save ODT (ms) | PDF export (ms) |
 |---|---|---|---|---|---|---|
-| ODT | 167 | 1 = `LOK_TILEMODE_BGRA` | 14 | 246344 | 181 | 9 |
-| DOCX | 28 | 1 = BGRA | 5 | 247131 | 7 | 6 |
-| RTF | 22 | 1 = BGRA | 5 | 247120 | 167 | 4 |
-| TXT | 9 | 1 = BGRA | 4 | 247428 | 160 | 5 |
+| ODT | 111 | 1 = `LOK_TILEMODE_BGRA` | 10 | 246344 | 166 | 5 |
+| DOCX | 21 | 1 = BGRA | 5 | 247131 | 158 | 4 |
+| RTF | 18 | 1 = BGRA | 3 | 247120 | 159 | 3 |
+| TXT | 8 | 1 = BGRA | 3 | 247428 | 151 | 3 |
 
-- First `lok_init_2`: **1896 ms**. Page size from `getDocumentSize`: 12808×16408 (twips, A4).
-- Exported PDF is valid (`%PDF-1.7`), 10–15 KB; the saved ODT reopens and keeps its content.
+- First `lok_init_2`: **1291 ms**. Page size from `getDocumentSize`: 12808×16408 (twips, A4).
+- Non-zero pixel counts only prove a tile rendered (not empty); they do **not** prove the correct
+  BGRA/RGBA channel order or glyphs — a reference-bitmap comparison is P2 work, not checked here.
+- Exported PDF is valid (`%PDF-1.7`), 10–23 KB; the saved ODT reopens and keeps all three original
+  paragraphs (checked in the saved `content.xml`; DOCX is saved to a real ODT, not a renamed DOCX).
 - `setClipboard` + `getClipboard`: `set=1 get=1 count=1`; `paste("text/plain;charset=utf-8",
   "PASTED-TOKEN")` returned `true` and the saved content contains the token.
 - Selection: `getTextSelection` returns null before selecting; after `.uno:SelectAll` it returns
@@ -67,8 +71,10 @@ mapping/IME (Telex/VNI) remains P2 work.
 ## 4. Technical findings
 
 - **IME API name:** the 26.8.3.1 header has no `postExtTextInputEvent`; the API is
-  **`postWindowExtTextInputEvent(doc, windowId, LOK_EXT_TEXTINPUT | _POS | _END, text)`**. Names
-  fixed in `docs/ARCHITECTURE.*` and `docs/BUILD-PLAN.*`.
+  **`postWindowExtTextInputEvent(doc, windowId, eventType, text)`**, where `eventType` is one of
+  `LOK_EXT_TEXTINPUT`, `LOK_EXT_TEXTINPUT_POS`, `LOK_EXT_TEXTINPUT_END` (one value per call —
+  sequential 0/1/2 values, not a bitmask). Names fixed in `docs/ARCHITECTURE.*` and
+  `docs/BUILD-PLAN.*`.
 - **`getTileMode()` returned 1 = `LOK_TILEMODE_BGRA`** on Linux; the bridge must pass this pixel
   format to the UI, not assume RGBX/RGBA.
 - **`getCommandValues` returned null** for the tried `.uno:Selection`, `.uno:StateBold`,
@@ -88,16 +94,18 @@ mapping/IME (Telex/VNI) remains P2 work.
 - **Official package licences:** the full tarball has 42 debs including Python core,
   `access2base.py`, `scriptforge.py`, and extensions; `LICENSE.html` mentions GPL/AGPL licences
   (rough counts: 68 "GNU General Public License", 4 "GNU Affero General Public License"). Because
-  A5 bans GPL/LGPL/AGPL components in the bundle, **the full tarball cannot be bundled**; select
-  a minimal package set, drop extensions/Python/scripts, and do a from-scratch audit before P5.
+  A5 excludes **GPL** components from the bundled runtime (LGPL only with dynamic link + notice +
+  source; MPL-2.0 needs the source notice), **the full tarball cannot be bundled**; select a
+  minimal package set, drop extensions/Python/scripts, and do a from-scratch audit before P5.
 - **Sandbox:** `unshare -n` is not permitted in this environment (`Operation not permitted`), so
   network denial/Landlock/Job Object remain plan-only; verify in P5/a capable host.
 
 ## 5. Next steps
 
 - **Still open in P0:** licence/third-party audit for a minimal runtime package set (no
-  GPL/AGPL), network-sandbox verification on a capable host, 3-OS survey (macOS/Windows not run),
-  `postKeyEvent` mapping, and the multi-window stack decision (eframe viewports vs `craft-window`).
+  GPL/AGPL), core kill/restart test, network-sandbox verification on a capable host, 3-OS survey
+  (macOS/Windows not run), `postKeyEvent` mapping, and the multi-window stack decision (eframe
+  viewports vs `craft-window`).
 - **P1/P2:** scaffold Rust per `BUILD-PLAN`, feed these findings into the C++ bridge
   (`-env:UserInstallation`, `postWindowExtTextInputEvent`, `getTileMode`, state callbacks,
   `UseLocking=false`, `.uno:*` allowlist), add the negative tests from SECURITY §4.

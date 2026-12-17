@@ -1,6 +1,10 @@
 # P0 sample documents
 
-Original fixtures created for the PHO Docs P0 spike (2026-12-18), one per planned v1 format:
+**Tiếng Việt:** [README.vi.md](README.vi.md)
+
+**Updated:** 2026-12-18.
+
+Original fixtures created for the PHO Docs P0 spike, one per planned v1 format:
 
 - `hello.odt` — minimal ODF text package (heading, styled span, paragraph)
 - `hello.docx` — minimal OOXML word package (heading run, paragraph)

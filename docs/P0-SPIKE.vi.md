@@ -8,11 +8,12 @@ lý của PHO Docs không, đo hiệu năng ban đầu và các phát hiện c�
 
 ## 1. Kết luận
 
-**Go** cho hướng A1 (LOK qua tiến trình cầu nối riêng): LibreOffice 26.8.3.1 chạy được ở chế độ
-nhúng qua `libreofficekit_hook_2`, với bốn định dạng mẫu ODT/DOCX/RTF/TXT, render tile, sửa văn
-bản (kể cả chữ Việt qua `ExtTextInput`), chọn/copy/paste, lưu ODT và xuất PDF, nhiều tài liệu
-trong một tiến trình. **Chưa đóng được** audit license cho gói đóng gói (mục 5), sandbox mạng
-chưa đo được trong môi trường này, và ghép phím/IME đầy đủ (Telex/VNI) cần P2.
+**Conditional go** cho hướng A1 (LOK qua tiến trình cầu nối riêng): LibreOffice 26.8.3.1 chạy
+được ở chế độ nhúng qua `libreofficekit_hook_2`, với bốn định dạng mẫu ODT/DOCX/RTF/TXT, render
+tile, sửa văn bản (kể cả chữ Việt qua `ExtTextInput`), chọn/copy/paste, lưu ODT và xuất PDF, nhiều
+tài liệu trong một tiến trình. **Chưa phải Go đầy đủ:** các gate P0 còn mở — audit license cho
+tập gói tối thiểu (mục 5), test kill/restart tiến trình lõi chưa chạy, sandbox mạng chưa đo được
+trong môi trường này, ghép phím/IME đầy đủ (Telex/VNI) cần P2, và khảo sát 3 OS chưa chạy.
 
 ## 2. Môi trường và cách chạy
 
@@ -31,19 +32,22 @@ chưa đo được trong môi trường này, và ghép phím/IME đầy đủ (
   mục session; profile truyền tường minh bằng URL file `file:///tmp/pho-docs-p0/session/run1/profile/run1`.
 - Kết nối LOK: `lok_init_2(<prefix>/program, <profile file URL>)`; `lok_init_2` cần thư mục
   `program` (truyền thư mục cài đặt gốc thì nó tìm `libmergedlo.so` sai chỗ).
-- Tài liệu mẫu gốc ở [`sample/p0/`](../sample/p0/README.md) với `SHA256SUMS`.
+- Tài liệu mẫu gốc ở [`sample/p0/`](../sample/p0/README.vi.md) với `SHA256SUMS`.
 
 ## 3. Kết quả đo
 
 | Định dạng | Load (ms) | Tile mode | Paint 512×512 (ms) | Pixel khác 0 (trên 262144) | Lưu ODT (ms) | Xuất PDF (ms) |
 |---|---|---|---|---|---|---|
-| ODT | 167 | 1 = `LOK_TILEMODE_BGRA` | 14 | 246344 | 181 | 9 |
-| DOCX | 28 | 1 = BGRA | 5 | 247131 | 7 | 6 |
-| RTF | 22 | 1 = BGRA | 5 | 247120 | 167 | 4 |
-| TXT | 9 | 1 = BGRA | 4 | 247428 | 160 | 5 |
+| ODT | 111 | 1 = `LOK_TILEMODE_BGRA` | 10 | 246344 | 166 | 5 |
+| DOCX | 21 | 1 = BGRA | 5 | 247131 | 158 | 4 |
+| RTF | 18 | 1 = BGRA | 3 | 247120 | 159 | 3 |
+| TXT | 8 | 1 = BGRA | 3 | 247428 | 151 | 3 |
 
-- `lok_init_2` lần đầu: **1896 ms**. Kích thước trang `getDocumentSize`: 12808×16408 (twips, A4).
-- PDF xuất ra hợp lệ (`%PDF-1.7`), có kích thước 10–15 KB; ODT lưu lại mở được và giữ nội dung.
+- `lok_init_2` lần đầu: **1291 ms**. Kích thước trang `getDocumentSize`: 12808×16408 (twips, A4).
+- Số pixel khác 0 chỉ chứng minh tile có render (không rỗng), **không** chứng minh đúng thứ tự
+  kênh BGRA/RGBA hay glyph đúng — cần so bitmap tham chiếu ở P2; chưa kiểm trong spike này.
+- PDF xuất ra hợp lệ (`%PDF-1.7`), 10–23 KB; ODT lưu lại mở được và giữ đủ 3 đoạn gốc (đã kiểm
+  `content.xml` của bản lưu; DOCX lưu sang ODT thật, không phải DOCX đổi đuôi).
 - `setClipboard` + `getClipboard`: `set=1 get=1 count=1`; `paste("text/plain;charset=utf-8",
   "PASTED-TOKEN")` trả `true` và nội dung đã lưu có token.
 - Chọn văn bản: `getTextSelection` trả null trước khi chọn; sau `.uno:SelectAll` trả đủ văn bản
@@ -64,8 +68,10 @@ chưa đo được trong môi trường này, và ghép phím/IME đầy đủ (
 ## 4. Phát hiện kỹ thuật
 
 - **Tên API IME:** header 26.8.3.1 không có `postExtTextInputEvent`; API là
-  **`postWindowExtTextInputEvent(doc, windowId, LOK_EXT_TEXTINPUT | _POS | _END, text)`**. Đã
-  sửa tên trong `docs/ARCHITECTURE.*` và `docs/BUILD-PLAN.*`.
+  **`postWindowExtTextInputEvent(doc, windowId, eventType, text)`** với `eventType` là một trong
+  `LOK_EXT_TEXTINPUT`, `LOK_EXT_TEXTINPUT_POS`, `LOK_EXT_TEXTINPUT_END` (mỗi lần gọi truyền đúng
+  một giá trị — các giá trị tuần tự 0/1/2, không phải bitmask). Đã sửa tên trong
+  `docs/ARCHITECTURE.*` và `docs/BUILD-PLAN.*`.
 - **`getTileMode()` trả 1 = `LOK_TILEMODE_BGRA`** trên Linux; cầu nối phải truyền định dạng này
   cho UI, không mặc định RGBX/RGBA.
 - **`getCommandValues` trả null** cho các thử nghiệm `.uno:Selection`, `.uno:StateBold`,
@@ -84,17 +90,19 @@ chưa đo được trong môi trường này, và ghép phím/IME đầy đủ (
   không thấy nó tự tạo profile dưới `HOME`.
 - **License gói chính thức:** tarball đầy đủ có 42 deb, gồm Python core, `access2base.py`,
   `scriptforge.py`, extension…; `LICENSE.html` nhắc nhiều giấy phép GPL/AGPL (đếm thô: 68 "GNU
-  General Public License", 4 "GNU Affero General Public License"). Vì A5 cấm thành phần
-  GPL/LGPL/AGPL trong bundle, **không thể đóng gói nguyên tarball**; cần chọn tập gói tối thiểu,
-  loại extension/Python/script và audit from-scratch trước P5.
+  General Public License", 4 "GNU Affero General Public License"). Vì A5 cấm thành phần **GPL**
+  trong runtime đóng gói (LGPL chỉ được link động kèm notice + nguồn; MPL-2.0 cần thông báo
+  nguồn), **không thể đóng gói nguyên tarball**; cần chọn tập gói tối thiểu, loại
+  extension/Python/script và audit from-scratch trước P5.
 - **Sandbox:** `unshare -n` không được phép trong môi trường này (`Operation not permitted`),
   nên phần chặn mạng/Landlock/Job Object vẫn chỉ là kế hoạch; kiểm ở P5/host hỗ trợ.
 
 ## 5. Việc tiếp theo
 
-- **P0 còn mở:** audit license/third-party cho tập gói tối thiểu (loại GPL/AGPL), xác nhận
-  sandbox mạng trên máy hỗ trợ, khảo sát 3 OS (macOS/Windows chưa chạy), trả lời `postKeyEvent`
-  mapping và quyết định nền đa cửa sổ (`eframe` viewports vs `craft-window`).
+- **P0 còn mở:** audit license/third-party cho tập gói tối thiểu (loại GPL/AGPL), test
+  kill/restart tiến trình lõi, xác nhận sandbox mạng trên máy hỗ trợ, khảo sát 3 OS
+  (macOS/Windows chưa chạy), trả lời `postKeyEvent` mapping và quyết định nền đa cửa sổ
+  (`eframe` viewports vs `craft-window`).
 - **P1/P2:** scaffold Rust theo `BUILD-PLAN`, import các phát hiện trên vào cầu nối C++ (profile
   `-env:UserInstallation`, `postWindowExtTextInputEvent`, `getTileMode`, callback trạng thái,
   `UseLocking=false`, allowlist `.uno:*`), test âm tính theo SECURITY §4.
