@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [PRODUCT.vi.md](PRODUCT.vi.md)
 
-**Updated:** 2026-12-17. **Status:** plan, no source code yet. This file says what PHO Docs *is*,
+**Updated:** 2026-12-18. **Status:** plan, no source code yet. This file says what PHO Docs *is*,
 *what users will be able to do* and *what it deliberately does not do*. The build plan is in
 [BUILD-PLAN.en.md](BUILD-PLAN.en.md); architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md);
 the process is in [SECURE-SDLC.en.md](SECURE-SDLC.en.md).

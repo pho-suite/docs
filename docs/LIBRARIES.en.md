@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [LIBRARIES.vi.md](LIBRARIES.vi.md)
 
-**Updated:** 2026-12-17. **Status:** planned, not pinned yet. What is used from
+**Updated:** 2026-12-18. **Status:** planned, not pinned yet. What is used from
 `storytold/craft-libs`, the egui fork, LibreOffice and other Rust libraries; what may be used later
 and under what conditions.
 
@@ -15,16 +15,19 @@ and under what conditions.
 | `pho-ui` (package `craft-ui`) | craft-libs same rev | Runtime, buttons, badges, `IconButton`, `DialogHost`, `paint_icon`, original icon set |
 | `pho-theme` (package `craft-theme`) | craft-libs same rev | Colour tokens (theme.rs reads the suite theme defaults) |
 | `pho-i18n`, `pho-i18n-build` (package `craft-i18n`, `craft-i18n-build`) | craft-libs same rev | English/Vietnamese catalogs |
-| `pho-host`, `pho-window`, `pho-svg` (package `craft-*`) | craft-libs same rev | Host, window, SVG icon; add `pho-window` only if P0 chooses `craft-window` (not for eframe viewports) |
-| `pho-pdf` (package `craft-pdf`) | craft-libs same rev | PDF preview/print preview (hayro) |
+| `pho-behavior` (package `craft-behavior`) | craft-libs same rev | `IconId` and shared UI behaviour |
+| `pho-host`, `pho-window`, `pho-svg` (package `craft-*`) | craft-libs same rev | Host, window (only if P0 chooses `craft-window`), SVG icon; `pho-svg` uses `default-features = false`, feature `draw` |
+| `pho-pdf` (package `craft-pdf`) | craft-libs same rev | PDF preview/print preview (hayro); `default-features = false`, features `read`, `interpret`, `raster` |
 | `serde`, `serde_json` | pinned at scaffold | IPC protocol |
 | LibreOffice/LOK | one pinned version (A3), MPL-2.0 | Processing core; bundled runtime by default (A2) |
 
 In `Cargo.toml`, upstream `craft-*` crates are aliased `pho-*` like PHO Typeset; the original
-package names remain in `Cargo.lock`, `NOTICE` and `ATTRIBUTION.md`. Sources: craft-libs
-<https://github.com/storytold/craft-libs>, storytold egui fork <https://github.com/storytold/egui>
-(fork of <https://github.com/emilk/egui>), storytold winit fork
-<https://github.com/storytold/winit>; PHO Docs code is `MIT OR Apache-2.0`.
+package names remain in `Cargo.lock`, `NOTICE` and `ATTRIBUTION.md`. `[patch.crates-io]` pins
+`hayro`, `hayro-interpret`, `hayro-syntax`, `hayro-jbig2`, `hayro-cmap`, `hayro-postscript`,
+`vello_common` and `vello_cpu` to the same craft-libs rev (as PHO Typeset does). Sources:
+craft-libs <https://github.com/storytold/craft-libs>, storytold egui fork
+<https://github.com/storytold/egui> (fork of <https://github.com/emilk/egui>), storytold winit
+fork <https://github.com/storytold/winit>; PHO Docs code is `MIT OR Apache-2.0`.
 
 ## 2. Candidates (not yet used)
 

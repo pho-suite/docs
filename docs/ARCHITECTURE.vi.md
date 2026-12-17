@@ -2,7 +2,7 @@
 
 **English:** [ARCHITECTURE.en.md](ARCHITECTURE.en.md)
 
-**Cập nhật:** 2026-12-17. **Trạng thái:** kiến trúc dự kiến, chưa có mã nguồn. Thành phần, luồng dữ
+**Cập nhật:** 2026-12-18. **Trạng thái:** kiến trúc dự kiến, chưa có mã nguồn. Thành phần, luồng dữ
 liệu, lưu trữ, bảo mật và bảng quyết định. Phạm vi sản phẩm ở [PRODUCT.vi.md](PRODUCT.vi.md); quy
 trình ở [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md); threat model chi tiết ở
 [SECURITY.vi.md](SECURITY.vi.md); thư viện ở [LIBRARIES.vi.md](LIBRARIES.vi.md); kế hoạch ở

@@ -1,6 +1,6 @@
 # PHO Docs documentation
 
-**Updated:** 2026-12-17. Docs are in Vietnamese and English: each topic below has a `.vi.md` and
+**Updated:** 2026-12-18. Docs are in Vietnamese and English: each topic below has a `.vi.md` and
 `.en.md` pair.
 
 | Document | Tiếng Việt | English | Read it for |
@@ -10,7 +10,7 @@
 | Security | [SECURITY.vi.md](SECURITY.vi.md) | [SECURITY.en.md](SECURITY.en.md) | Threat model, security invariants, abuse cases |
 | Libraries | [LIBRARIES.vi.md](LIBRARIES.vi.md) | [LIBRARIES.en.md](LIBRARIES.en.md) | Planned libraries, pin rules, candidates |
 | Build plan | [BUILD-PLAN.vi.md](BUILD-PLAN.vi.md) | [BUILD-PLAN.en.md](BUILD-PLAN.en.md) | Options compared, roadmap P0–P6, gates, risks, MVP |
-| Secure SDLC | [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md) | [SECURE-SDLC.en.md](SECURE-SDLC.en.md) | Risk classes, SSDLC phases and the AgentDLC 7-step lifecycle |
+| Secure SDLC | [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md) | [SECURE-SDLC.en.md](SECURE-SDLC.en.md) | Risk classes, SSDLC phases and the AgentDLC 8-step (0–7) lifecycle |
 
 Security reporting policy: [`SECURITY.md`](../SECURITY.md) (English).
 

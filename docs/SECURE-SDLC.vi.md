@@ -2,7 +2,7 @@
 
 **English:** [SECURE-SDLC.en.md](SECURE-SDLC.en.md)
 
-**Cập nhật:** 2026-12-17. **Trạng thái:** quy trình đang áp dụng; repo chưa có mã nguồn nên chưa
+**Cập nhật:** 2026-12-18. **Trạng thái:** quy trình đang áp dụng; repo chưa có mã nguồn nên chưa
 có gate máy móc — các gate sẽ được thêm cùng scaffold và ghi vào đây. Cách PHO Docs đảm bảo chất
 lượng và bảo mật cho mọi thay đổi, dù do người hay agent viết.
 
@@ -21,8 +21,8 @@ lượng và bảo mật cho mọi thay đổi, dù do người hay agent viết
 |---|---|---|
 | **R0** | docs, comment, test, UI cosmetic, i18n | gate thường |
 | **R1** | logic nội bộ engine/UI không chạm trust boundary | gate thường + 1 review |
-| **R2** | biên tin cậy: đọc/ghi file và tài liệu, gọi tiến trình ngoài, tải/giải nén/cài đặt, mạng/AI, MCP, lưu store/settings, `scripts/`, `.github/` | plan duyệt, threat-check 4 câu, negative/abuse test, review độc lập, human CODEOWNERS |
-| **R3** | dependency/rev/SHA-256 manifest, workflow CI/release, ký/phát hành, quyền mạng/xác nhận hyperlink hoặc tin cậy runtime | chỉ human; PR riêng; không gộp thay đổi thường |
+| **R2** | biên tin cậy: đọc/ghi file và tài liệu, gọi tiến trình ngoài, tải/giải nén/cài đặt, mạng/AI, MCP, lưu store/settings, `scripts/`, `.github/` (trừ `workflows/`) | plan duyệt, threat-check 4 câu, negative/abuse test, review độc lập, human CODEOWNERS |
+| **R3** | dependency/rev/SHA-256 manifest, `.github/workflows/` (workflow CI/release), ký/phát hành, quyền mạng/xác nhận hyperlink hoặc tin cậy runtime | chỉ human; PR riêng; không gộp thay đổi thường |
 
 Đường dẫn cụ thể của crate R2 được ghi vào bảng này khi có scaffold (theo mẫu của PHO Typeset).
 
@@ -65,8 +65,8 @@ lượng và bảo mật cho mọi thay đổi, dù do người hay agent viết
 
 ### 3.5. Release
 - Khi thêm `release.yml`: gate chạy `security-check.sh`; chỉ publish khi mọi job package 3 OS xanh.
-- Đóng gói kèm license/attribution/`THIRD-PARTY-LICENSES.txt` và SHA-256; trạng thái chưa ký/notarized
-  ghi trong release note. Tag không sửa lại.
+- Đóng gói kèm license/attribution/`THIRD-PARTY-LICENSES.txt` và SHA-256; trạng thái code-signing và
+  notarization ghi trong release note. Tag không sửa lại.
 
 ### 3.6. Vận hành
 - Báo lỗi bảo mật theo [`SECURITY.md`](../SECURITY.md): advisory riêng tư qua
@@ -80,7 +80,7 @@ lượng và bảo mật cho mọi thay đổi, dù do người hay agent viết
 
 ## 4. AgentDLC
 
-### 4.1. Vòng đời 7 bước
+### 4.1. Vòng đời 8 bước (0–7)
 
 | Bước | Ai | Việc | Gate |
 |---|---|---|---|

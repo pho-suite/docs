@@ -2,7 +2,7 @@
 
 **English:** [LIBRARIES.en.md](LIBRARIES.en.md)
 
-**Cập nhật:** 2026-12-17. **Trạng thái:** dự kiến, chưa ghim. Thư viện dùng gì từ
+**Cập nhật:** 2026-12-18. **Trạng thái:** dự kiến, chưa ghim. Thư viện dùng gì từ
 `storytold/craft-libs`, egui fork, LibreOffice và các thư viện Rust khác; dùng về sau trong điều
 kiện nào.
 
@@ -15,13 +15,16 @@ kiện nào.
 | `pho-ui` (package `craft-ui`) | craft-libs cùng rev | Runtime, button, badge, `IconButton`, `DialogHost`, `paint_icon`, bộ icon gốc |
 | `pho-theme` (package `craft-theme`) | craft-libs cùng rev | Token màu (theme.rs đọc mặc định suite theme) |
 | `pho-i18n`, `pho-i18n-build` (package `craft-i18n`, `craft-i18n-build`) | craft-libs cùng rev | Catalog tiếng Anh/tiếng Việt |
-| `pho-host`, `pho-window`, `pho-svg` (package `craft-*`) | craft-libs cùng rev | Host, cửa sổ, icon SVG; chỉ thêm `pho-window` nếu P0 chọn `craft-window` (nếu chọn eframe viewports thì không) |
-| `pho-pdf` (package `craft-pdf`) | craft-libs cùng rev | Xem trước PDF/print preview (hayro) |
+| `pho-behavior` (package `craft-behavior`) | craft-libs cùng rev | `IconId` và hành vi UI dùng chung |
+| `pho-host`, `pho-window`, `pho-svg` (package `craft-*`) | craft-libs cùng rev | Host, cửa sổ (chỉ nếu P0 chọn `craft-window`), icon SVG; `pho-svg` dùng `default-features = false`, feature `draw` |
+| `pho-pdf` (package `craft-pdf`) | craft-libs cùng rev | Xem trước PDF/print preview (hayro); `default-features = false`, features `read`, `interpret`, `raster` |
 | `serde`, `serde_json` | phiên bản ghim khi scaffold | Giao thức IPC |
 | LibreOffice/LOK | một phiên bản ghim (A3), MPL-2.0 | Lõi xử lý; đóng gói runtime mặc định (A2) |
 
 Trong `Cargo.toml`, crate upstream `craft-*` được alias `pho-*` như PHO Typeset; tên package gốc
-giữ trong `Cargo.lock`, `NOTICE` và `ATTRIBUTION.md`. Nguồn: craft-libs
+giữ trong `Cargo.lock`, `NOTICE` và `ATTRIBUTION.md`. `[patch.crates-io]` ghim `hayro`,
+`hayro-interpret`, `hayro-syntax`, `hayro-jbig2`, `hayro-cmap`, `hayro-postscript`,
+`vello_common`, `vello_cpu` vào cùng rev craft-libs (như PHO Typeset). Nguồn: craft-libs
 <https://github.com/storytold/craft-libs>, egui fork storytold <https://github.com/storytold/egui>
 (fork của <https://github.com/emilk/egui>), winit fork storytold
 <https://github.com/storytold/winit>; mã PHO Docs là `MIT OR Apache-2.0`.

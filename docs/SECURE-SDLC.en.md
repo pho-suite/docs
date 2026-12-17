@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md)
 
-**Updated:** 2026-12-17. **Status:** process in effect; this repo has no source code yet, so there
+**Updated:** 2026-12-18. **Status:** process in effect; this repo has no source code yet, so there
 are no mechanical gates — gates are added with the scaffold and recorded here. How PHO Docs ensures
 quality and security for every change, whether written by a human or an agent.
 
@@ -21,8 +21,8 @@ quality and security for every change, whether written by a human or an agent.
 |---|---|---|
 | **R0** | docs, comments, tests, UI cosmetic, i18n | normal gate |
 | **R1** | internal engine/UI logic not touching a trust boundary | normal gate + 1 review |
-| **R2** | trust boundary: reading/writing files and documents, spawning external processes, download/unpack/install, network/AI, MCP, store/settings, `scripts/`, `.github/` | approved plan, 4-question threat-check, negative/abuse test, independent review, human CODEOWNERS |
-| **R3** | dependency/rev/SHA-256 manifest, CI/release workflows, signing/release, network/hyperlink confirmation permissions or runtime trust | human only; separate PR; never mixed with normal changes |
+| **R2** | trust boundary: reading/writing files and documents, spawning external processes, download/unpack/install, network/AI, MCP, store/settings, `scripts/`, `.github/` (except `workflows/`) | approved plan, 4-question threat-check, negative/abuse test, independent review, human CODEOWNERS |
+| **R3** | dependency/rev/SHA-256 manifest, `.github/workflows/` (CI/release workflows), signing/release, network/hyperlink confirmation permissions or runtime trust | human only; separate PR; never mixed with normal changes |
 
 Exact R2 crate paths are filled into this table at scaffold time (following PHO Typeset's pattern).
 
@@ -70,8 +70,8 @@ Exact R2 crate paths are filled into this table at scaffold time (following PHO 
 ### 3.5. Release
 - When `release.yml` is added: the gate runs `security-check.sh`; publishes only when every package
   job on 3 OSes is green.
-- Packages include licence/attribution/`THIRD-PARTY-LICENSES.txt` and SHA-256; unsigned/notarized
-  status is stated in the release notes. Tags are not edited again.
+- Packages include licence/attribution/`THIRD-PARTY-LICENSES.txt` and SHA-256; code-signing and
+  notarization status is stated in the release notes. Tags are not edited again.
 
 ### 3.6. Operations
 - Report security bugs per [`SECURITY.md`](../SECURITY.md): private advisory via
@@ -85,7 +85,7 @@ Exact R2 crate paths are filled into this table at scaffold time (following PHO 
 
 ## 4. AgentDLC
 
-### 4.1. 7-step lifecycle
+### 4.1. 8-step (0–7) lifecycle
 
 | Step | Who | Work | Gate |
 |---|---|---|---|

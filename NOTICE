@@ -9,13 +9,17 @@ See `LICENSE-MIT` and `LICENSE-APACHE`.
 PHO Docs uses software developed by the ArtCraft team and the Craft contributors:
 
 - the shared Craft libraries (`craft-ui`, `craft-theme`, `craft-i18n`, `craft-i18n-build`,
-  `craft-host`, `craft-svg`, `craft-pdf`), MIT OR Apache-2.0,
+  `craft-behavior`, `craft-host`, `craft-svg`, `craft-pdf`), MIT OR Apache-2.0,
   <https://github.com/storytold/craft-libs>
   (`craft-window` is used only if the P0 multi-window decision selects it)
-- `egui` and `eframe` (storytold fork), MIT OR Apache-2.0,
-  <https://github.com/storytold/egui> (fork of <https://github.com/emilk/egui>)
-- `winit` (storytold fork), MIT OR Apache-2.0,
-  <https://github.com/storytold/winit>
+- the patched `hayro` PDF reader and its `hayro-*` crates, MIT OR Apache-2.0,
+  <https://github.com/storytold/craft-libs>
+- `vello_cpu` and `vello_common`, MIT OR Apache-2.0,
+  <https://github.com/storytold/craft-libs>
+
+The desktop UI uses `egui` and `eframe` (storytold fork), MIT OR Apache-2.0,
+<https://github.com/storytold/egui> (fork of <https://github.com/emilk/egui>), and `winit`
+(storytold fork), MIT OR Apache-2.0, <https://github.com/storytold/winit>.
 
 When packaged, PHO Docs bundles LibreOffice/LibreOfficeKit as its processing core, licensed under
 the Mozilla Public License 2.0, <https://www.libreoffice.org/>. At packaging time its licence text,

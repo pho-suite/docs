@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [SECURITY.vi.md](SECURITY.vi.md)
 
-**Updated:** 2026-12-17. **Status:** planned model, no source code yet. PHO Docs' threat model,
+**Updated:** 2026-12-18. **Status:** planned model, no source code yet. PHO Docs' threat model,
 the invariants that must hold and the abuse-case groups to test. The working process is in
 [SECURE-SDLC.en.md](SECURE-SDLC.en.md); report bugs per [`SECURITY.md`](../SECURITY.md);
 architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
@@ -24,12 +24,12 @@ architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
 
 | Surface | Main threats | Required controls |
 |---|---|---|
-| Documents and files (`pho-docs-core`, `crates/core`, `engine`) | path traversal, symlink, FIFO, reparse point, TOCTOU, overwriting outside the chosen file, data loss, embedded macros/scripts, `file://`/DDE/OLE/external links, hostile hyperlinks, archive/XML bombs | one containment helper (lexical check: absolute/no `..`; open `O_NOFOLLOW` first, no `canonicalize()` before open), Rust opens the chosen path first on Unix with `O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` (Windows: refuse reparse points/`FILE_FLAG_OPEN_REPARSE_POINT`), checks `S_ISREG` + size cap on that same handle, records the baseline + copies the document into the session dir from that same handle, core loads only that copy and exports only into the session dir, file locking off (`UseLocking=false`); at save Rust freshly opens the destination with `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` + `S_ISREG` check (Windows: refuse reparse points) to compare `SourceChanged` (Unix dev/ino/size/mtime; Windows file-index/size/mtime or content hash) + temp + atomic rename; macros/scripts off, no auto-fetch, hyperlinks `http`/`https` only after confirmation, size caps, recovery drafts |
+| Documents and files (`pho-docs-core`, `crates/core`, `engine`) | path traversal, symlink, FIFO, reparse point, TOCTOU, overwriting outside the chosen file, data loss, embedded macros/scripts, `file://`/DDE/OLE/external links, hostile hyperlinks, archive/XML bombs | one containment helper (lexical check: absolute/no `..`; open `O_NOFOLLOW` first, no `canonicalize()` before open), Rust opens the chosen path first on Unix with `O_RDONLY \| O_NOFOLLOW \| O_NONBLOCK \| O_CLOEXEC` (Windows: refuse reparse points/`FILE_FLAG_OPEN_REPARSE_POINT`), checks `S_ISREG` + size cap on that same handle, records the baseline + copies the document into the session dir from that same handle, core loads only that copy and exports only into the session dir, file locking off (`UseLocking=false`); at save Rust freshly opens the destination with `O_NOFOLLOW \| O_NONBLOCK \| O_CLOEXEC` + `S_ISREG` check (Windows: refuse reparse points) to compare `SourceChanged` (Unix dev/ino/size/mtime; Windows file-index/size/mtime or content hash) + temp + atomic rename; macros/scripts off, no auto-fetch, hyperlinks `http`/`https` only after confirmation, size caps, recovery drafts |
 | IPC and LOK bridge (`crates/protocol`, `pho-docs-core`) | malformed/oversized frames, integer overflow, oversized tiles, version mismatch, core crash/hang, `.uno:*` command outside the allowlist, abnormal args, pipe deadlock | version handshake, caps on size/tile count/command count + bounded queues, `.uno:*` allowlist + arg schema inside the bridge, timeout, process group + kill tree, core restart + recovery, paths restricted to user-chosen file/session/state |
 | External process (`crates/core`, `pho-docs-core`) | running unintended commands, failing to kill the tree, inheriting the user's profile/env, network access, trojaned system binary | own process group, separate argv (no shell), per-instance profile `<state>/pho-docs/lo-profile/<id>/`, env allowlist on spawn + `TMPDIR`/`TEMP`/`TMP`/`HOME` pinned to the session dir, per-OS sandbox denying network (Linux Landlock/seccomp + deny network; macOS seatbelt `deny network`; Windows Job Object + AppContainer/Restricted Token — evaluated in P0), path/integrity check for a system LibreOffice fallback, cancel/timeout kills the whole group |
 | User storage (`recent.json`, `settings.json`, recovery) | symlink/FIFO/overwrite, file-permission leaks, size growth, crash loop from a draft | 0600/0700, atomic writes, caps (≤ 64 MiB per draft, ≤ 256 MiB total), cleanup on clean close/autosave off, breaker after 2 consecutive crashes stops auto-reopen and asks the user, over cap → no draft + warning, never read symlinks/FIFOs |
 | Network/AI | sending document content out, leaking keys | no hidden network; request must be previewed + confirmed; hyperlinks `http`/`https` only after confirmation; AI outside v1; when added, keys only from env and never stored/logged |
-| Single-instance handoff (`apps/pho-docs`) | another user/spoofed sender passing paths, malformed/oversized frames, traversal/symlink/FIFO paths | per-user-only channel (macOS open-file event; Unix domain socket `0600`; Windows named pipe per-user DACL + `PIPE_REJECT_REMOTE_CLIENTS`), length framing + size cap, received paths must be absolute, without `..`/`.`, with an allowed document extension (ODT/DOCX/RTF/TXT), not inside `<state>/pho-docs/` (lexical check with OS separator/case normalisation, reject non-canonical Windows `\\?\`/`\\.\`/UNC/drive-relative forms), then opened directly with `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` + `S_ISREG` + size cap (Windows: refuse reparse points), no `canonicalize()` before open; after open, verify from the checked handle/parent directory that the file is not under `<state>/pho-docs/` |
+| Single-instance handoff (`apps/pho-docs`) | another user/spoofed sender passing paths, malformed/oversized frames, traversal/symlink/FIFO paths | per-user-only channel (macOS open-file event; Unix domain socket `0600`; Windows named pipe per-user DACL + `PIPE_REJECT_REMOTE_CLIENTS`), length framing + size cap, received paths must be absolute, without `..`/`.`, with an allowed document extension (ODT/DOCX/RTF/TXT), not inside `<state>/pho-docs/` (lexical check with OS separator/case normalisation, reject non-canonical Windows `\\?\`/`\\.\`/UNC/drive-relative forms), then opened directly with `O_NOFOLLOW \| O_NONBLOCK \| O_CLOEXEC` + `S_ISREG` + size cap (Windows: refuse reparse points), no `canonicalize()` before open; after open, verify from the checked handle/parent directory that the file is not under `<state>/pho-docs/` |
 | UI/a11y | stuck focus, untranslated strings, core crash losing drafts | AccessKit tests, ui-check + i18n check, core in its own process, recovery |
 | Supply chain | banned licences (GPL/LGPL/AGPL) in project code, drifting LibreOffice version, CVEs | A2/A3/A5: pin and bundle; P0 licence audit of LibreOffice + third-party components (exclude GPL, LGPL dynamic link + notice + source, MPL-2.0 source notice); dependency check in CI at scaffold; pin changes are separate R3 PRs |
 
@@ -37,21 +37,15 @@ architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
 
 1. No `unsafe` in Rust (`unsafe_code = "forbid"`); all FFI lives in the C++ bridge `pho-docs-core`.
 2. No secrets stored or logged.
-3. Never delete user data by itself: every file write is atomic; Rust opens the user's path first
-   on Unix with `O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` (Windows: refuse reparse points),
-   checks `S_ISREG` + size cap on that same handle, records the baseline and copies the session
-   copy from that same handle; the core reads only the session copy and exports only into the
-   session dir, Rust writes the destination file; if the on-disk file changed externally, refuse
-   overwrite (`SourceChanged`: baseline recorded at open; at save freshly open the destination with
-   `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` + `S_ISREG` check (Windows: refuse reparse points) and
-   compare the baseline, never hold a handle across the session — Unix dev/ino/size/mtime;
-   Windows file-index/size/mtime through a safe crate or content hash; update the baseline after
-   atomic rename); closing/overwriting needs confirmation; recovery drafts have a crash-loop
-   breaker (2 consecutive crashes → ask the user), a total cap, cleanup on clean close/autosave
-   off, and over-cap documents get no draft + a warning.
+3. Never delete user data by itself: every file write is atomic; the core reads only the session
+   copy and exports only into the session dir, Rust writes the destination file; if the on-disk
+   file changed externally, refuse overwrite; closing/overwriting needs confirmation; recovery
+   drafts have a crash-loop breaker (2 consecutive crashes → ask the user), a total cap, cleanup
+   on clean close/autosave off, and over-cap documents get no draft + a warning. Open/copy and
+   `SourceChanged` procedure: [ARCHITECTURE.en.md](ARCHITECTURE.en.md) §3.1, §3.3.
 4. Every read/write path comes from a file the user chose or the state folder (session/recovery);
-   check lexical containment (absolute/no `..`); open with `O_NOFOLLOW` first then verify, no
-   `canonicalize()` before open; never treat a symlink/FIFO/reparse point as a valid file. The
+   check lexical containment (absolute/no `..`/`.`); open with `O_NOFOLLOW` first then verify (no
+   `canonicalize()` before open); never treat a symlink/FIFO/reparse point as a valid file. The
    core never opens the user's file directly and never creates `.~lock.*` in the user's folder.
 5. Macros and Java/Python scripting never run; external links, `file://`, DDE/OLE and remote link
    updates are not auto-fetched; hyperlinks open `http`/`https` only after user confirmation.

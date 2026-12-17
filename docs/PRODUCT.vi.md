@@ -2,7 +2,7 @@
 
 **English:** [PRODUCT.en.md](PRODUCT.en.md)
 
-**Cập nhật:** 2026-12-17. **Trạng thái:** kế hoạch, chưa có mã nguồn. Mô tả PHO Docs *là gì*,
+**Cập nhật:** 2026-12-18. **Trạng thái:** kế hoạch, chưa có mã nguồn. Mô tả PHO Docs *là gì*,
 *người dùng sẽ làm được gì* và *những gì cố ý không làm*. Kế hoạch triển khai ở
 [BUILD-PLAN.vi.md](BUILD-PLAN.vi.md); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md); quy
 trình ở [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md).

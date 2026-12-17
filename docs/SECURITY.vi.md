@@ -2,7 +2,7 @@
 
 **English:** [SECURITY.en.md](SECURITY.en.md)
 
-**Cập nhật:** 2026-12-17. **Trạng thái:** mô hình dự kiến, chưa có mã nguồn. Threat model của PHO
+**Cập nhật:** 2026-12-18. **Trạng thái:** mô hình dự kiến, chưa có mã nguồn. Threat model của PHO
 Docs, các bất biến phải giữ và nhóm abuse case để test. Quy trình làm việc ở
 [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md); báo lỗi bảo mật ở [`SECURITY.md`](../SECURITY.md) (tiếng
 Anh); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).
@@ -24,12 +24,12 @@ Anh); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).
 
 | Bề mặt | Mối đe dọa chính | Kiểm soát bắt buộc |
 |---|---|---|
-| Tài liệu và file (`pho-docs-core`, `crates/core`, `engine`) | path traversal, symlink, FIFO, reparse point, TOCTOU, ghi đè ngoài file đã chọn, mất dữ liệu, macro/script nhúng, `file://`/DDE/OLE/external link, hyperlink độc hại, archive/XML bomb | một helper containment (kiểm lexical: tuyệt đối/không `..`; mở `O_NOFOLLOW` trước, không `canonicalize()` trước khi mở), Rust mở đường dẫn trước trên Unix bằng `O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` (Windows: từ chối reparse point/`FILE_FLAG_OPEN_REPARSE_POINT`), kiểm `S_ISREG` + trần trên cùng handle, ghi baseline + sao bản sao vào thư mục session từ cùng handle, lõi chỉ load bản sao + chỉ xuất vào session, khoá file tắt (`UseLocking=false`); lúc lưu Rust mở mới đích bằng `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` + kiểm `S_ISREG` (Windows: từ chối reparse point) để so `SourceChanged` (Unix dev/ino/size/mtime; Windows file-index/size/mtime hoặc hash nội dung) + temp + atomic rename; macro/script tắt, không tự tải link, hyperlink chỉ `http`/`https` sau xác nhận, trần kích thước, recovery draft |
+| Tài liệu và file (`pho-docs-core`, `crates/core`, `engine`) | path traversal, symlink, FIFO, reparse point, TOCTOU, ghi đè ngoài file đã chọn, mất dữ liệu, macro/script nhúng, `file://`/DDE/OLE/external link, hyperlink độc hại, archive/XML bomb | một helper containment (kiểm lexical: tuyệt đối/không `..`; mở `O_NOFOLLOW` trước, không `canonicalize()` trước khi mở), Rust mở đường dẫn trước trên Unix bằng `O_RDONLY \| O_NOFOLLOW \| O_NONBLOCK \| O_CLOEXEC` (Windows: từ chối reparse point/`FILE_FLAG_OPEN_REPARSE_POINT`), kiểm `S_ISREG` + trần trên cùng handle, ghi baseline + sao bản sao vào thư mục session từ cùng handle, lõi chỉ load bản sao + chỉ xuất vào session, khoá file tắt (`UseLocking=false`); lúc lưu Rust mở mới đích bằng `O_NOFOLLOW \| O_NONBLOCK \| O_CLOEXEC` + kiểm `S_ISREG` (Windows: từ chối reparse point) để so `SourceChanged` (Unix dev/ino/size/mtime; Windows file-index/size/mtime hoặc hash nội dung) + temp + atomic rename; macro/script tắt, không tự tải link, hyperlink chỉ `http`/`https` sau xác nhận, trần kích thước, recovery draft |
 | IPC và cầu nối LOK (`crates/protocol`, `pho-docs-core`) | khung hỏng/quá trần, tràn số, tile quá lớn, version lệch, lõi crash/treo, lệnh `.uno:*` ngoài allowlist, args bất thường, deadlock ống | handshake phiên bản, trần kích thước/số tile/số lệnh + hàng đợi có giới hạn, allowlist `.uno:*` + schema args trong cầu nối, timeout, process group + kill cây, restart lõi + recovery, đường dẫn chỉ file người dùng chọn/session/state |
 | Tiến trình ngoài (`crates/core`, `pho-docs-core`) | chạy lệnh ngoài ý muốn, không kill được cây, thừa hưởng profile/env người dùng, gọi mạng, binary hệ thống bị tráo | nhóm tiến trình riêng, argv tách rời (không shell), profile theo instance `<state>/pho-docs/lo-profile/<id>/`, lọc env khi spawn (allowlist) + pin `TMPDIR`/`TEMP`/`TMP`/`HOME` vào session, sandbox theo OS có chặn mạng (Linux Landlock/seccomp + deny network; macOS seatbelt `deny network`; Windows Job Object + AppContainer/Restricted Token — đánh giá ở P0), kiểm tra đường dẫn/toàn vẹn binary khi nhận bản LibreOffice hệ thống, kill cả nhóm khi cancel/timeout |
 | Lưu trữ người dùng (`recent.json`, `settings.json`, recovery) | symlink/FIFO/ghi đè, quyền file lộ, phình kích thước, vòng lặp crash do draft | 0600/0700, ghi atomic, trần kích thước (mỗi draft ≤ 64 MiB, tổng ≤ 256 MiB), dọn khi đóng sạch/tắt autosave, cầu dao 2 lần crash liên tiếp thì dừng tự mở lại và hỏi người dùng, vượt trần thì bỏ draft + cảnh báo, không đọc symlink/FIFO |
 | Mạng/AI | gửi nội dung tài liệu ra ngoài, lộ key | không mạng ngầm; request phải xem trước + xác nhận; hyperlink chỉ `http`/`https` sau xác nhận; AI ngoài v1; khi thêm thì key chỉ từ env, không lưu/log |
-| Kênh chuyển file single-instance (`apps/pho-docs`) | tiến trình khác user/spoof gửi đường dẫn, khung hỏng/quá trần, đường dẫn traversal/symlink/FIFO | kênh chỉ per-user (macOS open-file event; Unix domain socket `0600`; Windows named pipe DACL per-user + `PIPE_REJECT_REMOTE_CLIENTS`), khung độ dài + trần kích thước, đường dẫn nhận phải tuyệt đối, không `..`/`.`, extension tài liệu cho phép (ODT/DOCX/RTF/TXT), không trong `<state>/pho-docs/` (kiểm lexical chuẩn hóa phân cách/hoa-thường theo OS, từ chối dạng Windows không chuẩn `\\?\`/`\\.\`/UNC/drive-relative), rồi mở trực tiếp `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` + `S_ISREG` + trần (Windows: từ chối reparse point), không `canonicalize()` trước khi mở; sau khi mở xác minh từ handle/thư mục cha đã kiểm rằng file không nằm dưới `<state>/pho-docs/` |
+| Kênh chuyển file single-instance (`apps/pho-docs`) | tiến trình khác user/spoof gửi đường dẫn, khung hỏng/quá trần, đường dẫn traversal/symlink/FIFO | kênh chỉ per-user (macOS open-file event; Unix domain socket `0600`; Windows named pipe DACL per-user + `PIPE_REJECT_REMOTE_CLIENTS`), khung độ dài + trần kích thước, đường dẫn nhận phải tuyệt đối, không `..`/`.`, extension tài liệu cho phép (ODT/DOCX/RTF/TXT), không trong `<state>/pho-docs/` (kiểm lexical chuẩn hóa phân cách/hoa-thường theo OS, từ chối dạng Windows không chuẩn `\\?\`/`\\.\`/UNC/drive-relative), rồi mở trực tiếp `O_NOFOLLOW \| O_NONBLOCK \| O_CLOEXEC` + `S_ISREG` + trần (Windows: từ chối reparse point), không `canonicalize()` trước khi mở; sau khi mở xác minh từ handle/thư mục cha đã kiểm rằng file không nằm dưới `<state>/pho-docs/` |
 | UI/a11y | focus kẹt, chuỗi chưa dịch, crash lõi làm mất draft | AccessKit test, ui-check + i18n check, lõi tách tiến trình, recovery |
 | Supply chain | license cấm (GPL/LGPL/AGPL) trong mã dự án, phiên bản LibreOffice trôi, CVE | A2/A3/A5: ghim và đóng gói; audit license LibreOffice + third-party ở P0 (loại thành phần GPL, LGPL link động + notice + nguồn, MPL-2.0 source notice); dependency check trong CI khi scaffold; đổi pin là PR R3 riêng |
 
@@ -38,19 +38,14 @@ Anh); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).
 1. Không `unsafe` trong Rust (`unsafe_code = "forbid"`); mọi FFI chỉ nằm trong cầu nối C++
    `pho-docs-core`.
 2. Không lưu/log bí mật.
-3. Không tự xoá dữ liệu người dùng: mọi ghi file atomic; Rust mở đường dẫn người dùng trước
-   trên Unix bằng `O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` (Windows: từ chối reparse
-   point), kiểm `S_ISREG` + trần trên cùng handle, ghi baseline + sao bản sao vào session từ
-   cùng handle; lõi chỉ đọc bản sao trong session và chỉ xuất vào thư mục session, Rust ghi
-   file đích; file đĩa đổi từ bên ngoài thì từ chối ghi đè (`SourceChanged`: baseline ghi lúc
-   mở; lúc lưu mở mới đích bằng `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` + kiểm `S_ISREG`
-   (Windows: từ chối reparse point) rồi so baseline, không giữ handle suốt phiên — Unix
-   dev/ino/size/mtime; Windows file-index/size/mtime qua crate an toàn hoặc hash nội dung; sau
-   atomic rename cập nhật baseline); đóng/ghi đè phải xác nhận; recovery draft có cầu dao chống
-   vòng lặp crash (2 lần liên tiếp → hỏi người dùng), trần tổng, dọn khi đóng sạch/tắt autosave,
-   tài liệu vượt trần không tạo draft và cảnh báo.
+3. Không tự xoá dữ liệu người dùng: mọi ghi file atomic; lõi chỉ đọc bản sao trong session và
+   chỉ xuất vào thư mục session, Rust ghi file đích; file đĩa đổi từ bên ngoài thì từ chối ghi
+   đè; đóng/ghi đè phải xác nhận; recovery draft có cầu dao chống vòng lặp crash (2 lần liên
+   tiếp → hỏi người dùng), trần tổng, dọn khi đóng sạch/tắt autosave, tài liệu vượt trần không
+   tạo draft và cảnh báo. Quy trình mở/sao chép và `SourceChanged` ở
+   [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md) §3.1, §3.3.
 4. Mọi đường dẫn đọc/ghi đến từ file người dùng chọn hoặc thư mục state (session/recovery);
-   kiểm containment lexical (tuyệt đối/không `..`); mở `O_NOFOLLOW` trước rồi mới xác minh,
+   kiểm containment lexical (tuyệt đối/không `..`/`.`); mở `O_NOFOLLOW` trước rồi mới xác minh,
    không `canonicalize()` trước khi mở; không coi symlink/FIFO/reparse point là file hợp lệ.
    Lõi không mở trực tiếp file người dùng và không tạo `.~lock.*` trong thư mục người dùng.
 5. Macro và Java/Python scripting không bao giờ chạy; external link, `file://`, DDE/OLE, remote

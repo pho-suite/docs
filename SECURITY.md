@@ -1,5 +1,8 @@
 # Security policy
 
+**Updated:** 2026-12-18. English only (security reporting policy; see
+[`docs/README.md`](docs/README.md)).
+
 PHO Docs is a planned local-first word processor for PHO Suite: LibreOffice is its processing core
 in a separate process (`pho-docs-core`), macros are off, and there is no account or server. The
 repository does not ship code yet; this policy covers releases once they exist.

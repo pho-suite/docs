@@ -1,3 +1,4 @@
+<!-- craft-agents:start source=5b1a2b1982fe7c774739d06d4a3818033cf4884c sha256=41dc0e35957946bfe7639237fbf1eca92093fe7f6bd76a778779c359c4e4a82a -->
 # Project instructions for Claude Code
 
 These are the shared PHO project rules from `standards/app-agents.md` in
@@ -27,6 +28,7 @@ Conventions:
 
 - Docs come in Vietnamese and English pairs (`.vi.md` / `.en.md`), record the "Updated" date,
   describe what exists today and mark planned work as planned. Put both language links at the top.
+  Exception: `SECURITY.md` is English only.
 - Every change states its risk class (R0–R3) and follows `docs/SECURE-SDLC.vi.md`.
 - Agents are untrusted contributors: never merge, tag or publish, move a pinned revision, or weaken
   trust, sandbox or size limits without human approval.
