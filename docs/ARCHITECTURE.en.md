@@ -73,11 +73,12 @@ handle, then copies the
 document into `<state>/pho-docs/session/<id>/source.<ext>` (0700/0600, byte cap enforced during
 the read loop) from that **same handle** (never reopens by path) → `core` creates a per-instance
 LibreOffice profile `<state>/pho-docs/lo-profile/<id>/` (0700), passed explicitly as
-`-env:UserInstallation=file://<state>/pho-docs/lo-profile/<id>/` (LOK must not derive its profile
-from HOME/XDG/APPDATA) → the profile config disables macros, Java/Python scripting,
-external-link/remote-link auto-updates, DDE/OLE and file locking (`UseLocking=false`); LOK still
-loads the session copy and exports via `file://` URLs → the core is spawned with
-`TMPDIR`/`TEMP`/`TMP`/`HOME`/`XDG_*` pinned into `<state>/pho-docs/session/<id>/` → LOK loads only
+`-env:UserInstallation=<file URL>` where the URL is built from `<state>/pho-docs/lo-profile/<id>/`
+by proper path-to-file-URL conversion/percent-encoding (works with spaces, non-ASCII and Windows
+drives; LOK must not derive its profile from HOME/XDG/APPDATA) → the profile config disables
+macros, Java/Python scripting, external-link/remote-link auto-updates, DDE/OLE and file locking
+(`UseLocking=false`); LOK still loads the session copy and exports via `file://` URLs → the core is
+spawned with `TMPDIR`/`TEMP`/`TMP`/`HOME`/`XDG_*` pinned into `<state>/pho-docs/session/<id>/` → LOK loads only
 the **session copy** (never opens the user's
 file directly, never creates `.~lock.*`) → returns tiles in the pixel format LOK reports
 (`getTileMode()`: BGRA/RGBA) and initial state (page, word count, formatting toggles, document
@@ -103,22 +104,30 @@ safe crate — **plus a content hash recorded at open on every filesystem**, com
 against a freshly opened destination handle (identity + hash). It does not keep a handle open
 across the session (so an external atomic-rename replacement is not missed and other processes
 are not blocked from writing/deleting on Windows); any difference refuses the overwrite
-(`SourceChanged`). At save it creates a temp file in the destination folder with
-`O_CREAT | O_EXCL | O_NOFOLLOW`, mode 0600 (on overwrite, copy the original mode/owner/ACL/xattrs
-from the baseline handle to the temp file first where the OS supports it), writes + `fsync`,
-then publishes with an **atomic exchange while holding an exclusive lock on the destination where
-available**: Linux `renameat2(RENAME_EXCHANGE)`, macOS `renamex_np(RENAME_SWAP)`, Windows
-`ReplaceFileW` with backup; new files use a no-replace publish (`RENAME_NOREPLACE`/`linkat`/
-`MoveFileExW` without replace). After an exchange, verify the displaced file matches the
-baseline; if not, exchange back immediately and refuse (`SourceChanged`). This is **not a true
-compare-and-swap**: an external writer that ignores the lock can still race before verification —
-never delete a displaced file that does not match the baseline; if the app crashes between
-exchange and verification, keep the displaced file at a backup path and restore or complete it on
-next launch. If the filesystem lacks exchange/no-replace support, refuse overwrite and ask for
-Save As (no unconditional rename). `fsync` the destination directory after publish. Update the
-baseline after a successful publish. Autosave (debounced, can be turned off) writes a recovery
+(`SourceChanged`). At save it creates a temp file (name `.pho-docs-<session-id>.tmp`) in the
+destination folder with `O_CREAT | O_EXCL | O_NOFOLLOW`, mode 0600, writes + `fsync`; only
+immediately before publish, on overwrite, it copies the original mode/owner/ACL/xattrs from the
+freshly opened destination handle (the one used for the `SourceChanged` check) onto the temp file
+where the OS supports it, then publishes with an **atomic exchange while holding an exclusive lock
+on the destination where available**: Linux `renameat2(RENAME_EXCHANGE)`, macOS
+`renamex_np(RENAME_SWAP)`, Windows `ReplaceFileW` with backup; new files use a no-replace publish
+(`RENAME_NOREPLACE`/`linkat`/`MoveFileExW` without replace). For Save As or Export PDF over an
+existing file, the user's overwrite confirmation first records a new baseline (fresh
+`O_NOFOLLOW` open: identity + content hash) for that destination, and the same exchange/verify/
+rollback applies — there is no baseline-free replace path. After an exchange, verify the
+displaced file matches the baseline; if not, exchange back immediately and refuse
+(`SourceChanged`). This is **not a true compare-and-swap**: an external writer that ignores the
+lock can still race before verification — never delete a displaced file that does not match the
+baseline. Before the exchange, write an fsynced journal entry (destination, temp path,
+deterministic backup path, baseline) under the session dir and keep the displaced file at that
+deterministic backup path; startup recovery reads the journal and restores or completes the
+publish accordingly (then removes journal/backup). Startup removes only journal-listed
+temp/backup files of this app (never unrelated files). If the filesystem lacks exchange/no-replace
+support, refuse overwrite and ask for Save As (no unconditional rename). `fsync` the destination
+directory after publish. Update the baseline after a successful publish. Autosave (debounced, can be turned off) writes a recovery
 draft `<state>/pho-docs/recovery/<hash>/`; the source file stays untouched until the user saves.
-Core crash → `core` reports to the UI → the UI restarts the core and reopens the recovery draft;
+Core crash → the `crates/core` supervisor detects it, restarts the core and reports via
+protocol/engine to the UI → the UI reopens the recovery draft;
 after 2 consecutive crashes on the same draft it stops auto-reopening and asks the user. Documents
 over a cap get no draft and warn the user. Turning autosave off only stops new drafts: existing
 drafts are removed only after a successful save or explicit user discard, never silently; when the
@@ -172,16 +181,18 @@ under `<state>/pho-docs/`.
   port.
 - Spawn `pho-docs-core` with an **allowlist** (not a blocklist): only `PATH`, `LANG`/`LC_ALL`/
   `LC_CTYPE`, `TZ`, and platform basics (`SYSTEMROOT`/`WINDIR`/`COMSPEC` on Windows) pass through;
-  `HOME`, `TMPDIR`/`TEMP`/`TMP` and `XDG_CACHE_HOME`/`XDG_CONFIG_HOME`/`XDG_DATA_HOME` are pinned
-  into `<state>/pho-docs/session/<id>/`; every other variable is dropped (including `LD_PRELOAD`,
+  `HOME`, `TMPDIR`/`TEMP`/`TMP` and every `XDG_*` variable are pinned into
+  `<state>/pho-docs/session/<id>/`; every other variable is dropped (including `LD_PRELOAD`,
   `LD_AUDIT`, `GCONV_PATH`, `LOCPATH`, `UNO_PATH`, `URE_BOOTSTRAP`, `HTTP_PROXY`, `JAVA_HOME`,
   `PYTHONPATH`, `USERPROFILE`, `APPDATA`).
 - Every child process runs in its own group; cancel/timeout kills the whole group; the per-OS
   sandbox denies network (Linux Landlock/seccomp + deny network; macOS seatbelt `deny network`;
   Windows Job Object + AppContainer/Restricted Token — evaluated in P0).
-- Core resource limits: memory cap (Unix `RLIMIT_AS`, Windows Job Object memory limit; initial
-  2 GiB, tuned in P2), per-file write cap (`RLIMIT_FSIZE`), and runtime enforcement of the
-  session quota (monitor; kill core + clean when exceeded).
+- Core resource limits: memory cap enforced on actual RSS (Linux cgroup `memory.max`/RSS monitor,
+  Windows Job Object memory limit; initial 2 GiB, tuned in P2; `RLIMIT_AS` only as a generous
+  fallback because LibreOffice maps large virtual address space), per-file write cap
+  (`RLIMIT_FSIZE`), and runtime enforcement of the session quota (monitor; kill core + clean when
+  exceeded).
 - Every read/write path comes from a file the user chose or the state folder; symlink/FIFO
   refused.
 - Threat model, invariants and abuse cases are in [SECURITY.en.md](SECURITY.en.md).

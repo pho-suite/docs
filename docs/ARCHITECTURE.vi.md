@@ -72,11 +72,12 @@ thường — FIFO không làm treo), ghi baseline danh tính (`SourceChanged`) 
 `<state>/pho-docs/session/<id>/source.<ext>` (0700/0600, áp trần byte trong vòng đọc) từ **cùng
 handle** (không mở lại theo path) → `core` tạo profile LibreOffice theo instance
 `<state>/pho-docs/lo-profile/<id>/` (0700), truyền tường minh qua
-`-env:UserInstallation=file://<state>/pho-docs/lo-profile/<id>/` (LOK không được tự suy profile từ
-HOME/XDG/APPDATA) → cấu hình profile tắt macro, Java/Python scripting, external link/remote link
-tự cập nhật, DDE/OLE và khoá file (`UseLocking=false`); LOK vẫn load bản sao session và xuất qua
-URL `file://` → spawn lõi với `TMPDIR`/`TEMP`/`TMP`/`HOME`/`XDG_*` trỏ vào
-`<state>/pho-docs/session/<id>/` → LOK chỉ load **bản
+`-env:UserInstallation=<file URL>` với URL dựng từ `<state>/pho-docs/lo-profile/<id>/` bằng cách
+chuyển path→file-URL/percent-encoding đúng chuẩn (chịu được khoảng trắng, ký tự không ASCII và ổ
+đĩa Windows; LOK không được tự suy profile từ HOME/XDG/APPDATA) → cấu hình profile tắt macro,
+Java/Python scripting, external link/remote link tự cập nhật, DDE/OLE và khoá file
+(`UseLocking=false`); LOK vẫn load bản sao session và xuất qua URL `file://` → spawn lõi với
+`TMPDIR`/`TEMP`/`TMP`/`HOME`/`XDG_*` trỏ vào `<state>/pho-docs/session/<id>/` → LOK chỉ load **bản
 sao trong session** (không mở trực tiếp file người dùng, không tạo `.~lock.*`) → trả tile theo
 định dạng pixel LOK báo (`getTileMode()`: BGRA/RGBA) và trạng thái ban đầu (trang, đếm từ, toggle
 định dạng, thuộc tính tài liệu).
@@ -100,20 +101,28 @@ trước khi mở): Unix `(dev, ino, size, mtime, ctime)`; Windows `(file-index,
 crate an toàn — **kèm hash nội dung ghi lúc mở trên mọi filesystem**, so lúc lưu với handle đích
 mở mới (danh tính + hash). Không giữ handle suốt phiên (tránh bỏ sót file bị thay bằng atomic
 rename và không chặn tiến trình khác ghi/xoá trên Windows); nếu khác thì từ chối ghi đè
-(`SourceChanged`). Khi lưu, Rust tạo file tạm cùng thư mục đích bằng `O_CREAT | O_EXCL |
-O_NOFOLLOW`, mode 0600 (khi ghi đè, chép mode/owner/ACL/xattr gốc từ handle baseline sang file tạm
-trước nếu OS hỗ trợ), ghi + `fsync`, rồi publish bằng **atomic exchange trong lúc giữ khoá độc
-quyền trên đích nếu có**: Linux `renameat2(RENAME_EXCHANGE)`, macOS `renamex_np(RENAME_SWAP)`,
-Windows `ReplaceFileW` kèm backup; file mới dùng publish không-ghi-đè (`RENAME_NOREPLACE`/
-`linkat`/`MoveFileExW` không replace). Sau exchange, kiểm file bị đẩy ra khớp baseline; nếu không
-thì exchange ngược lại ngay và từ chối (`SourceChanged`). Đây **không phải compare-and-swap thật**:
-writer ngoài bỏ qua lock vẫn có thể race trước bước kiểm — không bao giờ xoá file bị đẩy ra nếu
-không khớp baseline; nếu app crash giữa exchange và kiểm tra, giữ file bị đẩy ra ở đường dẫn
-backup và khôi phục/hoàn tất ở lần mở sau. Nếu filesystem không hỗ trợ exchange/no-replace, từ
-chối ghi đè và đề nghị Save As (không rename vô điều kiện). `fsync` thư mục đích sau khi publish.
-Cập nhật baseline sau khi publish thành công. Autosave (debounce, có thể tắt) ghi recovery draft
+(`SourceChanged`). Khi lưu, Rust tạo file tạm (tên `.pho-docs-<session-id>.tmp`) cùng thư mục
+đích bằng `O_CREAT | O_EXCL | O_NOFOLLOW`, mode 0600, ghi + `fsync`; chỉ ngay trước khi publish,
+khi ghi đè, mới chép mode/owner/ACL/xattr gốc từ handle đích vừa mở mới (handle dùng cho kiểm
+`SourceChanged`) sang file tạm nếu OS hỗ trợ, rồi publish bằng **atomic exchange trong lúc giữ
+khoá độc quyền trên đích nếu có**: Linux `renameat2(RENAME_EXCHANGE)`, macOS
+`renamex_np(RENAME_SWAP)`, Windows `ReplaceFileW` kèm backup; file mới dùng publish
+không-ghi-đè (`RENAME_NOREPLACE`/`linkat`/`MoveFileExW` không replace). Với Save As hoặc Export
+PDF đè lên file có sẵn, xác nhận ghi đè của người dùng trước hết ghi baseline mới (mở mới
+`O_NOFOLLOW`: danh tính + hash nội dung) cho đích đó, rồi áp cùng quy tắc exchange/kiểm/rollback
+— không có đường replace nào không có baseline. Sau exchange, kiểm file bị đẩy ra khớp baseline;
+nếu không thì exchange ngược lại ngay và từ chối (`SourceChanged`). Đây **không phải
+compare-and-swap thật**: writer ngoài bỏ qua lock vẫn có thể race trước bước kiểm — không bao giờ
+xoá file bị đẩy ra nếu không khớp baseline. Trước exchange, ghi journal (đã `fsync`: đích, đường
+dẫn temp, đường dẫn backup xác định, baseline) vào thư mục session và giữ file bị đẩy ra ở đường
+dẫn backup xác định đó; recovery lúc khởi động đọc journal rồi khôi phục hoặc hoàn tất publish
+tương ứng (sau đó xoá journal/backup). Lúc khởi động chỉ xoá temp/backup có trong journal của
+app này (không đụng file khác). Nếu filesystem không hỗ trợ exchange/no-replace, từ chối ghi đè
+và đề nghị Save As (không rename vô điều kiện). `fsync` thư mục đích sau khi publish. Cập nhật
+baseline sau khi publish thành công. Autosave (debounce, có thể tắt) ghi recovery draft
 `<state>/pho-docs/recovery/<hash>/`; file nguồn không bị chạm cho tới khi người dùng lưu. Lõi
-crash → `core` báo UI → UI khởi động lại lõi và mở lại recovery draft; sau 2 lần crash liên tiếp
+crash → supervisor `crates/core` phát hiện, khởi động lại lõi và báo qua protocol/engine tới UI →
+UI mở lại recovery draft; sau 2 lần crash liên tiếp
 trên cùng draft thì dừng tự mở lại và hỏi người dùng. Tài liệu vượt trần thì không tạo draft và
 cảnh báo người dùng. Tắt autosave chỉ ngừng tạo draft mới: draft hiện có chỉ được xoá sau khi lưu
 thành công hoặc người dùng xác nhận bỏ, không bao giờ xoá âm thầm; khi chạm trần tổng recovery
@@ -164,16 +173,17 @@ sau khi mở, xác minh từ handle/thư mục cha đã kiểm rằng file khôn
   không mở cổng mạng.
 - Spawn `pho-docs-core` bằng **allowlist** (không dùng blocklist): chỉ `PATH`, `LANG`/`LC_ALL`/
   `LC_CTYPE`, `TZ` và biến nền tảng (`SYSTEMROOT`/`WINDIR`/`COMSPEC` trên Windows) được truyền;
-  `HOME`, `TMPDIR`/`TEMP`/`TMP` và `XDG_CACHE_HOME`/`XDG_CONFIG_HOME`/`XDG_DATA_HOME` trỏ vào
+  `HOME`, `TMPDIR`/`TEMP`/`TMP` và mọi biến `XDG_*` trỏ vào
   `<state>/pho-docs/session/<id>/`; mọi biến khác bị bỏ (kể cả `LD_PRELOAD`, `LD_AUDIT`,
   `GCONV_PATH`, `LOCPATH`, `UNO_PATH`, `URE_BOOTSTRAP`, `HTTP_PROXY`, `JAVA_HOME`, `PYTHONPATH`,
   `USERPROFILE`, `APPDATA`).
 - Mọi tiến trình con chạy trong nhóm riêng; cancel/timeout kill cả nhóm; sandbox theo OS có chặn
   mạng (Linux Landlock/seccomp + deny network; macOS seatbelt `deny network`; Windows Job Object +
   AppContainer/Restricted Token — đánh giá ở P0).
-- Giới hạn tài nguyên lõi: trần bộ nhớ (Unix `RLIMIT_AS`, Windows Job Object memory limit; khởi
-  điểm 2 GiB, tinh chỉnh ở P2), trần ghi mỗi file (`RLIMIT_FSIZE`), và thực thi hạn mức session
-  lúc chạy (theo dõi; vượt thì kill lõi + dọn).
+- Giới hạn tài nguyên lõi: trần bộ nhớ áp trên RSS thực (Linux cgroup `memory.max`/theo dõi RSS,
+  Windows Job Object memory limit; khởi điểm 2 GiB, tinh chỉnh ở P2; `RLIMIT_AS` chỉ là fallback
+  rộng vì LibreOffice map vùng địa chỉ ảo lớn), trần ghi mỗi file (`RLIMIT_FSIZE`), và thực thi
+  hạn mức session lúc chạy (theo dõi; vượt thì kill lõi + dọn).
 - Mọi đường dẫn đọc/ghi đến từ file người dùng chọn hoặc thư mục state; từ chối symlink/FIFO.
 - Chi tiết threat model, bất biến và abuse case ở [SECURITY.vi.md](SECURITY.vi.md).
 
