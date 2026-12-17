@@ -1,2 +1,3 @@
-# docs
-PHO Docs: planned word processor for PHO Suite
+# PHO Docs
+
+Planned word processor for PHO Suite. Not started yet.
