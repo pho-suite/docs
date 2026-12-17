@@ -1,0 +1,56 @@
+# Underlying libraries in PHO Docs
+
+**Tiếng Việt:** [LIBRARIES.vi.md](LIBRARIES.vi.md)
+
+**Updated:** 2026-12-18. **Status:** planned, not pinned yet. What is used from
+`storytold/craft-libs`, the egui fork, LibreOffice and other Rust libraries; what may be used later
+and under what conditions.
+
+## 1. Planned (pinned in `Cargo.toml` at scaffold)
+
+| Component (alias) | Rev / version | Used for |
+|---|---|---|
+| `egui`/`eframe` (storytold fork) | same rev as PHO Typeset at scaffold | UI foundation; do **not** add egui/eframe from crates.io |
+| `winit` (storytold fork) | same rev as PHO Typeset | Native windows |
+| `pho-ui` (package `craft-ui`) | craft-libs same rev | Runtime, buttons, badges, `IconButton`, `DialogHost`, `paint_icon`, original icon set |
+| `pho-theme` (package `craft-theme`) | craft-libs same rev | Colour tokens (theme.rs reads the suite theme defaults) |
+| `pho-i18n`, `pho-i18n-build` (package `craft-i18n`, `craft-i18n-build`) | craft-libs same rev | English/Vietnamese catalogs |
+| `pho-behavior` (package `craft-behavior`) | craft-libs same rev | `IconId` and shared UI behaviour |
+| `pho-host` (package `craft-host`), `pho-window` (package `craft-window`, only if P0 chooses `craft-window`), `pho-svg` (package `craft-svg`) | craft-libs same rev | Host, window, SVG icon; `pho-svg` uses `default-features = false`, feature `draw` |
+| `pho-pdf` (package `craft-pdf`) | craft-libs same rev | PDF preview/print preview (hayro); `default-features = false`, features `read`, `interpret`, `raster` |
+| `serde`, `serde_json` | pinned at scaffold | IPC protocol |
+| LibreOffice/LOK | one pinned version (A3), MPL-2.0 | Processing core; bundled runtime by default (A2) |
+
+In `Cargo.toml`, upstream `craft-*` crates are aliased `pho-*` like PHO Typeset; the original
+package names remain in `Cargo.lock`, `NOTICE` and `ATTRIBUTION.md` (planned at scaffold). `[patch.crates-io]` pins
+`hayro`, `hayro-interpret`, `hayro-syntax`, `hayro-jbig2`, `hayro-cmap`, `hayro-postscript`,
+`vello_common` and `vello_cpu` to the same craft-libs rev (as PHO Typeset does). Sources:
+craft-libs <https://github.com/storytold/craft-libs>, storytold egui fork
+<https://github.com/storytold/egui> (fork of <https://github.com/emilk/egui>), storytold winit
+fork <https://github.com/storytold/winit>; PHO Docs code is `MIT OR Apache-2.0`.
+
+## 2. Candidates (not yet used)
+
+| Library | To replace / do | Condition |
+|---|---|---|
+| `craft-atomic` | Hand-written atomic writes | No change to save behaviour |
+| `craft-keymap`, `craft-menu` | Hand-written shortcuts and menus | Needs the command catalog |
+| `craft-settings` | Hand-written `settings.json` | When migration is needed |
+| `craft-proof` | Spelling (if LOK is not enough) | Has dictionaries, i18n integration |
+| `craft-ai-core` | AI adapter | Outside v1; needs a new scope decision |
+| `craft-control`, `craft-mcp*` | Automation/MCP | Every UI action is already an engine command |
+
+## 3. Not used
+
+- Cloud crates (`craft-cloud*`, `craft-suite-account`, `craft-esign`): PHO Docs is local-first,
+  single-user; cloud needs a new scope decision.
+- GPL/LGPL/AGPL code in the project's Rust/C++ code; for the bundled LibreOffice runtime: exclude
+  GPL components, LGPL dynamic link + notice + source, MPL-2.0 with source notice; every library
+  must pass the P0 licence audit.
+- `egui`/`eframe` from crates.io.
+
+## 4. Pin-change rules
+
+- Any dependency/rev/SHA-256 manifest/LOK manifest change is **R3** (human only, separate PR).
+- Raising the craft-libs rev or LibreOffice version re-runs all gates + sample-document tests +
+  smoke.
