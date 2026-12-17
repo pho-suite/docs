@@ -88,7 +88,7 @@ properties).
 The UI sends key/mouse events (caret, selection, IME) or a command such as `format.bold` →
 `.uno:Bold` (checked against the allowlist + arg schema inside the bridge) → LOK dispatch → state
 callbacks update ribbon toggles; changed tiles are composed and repainted. IME uses `postKeyEvent`
-+ `postExtTextInputEvent` and caret/surrounding-text callbacks (Telex/VNI). Hyperlink clicks go
++ `postWindowExtTextInputEvent` and caret/surrounding-text callbacks (Telex/VNI). Hyperlink clicks go
 through a callback: `http`/`https` only after user confirmation, other schemes ignored. Undo/redo
 and clipboard go through LOK commands; for clipboard, Rust/the bridge inspects and sanitises
 HTML/RTF payloads before they enter the document (strip external refs/`file://`, size/image caps)

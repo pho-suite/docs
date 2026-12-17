@@ -1,0 +1,4 @@
+PHO Docs P0 sample
+
+Hello LibreOfficeKit — tiếng Việt: Xin chào!
+Second paragraph with numbers 12345 and punctuation.
