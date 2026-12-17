@@ -52,9 +52,11 @@ crates/
 - **Mô hình cửa sổ:** mỗi tài liệu một cửa sổ native kiểu Office; một supervisor core dùng chung
   hay một core mỗi tài liệu chốt ở P2 (A4). Nền đa cửa sổ (eframe viewports hay `craft-window`)
   chốt ở P0; P0 thử nhiều tài liệu trong một tiến trình LOK.
-- **Command catalog:** mọi hành động UI (ribbon, phím tắt, menu, test) là một id trong
-  `engine::commands`, ánh xạ sang lệnh `.uno:*` trong allowlist của cầu nối — một nguồn duy nhất
-  cho ribbon, keymap, accessibility test và MCP sau này.
+- **Command catalog:** mọi hành động UI (ribbon, phím tắt, menu, test) là một engine command id
+  trong `engine::commands`. Id sửa/định dạng tài liệu ánh xạ sang lệnh `.uno:*` trong allowlist
+  của cầu nối; hành động app/file (New, Open, Save, Save As, Print, Export PDF, Options, zoom,
+  cửa sổ) do Rust engine xử lý, không gửi sang cầu nối — một nguồn cho ribbon, keymap,
+  accessibility test và MCP sau này.
 - **Phụ thuộc một chiều:** `ui-egui → engine + protocol`; `engine → core + protocol`; `core →
   protocol`; desktop app → `ui-egui`. `engine` không biết gì về UI.
 - **Định dạng file:** ODT (gốc), DOCX/RTF/TXT (nhập/xuất) qua filter của LibreOffice.
@@ -90,22 +92,31 @@ tham chiếu ngoài/`file://`, trần kích thước/ảnh) — không chuyển 
 `<state>/pho-docs/session/<id>/` (0700) hoặc stream qua IPC — **không ghi vào thư mục người
 dùng**. Rust ghi baseline danh tính file đích lúc mở qua handle `O_NOFOLLOW` (Unix thêm
 `O_NONBLOCK | O_CLOEXEC`, kiểm `S_ISREG`; Windows: từ chối reparse point; không `stat(path)`
-trước khi mở): Unix `(dev, ino, size, mtime)`; Windows `(file-index, size, mtime)` qua crate an
-toàn hoặc hash nội dung. Khi lưu, Rust **mở mới** file đích bằng `O_NOFOLLOW | O_NONBLOCK |
-O_CLOEXEC` + kiểm `S_ISREG` (Windows: từ chối reparse point) rồi so danh tính
-handle hiện tại với baseline — không giữ handle suốt phiên (tránh bỏ sót file bị thay bằng atomic
-rename và không chặn tiến trình khác ghi/xoá trên Windows); nếu khác thì từ chối ghi đè. Sau khi
-tạo file tạm cùng thư mục đích và rename atomic thành công, cập nhật baseline bằng danh tính file
-mới. Autosave (debounce, có thể tắt) ghi recovery draft
+trước khi mở): Unix `(dev, ino, size, mtime, ctime)` kèm hash nội dung dự phòng trên FS thô
+(FAT/exFAT); Windows `(file-index, size, mtime)` qua crate an toàn hoặc hash nội dung. Khi lưu,
+Rust **mở mới** file đích bằng `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` + kiểm `S_ISREG` (Windows:
+từ chối reparse point), so danh tính và hash nội dung của handle hiện tại với baseline, từ chối
+ghi đè (`SourceChanged`) nếu khác — không giữ handle suốt phiên (tránh bỏ sót file bị thay bằng
+atomic rename và không chặn tiến trình khác ghi/xoá trên Windows). Rust tạo file tạm cùng thư
+mục đích bằng `O_CREAT | O_EXCL | O_NOFOLLOW`, mode 0600, `fsync`, rồi publish bằng **conditional
+atomic replace**: khoá độc quyền hoặc dùng primitive rename so-sánh-và-thay của OS nếu có (Linux
+`renameat2(RENAME_EXCHANGE)` rồi kiểm file vừa bị đẩy ra khớp baseline; Windows `ReplaceFileW`
+sau khi kiểm lại), kiểm lại danh tính đích ngay tại điểm rename, không bao giờ rename vô điều
+kiện; nếu khác hoặc OS không hỗ trợ thì từ chối (`SourceChanged`). Sau khi publish thành công,
+cập nhật baseline bằng danh tính file mới. Autosave (debounce, có thể tắt) ghi recovery draft
 `<state>/pho-docs/recovery/<hash>/`; file nguồn không bị chạm cho tới khi người dùng lưu. Lõi
 crash → `core` báo UI → UI khởi động lại lõi và mở lại recovery draft; sau 2 lần crash liên tiếp
-trên cùng draft thì dừng tự mở lại và hỏi người dùng. Tài liệu vượt trần recovery thì không tạo
-draft và cảnh báo người dùng.
+trên cùng draft thì dừng tự mở lại và hỏi người dùng. Tài liệu vượt trần thì không tạo draft và
+cảnh báo người dùng. Tắt autosave chỉ ngừng tạo draft mới: draft hiện có chỉ được xoá sau khi lưu
+thành công hoặc người dùng xác nhận bỏ, không bao giờ xoá âm thầm; khi chạm trần tổng recovery
+(256 MiB), không tự đuổi draft cũ — từ chối draft mới kèm cảnh báo (hoặc hỏi người dùng dọn bớt).
 
 ### 3.4. Xuất PDF / in
-LOK `storeToURL` chỉ ghi PDF tạm vào `<state>/pho-docs/session/<id>/` → Rust lưu atomic ra đích
-người dùng đã chọn; xem trước trong UI. In = xuất PDF tạm rồi in qua luồng in của OS/Rust
-(`craft-pdf`/spooler); không dựa vào dialog in gốc của LOK headless.
+LOK `storeToURL` chỉ ghi PDF tạm vào `<state>/pho-docs/session/<id>/` → Rust lưu ra đích người
+dùng đã chọn bằng cùng quy tắc file tạm (`O_CREAT | O_EXCL | O_NOFOLLOW` trong thư mục đích,
+0600, `fsync`, conditional atomic replace khi ghi đè file có sẵn); xem trước trong UI. In = xuất
+PDF tạm rồi in qua luồng in của OS/Rust (`craft-pdf`/spooler); không dựa vào dialog in gốc của
+LOK headless.
 
 ### 3.5. Cửa sổ và vòng đời
 Mỗi cửa sổ tài liệu có một phiên tài liệu; đóng cửa sổ chưa lưu hỏi người dùng, không tự xoá.
@@ -124,9 +135,9 @@ sau khi mở, xác minh từ handle/thư mục cha đã kiểm rằng file khôn
 
 | Dữ liệu | Vị trí | Ghi chú |
 |---|---|---|
-| Tài liệu người dùng | thư mục người dùng chọn | không tự xoá; Rust ghi temp + rename atomic |
-| Session export | `<state>/pho-docs/session/<id>/` | 0700, bản sao file người dùng + file tạm của lõi, dọn khi đóng/khởi động |
-| Recovery draft | `<state>/pho-docs/recovery/<hash>/` | 0700, ≤ 64 MiB mỗi draft, tổng ≤ 256 MiB; dọn khi đóng sạch/tắt autosave; vượt trần thì bỏ draft + cảnh báo; từ chối symlink/FIFO |
+| Tài liệu người dùng | thư mục người dùng chọn | không tự xoá; Rust ghi temp (`O_CREAT\|O_EXCL\|O_NOFOLLOW`, 0600, `fsync`) + conditional atomic replace |
+| Session export | `<state>/pho-docs/session/<id>/` | 0700, bản sao file người dùng + file tạm của lõi, ≤ 512 MiB mỗi session, tổng ≤ 1 GiB; dọn khi đóng/khởi động |
+| Recovery draft | `<state>/pho-docs/recovery/<hash>/` | 0700, ≤ 64 MiB mỗi draft, tổng ≤ 256 MiB; chỉ xoá sau khi lưu thành công hoặc người dùng xác nhận bỏ (tắt autosave chỉ ngừng tạo draft mới; không tự đuổi draft cũ — chạm trần thì từ chối draft mới + cảnh báo); từ chối symlink/FIFO |
 | Recent | `<state>/pho-docs/recent.json` | 0600, ghi atomic, ≤ 2 MiB, từ chối symlink/FIFO |
 | Settings | `<state>/pho-docs/settings.json` | 0600, ghi atomic, ≤ 1 MiB, từ chối symlink/FIFO |
 | Profile LibreOffice | `<state>/pho-docs/lo-profile/<id>/` | 0700, mỗi instance một profile, tách khỏi profile người dùng; dọn khi đóng/khởi động |
@@ -141,9 +152,12 @@ sau khi mở, xác minh từ handle/thư mục cha đã kiểm rằng file khôn
   nhận.
 - IPC chỉ qua stdio, có handshake phiên bản và trần kích thước/khung + hàng đợi có giới hạn;
   không mở cổng mạng.
-- Spawn `pho-docs-core` bằng danh sách env cho phép (lọc `LD_PRELOAD`, `LD_LIBRARY_PATH`,
-  `DYLD_*`, `UNO_PATH`, `URE_BOOTSTRAP`, `HOME`, `HTTP_PROXY`, `JAVA_HOME`, `PYTHONPATH`);
-  `TMPDIR`/`TEMP`/`TMP`/`HOME` trỏ vào `<state>/pho-docs/session/<id>/`.
+- Spawn `pho-docs-core` bằng **allowlist** (không dùng blocklist): chỉ `PATH`, `LANG`/`LC_ALL`/
+  `LC_CTYPE`, `TZ` và biến nền tảng (`SYSTEMROOT`/`WINDIR`/`COMSPEC` trên Windows) được truyền;
+  `HOME`, `TMPDIR`/`TEMP`/`TMP` và `XDG_CACHE_HOME`/`XDG_CONFIG_HOME`/`XDG_DATA_HOME` trỏ vào
+  `<state>/pho-docs/session/<id>/`; mọi biến khác bị bỏ (kể cả `LD_PRELOAD`, `LD_AUDIT`,
+  `GCONV_PATH`, `LOCPATH`, `UNO_PATH`, `URE_BOOTSTRAP`, `HTTP_PROXY`, `JAVA_HOME`, `PYTHONPATH`,
+  `USERPROFILE`, `APPDATA`).
 - Mọi tiến trình con chạy trong nhóm riêng; cancel/timeout kill cả nhóm; sandbox theo OS có chặn
   mạng (Linux Landlock/seccomp + deny network; macOS seatbelt `deny network`; Windows Job Object +
   AppContainer/Restricted Token — đánh giá ở P0).

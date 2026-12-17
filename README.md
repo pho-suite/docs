@@ -1,5 +1,7 @@
 # PHO Docs
 
+**Updated:** 2026-12-18.
+
 Planned word processor for PHO Suite. Not started yet.
 
 Plan: [BUILD-PLAN.en.md](docs/BUILD-PLAN.en.md) ([Tiếng Việt](docs/BUILD-PLAN.vi.md)).

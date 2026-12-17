@@ -16,7 +16,7 @@ and under what conditions.
 | `pho-theme` (package `craft-theme`) | craft-libs same rev | Colour tokens (theme.rs reads the suite theme defaults) |
 | `pho-i18n`, `pho-i18n-build` (package `craft-i18n`, `craft-i18n-build`) | craft-libs same rev | English/Vietnamese catalogs |
 | `pho-behavior` (package `craft-behavior`) | craft-libs same rev | `IconId` and shared UI behaviour |
-| `pho-host`, `pho-window`, `pho-svg` (package `craft-*`) | craft-libs same rev | Host, window (only if P0 chooses `craft-window`), SVG icon; `pho-svg` uses `default-features = false`, feature `draw` |
+| `pho-host` (package `craft-host`), `pho-window` (package `craft-window`, only if P0 chooses `craft-window`), `pho-svg` (package `craft-svg`) | craft-libs same rev | Host, window, SVG icon; `pho-svg` uses `default-features = false`, feature `draw` |
 | `pho-pdf` (package `craft-pdf`) | craft-libs same rev | PDF preview/print preview (hayro); `default-features = false`, features `read`, `interpret`, `raster` |
 | `serde`, `serde_json` | pinned at scaffold | IPC protocol |
 | LibreOffice/LOK | one pinned version (A3), MPL-2.0 | Processing core; bundled runtime by default (A2) |

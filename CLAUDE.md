@@ -26,9 +26,10 @@ LibreOffice, Office-style native windows, Rust workspace without `unsafe`, `MIT 
 
 Conventions:
 
-- Docs come in Vietnamese and English pairs (`.vi.md` / `.en.md`), record the "Updated" date,
-  describe what exists today and mark planned work as planned. Put both language links at the top.
-  Exception: `SECURITY.md` is English only.
+- Topic docs come in Vietnamese and English pairs (`.vi.md` / `.en.md`), record the "Updated"
+  date, describe what exists today and mark planned work as planned. Put both language links at
+  the top. Exceptions: `SECURITY.md` is English only; root `README.md` and `docs/README.md` are
+  English-only index files (both carry an "Updated" date).
 - Every change states its risk class (R0–R3) and follows `docs/SECURE-SDLC.vi.md`.
 - Agents are untrusted contributors: never merge, tag or publish, move a pinned revision, or weaken
   trust, sandbox or size limits without human approval.

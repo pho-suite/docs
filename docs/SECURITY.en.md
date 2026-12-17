@@ -24,10 +24,10 @@ architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
 
 | Surface | Main threats | Required controls |
 |---|---|---|
-| Documents and files (`pho-docs-core`, `crates/core`, `engine`) | path traversal, symlink, FIFO, reparse point, TOCTOU, overwriting outside the chosen file, data loss, embedded macros/scripts, `file://`/DDE/OLE/external links, hostile hyperlinks, archive/XML bombs | one containment helper (lexical check: absolute/no `..`; open `O_NOFOLLOW` first, no `canonicalize()` before open), Rust opens the chosen path first on Unix with `O_RDONLY \| O_NOFOLLOW \| O_NONBLOCK \| O_CLOEXEC` (Windows: refuse reparse points/`FILE_FLAG_OPEN_REPARSE_POINT`), checks `S_ISREG` + size cap on that same handle, records the baseline + copies the document into the session dir from that same handle, core loads only that copy and exports only into the session dir, file locking off (`UseLocking=false`); at save Rust freshly opens the destination with `O_NOFOLLOW \| O_NONBLOCK \| O_CLOEXEC` + `S_ISREG` check (Windows: refuse reparse points) to compare `SourceChanged` (Unix dev/ino/size/mtime; Windows file-index/size/mtime or content hash) + temp + atomic rename; macros/scripts off, no auto-fetch, hyperlinks `http`/`https` only after confirmation, size caps, recovery drafts |
+| Documents and files (`pho-docs-core`, `crates/core`, `engine`) | path traversal, symlink, FIFO, reparse point, TOCTOU, overwriting outside the chosen file, data loss, embedded macros/scripts, `file://`/DDE/OLE/external links, hostile hyperlinks, archive/XML bombs | one containment helper (lexical check: absolute/no `..`/`.`; open `O_NOFOLLOW` first, no `canonicalize()` before open); open-first copy, session-only load/export, conditional publish and `SourceChanged` per [ARCHITECTURE.en.md](ARCHITECTURE.en.md) §3.1, §3.3; file locking off (`UseLocking=false`); macros/scripts off, no auto-fetch, hyperlinks `http`/`https` only after confirmation; size caps; recovery drafts per §4 |
 | IPC and LOK bridge (`crates/protocol`, `pho-docs-core`) | malformed/oversized frames, integer overflow, oversized tiles, version mismatch, core crash/hang, `.uno:*` command outside the allowlist, abnormal args, pipe deadlock | version handshake, caps on size/tile count/command count + bounded queues, `.uno:*` allowlist + arg schema inside the bridge, timeout, process group + kill tree, core restart + recovery, paths restricted to user-chosen file/session/state |
 | External process (`crates/core`, `pho-docs-core`) | running unintended commands, failing to kill the tree, inheriting the user's profile/env, network access, trojaned system binary | own process group, separate argv (no shell), per-instance profile `<state>/pho-docs/lo-profile/<id>/`, env allowlist on spawn + `TMPDIR`/`TEMP`/`TMP`/`HOME` pinned to the session dir, per-OS sandbox denying network (Linux Landlock/seccomp + deny network; macOS seatbelt `deny network`; Windows Job Object + AppContainer/Restricted Token — evaluated in P0), path/integrity check for a system LibreOffice fallback, cancel/timeout kills the whole group |
-| User storage (`recent.json`, `settings.json`, recovery) | symlink/FIFO/overwrite, file-permission leaks, size growth, crash loop from a draft | 0600/0700, atomic writes, caps (≤ 64 MiB per draft, ≤ 256 MiB total), cleanup on clean close/autosave off, breaker after 2 consecutive crashes stops auto-reopen and asks the user, over cap → no draft + warning, never read symlinks/FIFOs |
+| User storage (`recent.json`, `settings.json`, recovery) | symlink/FIFO/overwrite, file-permission leaks, size growth, crash loop from a draft | 0600/0700, atomic writes, caps (≤ 64 MiB per draft, ≤ 256 MiB total), autosave off only stops new drafts, drafts removed only after successful save or explicit user discard, never evict silently (over cap → refuse new draft + warning), breaker after 2 consecutive crashes stops auto-reopen and asks the user, never read symlinks/FIFOs |
 | Network/AI | sending document content out, leaking keys | no hidden network; request must be previewed + confirmed; hyperlinks `http`/`https` only after confirmation; AI outside v1; when added, keys only from env and never stored/logged |
 | Single-instance handoff (`apps/pho-docs`) | another user/spoofed sender passing paths, malformed/oversized frames, traversal/symlink/FIFO paths | per-user-only channel (macOS open-file event; Unix domain socket `0600`; Windows named pipe per-user DACL + `PIPE_REJECT_REMOTE_CLIENTS`), length framing + size cap, received paths must be absolute, without `..`/`.`, with an allowed document extension (ODT/DOCX/RTF/TXT), not inside `<state>/pho-docs/` (lexical check with OS separator/case normalisation, reject non-canonical Windows `\\?\`/`\\.\`/UNC/drive-relative forms), then opened directly with `O_NOFOLLOW \| O_NONBLOCK \| O_CLOEXEC` + `S_ISREG` + size cap (Windows: refuse reparse points), no `canonicalize()` before open; after open, verify from the checked handle/parent directory that the file is not under `<state>/pho-docs/` |
 | UI/a11y | stuck focus, untranslated strings, core crash losing drafts | AccessKit tests, ui-check + i18n check, core in its own process, recovery |
@@ -40,9 +40,11 @@ architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
 3. Never delete user data by itself: every file write is atomic; the core reads only the session
    copy and exports only into the session dir, Rust writes the destination file; if the on-disk
    file changed externally, refuse overwrite; closing/overwriting needs confirmation; recovery
-   drafts have a crash-loop breaker (2 consecutive crashes → ask the user), a total cap, cleanup
-   on clean close/autosave off, and over-cap documents get no draft + a warning. Open/copy and
-   `SourceChanged` procedure: [ARCHITECTURE.en.md](ARCHITECTURE.en.md) §3.1, §3.3.
+   drafts have a crash-loop breaker (2 consecutive crashes → ask the user) and a total cap;
+   autosave off only stops new drafts; drafts are removed only after a successful save or
+   explicit user discard, never silently evicted; over-cap documents get no new draft + a
+   warning. Open/copy, conditional publish and `SourceChanged` procedure:
+   [ARCHITECTURE.en.md](ARCHITECTURE.en.md) §3.1, §3.3.
 4. Every read/write path comes from a file the user chose or the state folder (session/recovery);
    check lexical containment (absolute/no `..`/`.`); open with `O_NOFOLLOW` first then verify (no
    `canonicalize()` before open); never treat a symlink/FIFO/reparse point as a valid file. The
@@ -58,14 +60,16 @@ architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
    then opened directly with `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` + `S_ISREG` + size cap
    (Windows: refuse reparse points), no `canonicalize()` before open; after open, verify from the
    checked handle/parent directory that the file is not under `<state>/pho-docs/`.
-7. Every child process runs in its own process group, spawned with an env allowlist (filter
-   `LD_PRELOAD`, `LD_LIBRARY_PATH`, `DYLD_*`, `UNO_PATH`, `URE_BOOTSTRAP`, `HOME`, `HTTP_PROXY`,
-   `JAVA_HOME`, `PYTHONPATH`) and `TMPDIR`/`TEMP`/`TMP`/`HOME` pinned to the session dir;
-   cancel/timeout kills the whole group; the per-OS sandbox denies network (Linux Landlock/seccomp
-   + deny network; macOS seatbelt `deny network`; Windows Job Object + AppContainer/Restricted
-   Token — evaluated in P0; Landlock alone does not block network).
-8. Every input has a cap (file, IPC, tile, bounded IPC queues/backpressure to avoid pipe deadlock,
-   recent/settings, recovery; exact caps settled in P2).
+7. Every child process runs in its own process group, spawned with the env **allowlist** in
+   [ARCHITECTURE.en.md](ARCHITECTURE.en.md) §5 (only the named variables pass; everything else is
+   dropped; `HOME`/`TMPDIR`/`TEMP`/`TMP`/`XDG_*` are pinned to the session dir); cancel/timeout
+   kills the whole group; the per-OS sandbox denies network (Linux Landlock/seccomp + deny
+   network; macOS seatbelt `deny network`; Windows Job Object + AppContainer/Restricted Token —
+   evaluated in P0; Landlock alone does not block network).
+8. Every input has a cap. Binding now: recovery ≤ 64 MiB per draft and ≤ 256 MiB total (never
+   evict existing drafts; over cap refuses the new draft with a warning), recent ≤ 2 MiB,
+   settings ≤ 1 MiB, session/temp ≤ 512 MiB per session and ≤ 1 GiB total. File, IPC, tile and
+   bounded IPC queues/backpressure caps are settled in P2.
 9. Licence: PHO Docs code (Rust, C++, docs) is `MIT OR Apache-2.0` with no GPL/LGPL/AGPL linked;
    P0 audits LibreOffice + bundled component licences — exclude GPL components from the bundled
    runtime, handle LGPL (dynamic link + notice + source), provide the MPL-2.0 source notice for
@@ -76,28 +80,26 @@ architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
 ## 4. Abuse cases by surface (negative tests required when touched)
 
 - **Documents/IO:** names with `..`/absolute paths; symlink/FIFO files; file replaced by a symlink
-  between metadata check and read; file growing between check and read; on-disk file changed between
-  open and save (`SourceChanged` TOCTOU: open the path first on Unix with `O_RDONLY | O_NOFOLLOW |
-  O_NONBLOCK | O_CLOEXEC` + `S_ISREG` check (Windows: refuse reparse points) — a FIFO must not
-  hang it — check size cap on that same handle then copy the session copy from that same handle;
-  baseline recorded at open; at save freshly open the destination with `O_NOFOLLOW | O_NONBLOCK |
-  O_CLOEXEC` + `S_ISREG` check (Windows: refuse reparse points) and compare, never hold the fd
-  across the session — detects a file replaced by atomic rename; Unix dev/ino/size/mtime, Windows
-  file-index/size/mtime or content hash); LibreOffice attempting to
-  create `.~lock.*` in the user's folder (must not happen — it loads only the session copy with
-  `UseLocking=false`); macro or
-  Java/Python script documents (must not run); `file://`/DDE/OLE/external link/remote link update
-  (not auto-fetched); hyperlink click `file://`/`smb://`/unknown scheme (blocked; `http`/`https`
-  must ask); documents over the size cap; case-variant duplicate names; zip/XML bomb filling
-  `TMPDIR`/RAM (memory/temp caps + cleanup).
+  between metadata check and read; file growing between check and read; FIFO must not hang
+  (`O_NONBLOCK` + `S_ISREG`); on-disk file changed between open and save, replaced by atomic
+  rename, or **swapped after the pre-save check while the temp file is written** (save must
+  re-validate at the rename point and conditionally replace — never unconditional rename; see
+  [ARCHITECTURE.en.md](ARCHITECTURE.en.md) §3.3); temp-file name pre-created/symlinked in the
+  destination folder (exclusive 0600 create must refuse); LibreOffice attempting to create
+  `.~lock.*` in the user's folder (must not happen — session copy only, `UseLocking=false`);
+  macro or Java/Python script documents (must not run); `file://`/DDE/OLE/external link/remote
+  link update (not auto-fetched); hyperlink click `file://`/`smb://`/unknown scheme (blocked;
+  `http`/`https` must ask); documents over the size cap; case-variant duplicate names; zip/XML
+  bomb filling `TMPDIR`/RAM (session ≤ 512 MiB/total ≤ 1 GiB, recovery caps + cleanup).
 - **IPC/bridge:** missing/wrong-length/oversized frames; version mismatch; `.uno:*` command not in
   the allowlist or args failing the schema; oversized tile/too many tiles; core crash mid-load/save;
   core hang with no reply (timeout + kill); core flooding callbacks causing pipe deadlock (bounded
   queues, reader thread); core sending a path outside the user-chosen file/session dir.
 - **Process/cancel:** cancel/timeout while the core runs; missing kill; core spawning children (no
-  orphan processes left); profile not writable; dangerous env (`LD_PRELOAD`, `LD_LIBRARY_PATH`,
-  `DYLD_*`, `UNO_PATH`, `URE_BOOTSTRAP`, `HOME`, `HTTP_PROXY`, `JAVA_HOME`, `PYTHONPATH`) filtered;
-  `TMPDIR`/`TEMP`/`TMP`/`HOME` not pointing outside the session dir; core attempting network
+  orphan processes left); profile not writable; env outside the allowlist inherited (e.g.
+  `LD_PRELOAD`, `LD_AUDIT`, `GCONV_PATH`, `LOCPATH`, `UNO_PATH`, `URE_BOOTSTRAP`, `HTTP_PROXY`,
+  `JAVA_HOME`, `PYTHONPATH`, `USERPROFILE`, `APPDATA`) — must be dropped, not just filtered;
+  `TMPDIR`/`TEMP`/`TMP`/`HOME`/`XDG_*` not pointing into the session dir; core attempting network
   (sandbox blocks: Linux Landlock/seccomp + deny network, macOS seatbelt, Windows Job Object +
   AppContainer/Restricted Token); system LibreOffice at a wrong path/bad checksum (refused).
 - **Single-instance handoff:** another user/spoofed sender passing paths (bad DACL/socket
@@ -108,7 +110,9 @@ architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
   open.
 - **Stores:** `recent.json`/`settings.json`/recovery as symlink/FIFO/corrupt/oversized; write
   failure mid-rename; recovery causing a crash loop (after 2 crashes stop auto-reopen, ask the
-  user); draft over the total cap; autosave off/clean close must clean drafts.
+  user); total recovery cap reached (refuse new draft + warning, never evict existing drafts);
+  autosave off must not delete existing drafts; drafts removed only after successful save or
+  explicit user discard; session temp quota exceeded (cleanup/refuse).
 - **Clipboard:** pasting HTML/RTF with tracking pixels/large images/over cap (filter/limit before
   it enters the document).
 - **UI:** missing i18n strings; control with no AccessKit name; focus trapped in a dialog; closing

@@ -16,7 +16,7 @@ kiện nào.
 | `pho-theme` (package `craft-theme`) | craft-libs cùng rev | Token màu (theme.rs đọc mặc định suite theme) |
 | `pho-i18n`, `pho-i18n-build` (package `craft-i18n`, `craft-i18n-build`) | craft-libs cùng rev | Catalog tiếng Anh/tiếng Việt |
 | `pho-behavior` (package `craft-behavior`) | craft-libs cùng rev | `IconId` và hành vi UI dùng chung |
-| `pho-host`, `pho-window`, `pho-svg` (package `craft-*`) | craft-libs cùng rev | Host, cửa sổ (chỉ nếu P0 chọn `craft-window`), icon SVG; `pho-svg` dùng `default-features = false`, feature `draw` |
+| `pho-host` (package `craft-host`), `pho-window` (package `craft-window`, chỉ nếu P0 chọn `craft-window`), `pho-svg` (package `craft-svg`) | craft-libs cùng rev | Host, cửa sổ, icon SVG; `pho-svg` dùng `default-features = false`, feature `draw` |
 | `pho-pdf` (package `craft-pdf`) | craft-libs cùng rev | Xem trước PDF/print preview (hayro); `default-features = false`, features `read`, `interpret`, `raster` |
 | `serde`, `serde_json` | phiên bản ghim khi scaffold | Giao thức IPC |
 | LibreOffice/LOK | một phiên bản ghim (A3), MPL-2.0 | Lõi xử lý; đóng gói runtime mặc định (A2) |
