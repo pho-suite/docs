@@ -11,6 +11,7 @@
 | Libraries | [LIBRARIES.vi.md](LIBRARIES.vi.md) | [LIBRARIES.en.md](LIBRARIES.en.md) | Planned libraries, pin rules, candidates |
 | Build plan | [BUILD-PLAN.vi.md](BUILD-PLAN.vi.md) | [BUILD-PLAN.en.md](BUILD-PLAN.en.md) | Options compared, roadmap P0–P6, gates, risks, MVP |
 | Secure SDLC | [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md) | [SECURE-SDLC.en.md](SECURE-SDLC.en.md) | Risk classes, SSDLC phases and the AgentDLC 8-step (0–7) lifecycle |
+| P0 spike | [P0-SPIKE.vi.md](P0-SPIKE.vi.md) | [P0-SPIKE.en.md](P0-SPIKE.en.md) | LibreOfficeKit 26.8.3.1 spike results, measurements, findings, open items |
 
 Security reporting policy: [`SECURITY.md`](../SECURITY.md) (English).
 

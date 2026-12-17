@@ -85,7 +85,7 @@ sao trong session** (không mở trực tiếp file người dùng, không tạo
 ### 3.2. Sửa và lệnh
 UI gửi sự kiện phím/chuột (caret, chọn, IME) hoặc lệnh ví dụ `format.bold` → `.uno:Bold` (đã kiểm
 allowlist + schema args trong cầu nối) → LOK dispatch → callback trạng thái cập nhật toggle
-ribbon; tile đổi được ghép và vẽ lại. IME dùng `postKeyEvent` + `postExtTextInputEvent` và
+ribbon; tile đổi được ghép và vẽ lại. IME dùng `postKeyEvent` + `postWindowExtTextInputEvent` và
 callback caret/surrounding-text (Telex/VNI). Click hyperlink đi qua callback: chỉ mở `http`/
 `https` sau xác nhận người dùng, bỏ qua scheme khác. Undo/redo và clipboard đi qua lệnh LOK;
 riêng clipboard: payload HTML/RTF được Rust/cầu nối kiểm và lọc trước khi đưa vào tài liệu (bỏ
