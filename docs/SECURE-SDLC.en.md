@@ -21,7 +21,7 @@ quality and security for every change, whether written by a human or an agent.
 |---|---|---|
 | **R0** | docs, comments, tests, UI cosmetic, i18n | normal gate |
 | **R1** | internal engine/UI logic not touching a trust boundary | normal gate + 1 review |
-| **R2** | trust boundary: reading/writing files and documents, spawning external processes, download/unpack/install, network/AI, MCP, store/settings, `scripts/`, `.github/` (except `workflows/`) | approved plan, 4-question threat-check, negative/abuse test, independent review, human CODEOWNERS |
+| **R2** | trust boundary: reading/writing files and documents, spawning external processes, download/unpack/install, packaging/licence bundle, network/AI, MCP, store/settings, `scripts/`, `.github/` (except `workflows/`) | approved plan, 4-question threat-check, negative/abuse test, independent review, human CODEOWNERS |
 | **R3** | dependency/rev/SHA-256 manifest, `.github/workflows/` (CI/release workflows), signing/release, network/hyperlink confirmation permissions or runtime trust | human only; separate PR; never mixed with normal changes |
 
 Exact R2 crate paths are filled into this table at scaffold time (following PHO Typeset's pattern).

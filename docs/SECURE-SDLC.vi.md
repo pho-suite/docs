@@ -21,7 +21,7 @@ lượng và bảo mật cho mọi thay đổi, dù do người hay agent viết
 |---|---|---|
 | **R0** | docs, comment, test, UI cosmetic, i18n | gate thường |
 | **R1** | logic nội bộ engine/UI không chạm trust boundary | gate thường + 1 review |
-| **R2** | biên tin cậy: đọc/ghi file và tài liệu, gọi tiến trình ngoài, tải/giải nén/cài đặt, mạng/AI, MCP, lưu store/settings, `scripts/`, `.github/` (trừ `workflows/`) | plan duyệt, threat-check 4 câu, negative/abuse test, review độc lập, human CODEOWNERS |
+| **R2** | biên tin cậy: đọc/ghi file và tài liệu, gọi tiến trình ngoài, tải/giải nén/cài đặt, đóng gói/license bundle, mạng/AI, MCP, lưu store/settings, `scripts/`, `.github/` (trừ `workflows/`) | plan duyệt, threat-check 4 câu, negative/abuse test, review độc lập, human CODEOWNERS |
 | **R3** | dependency/rev/SHA-256 manifest, `.github/workflows/` (workflow CI/release), ký/phát hành, quyền mạng/xác nhận hyperlink hoặc tin cậy runtime | chỉ human; PR riêng; không gộp thay đổi thường |
 
 Đường dẫn cụ thể của crate R2 được ghi vào bảng này khi có scaffold (theo mẫu của PHO Typeset).

@@ -14,9 +14,11 @@ Anh); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).
   tên file, thông điệp IPC từ tiến trình lõi, `recent.json`/`settings.json` và recovery draft đều
   là **dữ liệu không tin cậy**.
 - Lõi LibreOffice là parser lớn, chạy trong tiến trình riêng (`pho-docs-core`), chỉ load **bản
-  sao** của file người dùng trong thư mục session; cấu hình profile tắt macro, Java/Python
-  scripting, external/remote link update, DDE/OLE, `file://` và khoá file (`UseLocking=false`).
-  Macro không bao giờ được chạy trong PHO Docs.
+  sao** của file người dùng trong thư mục session qua profile truyền tường minh
+  (`-env:UserInstallation=file://<state>/pho-docs/lo-profile/<id>/`, không tự suy từ
+  HOME/XDG/APPDATA); cấu hình profile tắt macro, Java/Python scripting, external/remote link tự
+  cập nhật, DDE/OLE và khoá file (`UseLocking=false`) — bản sao session vẫn được load/xuất qua
+  URL `file://`. Macro không bao giờ được chạy trong PHO Docs.
 - Agent viết code (AI) là contributor không tin cậy: quyền tối thiểu, mọi thay đổi qua gate máy
   và human duyệt.
 
@@ -24,12 +26,12 @@ Anh); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).
 
 | Bề mặt | Mối đe dọa chính | Kiểm soát bắt buộc |
 |---|---|---|
-| Tài liệu và file (`pho-docs-core`, `crates/core`, `engine`) | path traversal, symlink, FIFO, reparse point, TOCTOU, ghi đè ngoài file đã chọn, mất dữ liệu, macro/script nhúng, `file://`/DDE/OLE/external link, hyperlink độc hại, archive/XML bomb | một helper containment (kiểm lexical: tuyệt đối/không `..`/`.`; mở `O_NOFOLLOW` trước, không `canonicalize()` trước khi mở); mở/sao chép, load/xuất chỉ qua session, publish có điều kiện và `SourceChanged` theo [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md) §3.1, §3.3; khoá file tắt (`UseLocking=false`); macro/script tắt, không tự tải link, hyperlink chỉ `http`/`https` sau xác nhận; trần kích thước; recovery draft theo §4 |
+| Tài liệu và file (`pho-docs-core`, `crates/core`, `engine`) | path traversal, symlink, FIFO, reparse point, TOCTOU, ghi đè ngoài file đã chọn, mất dữ liệu, macro/script nhúng, `file://`/DDE/OLE/external link, hyperlink độc hại, archive/XML bomb | một helper containment (kiểm lexical: tuyệt đối/không `..`/`.`; mở `O_NOFOLLOW` trước, không `canonicalize()` trước khi mở); mở/sao chép, load/xuất chỉ qua session, publish có điều kiện và `SourceChanged` theo [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md) §3.1, §3.3; khoá file tắt (`UseLocking=false`); macro/script tắt, không tự tải link, hyperlink chỉ `http`/`https` sau xác nhận; trần kích thước; recovery draft theo §2/§3 và [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md) §4 |
 | IPC và cầu nối LOK (`crates/protocol`, `pho-docs-core`) | khung hỏng/quá trần, tràn số, tile quá lớn, version lệch, lõi crash/treo, lệnh `.uno:*` ngoài allowlist, args bất thường, deadlock ống | handshake phiên bản, trần kích thước/số tile/số lệnh + hàng đợi có giới hạn, allowlist `.uno:*` + schema args trong cầu nối, timeout, process group + kill cây, restart lõi + recovery, đường dẫn chỉ file người dùng chọn/session/state |
-| Tiến trình ngoài (`crates/core`, `pho-docs-core`) | chạy lệnh ngoài ý muốn, không kill được cây, thừa hưởng profile/env người dùng, gọi mạng, binary hệ thống bị tráo | nhóm tiến trình riêng, argv tách rời (không shell), profile theo instance `<state>/pho-docs/lo-profile/<id>/`, lọc env khi spawn (allowlist) + pin `TMPDIR`/`TEMP`/`TMP`/`HOME` vào session, sandbox theo OS có chặn mạng (Linux Landlock/seccomp + deny network; macOS seatbelt `deny network`; Windows Job Object + AppContainer/Restricted Token — đánh giá ở P0), kiểm tra đường dẫn/toàn vẹn binary khi nhận bản LibreOffice hệ thống, kill cả nhóm khi cancel/timeout |
+| Tiến trình ngoài (`crates/core`, `pho-docs-core`) | chạy lệnh ngoài ý muốn, không kill được cây, thừa hưởng profile/env người dùng, gọi mạng, binary hệ thống bị tráo, cạn bộ nhớ/đĩa | nhóm tiến trình riêng, argv tách rời (không shell), profile theo instance `<state>/pho-docs/lo-profile/<id>/` truyền tường minh qua `-env:UserInstallation=file://...` (không tự suy từ HOME/XDG/APPDATA), allowlist env khi spawn + pin `TMPDIR`/`TEMP`/`TMP`/`HOME`/`XDG_*` vào session, trần bộ nhớ (`RLIMIT_AS`/Job Object, khởi điểm 2 GiB), trần ghi mỗi file (`RLIMIT_FSIZE`), theo dõi hạn mức session lúc chạy (vượt thì kill lõi + dọn), sandbox theo OS có chặn mạng (Linux Landlock/seccomp + deny network; macOS seatbelt `deny network`; Windows Job Object + AppContainer/Restricted Token — đánh giá ở P0), kiểm tra đường dẫn/toàn vẹn binary khi nhận bản LibreOffice hệ thống, kill cả nhóm khi cancel/timeout |
 | Lưu trữ người dùng (`recent.json`, `settings.json`, recovery) | symlink/FIFO/ghi đè, quyền file lộ, phình kích thước, vòng lặp crash do draft | 0600/0700, ghi atomic, trần kích thước (mỗi draft ≤ 64 MiB, tổng ≤ 256 MiB), tắt autosave chỉ ngừng tạo draft mới, draft chỉ xoá sau khi lưu thành công hoặc người dùng xác nhận bỏ, không tự đuổi (chạm trần → từ chối draft mới + cảnh báo), cầu dao 2 lần crash liên tiếp thì dừng tự mở lại và hỏi người dùng, không đọc symlink/FIFO |
 | Mạng/AI | gửi nội dung tài liệu ra ngoài, lộ key | không mạng ngầm; request phải xem trước + xác nhận; hyperlink chỉ `http`/`https` sau xác nhận; AI ngoài v1; khi thêm thì key chỉ từ env, không lưu/log |
-| Kênh chuyển file single-instance (`apps/pho-docs`) | tiến trình khác user/spoof gửi đường dẫn, khung hỏng/quá trần, đường dẫn traversal/symlink/FIFO | kênh chỉ per-user (macOS open-file event; Unix domain socket `0600`; Windows named pipe DACL per-user + `PIPE_REJECT_REMOTE_CLIENTS`), khung độ dài + trần kích thước, đường dẫn nhận phải tuyệt đối, không `..`/`.`, extension tài liệu cho phép (ODT/DOCX/RTF/TXT), không trong `<state>/pho-docs/` (kiểm lexical chuẩn hóa phân cách/hoa-thường theo OS, từ chối dạng Windows không chuẩn `\\?\`/`\\.\`/UNC/drive-relative), rồi mở trực tiếp `O_NOFOLLOW \| O_NONBLOCK \| O_CLOEXEC` + `S_ISREG` + trần (Windows: từ chối reparse point), không `canonicalize()` trước khi mở; sau khi mở xác minh từ handle/thư mục cha đã kiểm rằng file không nằm dưới `<state>/pho-docs/` |
+| Kênh chuyển file single-instance (`apps/pho-docs`) | tiến trình khác user/spoof gửi đường dẫn, khung hỏng/quá trần, đường dẫn traversal/symlink/FIFO | kênh chỉ per-user (macOS open-file event; Unix domain socket trong thư mục 0700 của user dưới `<state>/pho-docs/` hoặc `$XDG_RUNTIME_DIR`, `chmod 0600` sau bind, từ chối đường dẫn/socket dựng sẵn không thuộc user, kiểm peer credentials (`SO_PEERCRED`/`getpeereid`); Windows named pipe DACL per-user + `PIPE_REJECT_REMOTE_CLIENTS`), khung độ dài + trần kích thước, đường dẫn nhận phải tuyệt đối, không `..`/`.`, extension tài liệu cho phép (ODT/DOCX/RTF/TXT), không trong `<state>/pho-docs/` (kiểm lexical chuẩn hóa phân cách/hoa-thường theo OS, từ chối dạng Windows không chuẩn `\\?\`/`\\.\`/UNC/drive-relative), rồi mở trực tiếp `O_NOFOLLOW \| O_NONBLOCK \| O_CLOEXEC` + `S_ISREG` + trần (Windows: từ chối reparse point), không `canonicalize()` trước khi mở; sau khi mở xác minh từ handle/thư mục cha đã kiểm rằng file không nằm dưới `<state>/pho-docs/` |
 | UI/a11y | focus kẹt, chuỗi chưa dịch, crash lõi làm mất draft | AccessKit test, ui-check + i18n check, lõi tách tiến trình, recovery |
 | Supply chain | license cấm (GPL/LGPL/AGPL) trong mã dự án, phiên bản LibreOffice trôi, CVE | A2/A3/A5: ghim và đóng gói; audit license LibreOffice + third-party ở P0 (loại thành phần GPL, LGPL link động + notice + nguồn, MPL-2.0 source notice); dependency check trong CI khi scaffold; đổi pin là PR R3 riêng |
 
@@ -52,8 +54,10 @@ Anh); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).
 5. Macro và Java/Python scripting không bao giờ chạy; external link, `file://`, DDE/OLE, remote
    link update không tự tải; hyperlink chỉ mở `http`/`https` sau xác nhận người dùng.
 6. Mạng chỉ khi người dùng yêu cầu và đã xem request; IPC chỉ qua stdio, không mở cổng mạng;
-   kênh chuyển file single-instance chỉ per-user (macOS open-file event; Unix domain socket
-   `0600`; Windows named pipe DACL per-user + `PIPE_REJECT_REMOTE_CLIENTS`), có khung độ dài +
+   kênh chuyển file single-instance chỉ per-user (macOS open-file event; Unix domain socket trong
+   thư mục 0700 của user dưới `<state>/pho-docs/` hoặc `$XDG_RUNTIME_DIR`, `chmod 0600` sau bind,
+   kiểm chủ sở hữu đường dẫn/socket, kiểm peer credentials; Windows named pipe DACL per-user +
+   `PIPE_REJECT_REMOTE_CLIENTS`), có khung độ dài +
    trần kích thước; đường dẫn nhận phải tuyệt đối, không `..`/`.`, extension tài liệu cho phép
    (ODT/DOCX/RTF/TXT), không trong `<state>/pho-docs/` (kiểm lexical chuẩn hóa phân cách/hoa-thường
    theo OS, từ chối dạng Windows không chuẩn `\\?\`/`\\.\`/UNC/drive-relative), rồi mở trực tiếp
@@ -68,8 +72,10 @@ Anh); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).
    một mình không chặn mạng).
 8. Mọi đầu vào có giới hạn. Đang có hiệu lực: recovery ≤ 64 MiB mỗi draft và ≤ 256 MiB tổng
    (không bao giờ tự đuổi draft cũ; vượt trần thì từ chối draft mới + cảnh báo), recent ≤ 2 MiB,
-   settings ≤ 1 MiB, session/temp ≤ 512 MiB mỗi session và ≤ 1 GiB tổng. Trần file, IPC, tile và
-   hàng đợi IPC có giới hạn/backpressure chốt ở P2.
+   settings ≤ 1 MiB, session/temp ≤ 512 MiB mỗi session và ≤ 1 GiB tổng, bộ nhớ lõi ≤ 2 GiB khởi
+   điểm (Unix `RLIMIT_AS`, Windows Job Object), trần ghi mỗi file (`RLIMIT_FSIZE`), kèm theo dõi
+   hạn mức session **lúc chạy** — vượt thì kill lõi + dọn. Trần file, IPC, tile và hàng đợi IPC
+   có giới hạn/backpressure chốt ở P2.
 9. License: mã PHO Docs (Rust, C++, docs) là `MIT OR Apache-2.0` và không link GPL/LGPL/AGPL;
    kiểm kê license LibreOffice + thành phần đi kèm ở P0 — loại thành phần GPL khỏi runtime đóng
    gói, quản lý LGPL (link động + notice + nguồn), thông báo nguồn MPL-2.0 cho binary đã phân
@@ -89,8 +95,9 @@ Anh); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).
   (phải không xảy ra — chỉ load bản sao session, `UseLocking=false`); tài liệu có macro hoặc
   script Java/Python (không được chạy); `file://`/DDE/OLE/external link/remote link update
   (không tự tải); click hyperlink `file://`/`smb://`/scheme lạ (bị chặn; `http`/`https` phải hỏi);
-  tài liệu quá trần kích thước; trùng tên khác hoa/thường; zip/XML bomb làm đầy `TMPDIR`/RAM
-  (session ≤ 512 MiB/tổng ≤ 1 GiB, trần recovery + dọn).
+  tài liệu quá trần kích thước; trùng tên khác hoa/thường; zip/XML bomb làm đầy `TMPDIR`/RAM/đĩa
+  vượt trần bộ nhớ hoặc hạn mức session (theo dõi lúc chạy kill lõi + dọn; session ≤ 512 MiB/tổng
+  ≤ 1 GiB, trần recovery + dọn).
 - **IPC/cầu nối:** khung thiếu/độ dài sai/quá trần; version lệch; lệnh `.uno:*` không có trong
   allowlist hoặc args sai schema; tile quá lớn/số tile quá trần; lõi crash giữa lúc load/save; lõi
   treo không trả lời (timeout + kill); lõi flood callback làm deadlock ống (hàng đợi có giới hạn,
@@ -99,7 +106,9 @@ Anh); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).
   được để sót tiến trình mồ côi); profile không ghi được; env ngoài allowlist bị thừa hưởng (vd
   `LD_PRELOAD`, `LD_AUDIT`, `GCONV_PATH`, `LOCPATH`, `UNO_PATH`, `URE_BOOTSTRAP`, `HTTP_PROXY`,
   `JAVA_HOME`, `PYTHONPATH`, `USERPROFILE`, `APPDATA`) — phải bị bỏ, không chỉ lọc; `TMPDIR`/
-  `TEMP`/`TMP`/`HOME`/`XDG_*` không trỏ vào session; lõi thử gọi
+  `TEMP`/`TMP`/`HOME`/`XDG_*` không trỏ vào session; lõi thử load profile từ
+  HOME/XDG/APPDATA thay vì đường dẫn `-env:UserInstallation` tường minh (test phải xác nhận
+  đúng profile được dùng); lõi vượt trần bộ nhớ/file/hạn mức (kill + dọn); lõi thử gọi
   mạng (sandbox chặn: Linux Landlock/seccomp + deny network,
   macOS seatbelt, Windows Job Object + AppContainer/Restricted Token); bản LibreOffice hệ thống
   sai đường dẫn/không khớp checksum (từ chối).
@@ -108,7 +117,8 @@ Anh); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).
   `<state>/pho-docs/`; dạng Windows không chuẩn (`\\?\`, `\\.\`, UNC, drive-relative); symlink thư mục
   cha trỏ vào `<state>/pho-docs/` (kiểm sau khi mở phải từ chối); symlink/FIFO/reparse point;
   kích thước vượt trần; FIFO không làm treo (`O_NONBLOCK` + `S_ISREG`); không `canonicalize()`
-  trước khi mở.
+  trước khi mở; đường dẫn socket dựng sẵn/bị user khác thay, mode socket/thư mục sai, peer
+  credentials không xác minh được (phải từ chối/không chuyển file).
 - **Store:** `recent.json`/`settings.json`/recovery là symlink/FIFO/hỏng/quá lớn; ghi thất bại giữa
   lúc rename; recovery gây crash lặp (sau 2 lần dừng tự mở lại, hỏi người dùng); chạm trần tổng
   recovery (từ chối draft mới + cảnh báo, không tự đuổi draft cũ); tắt autosave không được xoá

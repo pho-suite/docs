@@ -22,7 +22,7 @@ and under what conditions.
 | LibreOffice/LOK | one pinned version (A3), MPL-2.0 | Processing core; bundled runtime by default (A2) |
 
 In `Cargo.toml`, upstream `craft-*` crates are aliased `pho-*` like PHO Typeset; the original
-package names remain in `Cargo.lock`, `NOTICE` and `ATTRIBUTION.md`. `[patch.crates-io]` pins
+package names remain in `Cargo.lock`, `NOTICE` and `ATTRIBUTION.md` (planned at scaffold). `[patch.crates-io]` pins
 `hayro`, `hayro-interpret`, `hayro-syntax`, `hayro-jbig2`, `hayro-cmap`, `hayro-postscript`,
 `vello_common` and `vello_cpu` to the same craft-libs rev (as PHO Typeset does). Sources:
 craft-libs <https://github.com/storytold/craft-libs>, storytold egui fork

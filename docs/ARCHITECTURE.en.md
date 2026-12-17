@@ -55,8 +55,9 @@ crates/
 - **Command catalog:** every UI action (ribbon, shortcut, menu, test) is an engine command id in
   `engine::commands`. Document-editing/formatting ids map to `.uno:*` commands on the bridge
   allowlist; app/file actions (New, Open, Save, Save As, Print, Export PDF, Options, zoom, window)
-  are handled by the Rust engine and never sent to the bridge — one source for the ribbon, keymap,
-  accessibility tests and MCP later.
+  are engine commands handled by Rust and are **not** mapped to `.uno:*` — they may still call the
+  bridge's export/save-to-session operations — one source for the ribbon, keymap, accessibility
+  tests and MCP later.
 - **One-way dependencies:** `ui-egui → engine + protocol`; `engine → core + protocol`; `core →
   protocol`; desktop app → `ui-egui`. `engine` knows nothing about the UI.
 - **File formats:** ODT (native), DOCX/RTF/TXT (import/export) through LibreOffice filters.
@@ -71,10 +72,13 @@ file — a FIFO cannot hang it), records the baseline file identity (`SourceChan
 handle, then copies the
 document into `<state>/pho-docs/session/<id>/source.<ext>` (0700/0600, byte cap enforced during
 the read loop) from that **same handle** (never reopens by path) → `core` creates a per-instance
-LibreOffice profile `<state>/pho-docs/lo-profile/<id>/` (0700) → the profile config disables
-macros, Java/Python scripting, external-link/remote-link updates, DDE/OLE, `file://` and file
-locking (`UseLocking=false`) → the core is spawned with `TMPDIR`/`TEMP`/`TMP`/`HOME` pinned into
-`<state>/pho-docs/session/<id>/` → LOK loads only the **session copy** (never opens the user's
+LibreOffice profile `<state>/pho-docs/lo-profile/<id>/` (0700), passed explicitly as
+`-env:UserInstallation=file://<state>/pho-docs/lo-profile/<id>/` (LOK must not derive its profile
+from HOME/XDG/APPDATA) → the profile config disables macros, Java/Python scripting,
+external-link/remote-link auto-updates, DDE/OLE and file locking (`UseLocking=false`); LOK still
+loads the session copy and exports via `file://` URLs → the core is spawned with
+`TMPDIR`/`TEMP`/`TMP`/`HOME`/`XDG_*` pinned into `<state>/pho-docs/session/<id>/` → LOK loads only
+the **session copy** (never opens the user's
 file directly, never creates `.~lock.*`) → returns tiles in the pixel format LOK reports
 (`getTileMode()`: BGRA/RGBA) and initial state (page, word count, formatting toggles, document
 properties).
@@ -94,20 +98,25 @@ HTML/RTF payloads before they enter the document (strip external refs/`file://`,
 (0700) or streams over IPC — **it never writes into the user's folder**. Rust records the baseline
 identity of the destination file at open through an `O_NOFOLLOW` handle (Unix also
 `O_NONBLOCK | O_CLOEXEC` + `S_ISREG` check; Windows: refuse reparse points; never `stat(path)`
-before open): Unix `(dev, ino, size, mtime, ctime)` with a content-hash fallback on coarse
-filesystems (FAT/exFAT); Windows `(file-index, size, mtime)` through a safe crate or a content-hash
-fallback. At save, Rust **freshly opens** the destination with `O_NOFOLLOW | O_NONBLOCK |
-O_CLOEXEC` + `S_ISREG` check (Windows: refuse reparse points), compares that handle's identity and
-content hash with the baseline, and refuses overwrite (`SourceChanged`) on any difference — it
-does not keep a handle open across the session (so an external atomic-rename replacement is not
-missed and other processes are not blocked from writing/deleting on Windows). It creates a temp
-file in the destination folder with `O_CREAT | O_EXCL | O_NOFOLLOW`, mode 0600, and `fsync`, then
-publishes with a **conditional atomic replace**: hold an exclusive lock or use the OS
-compare-and-swap rename primitive where available (Linux `renameat2(RENAME_EXCHANGE)` then verify
-the swapped-out file matches the baseline; Windows `ReplaceFileW` after a re-check), re-validate
-the destination identity immediately at the rename point, and never rename unconditionally; on
-mismatch or unsupported primitive, refuse (`SourceChanged`). Update the baseline to the new file
-identity after a successful publish. Autosave (debounced, can be turned off) writes a recovery
+before open): Unix `(dev, ino, size, mtime, ctime)`; Windows `(file-index, size, mtime)` through a
+safe crate — **plus a content hash recorded at open on every filesystem**, compared at save
+against a freshly opened destination handle (identity + hash). It does not keep a handle open
+across the session (so an external atomic-rename replacement is not missed and other processes
+are not blocked from writing/deleting on Windows); any difference refuses the overwrite
+(`SourceChanged`). At save it creates a temp file in the destination folder with
+`O_CREAT | O_EXCL | O_NOFOLLOW`, mode 0600 (on overwrite, copy the original mode/owner/ACL/xattrs
+from the baseline handle to the temp file first where the OS supports it), writes + `fsync`,
+then publishes with an **atomic exchange while holding an exclusive lock on the destination where
+available**: Linux `renameat2(RENAME_EXCHANGE)`, macOS `renamex_np(RENAME_SWAP)`, Windows
+`ReplaceFileW` with backup; new files use a no-replace publish (`RENAME_NOREPLACE`/`linkat`/
+`MoveFileExW` without replace). After an exchange, verify the displaced file matches the
+baseline; if not, exchange back immediately and refuse (`SourceChanged`). This is **not a true
+compare-and-swap**: an external writer that ignores the lock can still race before verification —
+never delete a displaced file that does not match the baseline; if the app crashes between
+exchange and verification, keep the displaced file at a backup path and restore or complete it on
+next launch. If the filesystem lacks exchange/no-replace support, refuse overwrite and ask for
+Save As (no unconditional rename). `fsync` the destination directory after publish. Update the
+baseline after a successful publish. Autosave (debounced, can be turned off) writes a recovery
 draft `<state>/pho-docs/recovery/<hash>/`; the source file stays untouched until the user saves.
 Core crash → `core` reports to the UI → the UI restarts the core and reopens the recovery draft;
 after 2 consecutive crashes on the same draft it stops auto-reopening and asks the user. Documents
@@ -119,16 +128,19 @@ refused with a warning (or the user is asked to prune).
 ### 3.4. PDF export / print
 LOK `storeToURL` writes the temp PDF only to `<state>/pho-docs/session/<id>/` → Rust saves it to
 the destination the user chose using the same temp-file rule (`O_CREAT | O_EXCL | O_NOFOLLOW` in
-the destination folder, 0600, `fsync`, conditional atomic replace when overwriting an existing
-file); preview in the UI. Print = export a temp PDF, then print through the OS/Rust print flow
-(`craft-pdf`/spooler); no reliance on a headless LOK native dialog.
+the destination folder, 0600, preserve metadata on overwrite, `fsync` file + directory, atomic
+exchange/no-replace publish); preview in the UI. Print = export a temp PDF, then print through
+the OS/Rust print flow (`craft-pdf`/spooler); no reliance on a headless LOK native dialog.
 
 ### 3.5. Windows and lifecycle
 Each document window has one document session; closing an unsaved window asks the user, never
 deletes. Quitting with unsaved documents asks for confirmation. One UI process at a time; a second
 launch hands the file path to the running UI process to open a new window over a **per-user-only**
-channel: macOS open-file event; Unix domain socket `0600`; Windows named pipe with a per-user DACL
-+ `PIPE_REJECT_REMOTE_CLIENTS`; no network port. Messages are length-framed with a size cap;
+channel: macOS open-file event; Unix domain socket in a user-owned 0700 directory under
+`<state>/pho-docs/` (or `$XDG_RUNTIME_DIR`), `chmod 0600` after bind, reject pre-existing
+paths/sockets not owned by the user, verify peer credentials (`SO_PEERCRED`/`getpeereid`); Windows
+named pipe with a per-user DACL + `PIPE_REJECT_REMOTE_CLIENTS`; no network port. Messages are
+length-framed with a size cap;
 received paths must be absolute, without `..` or `.` components, with an allowed document
 extension (ODT/DOCX/RTF/TXT) and not inside `<state>/pho-docs/` — lexical check with OS
 separator/case normalisation, reject non-canonical Windows forms (`\\?\`, `\\.\`, UNC, drive-relative);
@@ -141,7 +153,7 @@ under `<state>/pho-docs/`.
 
 | Data | Location | Notes |
 |---|---|---|
-| User documents | folder the user chose | never deleted automatically; Rust writes temp (`O_CREAT\|O_EXCL\|O_NOFOLLOW`, 0600, `fsync`) + conditional atomic replace |
+| User documents | folder the user chose | never deleted automatically; Rust writes temp (`O_CREAT\|O_EXCL\|O_NOFOLLOW`, 0600, preserve metadata on overwrite, `fsync` file + dir) + atomic exchange/no-replace publish |
 | Session export | `<state>/pho-docs/session/<id>/` | 0700, copy of the user file + core temp files, ≤ 512 MiB per session, ≤ 1 GiB total; cleaned on close/startup |
 | Recovery drafts | `<state>/pho-docs/recovery/<hash>/` | 0700, ≤ 64 MiB per draft, total ≤ 256 MiB; removed only after successful save or explicit user discard (autosave off only stops new drafts; never evict silently — over cap refuses the new draft + warning); refuse symlink/FIFO |
 | Recent | `<state>/pho-docs/recent.json` | 0600, atomic write, ≤ 2 MiB, refuse symlink/FIFO |
@@ -167,6 +179,9 @@ under `<state>/pho-docs/`.
 - Every child process runs in its own group; cancel/timeout kills the whole group; the per-OS
   sandbox denies network (Linux Landlock/seccomp + deny network; macOS seatbelt `deny network`;
   Windows Job Object + AppContainer/Restricted Token — evaluated in P0).
+- Core resource limits: memory cap (Unix `RLIMIT_AS`, Windows Job Object memory limit; initial
+  2 GiB, tuned in P2), per-file write cap (`RLIMIT_FSIZE`), and runtime enforcement of the
+  session quota (monitor; kill core + clean when exceeded).
 - Every read/write path comes from a file the user chose or the state folder; symlink/FIFO
   refused.
 - Threat model, invariants and abuse cases are in [SECURITY.en.md](SECURITY.en.md).

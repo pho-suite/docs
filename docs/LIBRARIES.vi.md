@@ -22,7 +22,7 @@ kiện nào.
 | LibreOffice/LOK | một phiên bản ghim (A3), MPL-2.0 | Lõi xử lý; đóng gói runtime mặc định (A2) |
 
 Trong `Cargo.toml`, crate upstream `craft-*` được alias `pho-*` như PHO Typeset; tên package gốc
-giữ trong `Cargo.lock`, `NOTICE` và `ATTRIBUTION.md`. `[patch.crates-io]` ghim `hayro`,
+giữ trong `Cargo.lock`, `NOTICE` và `ATTRIBUTION.md` (dự kiến tạo ở scaffold). `[patch.crates-io]` ghim `hayro`,
 `hayro-interpret`, `hayro-syntax`, `hayro-jbig2`, `hayro-cmap`, `hayro-postscript`,
 `vello_common`, `vello_cpu` vào cùng rev craft-libs (như PHO Typeset). Nguồn: craft-libs
 <https://github.com/storytold/craft-libs>, egui fork storytold <https://github.com/storytold/egui>
