@@ -137,20 +137,28 @@ kết hợp (AGPL-3.0 chỉ đặt ra nếu sau này có dịch vụ mạng).
 - Chạy lại spike với tập 6 gói (session/profile mới): exit 0; ODT/DOCX/RTF/TXT load,
   `paintTile` (BGRA), lưu ODT giữ nội dung, xuất PDF, clipboard, đa tài liệu đều đạt.
   `lok_init` 1068 ms; load 7–247 ms; paint 3–22 ms; save ODT 155–171 ms; PDF 4–6 ms. Không có
-  `ooofonts`, render dùng font hệ thống (vẫn ra tile hợp lệ).
+  `ooofonts`, render dùng font hệ thống (vẫn ra tile không rỗng).
 - Audit license sơ bộ tập 6 gói:
   - Quét header/licence-entry chưa thấy file/thành phần GPL/AGPL bắt buộc trong tập này (header
-    file + `LICENSE`/`LICENSE.html`; `LICENSE.html` liệt kê thư viện mẫu của cả bản đầy đủ nên
-    phải lọc khi tạo `THIRD-PARTY-LICENSES.txt`). Đây chỉ là quét text sơ bộ, **chưa phải**
-    binary/SBOM legal review; gate không-GPL của P0 vẫn mở cho tới review đó.
-  - `access2base.py`, `scriptforge.py`, các `_License.xba` và `share/numbertext/*.sor` là
-    **MPL-2.0 hoặc LGPL-3.0+/LGPL-2.1+** (chọn nhánh MPL-2.0 khi phân phối). `program/` còn
-    bundle thư viện bên thứ ba dạng **LGPL/MPL/CPL/Apache/MIT**: CLucene (LGPL/Apache),
-    lpsolve/libwpd/libwpg/libwps/liblangtag/GPGME/libassuan/libgpg-error (LGPL),
-    libcmis (MPL/LGPL/GPL tri-license), libmwaw/libstaroffice/librevenge/libodfgen (MPL),
-    raptor2/rasqal/rdf (LGPL/Apache), CoinMP (CPL), PDFium (BSD), libxml2/libxslt/lcms2 (MIT)
-    — cần notice + source offer (LGPL), thông báo nguồn MPL-2.0 và SBOM/legal review cho gate
-    đóng P0.
+    file + `LICENSE`/`LICENSE.html`/`NOTICE`; cả ba chứa mục của bản đầy đủ nên phải lọc
+    `LICENSE`, `LICENSE.html`, `NOTICE` về đúng tập thật khi tạo `THIRD-PARTY-LICENSES.txt`). Đây
+    chỉ là quét text sơ bộ, **chưa phải** binary/SBOM legal review; gate không-GPL của P0 vẫn mở
+    cho tới review đó.
+  - `program/access2base.py`, `program/scriptforge.py`, `program/scriptforge.pyi`,
+    `share/Scripts/python/ScriptForgeHelper.py`, `share/basic/Access2Base/_License.xba` và
+    `share/basic/ScriptForge/__License.xba` (+ các `__License.xba` SF* khác) là **MPL-2.0 hoặc
+    LGPL-3.0+** (chọn nhánh MPL-2.0 khi phân phối). `share/numbertext/hr.sor`, `sh.sor`,
+    `sr.sor` mang header **CC-BY-SA 3.0 + LGPL-3.0+**, còn `LICENSE` ghi libnumbertext theo
+    **BSD-3-Clause**; ghi cả hai và để SBOM/legal review chốt notice.
+  - `program/` bundle thư viện bên thứ ba (không đầy đủ) dạng **LGPL/MPL/CPL/Apache/MIT/BSD/
+    ICU**: CLucene (LGPL/Apache), lpsolve/libwpd/libwpg/libwps/liblangtag/GPGME/libassuan/
+    libgpg-error (LGPL), libcmis (**MPL 1.1 / LGPL v2+ / GPL v2+** — chọn MPL 1.1 hoặc LGPL v2+,
+    không phải MPL-2.0), libmwaw/libstaroffice/librevenge/libodfgen/liborcus/libetonyek (MPL),
+    raptor2/rasqal/rdf (LGPL/Apache), CoinMP (CPL), PDFium/Skia (BSD), libxml2/libxslt/lcms2/
+    libcurl (MIT-style), ICU (ICU licence), MariaDB Connector/C trong `libmysqlclo.so` (LGPL-2.1;
+    xác minh liên kết tĩnh/động trong SBOM), OpenLDAP (OpenLDAP licence), HSQLDB (HSQL/BSD-style).
+    Cần notice + source offer (LGPL), thông báo nguồn MPL/CPL áp dụng và SBOM/legal review cho
+    gate đóng P0.
   - Các gói bị loại chủ yếu để giảm kích thước/bề mặt tấn công (extensions, `pyuno`/Python
     core, dictionaries) và `ooofonts` (có font Culmus GPLv2 và nhóm Linux Libertine/Biolinum —
     kiểm lại license font). Python core bị loại cũng có file vendor ghi GPL/LGPL, extensions có

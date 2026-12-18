@@ -139,21 +139,28 @@ Checked the official 42-package tarball and tried a minimal Writer + LOK set:
 - Re-ran the spike with the 6 packages (fresh session/profile): exit 0; ODT/DOCX/RTF/TXT load,
   `paintTile` (BGRA), ODT save keeping content, PDF export, clipboard and multi-document all
   passed. `lok_init` 1068 ms; load 7–247 ms; paint 3–22 ms; ODT save 155–171 ms; PDF 4–6 ms.
-  Without `ooofonts`, rendering used system fonts (still produced valid tiles).
+  Without `ooofonts`, rendering used system fonts (still produced non-empty tiles).
 - Preliminary licence audit of the 6-package set:
   - A source-header/licence-entry scan found no required GPL/AGPL file or component in this set
-    (file headers + `LICENSE`/`LICENSE.html`; `LICENSE.html` lists the full-edition library
-    examples, so filter it when generating `THIRD-PARTY-LICENSES.txt`). This is a preliminary
-    text scan, **not** the binary/SBOM legal review; the P0 no-GPL gate stays open until that
-    review.
-  - `access2base.py`, `scriptforge.py`, `_License.xba` files and `share/numbertext/*.sor` are
-    **MPL-2.0 or LGPL-3.0+/LGPL-2.1+** (take the MPL-2.0 option when distributing). `program/`
-    still bundles third-party libraries under **LGPL/MPL/CPL/Apache/MIT**: CLucene
-    (LGPL/Apache), lpsolve/libwpd/libwpg/libwps/liblangtag/GPGME/libassuan/libgpg-error
-    (LGPL), libcmis (MPL/LGPL/GPL tri-licence), libmwaw/libstaroffice/librevenge/libodfgen
-    (MPL), raptor2/rasqal/rdf (LGPL/Apache), CoinMP (CPL), PDFium (BSD), libxml2/libxslt/lcms2
-    (MIT) — needs notices + source offer (LGPL), MPL-2.0 source notice and SBOM/legal review for
-    the P0 exit gate.
+    (file headers + `LICENSE`/`LICENSE.html`/`NOTICE`; all three carry full-edition entries, so
+    filter `LICENSE`, `LICENSE.html` and `NOTICE` down to the actual set when generating
+    `THIRD-PARTY-LICENSES.txt`). This is a preliminary text scan, **not** the binary/SBOM legal
+    review; the P0 no-GPL gate stays open until that review.
+  - `program/access2base.py`, `program/scriptforge.py`, `program/scriptforge.pyi`,
+    `share/Scripts/python/ScriptForgeHelper.py`, `share/basic/Access2Base/_License.xba` and
+    `share/basic/ScriptForge/__License.xba` (+ other SF* `__License.xba`) are **MPL-2.0 or
+    LGPL-3.0+** (take the MPL-2.0 branch when distributing). `share/numbertext/hr.sor`, `sh.sor`
+    and `sr.sor` carry **CC-BY-SA 3.0 + LGPL-3.0+** headers, while `LICENSE` lists libnumbertext
+    under **BSD-3-Clause**; record both and let the SBOM/legal review settle the notice text.
+  - `program/` bundles third-party shared libraries (non-exhaustive) under **LGPL/MPL/CPL/Apache/
+    MIT/BSD/ICU**: CLucene (LGPL/Apache), lpsolve/libwpd/libwpg/libwps/liblangtag/GPGME/
+    libassuan/libgpg-error (LGPL), libcmis (**MPL 1.1 / LGPL v2+ / GPL v2+** — choose MPL 1.1 or
+    LGPL v2+, not MPL-2.0), libmwaw/libstaroffice/librevenge/libodfgen/liborcus/libetonyek
+    (MPL), raptor2/rasqal/rdf (LGPL/Apache), CoinMP (CPL), PDFium/Skia (BSD), libxml2/libxslt/
+    lcms2/libcurl (MIT-style), ICU (ICU licence), MariaDB Connector/C in `libmysqlclo.so`
+    (LGPL-2.1; verify link mode in the SBOM), OpenLDAP (OpenLDAP licence), HSQLDB (HSQL/
+    BSD-style). They need notices + source offer (LGPL), the applicable MPL/CPL source notices
+    and SBOM/legal review for the P0 exit gate.
   - Excluded packages are mostly size/attack-surface savings (extensions, `pyuno`/Python core,
     dictionaries) and `ooofonts` (includes Culmus GPLv2 fonts and the Linux Libertine/Biolinum
     group — re-check font licences). The excluded Python core also carries vendored files with
