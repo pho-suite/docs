@@ -16,10 +16,19 @@ kiện nào.
 | `pho-theme` (package `craft-theme`) | craft-libs cùng rev | Token màu (theme.rs đọc mặc định suite theme) |
 | `pho-i18n`, `pho-i18n-build` (package `craft-i18n`, `craft-i18n-build`) | craft-libs cùng rev | Catalog tiếng Anh/tiếng Việt |
 | `pho-behavior` (package `craft-behavior`) | craft-libs cùng rev | `IconId` và hành vi UI dùng chung |
-| `pho-host` (package `craft-host`), `pho-window` (package `craft-window`, chỉ nếu P0 chọn `craft-window`), `pho-svg` (package `craft-svg`) | craft-libs cùng rev | Host, cửa sổ, icon SVG; `pho-svg` dùng `default-features = false`, feature `draw` |
+| `pho-host` (package `craft-host`), `pho-svg` (package `craft-svg`) | craft-libs cùng rev | Host, icon SVG; `pho-svg` dùng `default-features = false`, feature `draw` |
+| `pho-window` (package `craft-window`; feature `ui`; `appkit` trên macOS) | craft-libs cùng rev | A7: chính sách titlebar/khung (`ui`), bookkeeping `WindowList`/`WindowMenu`, khôi phục vị trí, dịch vụ AppKit macOS với `appkit` (con trỏ/chuột/modifier hệ thống, bỏ marked text, đo traffic light, cờ movable, menu native; no-op nơi khác); không tạo cửa sổ (viewport eframe/winit tạo); `restore::Store` của nó không dùng cho `window.json` tới khi upstream được vá (R3) |
 | `pho-pdf` (package `craft-pdf`) | craft-libs cùng rev | Xem trước PDF/print preview (hayro); `default-features = false`, features `read`, `interpret`, `raster` |
 | `serde`, `serde_json` | phiên bản ghim khi scaffold | Giao thức IPC |
 | LibreOffice/LOK | một phiên bản ghim (A3), MPL-2.0 | Lõi xử lý; đóng gói runtime mặc định (A2) |
+
+`pho-window` kéo theo các crate craft-libs `craft-atomic`, `craft-behavior`, `craft-host`,
+`craft-settings` (Windows: `craft-win32`; macOS với `appkit`: `craft-appkit`), cùng các crate
+bên thứ ba trực tiếp `serde`, `serde_json`, Linux/BSD `wayland-client`/`x11rb`, Windows
+`winsafe`/`raw-window-handle`, macOS `muda`/`objc2*`; các crate transit sâu hơn (vd `toml`,
+`toml_edit` qua `craft-settings`) vào `Cargo.lock` và audit license lúc scaffold. Các crate
+craft-libs trong bảng này là MIT OR Apache-2.0 (mặc định workspace); không phải mọi crate trong
+suite đều vậy (vd `craft-http-url` chỉ Apache-2.0) — kiểm từng crate trong SBOM.
 
 Trong `Cargo.toml`, crate upstream `craft-*` được alias `pho-*` như PHO Typeset; tên package gốc
 giữ trong `Cargo.lock`, `NOTICE` và `ATTRIBUTION.md` (dự kiến tạo ở scaffold). `[patch.crates-io]` ghim `hayro`,
@@ -31,11 +40,16 @@ giữ trong `Cargo.lock`, `NOTICE` và `ATTRIBUTION.md` (dự kiến tạo ở s
 
 ## 2. Ứng viên (chưa dùng)
 
+`craft-atomic` và `craft-settings` đến transit cùng `pho-window` (A7); chỉ khai báo trực tiếp ở
+cùng rev craft-libs khi lưu trữ của chính PHO Docs (`recent.json`/`settings.json`/recovery) dùng lại.
+Lưu trữ `window.json` chờ `pho_window::restore::Store` đã vá (đọc no-follow có giới hạn trên cùng
+handle và ghi temp+rename no-follow, kiểm kích thước/mode/chủ sở hữu/DACL) ở rev craft-libs mới — một lần bump pin R3 riêng; tới khi
+đó dùng `Store::in_memory()` (flush của runtime không ghi gì) và không lưu vị trí; không gọi
+`Store::at` hay dùng `craft-atomic` cho file này.
+
 | Thư viện | Thay / làm gì | Điều kiện |
 |---|---|---|
-| `craft-atomic` | Ghi file atomic tự viết | Không đổi hành vi lưu |
 | `craft-keymap`, `craft-menu` | Phím tắt và menu tự viết | Cần command catalog |
-| `craft-settings` | `settings.json` tự viết | Có migration khi cần |
 | `craft-proof` | Kiểm chính tả (nếu LOK không đủ) | Có từ điển, tích hợp i18n |
 | `craft-ai-core` | AI adapter | Ngoài v1; có scope mới |
 | `craft-control`, `craft-mcp*` | Tự động hóa/MCP | Mọi hành động UI đã là engine command |

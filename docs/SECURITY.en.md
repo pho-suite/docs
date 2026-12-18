@@ -11,8 +11,8 @@ architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
 
 - The user runs the app on their own machine; local-first data, no account, no server.
 - Documents opened from disk (ODT/DOCX/RTF/TXT), embedded objects/images, external links/`file://`/
-  DDE/OLE, file names, IPC messages from the core process, `recent.json`/`settings.json` and
-  recovery drafts are all **untrusted data**.
+  DDE/OLE, file names, IPC messages from the core process, `recent.json`/`settings.json`/
+  `window.json` and recovery drafts are all **untrusted data**.
 - The LibreOffice core is a large parser running in a separate process (`pho-docs-core`) that
   loads only the **session copy** of the user's document through an explicitly passed profile
   (`-env:UserInstallation=<file URL>`, a properly percent-encoded file URL built from
@@ -30,7 +30,7 @@ architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
 | Documents and files (`pho-docs-core`, `crates/core`, `engine`) | path traversal, symlink, FIFO, reparse point, TOCTOU, overwriting outside the chosen file, data loss, embedded macros/scripts, `file://`/DDE/OLE/external links, hostile hyperlinks, archive/XML bombs | one containment helper (lexical check: absolute/no `..`/`.`; open `O_NOFOLLOW` first, no `canonicalize()` before open); open-first copy, session-only load/export, conditional publish and `SourceChanged` per [ARCHITECTURE.en.md](ARCHITECTURE.en.md) §3.1, §3.3; file locking off (`UseLocking=false`); macros/scripts off, no auto-fetch, hyperlinks `http`/`https` only after confirmation; size caps; recovery drafts per §2/§3 and [ARCHITECTURE.en.md](ARCHITECTURE.en.md) §4 |
 | IPC and LOK bridge (`crates/protocol`, `pho-docs-core`) | malformed/oversized frames, integer overflow, oversized tiles, version mismatch, core crash/hang, `.uno:*` command outside the allowlist, abnormal args, pipe deadlock | version handshake, caps on size/tile count/command count + bounded queues, `.uno:*` allowlist + arg schema inside the bridge, timeout, process group + kill tree, core restart + recovery, paths restricted to user-chosen file/session/state |
 | External process (`crates/core`, `pho-docs-core`) | running unintended commands, failing to kill the tree, inheriting the user's profile/env, network access, trojaned system binary, memory/disk exhaustion | own process group, separate argv (no shell), per-instance profile `<state>/pho-docs/lo-profile/<id>/` passed explicitly via `-env:UserInstallation=file://...` (never derived from HOME/XDG/APPDATA), env allowlist on spawn + `TMPDIR`/`TEMP`/`TMP`/`HOME`/`XDG_*` pinned to the session dir, memory cap on RSS (Linux cgroup `memory.max`/RSS monitor, Windows Job Object, initial 2 GiB; `RLIMIT_AS` only as a generous fallback), per-file write cap (`RLIMIT_FSIZE`), runtime session-quota monitoring (kill core + clean on overrun), per-OS sandbox denying network (Linux Landlock/seccomp + deny network; macOS seatbelt `deny network`; Windows Job Object + AppContainer/Restricted Token — evaluated in P0), path/integrity check for a system LibreOffice fallback, cancel/timeout kills the whole group |
-| User storage (`recent.json`, `settings.json`, recovery) | symlink/FIFO/overwrite, file-permission leaks, size growth, crash loop from a draft | 0600/0700, atomic writes, caps (≤ 64 MiB per draft, ≤ 256 MiB total), autosave off only stops new drafts, drafts removed only after successful save or explicit user discard, never evict silently (over cap → refuse new draft + warning), breaker after 2 consecutive crashes stops auto-reopen and asks the user, never read symlinks/FIFOs |
+| User storage (`recent.json`, `settings.json`, `window.json`, recovery) | symlink/FIFO/overwrite, file-permission leaks, size growth, crash loop from a draft or placement store | 0600/0700, atomic writes, caps (`window.json` ≤ 64 KiB; recovery ≤ 64 MiB per draft, ≤ 256 MiB total), hardened `pho_window::restore::Store` for `window.json` (R3 craft-libs rev prerequisite; opaque keys, geometry only; Unix read `O_RDONLY\|O_NOFOLLOW\|O_NONBLOCK\|O_CLOEXEC`, `fstat` `S_ISREG`, `st_uid == geteuid()`, mode 0600 wider/wrong owner → refuse and ignore, bounded read ≤ 64 KiB on handle; Windows `FILE_FLAG_OPEN_REPARSE_POINT`, refuse reparse/non-regular, DACL only current user+SYSTEM, bounded ≤ 64 KiB; write serialized ≤ 64 KiB (over cap → refuse + warn), unique same-dir temp `O_WRONLY\|O_CREAT\|O_EXCL\|O_NOFOLLOW\|O_CLOEXEC` 0600 + fsync file + rename + fsync dir, unlink on failure, startup temp cleanup, Windows current-user+SYSTEM temp DACL verified before publish and result after replace (failure → remove/report file); interim `Store::in_memory()` writes nothing; no `Store::at`), autosave off only stops new drafts, drafts removed only after successful save or explicit user discard, never evict silently (over cap → refuse new draft + warning), breaker after 2 consecutive crashes stops auto-reopen and asks the user, never read symlinks/FIFOs |
 | Network/AI | sending document content out, leaking keys | no hidden network; request must be previewed + confirmed; hyperlinks `http`/`https` only after confirmation; AI outside v1; when added, keys only from env and never stored/logged |
 | Single-instance handoff (`apps/pho-docs`) | another user/spoofed sender passing paths, malformed/oversized frames, traversal/symlink/FIFO paths | per-user-only channel (macOS open-file event; Unix domain socket in a user-owned 0700 directory under `<state>/pho-docs/` or `$XDG_RUNTIME_DIR`, `chmod 0600` after bind, reject pre-existing paths/sockets not owned by the user, verify peer credentials (`SO_PEERCRED`/`getpeereid`); Windows named pipe per-user DACL + `PIPE_REJECT_REMOTE_CLIENTS`), length framing + size cap, received paths must be absolute, without `..`/`.`, with an allowed document extension (ODT/DOCX/RTF/TXT), not inside `<state>/pho-docs/` (lexical check with OS separator/case normalisation, reject non-canonical Windows `\\?\`/`\\.\`/UNC/drive-relative forms), then opened directly with `O_NOFOLLOW \| O_NONBLOCK \| O_CLOEXEC` + `S_ISREG` + size cap (Windows: refuse reparse points), no `canonicalize()` before open; after open, verify from the checked handle/parent directory that the file is not under `<state>/pho-docs/` |
 | UI/a11y | stuck focus, untranslated strings, core crash losing drafts | AccessKit tests, ui-check + i18n check, core in its own process, recovery |
@@ -48,7 +48,8 @@ architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
    explicit user discard, never silently evicted; over-cap documents get no new draft + a
    warning. Open/copy, conditional publish and `SourceChanged` procedure:
    [ARCHITECTURE.en.md](ARCHITECTURE.en.md) §3.1, §3.3.
-4. Every read/write path comes from a file the user chose or the state folder (session/recovery);
+4. Every read/write path comes from a file the user chose or the state folder
+   (session/recovery/window placement);
    check lexical containment (absolute/no `..`/`.`); open with `O_NOFOLLOW` first then verify (no
    `canonicalize()` before open); never treat a symlink/FIFO/reparse point as a valid file. The
    core never opens the user's file directly and never creates `.~lock.*` in the user's folder.
@@ -76,7 +77,8 @@ architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
    settings ≤ 1 MiB, session/temp ≤ 512 MiB per session and ≤ 1 GiB total, core memory ≤ 2 GiB
    initial on actual RSS (Linux cgroup `memory.max`/RSS monitor, Windows Job Object; `RLIMIT_AS` only as a generous fallback), per-file write cap (`RLIMIT_FSIZE`), with
    **runtime** session-quota monitoring that kills the core and cleans up on overrun. File, IPC,
-   tile and bounded IPC queues/backpressure caps are settled in P2.
+   tile and bounded IPC queues/backpressure caps are settled in P2. Planned with the hardened
+   placement store (P1): `window.json` ≤ 64 KiB.
 9. Licence: PHO Docs code (Rust, C++, docs) is `MIT OR Apache-2.0` with no GPL/LGPL/AGPL linked;
    P0 audits LibreOffice + bundled component licences — exclude GPL components from the bundled
    runtime, handle LGPL (dynamic link + notice + source), provide the MPL/CPL/CC-BY-SA/BSD/ICU/Apache/OpenLDAP notices per P0-SPIKE §7 for
@@ -120,11 +122,19 @@ architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
   points; size over cap; FIFO does not hang (`O_NONBLOCK` + `S_ISREG`); no `canonicalize()` before
   open; socket path pre-created/replaced by another user, socket/dir wrong mode, unverified peer
   credentials (must refuse/not hand off).
-- **Stores:** `recent.json`/`settings.json`/recovery as symlink/FIFO/corrupt/oversized; write
-  failure mid-rename; recovery causing a crash loop (after 2 crashes stop auto-reopen, ask the
-  user); total recovery cap reached (refuse new draft + warning, never evict existing drafts);
-  autosave off must not delete existing drafts; drafts removed only after successful save or
-  explicit user discard; session temp quota exceeded (cleanup/refuse).
+- **Stores:** `recent.json`/`settings.json`/`window.json`/recovery as symlink/FIFO/corrupt/
+  oversized (`window.json` over 64 KiB on read, or serialization over cap → write refused with
+  warning and old file kept; pre-existing mode wider than 0600 or wrong owner → refused on read
+  and replaced as an entry by a 0600 temp on the next save, write failure during placement
+  save); symlink/FIFO/reparse point swapped before `window.json` open (same-handle read, no path
+  re-open), Windows DACL broader than current user+SYSTEM refused, temp DACL verified before
+  publish and result after replace (failure removes/reports the file), or link swap at save time
+  (rename replaces the entry, never its target); write failure mid-rename (temp unlinked, parent
+  dir fsync); stale orphan temp file cleaned at startup; keys opaque (no path/document name in
+  `window.json`); recovery causing a crash loop (after 2 crashes stop
+  auto-reopen, ask the user); total recovery cap reached (refuse new draft + warning, never evict
+  existing drafts); autosave off must not delete existing drafts; drafts removed only after
+  successful save or explicit user discard; session temp quota exceeded (cleanup/refuse).
 - **Clipboard:** pasting HTML/RTF with tracking pixels/large images/over cap (filter/limit before
   it enters the document).
 - **UI:** missing i18n strings; control with no AccessKit name; focus trapped in a dialog; closing

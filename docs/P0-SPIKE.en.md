@@ -16,9 +16,9 @@ full Go yet:** P0 gates remain open — final SBOM/legal review for the provisio
 Linux set (§7; font policy A6 decided: bundle audited open-source Office-compatible fonts, never
 Microsoft proprietary or GPL/LGPL/AGPL fonts), product core bridge kill/restart (standalone LOK worker verified in
 §8), full Telex/VNI composition in the UI (`postKeyEvent` Unicode mapping is verified in §9),
-the multi-window stack decision (`eframe` viewports vs `craft-window`), and the 3-OS survey has
-not run. Linux seccomp network sandbox is verified in §10; Landlock/filesystem and macOS/Windows
-sandbox checks remain P5 work.
+and the 3-OS survey has not run. A7 is decided (`craft-window` for frame policy/bookkeeping/
+restore alongside eframe/winit viewports), planned for P1–P3 and not tested here. Linux seccomp network sandbox is verified in §10; Landlock/filesystem and
+macOS/Windows sandbox checks remain P5 work.
 
 ## 2. Environment and method
 
@@ -127,13 +127,16 @@ run is in §7.
 
 - **Still open in P0:** final SBOM/legal review (including the A6 font bundle audit) for the
   provisional 6-package Linux set (§7), product core bridge kill/restart (spike worker verified
-  in §8), 3-OS survey
-  (macOS/Windows not run) and the multi-window stack decision (eframe viewports vs
-  `craft-window`). Linux network seccomp is verified (§10); Landlock/filesystem and
-  macOS/Windows sandbox integration is P5.
-- **P1/P2:** scaffold Rust per `BUILD-PLAN`, feed these findings into the C++ bridge
-  (`-env:UserInstallation`, `postWindowExtTextInputEvent`, `getTileMode`, state callbacks,
-  `UseLocking=false`, `.uno:*` allowlist), add the negative tests from SECURITY §4.
+  in §8), and 3-OS survey (macOS/Windows not run).
+  Linux network seccomp is verified (§10); Landlock/filesystem and macOS/Windows sandbox
+  integration is P5.
+- **P1/P2/P3:** scaffold Rust per `BUILD-PLAN`; wire `craft-window` (A7: frame policy in P1,
+  `WindowList` with document windows in P2, `WindowMenu`/smoke test in P3; eframe/winit viewports
+  create the windows) and hardened-persistence `craft-window` placement store in P1 (R3 craft-libs
+  prerequisite; `Store::in_memory()` until then); feed these
+  findings into the C++ bridge (`-env:UserInstallation`, `postWindowExtTextInputEvent`,
+  `getTileMode`, state callbacks, `UseLocking=false`, `.uno:*` allowlist), add the negative tests
+  from SECURITY §4.
 
 ## 6. Licence decision (2026-12-18)
 
