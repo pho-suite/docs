@@ -31,6 +31,13 @@ Conventions:
   the top. Exceptions: `SECURITY.md` is English only; root `README.md` and `docs/README.md` are
   English-only index files (both carry an "Updated" date).
 - Every change states its risk class (R0–R3) and follows `docs/SECURE-SDLC.vi.md`.
+- Triage review findings before fixing them. Fix only a finding that is inside the PR's stated
+  scope and either contradicts an approved decision or existing code/docs, is factually wrong, or
+  is a broken link/date/count. A finding that asks for implementation or API detail of code not
+  yet written MUST be deferred (open question / P1–P2 note); prefer deleting the vague claim or
+  marking it planned over adding more spec. Re-review after real fixes, but stop once the
+  remaining findings are all out of scope or deferred; if findings still do not shrink after two
+  review rounds, stop and ask the user (split or narrow the PR) instead of continuing the loop.
 - Agents are untrusted contributors: never merge, tag or publish, move a pinned revision, or weaken
   trust, sandbox or size limits without human approval.
 - License: PHO Docs code is `MIT OR Apache-2.0` (`LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`). Do
