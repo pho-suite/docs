@@ -99,10 +99,11 @@ run is in §7.
   (rough counts: 68 "GNU General Public License", 4 "GNU Affero General Public License"). Because
   A5 excludes **GPL** components from the bundled runtime (LGPL only with dynamic link + notice +
   source; MPL-2.0 needs the source notice), **the full tarball cannot be bundled**; select a
-  minimal package set; drop extensions and the Python core; then for the remaining scripts,
-  LGPL/MPL/CPL/BSD/ICU libraries and the statically linked MariaDB connector follow the
-  obligations recorded in §7, and complete the SBOM/legal review and font policy as the P0 exit
-  gate.
+  minimal package set; drop extensions and the Python core; then satisfy A5 across the remaining
+  scripts and libraries recorded in §7 — LGPL dynamic-link + notice + source (strip or relink the
+  statically linked MariaDB connector), MPL/MPL-1.1/CPL/BSD/ICU notices and MPL/CPL source
+  notices — and complete the final SBOM/legal review and font policy for the provisional Linux
+  6-package set as the P0 exit gate.
 - **Sandbox:** `unshare -n` is not permitted in this environment (`Operation not permitted`), so
   network denial/Landlock/Job Object remain plan-only; verify in P5/a capable host.
 
@@ -131,28 +132,41 @@ Checked the official 42-package tarball and tried a minimal Writer + LOK set:
 
 | Package | Deb | Role |
 |---|---|---|
-| `libreoffice26.8-ure` | 13M | URE runtime |
-| `libobasis26.8-core` | 89M | core, `libmergedlo.so`, shared config |
-| `libobasis26.8-writer` | 3.8M | Writer + ODT/DOCX/RTF/TXT filters |
-| `libobasis26.8-en-us` | 80K | English language pack |
-| `libreoffice26.8` | 604K | launcher/config/licence/notice |
-| `libobasis26.8-libreofficekit-data` | 4K | LOK data |
+| `libreoffice26.8-ure` | 12.4 MiB | URE runtime |
+| `libobasis26.8-core` | 88.1 MiB | core, `libmergedlo.so`, shared config |
+| `libobasis26.8-writer` | 3.7 MiB | Writer + ODT/DOCX/RTF/TXT filters |
+| `libobasis26.8-en-us` | 77 KiB | English language pack |
+| `libreoffice26.8` | 601 KiB | launcher/config/licence/notice |
+| `libobasis26.8-libreofficekit-data` | 1.9 KiB | LOK data |
 
-- Total 6 packages ~107 MB deb / 391 MB extracted. Main exclusions include Base/Calc/Impress/
-  Math/Draw, extensions (script providers, mediawiki, nlpsolver, pdf-import, report-builder),
-  `pyuno`/Python core, dictionaries, images, `libobasis26.8-ooofonts`, plus the other dropped
-  packages (`ooolinguistic`, `graphicfilter`, `xsltfilter`, `firebird`, `postgresql-sdbc`,
-  `onlineupdate`, `librelogo`, `ogltrans`, `gnome-integration`, `kde-integration`,
-  `libreoffice26.8-debian-menus`, `libreoffice26.8-en-us`).
-- Re-ran the spike with the 6 packages (fresh session/profile): exit 0; ODT/DOCX/RTF/TXT load,
+- Total 6 `.deb` files: 104.9 MiB (110.0 MB decimal); 391 MB extracted tree. Main exclusions
+  include Base/Calc/Impress/Math/Draw, extensions (script providers, mediawiki, nlpsolver,
+  pdf-import, report-builder), `pyuno`/Python core, dictionaries, images,
+  `libobasis26.8-ooofonts`, plus the other dropped packages (`ooolinguistic`, `graphicfilter`,
+  `xsltfilter`, `firebird`, `postgresql-sdbc`, `onlineupdate`, `librelogo`, `ogltrans`,
+  `gnome-integration`, `kde-integration`, `libreoffice26.8-debian-menus`, `libreoffice26.8-en-us`,
+  `libreoffice26.8-writer`).
+- **Not dependency-closed:** this is a hand-extracted tree (`dpkg-deb -x` does not enforce
+  `Depends`). `libobasis26.8-core` declares `Depends: libobasis26.8-ooofonts`, and
+  `libreoffice26.8` declares `Depends: libobasis26.8-images`; installing these six debs with
+  dpkg/apt would pull the excluded `ooofonts` (GPLv2 Culmus fonts) back in. P5 must repackage a
+  curated runtime (or bundle permissive fonts) without those Depends and audit the
+  dependency-closed set; this is a provisional Linux baseline, not the final bundle.
+- Re-ran `lok_spike` with the 6 packages (fresh session/profile): exit 0; ODT/DOCX/RTF/TXT load,
   `paintTile` (BGRA), ODT save keeping content, PDF export, clipboard and multi-document all
   passed. `lok_init` 1068 ms; load 7–247 ms; paint 3–22 ms; ODT save 155–171 ms; PDF 4–6 ms.
-  Without `ooofonts`, rendering used system fonts (still produced non-empty tiles).
+  Without `ooofonts`, rendering used system fonts (still produced non-empty tiles). Also ran
+  `probe2` and `probe3` on the same 6-package set: selection (`getTextSelection` after
+  SelectAll: 123 bytes UTF-8), paste token, `ExtTextInput` "xin chào", `.uno:Bold` bold spans,
+  `STATE_CHANGED` callbacks and accessibility focused paragraph all passed; raw-char
+  `postKeyEvent` still did not type.
 - Preliminary licence audit of the 6-package set:
   - A source-header/licence-entry scan found no required GPL/AGPL file or component in this set
-    (file headers + `LICENSE`/`LICENSE.html`/`NOTICE`; all three carry full-edition entries, so
-    filter `LICENSE`, `LICENSE.html` and `NOTICE` down to the actual set when generating
-    `THIRD-PARTY-LICENSES.txt`). This is a preliminary text scan, **not** the binary/SBOM legal
+    (file headers + `LICENSE`/`LICENSE.html`/`NOTICE`; `LICENSE` and `LICENSE.html` carry
+    full-edition entries, so filter those to the actual set when generating
+    `THIRD-PARTY-LICENSES.txt`; review `NOTICE` entry-by-entry: keep Redland, which is bundled
+    under the Apache-2.0 branch, and remove/verify excluded entries such as Apache Lucene,
+    BeanShell and OpenSSL). This is a preliminary text scan, **not** the binary/SBOM legal
     review; the P0 no-GPL gate stays open until that review.
   - `program/access2base.py`, `program/scriptforge.py`, `program/scriptforge.pyi`,
     `share/Scripts/python/ScriptForgeHelper.py`, `share/basic/Access2Base/_License.xba` and

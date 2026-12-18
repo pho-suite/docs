@@ -96,15 +96,16 @@ Số dưới đây đo trên bản giải nén đầy đủ 42 gói (baseline); 
   General Public License", 4 "GNU Affero General Public License"). Vì A5 cấm thành phần **GPL**
   trong runtime đóng gói (LGPL chỉ được link động kèm notice + nguồn; MPL-2.0 cần thông báo
   nguồn), **không thể đóng gói nguyên tarball**; cần chọn tập gói tối thiểu, loại extension và
-  Python core; với các script còn lại, thư viện LGPL/MPL/CPL/BSD/ICU và connector MariaDB liên
-  kết tĩnh, theo các nghĩa vụ ở mục 7; hoàn tất SBOM/legal review và font policy làm gate đóng
-  P0.
+  Python core; sau đó đáp ứng A5 trên các script và thư viện còn lại ở mục 7 — LGPL dynamic-link
+  + notice + source (loại bỏ hoặc relink connector MariaDB liên kết tĩnh), notice MPL/MPL-1.1/
+  CPL/BSD/ICU và thông báo nguồn MPL/CPL — và hoàn tất SBOM/legal review cuối + font policy cho
+  tập 6 gói Linux tạm thời làm gate đóng P0.
 - **Sandbox:** `unshare -n` không được phép trong môi trường này (`Operation not permitted`),
   nên phần chặn mạng/Landlock/Job Object vẫn chỉ là kế hoạch; kiểm ở P5/host hỗ trợ.
 
 ## 5. Việc tiếp theo
 
-- **P0 còn mở:** chốt SBOM/legal + font policy cho tập 6 gói Linux tạm thời (mục 7), test
+- **P0 còn mở:** SBOM/legal review cuối + font policy cho tập 6 gói Linux tạm thời (mục 7), test
   kill/restart tiến trình lõi, xác nhận sandbox mạng trên máy hỗ trợ, khảo sát 3 OS
   (macOS/Windows chưa chạy), trả lời `postKeyEvent` mapping và quyết định nền đa cửa sổ
   (`eframe` viewports vs `craft-window`).
@@ -127,29 +128,39 @@ kết hợp (AGPL-3.0 chỉ đặt ra nếu sau này có dịch vụ mạng).
 
 | Gói | Deb | Vai trò |
 |---|---|---|
-| `libreoffice26.8-ure` | 13M | URE runtime |
-| `libobasis26.8-core` | 89M | lõi, `libmergedlo.so`, config chia sẻ |
-| `libobasis26.8-writer` | 3.8M | Writer + filter DOCX/RTF/TXT/ODT |
-| `libobasis26.8-en-us` | 80K | gói ngôn ngữ tiếng Anh |
-| `libreoffice26.8` | 604K | launcher/config/license/notice |
-| `libobasis26.8-libreofficekit-data` | 4K | dữ liệu LOK |
+| `libreoffice26.8-ure` | 12.4 MiB | URE runtime |
+| `libobasis26.8-core` | 88.1 MiB | lõi, `libmergedlo.so`, config chia sẻ |
+| `libobasis26.8-writer` | 3.7 MiB | Writer + filter DOCX/RTF/TXT/ODT |
+| `libobasis26.8-en-us` | 77 KiB | gói ngôn ngữ tiếng Anh |
+| `libreoffice26.8` | 601 KiB | launcher/config/license/notice |
+| `libobasis26.8-libreofficekit-data` | 1.9 KiB | dữ liệu LOK |
 
-- Tổng 6 gói ~107 MB deb / 391 MB sau giải nén. Loại chính gồm Base/Calc/Impress/Math/Draw,
-  extensions (script providers, mediawiki, nlpsolver, pdf-import, report-builder), `pyuno`/
-  Python core, dictionaries, images, `libobasis26.8-ooofonts`, cùng các gói bị loại khác
-  (`ooolinguistic`, `graphicfilter`, `xsltfilter`, `firebird`, `postgresql-sdbc`, `onlineupdate`,
-  `librelogo`, `ogltrans`, `gnome-integration`, `kde-integration`, `libreoffice26.8-debian-menus`,
-  `libreoffice26.8-en-us`).
-- Chạy lại spike với tập 6 gói (session/profile mới): exit 0; ODT/DOCX/RTF/TXT load,
+- Tổng 6 file `.deb`: 104.9 MiB (110.0 MB thập phân); cây giải nén 391 MB. Loại chính gồm
+  Base/Calc/Impress/Math/Draw, extensions (script providers, mediawiki, nlpsolver, pdf-import,
+  report-builder), `pyuno`/Python core, dictionaries, images, `libobasis26.8-ooofonts`, cùng các
+  gói bị loại khác (`ooolinguistic`, `graphicfilter`, `xsltfilter`, `firebird`, `postgresql-sdbc`,
+  `onlineupdate`, `librelogo`, `ogltrans`, `gnome-integration`, `kde-integration`,
+  `libreoffice26.8-debian-menus`, `libreoffice26.8-en-us`, `libreoffice26.8-writer`).
+- **Chưa dependency-closed:** đây là cây giải nén tay (`dpkg-deb -x` không kiểm `Depends`).
+  `libobasis26.8-core` khai báo `Depends: libobasis26.8-ooofonts`, còn `libreoffice26.8` khai báo
+  `Depends: libobasis26.8-images`; cài 6 deb này bằng dpkg/apt sẽ kéo lại `ooofonts` (font Culmus
+  GPLv2) đã bị loại. P5 phải repackage runtime đã chọn (hoặc bundle font permissive) không kèm
+  các Depends đó và audit tập dependency-closed; đây là baseline Linux tạm thời, chưa phải
+  bundle cuối.
+- Chạy lại `lok_spike` với tập 6 gói (session/profile mới): exit 0; ODT/DOCX/RTF/TXT load,
   `paintTile` (BGRA), lưu ODT giữ nội dung, xuất PDF, clipboard, đa tài liệu đều đạt.
   `lok_init` 1068 ms; load 7–247 ms; paint 3–22 ms; save ODT 155–171 ms; PDF 4–6 ms. Không có
-  `ooofonts`, render dùng font hệ thống (vẫn ra tile không rỗng).
+  `ooofonts`, render dùng font hệ thống (vẫn ra tile không rỗng). Chạy thêm `probe2` và `probe3`
+  trên cùng tập 6 gói: chọn văn bản (`getTextSelection` sau SelectAll: 123 byte UTF-8), paste
+  token, `ExtTextInput` "xin chào", `.uno:Bold` tạo span đậm, callback `STATE_CHANGED` và
+  accessibility focused paragraph đều đạt; `postKeyEvent` char thô vẫn không gõ chữ.
 - Audit license sơ bộ tập 6 gói:
   - Quét header/licence-entry chưa thấy file/thành phần GPL/AGPL bắt buộc trong tập này (header
-    file + `LICENSE`/`LICENSE.html`/`NOTICE`; cả ba chứa mục của bản đầy đủ nên phải lọc
-    `LICENSE`, `LICENSE.html`, `NOTICE` về đúng tập thật khi tạo `THIRD-PARTY-LICENSES.txt`). Đây
-    chỉ là quét text sơ bộ, **chưa phải** binary/SBOM legal review; gate không-GPL của P0 vẫn mở
-    cho tới review đó.
+    file + `LICENSE`/`LICENSE.html`/`NOTICE`; `LICENSE` và `LICENSE.html` chứa mục của bản đầy
+    đủ nên phải lọc về đúng tập thật khi tạo `THIRD-PARTY-LICENSES.txt`; duyệt `NOTICE` từng
+    mục: giữ Redland (có trong bundle theo nhánh Apache-2.0), loại/kiểm lại mục của thành phần
+    đã loại như Apache Lucene, BeanShell, OpenSSL). Đây chỉ là quét text sơ bộ, **chưa phải**
+    binary/SBOM legal review; gate không-GPL của P0 vẫn mở cho tới review đó.
   - `program/access2base.py`, `program/scriptforge.py`, `program/scriptforge.pyi`,
     `share/Scripts/python/ScriptForgeHelper.py`, `share/basic/Access2Base/_License.xba` và
     `share/basic/ScriptForge/__License.xba` (+ các `__License.xba` SF* khác) là **MPL-2.0 hoặc
