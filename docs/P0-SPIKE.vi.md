@@ -123,11 +123,11 @@ Số dưới đây đo trên bản giải nén đầy đủ 42 gói (baseline); 
   (mục 7), kill/restart cầu nối core sản phẩm (worker spike đã kiểm ở mục 8), khảo sát 3 OS
   (macOS/Windows chưa chạy). Seccomp mạng Linux đã kiểm (§10); tích hợp Landlock/filesystem
   và sandbox macOS/Windows thuộc P5.
-- **P1/P2/P3:** scaffold Rust theo `BUILD-PLAN`; nối `craft-window` (A7: chính sách khung và
-  store khôi phục ở P1, `WindowList` với cửa sổ tài liệu ở P2, `WindowMenu`/smoke test ở P3;
-  viewport eframe/winit tạo cửa sổ); import các phát hiện trên vào cầu nối C++ (profile
-  `-env:UserInstallation`, `postWindowExtTextInputEvent`, `getTileMode`, callback trạng thái,
-  `UseLocking=false`, allowlist `.uno:*`), test âm tính theo SECURITY §4.
+- **P1/P2/P3:** scaffold Rust theo `BUILD-PLAN`; nối `craft-window` (A7: chính sách khung ở P1,
+  `WindowList` với cửa sổ tài liệu ở P2, `WindowMenu`/smoke test ở P3; viewport eframe/winit tạo
+  cửa sổ) và store vị trí `window.json` có kiểm tra phía app ở P1; import các phát hiện trên vào
+  cầu nối C++ (profile `-env:UserInstallation`, `postWindowExtTextInputEvent`, `getTileMode`,
+  callback trạng thái, `UseLocking=false`, allowlist `.uno:*`), test âm tính theo SECURITY §4.
 
 ## 6. Quyết định license (2026-12-18)
 

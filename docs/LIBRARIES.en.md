@@ -17,7 +17,7 @@ and under what conditions.
 | `pho-i18n`, `pho-i18n-build` (package `craft-i18n`, `craft-i18n-build`) | craft-libs same rev | English/Vietnamese catalogs |
 | `pho-behavior` (package `craft-behavior`) | craft-libs same rev | `IconId` and shared UI behaviour |
 | `pho-host` (package `craft-host`), `pho-svg` (package `craft-svg`) | craft-libs same rev | Host, SVG icon; `pho-svg` uses `default-features = false`, feature `draw` |
-| `pho-window` (package `craft-window`; features `ui`; `appkit` for the macOS menu) | craft-libs same rev | A7: titlebar/frame policy (`ui`), `WindowList`/`WindowMenu` bookkeeping, placement restore, macOS native menu (`appkit`; no-op elsewhere); creates no windows (eframe/winit viewports do) |
+| `pho-window` (package `craft-window`; feature `ui`; `appkit` on macOS) | craft-libs same rev | A7: titlebar/frame policy (`ui`), `WindowList`/`WindowMenu` bookkeeping, placement restore, macOS AppKit services with `appkit` (system pointer/buttons/modifiers, discard marked text, traffic-light measure, movable flag, native menu; no-op elsewhere); creates no windows (eframe/winit viewports do); its `restore::Store` is not used for `window.json` until upstream-hardened (R3) |
 | `pho-pdf` (package `craft-pdf`) | craft-libs same rev | PDF preview/print preview (hayro); `default-features = false`, features `read`, `interpret`, `raster` |
 | `serde`, `serde_json` | pinned at scaffold | IPC protocol |
 | LibreOffice/LOK | one pinned version (A3), MPL-2.0 | Processing core; bundled runtime by default (A2) |
@@ -43,7 +43,9 @@ fork <https://github.com/storytold/winit>; PHO Docs code is `MIT OR Apache-2.0`.
 
 `craft-atomic` and `craft-settings` arrive transitively with `pho-window` (A7); declare them
 directly at the same craft-libs rev only when PHO Docs's own storage (`recent.json`/
-`settings.json`/recovery) reuses them.
+`settings.json`/recovery) reuses them. The app-side checked `window.json` store uses its own
+no-follow temp+rename and does not use `craft-atomic` or `Store::at` while upstream resolves
+destination links/reads unfollowed; adopting upstream hardening is a separate R3 rev bump.
 
 | Library | To replace / do | Condition |
 |---|---|---|

@@ -17,7 +17,7 @@ kiện nào.
 | `pho-i18n`, `pho-i18n-build` (package `craft-i18n`, `craft-i18n-build`) | craft-libs cùng rev | Catalog tiếng Anh/tiếng Việt |
 | `pho-behavior` (package `craft-behavior`) | craft-libs cùng rev | `IconId` và hành vi UI dùng chung |
 | `pho-host` (package `craft-host`), `pho-svg` (package `craft-svg`) | craft-libs cùng rev | Host, icon SVG; `pho-svg` dùng `default-features = false`, feature `draw` |
-| `pho-window` (package `craft-window`; feature `ui`; `appkit` cho menu macOS) | craft-libs cùng rev | A7: chính sách titlebar/khung (`ui`), bookkeeping `WindowList`/`WindowMenu`, khôi phục vị trí, menu native macOS (`appkit`; no-op nơi khác); không tạo cửa sổ (viewport eframe/winit tạo) |
+| `pho-window` (package `craft-window`; feature `ui`; `appkit` trên macOS) | craft-libs cùng rev | A7: chính sách titlebar/khung (`ui`), bookkeeping `WindowList`/`WindowMenu`, khôi phục vị trí, dịch vụ AppKit macOS với `appkit` (con trỏ/chuột/modifier hệ thống, bỏ marked text, đo traffic light, cờ movable, menu native; no-op nơi khác); không tạo cửa sổ (viewport eframe/winit tạo); `restore::Store` của nó không dùng cho `window.json` tới khi upstream được vá (R3) |
 | `pho-pdf` (package `craft-pdf`) | craft-libs cùng rev | Xem trước PDF/print preview (hayro); `default-features = false`, features `read`, `interpret`, `raster` |
 | `serde`, `serde_json` | phiên bản ghim khi scaffold | Giao thức IPC |
 | LibreOffice/LOK | một phiên bản ghim (A3), MPL-2.0 | Lõi xử lý; đóng gói runtime mặc định (A2) |
@@ -42,6 +42,9 @@ giữ trong `Cargo.lock`, `NOTICE` và `ATTRIBUTION.md` (dự kiến tạo ở s
 
 `craft-atomic` và `craft-settings` đến transit cùng `pho-window` (A7); chỉ khai báo trực tiếp ở
 cùng rev craft-libs khi lưu trữ của chính PHO Docs (`recent.json`/`settings.json`/recovery) dùng lại.
+Store `window.json` có kiểm tra phía app dùng temp+rename no-follow riêng và không dùng
+`craft-atomic` hay `Store::at` khi upstream còn theo link đích/đọc không no-follow; nhận bản vá
+upstream là một lần bump rev R3 riêng.
 
 | Thư viện | Thay / làm gì | Điều kiện |
 |---|---|---|

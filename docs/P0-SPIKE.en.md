@@ -130,11 +130,12 @@ run is in §7.
   in §8), and 3-OS survey (macOS/Windows not run).
   Linux network seccomp is verified (§10); Landlock/filesystem and macOS/Windows sandbox
   integration is P5.
-- **P1/P2/P3:** scaffold Rust per `BUILD-PLAN`; wire `craft-window` (A7: frame policy and
-  restore store in P1, `WindowList` with document windows in P2, `WindowMenu`/smoke test in P3;
-  eframe/winit viewports create the windows); feed these findings into the C++ bridge
-  (`-env:UserInstallation`, `postWindowExtTextInputEvent`, `getTileMode`, state callbacks,
-  `UseLocking=false`, `.uno:*` allowlist), add the negative tests from SECURITY §4.
+- **P1/P2/P3:** scaffold Rust per `BUILD-PLAN`; wire `craft-window` (A7: frame policy in P1,
+  `WindowList` with document windows in P2, `WindowMenu`/smoke test in P3; eframe/winit viewports
+  create the windows) and the app-side checked `window.json` placement store in P1; feed these
+  findings into the C++ bridge (`-env:UserInstallation`, `postWindowExtTextInputEvent`,
+  `getTileMode`, state callbacks, `UseLocking=false`, `.uno:*` allowlist), add the negative tests
+  from SECURITY §4.
 
 ## 6. Licence decision (2026-12-18)
 
