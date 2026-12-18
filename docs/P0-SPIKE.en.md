@@ -13,10 +13,10 @@ processing core, initial performance numbers, and findings that feed the plan/ar
 (ODT/DOCX/RTF/TXT), tile rendering, text editing (including Vietnamese via `ExtTextInput`),
 selection/copy/paste, ODT save and PDF export, and multiple documents in one process. **Not a
 full Go yet:** P0 gates remain open — final SBOM/legal review + font policy for the provisional
-6-package Linux set (§7), a core kill/restart test (not run), network sandbox could not be
-measured in this environment, `postKeyEvent` mapping (still open in P0; full Telex/VNI
-composition in P2), the multi-window stack decision (`eframe` viewports vs `craft-window`), and
-the 3-OS survey has not run.
+6-package Linux set (§7), product core bridge kill/restart (standalone LOK worker verified in
+§8), network sandbox could not be measured in this environment, `postKeyEvent` mapping (still
+open in P0; full Telex/VNI composition in P2), the multi-window stack decision (`eframe`
+viewports vs `craft-window`), and the 3-OS survey has not run.
 
 ## 2. Environment and method
 
@@ -112,7 +112,8 @@ run is in §7.
 ## 5. Next steps
 
 - **Still open in P0:** final SBOM/legal review + font policy for the provisional 6-package
-  Linux set (§7), core kill/restart test, network-sandbox verification on a capable host, 3-OS survey
+  Linux set (§7), product core bridge kill/restart (spike worker verified in §8),
+  network-sandbox verification on a capable host, 3-OS survey
   (macOS/Windows not run), `postKeyEvent` mapping, and the multi-window stack decision (eframe
   viewports vs `craft-window`).
 - **P1/P2:** scaffold Rust per `BUILD-PLAN`, feed these findings into the C++ bridge
@@ -208,3 +209,30 @@ Checked the official 42-package tarball and tried a minimal Writer + LOK set:
   build the SBOM/`THIRD-PARTY-LICENSES.txt` from the actual set, legal review as the P0 exit
   gate. This 6-package set is the Linux baseline (provisional); P5 repeats the component/licence
   audit for the macOS/Windows packages after the 3-OS survey, and re-audits the repackaged Linux bundle (stripped/relinked MariaDB, bundled or declared host libraries, chosen fonts); re-audit whenever the package set changes.
+
+## 8. Kill/restart and supervisor spike (2026-12-18)
+
+Harness: `spike/p0-lok/lok_worker.cpp` (long-lived worker: `lok_init_2` → load
+`session-*/source.odt` → paint → read commands on stdin) and `spike/p0-lok/supervisor_spike.py`
+(spawn in its own session/process group with the env allowlist, fresh session/profile dirs per
+instance, kill and restart). Run against the 6-package minimal set (§7) with
+`sample/p0/hello.odt` copied into each session dir.
+
+| Case | Result |
+|---|---|
+| I1 spawn → load+paint ready | 1657 ms (`init_ready_ms` 1633), nonzero 241906; paint command 0 ms (cached) |
+| I1 SIGKILL process group | rc -9, `group_left=[]`, source ODT SHA-256 unchanged |
+| I2 hung worker (SIGSTOP group, T state) | group alive while stopped; SIGKILL → rc -9, `group_left=[]` |
+| I3 restart → ready | 1096 ms (`init_ready_ms` 1094); paint OK (nonzero 241906) |
+| I3 graceful `quit` | `BYE`, rc 0, `group_left=[]` |
+
+The supervisor asserts READY/PAINTED prefixes, non-zero pixels, kill return codes, empty process
+group, stopped state `T` for I2 and unchanged source hashes, and exits non-zero on any mismatch
+(latest run: `ALL CHECKS PASSED`).
+
+- Each instance used a fresh temp dir (`inst-<n>-*/session`, `inst-<n>-*/profile`) with path
+  URLs; stale profiles from killed instances were not required or reused.
+- After SIGKILL/SIGSTOP-kill no process remained in the worker's process group (no orphaned LOK
+  child processes in this setup), and the source copy in the session dir stayed byte-identical.
+- Restart uses a new worker process; measured spawn→ready ~1.2 s (after first cold init ~1.8 s).
+  Recovery-draft UI flow is P2, not exercised here.
