@@ -14,9 +14,9 @@ processing core, initial performance numbers, and findings that feed the plan/ar
 selection/copy/paste, ODT save and PDF export, and multiple documents in one process. **Not a
 full Go yet:** P0 gates remain open — final SBOM/legal review + font policy for the provisional
 6-package Linux set (§7), product core bridge kill/restart (standalone LOK worker verified in
-§8), network sandbox could not be measured in this environment, `postKeyEvent` mapping (still
-open in P0; full Telex/VNI composition in P2), the multi-window stack decision (`eframe`
-viewports vs `craft-window`), and the 3-OS survey has not run.
+§8), network sandbox could not be measured in this environment, full Telex/VNI composition in
+the UI (`postKeyEvent` Unicode mapping is verified in §9), the multi-window stack decision
+(`eframe` viewports vs `craft-window`), and the 3-OS survey has not run.
 
 ## 2. Environment and method
 
@@ -68,8 +68,10 @@ run is in §7.
   `.uno:StateAccessibilityCheck`. No `.uno:Bold` state callback was observed in this run.
 - Multiple documents in one process: ODT + DOCX loaded and `paintTile`d (256×256) in the same
   `lok_init`.
-- Lock files: no `.~lock.*` or `*lock*` in the session dir after load/save (still set
-  `UseLocking=false` in the real profile).
+- Lock files: loading creates `.~lock.source.odt#` inside the session dir next to the copy (not
+  in the user's folder); destroying the document removes it. SIGKILL/SIGSTOP-kill leaves the
+  lock/profile in that instance's session dir for startup cleanup; the real profile sets
+  `UseLocking=false`.
 - Profile: the profile tree was created exactly at the explicit URL (`<…>/profile/run1/...`);
   `HOME` only had an empty `.config`, no LibreOffice profile.
 
@@ -91,9 +93,15 @@ run is in §7.
   `listPrefixLength`), `getA11yCaretPosition()`, and `LOK_CALLBACK_A11Y_*` callbacks; no full
   accessible-tree dump API. The text fallback (SelectAll/getTextSelection + AccessKit text) is
   needed; `getSelectionTypeAndText` returned 0/null in this attempt.
-- **`postKeyEvent` with raw char codes does not type text** (`X`/`Y`/`Z` did not appear in the
-  saved ODT). A minimal key-mapping proof is still open in P0; full virtual-key/char-code mapping (and Telex/VNI composition) needs P2 work;
-  `ExtTextInput` is the working path for composed text.
+- **`postKeyEvent` mapping verified (§9):** text is inserted from a nonzero Unicode codepoint
+  in `nCharCode` (`'X'`=88, `'à'`=U+00E0); `nKeyCode`=0 is the recommended value but does not
+  gate insertion (`'X'` with key code 88 also inserts `XXX`), while `nCharCode`=0 with a real
+  VCL key code (`KEY_X`=535) inserts nothing. Events are asynchronous
+  (`SfxLokHelper::postKeyEventAsync`), so the queue must be pumped (`paintTile`/event loop or
+  unipoll `runLoop`) before reading back. Vietnamese precomposed codepoints insert correctly
+  ("Xin chào " after AutoCorrect capitalizes the sentence start). `postWindowKeyEvent` with
+  window id 0 did not insert in this spike. Telex/VNI composition stays client/OS-IME-side (or
+  `postWindowExtTextInputEvent`); full UI composition is P2 work.
 - **Explicit profile:** `lok_init_2` accepted the file URL profile and used that directory; on
   Linux it did not create a profile under `HOME`.
 - **Official package licences:** the full tarball has 42 debs including Python core,
@@ -114,8 +122,8 @@ run is in §7.
 - **Still open in P0:** final SBOM/legal review + font policy for the provisional 6-package
   Linux set (§7), product core bridge kill/restart (spike worker verified in §8),
   network-sandbox verification on a capable host, 3-OS survey
-  (macOS/Windows not run), `postKeyEvent` mapping, and the multi-window stack decision (eframe
-  viewports vs `craft-window`).
+  (macOS/Windows not run) and the multi-window stack decision (eframe viewports vs
+  `craft-window`).
 - **P1/P2:** scaffold Rust per `BUILD-PLAN`, feed these findings into the C++ bridge
   (`-env:UserInstallation`, `postWindowExtTextInputEvent`, `getTileMode`, state callbacks,
   `UseLocking=false`, `.uno:*` allowlist), add the negative tests from SECURITY §4.
@@ -165,8 +173,8 @@ Checked the official 42-package tarball and tried a minimal Writer + LOK set:
   Without `ooofonts`, rendering used system fonts (still produced non-empty tiles). Also ran
   `probe2` and `probe3` on the same 6-package set: selection (`getTextSelection` after
   SelectAll: 123 bytes UTF-8), paste token, `ExtTextInput` "xin chào", `.uno:Bold` bold spans,
-  `STATE_CHANGED` callbacks and accessibility focused paragraph all passed; raw-char
-  `postKeyEvent` still did not type.
+  `STATE_CHANGED` callbacks and accessibility focused paragraph all passed; key-only
+  `postKeyEvent` (`nCharCode`=0) still did not type (Unicode mapping in §9).
 - Preliminary licence audit of the 6-package set:
   - A source-header/licence-entry scan found no GPL-only/AGPL component in this set (dual/tri-licensed files take the non-GPL branches recorded below)
     (file headers + `LICENSE`/`LICENSE.html`/`NOTICE`; `LICENSE` and `LICENSE.html` carry
@@ -236,3 +244,33 @@ group, stopped state `T` for I2 and unchanged source hashes, and exits non-zero 
   child processes in this setup), and the source copy in the session dir stayed byte-identical.
 - Restart uses a new worker process; measured spawn→ready ~1.2 s (after first cold init ~1.8 s).
   Recovery-draft UI flow is P2, not exercised here.
+
+## 9. postKeyEvent mapping (2026-12-18)
+
+Harness: `spike/p0-lok/probe_keys.cpp`, run on the 6-package set (§7) with `sample/p0/hello.odt`
+copied to `<session_dir>/source.odt` and fresh profiles.
+
+| Case (fresh doc each, pumped via paintTile/poll) | Observed selection after SelectAll |
+|---|---|
+| `postKeyEvent(KEYINPUT, 'X'=88, 0)` ×3 | `XXXPHO Docs P0 sample` |
+| `postKeyEvent(KEYINPUT, 0, KEY_X=535)` ×3 | unchanged `PHO Docs P0 sample` |
+| `postKeyEvent(KEYINPUT, 'X'=88, 'X'=88)` ×3 | `XXXPHO Docs P0 sample` (`nKeyCode` does not gate text) |
+| `postKeyEvent(KEYINPUT, codepoint, 0)` for `xin chào ` | `Xin chào PHO Docs P0 sample` (AutoCorrect capitalizes first letter) |
+| `postWindowKeyEvent(doc, 0, KEYINPUT, 'X'=88, 0)` ×3 | unchanged `PHO Docs P0 sample` |
+
+- Mapping: text comes from a nonzero Unicode codepoint in `nCharCode` (BMP; precomposed
+  Vietnamese `à`=U+00E0 works). `nKeyCode`=0 is recommended but does not gate insertion; a
+  key-only event (`nCharCode`=0 with real VCL `KEY_X`=535) inserts nothing.
+  `LOK_KEYEVENT_KEYINPUT` + `KEYUP` are both posted.
+- Events are asynchronous (`SfxLokHelper::postKeyEventAsync` → `Application::PostUserEvent`).
+  The queue must be pumped before reading back; `probe_keys.cpp` pumps with `paintTile` and
+  polls with a timeout instead of fixed sleeps. An immediate SelectAll/read saw nothing.
+- `postWindowKeyEvent(id=0)` did not insert in this headless spike; use `postKeyEvent` for the
+  Writer document, or a real view/window id if the window path is needed.
+- Telex/VNI composition itself is client/OS-IME work: the UI composes characters and sends the
+  resulting Unicode codepoints via `postKeyEvent` or `postWindowExtTextInputEvent` (already
+  verified, §4); no LOK-side Vietnamese IME mode was found.
+- Each case destroys its document; `probe_keys.cpp` destroys the office and `_exit`s. A clean
+  turn (destroy doc → destroy office → `_exit`) left no `.~lock.*` in the session dir; non-unipoll
+  process return after `postKeyEvent` had aborted in LOK global destructors (exit 139), so the
+  real bridge should run a unipoll/event loop and re-verify clean shutdown in P2.
