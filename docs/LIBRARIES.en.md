@@ -16,10 +16,15 @@ and under what conditions.
 | `pho-theme` (package `craft-theme`) | craft-libs same rev | Colour tokens (theme.rs reads the suite theme defaults) |
 | `pho-i18n`, `pho-i18n-build` (package `craft-i18n`, `craft-i18n-build`) | craft-libs same rev | English/Vietnamese catalogs |
 | `pho-behavior` (package `craft-behavior`) | craft-libs same rev | `IconId` and shared UI behaviour |
-| `pho-host` (package `craft-host`), `pho-window` (package `craft-window`), `pho-svg` (package `craft-svg`) | craft-libs same rev | Host, multi-window (A7), SVG icon; `pho-svg` uses `default-features = false`, feature `draw` |
+| `pho-host` (package `craft-host`), `pho-svg` (package `craft-svg`) | craft-libs same rev | Host, SVG icon; `pho-svg` uses `default-features = false`, feature `draw` |
+| `pho-window` (package `craft-window`; features `ui`; `appkit` for the macOS menu) | craft-libs same rev | A7: titlebar/frame policy (`ui`), `WindowList`/`WindowMenu` bookkeeping, placement restore, macOS native menu (`appkit`; no-op elsewhere); creates no windows (eframe/winit viewports do) |
 | `pho-pdf` (package `craft-pdf`) | craft-libs same rev | PDF preview/print preview (hayro); `default-features = false`, features `read`, `interpret`, `raster` |
 | `serde`, `serde_json` | pinned at scaffold | IPC protocol |
 | LibreOffice/LOK | one pinned version (A3), MPL-2.0 | Processing core; bundled runtime by default (A2) |
+
+`pho-window` pulls `craft-atomic`, `craft-behavior`, `craft-host` and `craft-settings`, on Windows
+`craft-win32`, and with `appkit` on macOS `craft-appkit` (plus `muda`/`objc2*`); all
+craft-libs crates are MIT OR Apache-2.0.
 
 In `Cargo.toml`, upstream `craft-*` crates are aliased `pho-*` like PHO Typeset; the original
 package names remain in `Cargo.lock`, `NOTICE` and `ATTRIBUTION.md` (planned at scaffold). `[patch.crates-io]` pins
@@ -33,9 +38,7 @@ fork <https://github.com/storytold/winit>; PHO Docs code is `MIT OR Apache-2.0`.
 
 | Library | To replace / do | Condition |
 |---|---|---|
-| `craft-atomic` | Hand-written atomic writes | No change to save behaviour |
 | `craft-keymap`, `craft-menu` | Hand-written shortcuts and menus | Needs the command catalog |
-| `craft-settings` | Hand-written `settings.json` | When migration is needed |
 | `craft-proof` | Spelling (if LOK is not enough) | Has dictionaries, i18n integration |
 | `craft-ai-core` | AI adapter | Outside v1; needs a new scope decision |
 | `craft-control`, `craft-mcp*` | Automation/MCP | Every UI action is already an engine command |

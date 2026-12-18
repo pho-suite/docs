@@ -36,7 +36,8 @@ process in [SECURE-SDLC.en.md](SECURE-SDLC.en.md); detailed threat model in
 
 ```text
 apps/
-  pho-docs        eframe shell + craft-window (A7, one native window per document); calls ui-egui
+  pho-docs        eframe/winit shell (native window per document via viewports) + craft-window
+                  (A7: frame policy, window bookkeeping/menu, placement restore); calls ui-egui
   pho-docs-core   C++ bridge using LibreOfficeKit (LOK); MIT OR Apache-2.0 (wraps LOK MPL-2.0);
                   separate process; `.uno:*` allowlist + arg schema; lo-profile config disabling
                   macros/scripts/links
@@ -51,9 +52,10 @@ crates/
   ui-egui         Backstage, ribbon, tile canvas, status bar, dialogs, theme, i18n, icons, tests
 ```
 
-- **Window model:** one native window per document, Office-style; shared core supervisor vs one
-  core per document settled in P2 (A4). Multi-window stack is `craft-window`
-  (A7); P0 tests multiple documents in one LOK process.
+- **Window model:** one native window per document, Office-style, created as an eframe/winit
+  viewport; `craft-window` supplies titlebar/frame policy, `WindowList`/`WindowMenu` bookkeeping,
+  native macOS menu and placement restore (A7; it creates no windows). Shared core supervisor vs
+  one core per document settled in P2 (A4); P0 tests multiple documents in one LOK process.
 - **Command catalog:** every UI action (ribbon, shortcut, menu, test) is an engine command id in
   `engine::commands`. Document-editing/formatting ids map to `.uno:*` commands on the bridge
   allowlist; app/file actions (New, Open, Save, Save As, Print, Export PDF, Options, zoom, window)
@@ -61,7 +63,7 @@ crates/
   bridge's export/save-to-session operations — one source for the ribbon, keymap, accessibility
   tests and MCP later.
 - **One-way dependencies:** `ui-egui → engine + protocol`; `engine → core + protocol`; `core →
-  protocol`; desktop app → `ui-egui`. `engine` knows nothing about the UI.
+  protocol`; desktop app → `ui-egui + craft-window`. `engine` knows nothing about the UI.
 - **File formats:** ODT (native), DOCX/RTF/TXT (import/export) through LibreOffice filters.
 
 ## 3. Main flows (planned)
@@ -160,6 +162,12 @@ cap (Windows: refuse reparse points) — **no** `canonicalize()` before opening 
 symlinks); after opening, verify from the checked handle/parent directory that the file is not
 under `<state>/pho-docs/`.
 
+Window placement is restored at startup with `craft_window::restore::Store::at` +
+`craft_behavior::placement::place` against the connected monitors: saved positions/sizes are
+clamped to the usable area, an off-screen
+window moves to the nearest (else primary) monitor, and Wayland restores size only; geometry is
+saved on move/resize/close.
+
 ## 4. Storage (planned)
 
 | Data | Location | Notes |
@@ -169,6 +177,7 @@ under `<state>/pho-docs/`.
 | Recovery drafts | `<state>/pho-docs/recovery/<hash>/` | 0700, ≤ 64 MiB per draft, total ≤ 256 MiB; removed only after successful save or explicit user discard (autosave off only stops new drafts; never evict silently — over cap refuses the new draft + warning); refuse symlink/FIFO |
 | Recent | `<state>/pho-docs/recent.json` | 0600, atomic write, ≤ 2 MiB, refuse symlink/FIFO |
 | Settings | `<state>/pho-docs/settings.json` | 0600, atomic write, ≤ 1 MiB, refuse symlink/FIFO |
+| Window placement | `<state>/pho-docs/window.json` | 0600, atomic write via `craft-atomic`, ≤ 64 KiB, refuse symlink/FIFO; non-sensitive geometry only; `Store::at` (not the default config folder) |
 | LibreOffice profile | `<state>/pho-docs/lo-profile/<id>/` | 0700, one profile per instance, separate from the user's profile; cleaned on close/startup |
 
 `<state>` is the OS per-user state folder.
@@ -218,7 +227,7 @@ under `<state>/pho-docs/`.
 | A4 | One native window per document, Office-style; shared core vs per-document settled in P2 | Office-like, side-by-side/two monitors work. Approved 2026-12-17 |
 | A5 | PHO Docs code licensed `MIT OR Apache-2.0`; no GPL/LGPL/AGPL linked into project code; bundled LibreOffice runtime per P0 audit (exclude GPL, LGPL dynamic link + notice + source, MPL/CPL/CC-BY-SA/BSD/ICU/Apache/OpenLDAP notices per P0-SPIKE §7) | Matches PHO Typeset, craft-libs and egui; works with LibreOffice MPL-2.0; keeps licence flexibility. Approved 2026-12-17 |
 | A6 | Bundle audited open-source Office-compatible fonts under OFL 1.1 or Apache-2.0 only (Selawik OFL 1.1, Carlito OFL 1.1, Liberation 2.x OFL 1.1, Caladea with its pinned release matching licence — OFL 1.1 current, Apache-2.0 in LO 26.8.3.1; licence texts, copyright notices, reserved-name rules, release + checksum pin) with system fonts as fallback; never bundle Microsoft proprietary fonts or GPL/LGPL/AGPL fonts (`libobasis26.8-ooofonts` stays excluded) | Closer Office typography on all OSes and legally redistributable; avoids proprietary/copyleft font obligations. Approved 2026-12-18 |
-| A7 | Use `craft-window` (WindowList/WindowMenu/native menu/window restore, one native window per document), not eframe viewports | Matches A4 and PHO Typeset; provides multi-window bookkeeping, Window menu and restore without reinventing eframe viewports. Approved 2026-12-18 |
+| A7 | Use `craft-window` alongside eframe/winit viewports for one native window per document: titlebar/frame policy (`ui`), `WindowList`/`WindowMenu` bookkeeping, macOS native menu (`appkit`), placement restore; not a window-creation API | Matches A4 and PHO Typeset; provides multi-window bookkeeping, Window menu and restore without hand-rolling them; native windows themselves are eframe/winit viewports. Approved 2026-12-18 |
 
 ## 8. Technical debt
 

@@ -34,7 +34,8 @@ trình ở [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md); threat model chi tiết ở
 
 ```text
 apps/
-  pho-docs        eframe shell + craft-window (A7, mỗi tài liệu một cửa sổ native); gọi ui-egui
+  pho-docs        shell eframe/winit (mỗi tài liệu một cửa sổ native qua viewport) + craft-window
+                  (A7: chính sách khung, bookkeeping/menu cửa sổ, khôi phục vị trí); gọi ui-egui
   pho-docs-core   cầu nối C++ dùng LibreOfficeKit (LOK); MIT OR Apache-2.0 (wrap LOK MPL-2.0);
                   tiến trình riêng; allowlist
                   `.uno:*` + schema args; cấu hình lo-profile tắt macro/script/link
@@ -50,8 +51,10 @@ crates/
                   tests
 ```
 
-- **Mô hình cửa sổ:** mỗi tài liệu một cửa sổ native kiểu Office; một supervisor core dùng chung
-  hay một core mỗi tài liệu chốt ở P2 (A4). Nền đa cửa sổ là `craft-window` (A7); P0 thử nhiều tài liệu trong một tiến trình LOK.
+- **Mô hình cửa sổ:** mỗi tài liệu một cửa sổ native kiểu Office, tạo bằng viewport eframe/winit;
+  `craft-window` cung cấp chính sách titlebar/khung, bookkeeping `WindowList`/`WindowMenu`, menu
+  native macOS và khôi phục vị trí (A7; nó không tạo cửa sổ). Một supervisor core dùng chung hay
+  một core mỗi tài liệu chốt ở P2 (A4); P0 thử nhiều tài liệu trong một tiến trình LOK.
 - **Command catalog:** mọi hành động UI (ribbon, phím tắt, menu, test) là một engine command id
   trong `engine::commands`. Id sửa/định dạng tài liệu ánh xạ sang lệnh `.uno:*` trong allowlist
   của cầu nối; hành động app/file (New, Open, Save, Save As, Print, Export PDF, Options, zoom,
@@ -59,7 +62,7 @@ crates/
   gọi thao tác export/lưu- vào-session của cầu nối — một nguồn cho ribbon, keymap, accessibility
   test và MCP sau này.
 - **Phụ thuộc một chiều:** `ui-egui → engine + protocol`; `engine → core + protocol`; `core →
-  protocol`; desktop app → `ui-egui`. `engine` không biết gì về UI.
+  protocol`; desktop app → `ui-egui + craft-window`. `engine` không biết gì về UI.
 - **Định dạng file:** ODT (gốc), DOCX/RTF/TXT (nhập/xuất) qua filter của LibreOffice.
 
 ## 3. Luồng chính (dự kiến)
@@ -150,6 +153,11 @@ sau đó mở trực tiếp bằng `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` + kiể
 (Windows: từ chối reparse point) — **không** `canonicalize()` trước khi mở (tránh đi theo symlink);
 sau khi mở, xác minh từ handle/thư mục cha đã kiểm rằng file không nằm dưới `<state>/pho-docs/`.
 
+Vị trí cửa sổ được khôi phục lúc khởi động bằng `craft_window::restore::Store::at` +
+`craft_behavior::placement::place` đối chiếu các màn hình đang nối: vị trí/kích thước đã lưu được kẹp vào vùng dùng được, cửa sổ ngoài
+màn hình chuyển sang màn hình gần nhất (không có thì primary), Wayland chỉ khôi phục kích thước;
+hình học lưu khi di chuyển/resize/đóng.
+
 ## 4. Lưu trữ (dự kiến)
 
 | Dữ liệu | Vị trí | Ghi chú |
@@ -159,6 +167,7 @@ sau khi mở, xác minh từ handle/thư mục cha đã kiểm rằng file khôn
 | Recovery draft | `<state>/pho-docs/recovery/<hash>/` | 0700, ≤ 64 MiB mỗi draft, tổng ≤ 256 MiB; chỉ xoá sau khi lưu thành công hoặc người dùng xác nhận bỏ (tắt autosave chỉ ngừng tạo draft mới; không tự đuổi draft cũ — chạm trần thì từ chối draft mới + cảnh báo); từ chối symlink/FIFO |
 | Recent | `<state>/pho-docs/recent.json` | 0600, ghi atomic, ≤ 2 MiB, từ chối symlink/FIFO |
 | Settings | `<state>/pho-docs/settings.json` | 0600, ghi atomic, ≤ 1 MiB, từ chối symlink/FIFO |
+| Vị trí cửa sổ | `<state>/pho-docs/window.json` | 0600, ghi atomic qua `craft-atomic`, ≤ 64 KiB, từ chối symlink/FIFO; chỉ hình học không nhạy cảm; `Store::at` (không phải thư mục config mặc định) |
 | Profile LibreOffice | `<state>/pho-docs/lo-profile/<id>/` | 0700, mỗi instance một profile, tách khỏi profile người dùng; dọn khi đóng/khởi động |
 
 `<state>` là thư mục state theo người dùng của OS.
@@ -205,7 +214,7 @@ sau khi mở, xác minh từ handle/thư mục cha đã kiểm rằng file khôn
 | A4 | Mỗi tài liệu một cửa sổ native kiểu Office; chốt dùng chung một core hay mỗi tài liệu ở P2 | Giống Office, đặt song song/2 màn hình được. Duyệt 2026-12-17 |
 | A5 | Mã PHO Docs cấp phép `MIT OR Apache-2.0`; không link GPL/LGPL/AGPL vào mã dự án; runtime LibreOffice đóng gói theo audit P0 (loại GPL, LGPL link động + notice + nguồn, MPL/CPL/CC-BY-SA/BSD/ICU/Apache/OpenLDAP notices per P0-SPIKE §7) | Khớp PHO Typeset, craft-libs và egui; dùng được LibreOffice MPL-2.0; giữ linh hoạt license. Duyệt 2026-12-17 |
 | A6 | Bundle font mã nguồn mở tương thích Office đã audit chỉ dưới OFL 1.1 hoặc Apache-2.0 (Selawik OFL 1.1, Carlito OFL 1.1, Liberation 2.x OFL 1.1, Caladea ghim release và license khớp — OFL 1.1 bản hiện tại, Apache-2.0 trong LO 26.8.3.1; kèm license text, copyright notice, tuân thủ reserved name, ghim release + checksum), font hệ thống làm fallback; không bundle font Microsoft proprietary hay font GPL/LGPL/AGPL (gói `libobasis26.8-ooofonts` vẫn bị loại) | Gần typography Office hơn trên mọi OS và phân phối hợp pháp; tránh nghĩa vụ font proprietary/copyleft. Duyệt 2026-12-18 |
-| A7 | Dùng `craft-window` (WindowList/WindowMenu/native menu/restore, mỗi tài liệu một cửa sổ native), không dùng eframe viewports | Khớp A4 và PHO Typeset; có sẵn bookkeeping đa cửa sổ, Window menu và restore, không phải tự dựng lại eframe viewports. Duyệt 2026-12-18 |
+| A7 | Dùng `craft-window` song song với viewport eframe/winit cho một cửa sổ native mỗi tài liệu: chính sách titlebar/khung (`ui`), bookkeeping `WindowList`/`WindowMenu`, menu native macOS (`appkit`), khôi phục vị trí; không phải API tạo cửa sổ | Khớp A4 và PHO Typeset; có sẵn bookkeeping đa cửa sổ, Window menu và restore, không phải tự dựng lại; cửa sổ native vẫn do viewport eframe/winit tạo. Duyệt 2026-12-18 |
 
 ## 8. Nợ kỹ thuật
 

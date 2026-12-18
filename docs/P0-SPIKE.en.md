@@ -16,8 +16,8 @@ full Go yet:** P0 gates remain open — final SBOM/legal review for the provisio
 Linux set (§7; font policy A6 decided: bundle audited open-source Office-compatible fonts, never
 Microsoft proprietary or GPL/LGPL/AGPL fonts), product core bridge kill/restart (standalone LOK worker verified in
 §8), full Telex/VNI composition in the UI (`postKeyEvent` Unicode mapping is verified in §9),
-and the 3-OS survey has not run. A7 multi-window is decided (`craft-window`), wired in P1 and
-not tested here. Linux seccomp network sandbox is verified in §10; Landlock/filesystem and
+and the 3-OS survey has not run. A7 is decided (`craft-window` for frame policy/bookkeeping/
+restore alongside eframe/winit viewports), wired in P1 and not tested here. Linux seccomp network sandbox is verified in §10; Landlock/filesystem and
 macOS/Windows sandbox checks remain P5 work.
 
 ## 2. Environment and method
@@ -130,7 +130,8 @@ run is in §7.
   in §8), and 3-OS survey (macOS/Windows not run).
   Linux network seccomp is verified (§10); Landlock/filesystem and macOS/Windows sandbox
   integration is P5.
-- **P1/P2:** scaffold Rust per `BUILD-PLAN`, wire `craft-window` in the P1 shell (A7), feed
+- **P1/P2:** scaffold Rust per `BUILD-PLAN`, wire `craft-window` (A7 frame policy/bookkeeping/
+  restore; eframe/winit viewports create document windows), feed
   these findings into the C++ bridge (`-env:UserInstallation`, `postWindowExtTextInputEvent`,
   `getTileMode`, state callbacks, `UseLocking=false`, `.uno:*` allowlist), add the negative tests
   from SECURITY §4.

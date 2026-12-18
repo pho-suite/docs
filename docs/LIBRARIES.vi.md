@@ -16,10 +16,15 @@ kiện nào.
 | `pho-theme` (package `craft-theme`) | craft-libs cùng rev | Token màu (theme.rs đọc mặc định suite theme) |
 | `pho-i18n`, `pho-i18n-build` (package `craft-i18n`, `craft-i18n-build`) | craft-libs cùng rev | Catalog tiếng Anh/tiếng Việt |
 | `pho-behavior` (package `craft-behavior`) | craft-libs cùng rev | `IconId` và hành vi UI dùng chung |
-| `pho-host` (package `craft-host`), `pho-window` (package `craft-window`), `pho-svg` (package `craft-svg`) | craft-libs cùng rev | Host, đa cửa sổ (A7), icon SVG; `pho-svg` dùng `default-features = false`, feature `draw` |
+| `pho-host` (package `craft-host`), `pho-svg` (package `craft-svg`) | craft-libs cùng rev | Host, icon SVG; `pho-svg` dùng `default-features = false`, feature `draw` |
+| `pho-window` (package `craft-window`; feature `ui`; `appkit` cho menu macOS) | craft-libs cùng rev | A7: chính sách titlebar/khung (`ui`), bookkeeping `WindowList`/`WindowMenu`, khôi phục vị trí, menu native macOS (`appkit`; no-op nơi khác); không tạo cửa sổ (viewport eframe/winit tạo) |
 | `pho-pdf` (package `craft-pdf`) | craft-libs cùng rev | Xem trước PDF/print preview (hayro); `default-features = false`, features `read`, `interpret`, `raster` |
 | `serde`, `serde_json` | phiên bản ghim khi scaffold | Giao thức IPC |
 | LibreOffice/LOK | một phiên bản ghim (A3), MPL-2.0 | Lõi xử lý; đóng gói runtime mặc định (A2) |
+
+`pho-window` kéo theo `craft-atomic`, `craft-behavior`, `craft-host` và `craft-settings`, trên
+Windows là `craft-win32`, và với `appkit` trên macOS là `craft-appkit` (cùng `muda`/`objc2*`); mọi
+crate craft-libs đều MIT OR Apache-2.0.
 
 Trong `Cargo.toml`, crate upstream `craft-*` được alias `pho-*` như PHO Typeset; tên package gốc
 giữ trong `Cargo.lock`, `NOTICE` và `ATTRIBUTION.md` (dự kiến tạo ở scaffold). `[patch.crates-io]` ghim `hayro`,
@@ -33,9 +38,7 @@ giữ trong `Cargo.lock`, `NOTICE` và `ATTRIBUTION.md` (dự kiến tạo ở s
 
 | Thư viện | Thay / làm gì | Điều kiện |
 |---|---|---|
-| `craft-atomic` | Ghi file atomic tự viết | Không đổi hành vi lưu |
 | `craft-keymap`, `craft-menu` | Phím tắt và menu tự viết | Cần command catalog |
-| `craft-settings` | `settings.json` tự viết | Có migration khi cần |
 | `craft-proof` | Kiểm chính tả (nếu LOK không đủ) | Có từ điển, tích hợp i18n |
 | `craft-ai-core` | AI adapter | Ngoài v1; có scope mới |
 | `craft-control`, `craft-mcp*` | Tự động hóa/MCP | Mọi hành động UI đã là engine command |

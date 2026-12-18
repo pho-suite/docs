@@ -45,10 +45,12 @@ Decisions approved (2026-12-17/18, details in [ARCHITECTURE.en.md](ARCHITECTURE.
   bundled LibreOffice runtime follows the P0 audit (exclude GPL components, LGPL dynamic link +
   notice + source, MPL/CPL/CC-BY-SA/BSD/ICU/Apache/OpenLDAP notices per P0-SPIKE §7).
 - **A6:** bundle audited open-source Office-compatible fonts under OFL 1.1 or Apache-2.0 only
-  (Selawik, Carlito, Liberation 2.x, Caladea with pinned release + checksum); system fonts as
-  fallback; never Microsoft proprietary or GPL/LGPL/AGPL fonts.
-- **A7:** use `craft-window` for one native window per document (WindowList/WindowMenu/native
-  menu/restore), not eframe viewports; wired in the P1 shell.
+  (Selawik, Carlito, Liberation 2.x, Caladea with pinned release and matching licence — OFL 1.1
+  current, Apache-2.0 in LO 26.8.3.1; licence texts, copyright notices, reserved-name rules,
+  release + checksum); system fonts as fallback; never Microsoft proprietary or GPL/LGPL/AGPL fonts.
+- **A7:** use `craft-window` alongside eframe/winit viewports for one native window per document
+  (frame policy `ui`, `WindowList`/`WindowMenu` bookkeeping, macOS native menu `appkit`, placement
+  restore; it creates no windows); wired in P1.
 
 ## 3. Microsoft Office-style UI/UX
 
@@ -87,9 +89,9 @@ and the 4-question threat check are in [SECURE-SDLC.en.md](SECURE-SDLC.en.md).
 | Phase | Work | Gate / done |
 |---|---|---|
 | **P0** Research & spike | On Linux with a display: pick a candidate LibreOffice/LOK version (starting point LibreOffice 26.8.3; record number + checksum) and original ODT/DOCX/RTF/TXT sample documents with checksums; prove load, `getTileMode()` + `paintTile` (correct BGRA/RGBA), `postKeyEvent` + `postWindowExtTextInputEvent` with Vietnamese IME (Telex/VNI) + caret/surrounding-text callbacks, `postUnoCommand` + `.uno:*` allowlist, state callbacks, save into the session dir + PDF export, clipboard, accessible tree (or settle the text fallback); try multiple documents in one LOK process; measure latency; audit licences/third-party components; survey 3-OS packaging, sandbox with network denial, env scrubbing, the Windows sandbox mechanism (Job Object + AppContainer/Restricted Token), Windows file identity for `SourceChanged`. | Go if: all 4 sample formats load, tiles are correct, Vietnamese typing works via IME, save–open–export PDF loses no data, kill/restart works, final SBOM/legal review clean under A6 font policy (audited open-source Office-compatible font bundle under OFL 1.1/Apache-2.0, no Microsoft proprietary or GPL/LGPL/AGPL fonts) for the provisional Linux minimal LibreOffice set (no GPL/AGPL in bundle; LGPL dynamic-link + notice + source, strip/relink the static MariaDB connector; MPL/MPL-1.1/CPL/CC-BY-SA 3.0/BSD/ICU/MIT-style/OpenLDAP notices and source notices, Apache-2.0 NOTICE); a blocking gap → revisit UNO or cut scope. Spike report + record decisions in ARCHITECTURE |
-| **P1** Scaffold & gates | Rust workspace following Typeset (storytold egui fork + pinned craft-libs rev, `cargo-deny`); `scripts/ui-check.sh`, `scripts/security-check.sh`; CI; `.github/pull_request_template.md`, CODEOWNERS; update `CLAUDE.md`, docs map; `docs/feature-names.md` for clean-room names/assets; UI shell: `craft-window` window shell (A7), Backstage, ribbon frame, status bar, theme, i18n. | R2/R3 in separate PRs, gates green; app opens to the shell (one native window per document, `craft-window` smoke test) |
-| **P2** Document core | IPC framing + protocol; supervisor/find LibreOffice (integrity-check a system copy) + per-instance profile `<state>/pho-docs/lo-profile/<id>/`; `.uno:*` allowlist + arg schema inside the bridge; spawn with the env allowlist (ARCHITECTURE §5) + `TMPDIR`/`TEMP`/`TMP`/`HOME`/`XDG_*` pinned to the session dir; C++ build + clang-tidy/clang-format + ASan/UBSan gate in `security-check.sh`/CI; open/save ODT/DOCX/RTF/TXT per [ARCHITECTURE.en.md](ARCHITECTURE.en.md) §3.1/§3.3 (open-first, session copy, temp `O_EXCL` 0600 + `fsync`, conditional publish, `SourceChanged`); settle A4 (shared vs per-document core); tiles from `getTileMode()`; keys/mouse + `postWindowExtTextInputEvent`; undo/redo, clipboard (per SECURITY §4), dirty; autosave + recovery per ARCHITECTURE §3.3/§4 (crash-loop breaker, total cap; autosave off only stops new drafts; drafts removed only after successful save/explicit discard; over cap refuses new draft + warning, never evicts); positive/negative tests: malformed/oversized IPC, pipe deadlock, crash mid-save, core hang, HTML/RTF clipboard, zip/XML bombs, `SourceChanged` TOCTOU, destination swapped after the check/while temp is written, pre-created/symlinked temp file, env allowlist, session/recovery quotas. | Open–edit–save roundtrip loses no data; negative tests green; macros/Java-Python scripting/`file://`/DDE/OLE/hyperlinks never run automatically; C++ gate green |
-| **P3** Office-style editing UX | Working Home ribbon (font, size, B/I/U/S, colour, highlight, alignment, lists, styles gallery, line spacing, two-way toggle sync); selection/caret; Vietnamese IME; find/replace; zoom, page/word count; shortcuts + key tips; context menu; multi-window session polish (one window per document, hand off file paths to the running UI process) + handoff channel tests (socket/DACL permissions, oversized frames, traversal/symlink paths); text fallback for the canvas (AccessKit text + keyboard navigation). | Keyboard/AccessKit/contrast checklist passes; headless UI tests; text-writing demo |
+| **P1** Scaffold & gates | Rust workspace following Typeset (storytold egui fork + pinned craft-libs rev, `cargo-deny`); `scripts/ui-check.sh`, `scripts/security-check.sh`; CI; `.github/pull_request_template.md`, CODEOWNERS; update `CLAUDE.md`, docs map; `docs/feature-names.md` for clean-room names/assets; UI shell: eframe shell with `craft-window` (A7 frame policy, bookkeeping, restore store), Backstage, ribbon frame, status bar, theme, i18n. | R2/R3 in separate PRs, gates green; app opens to the shell |
+| **P2** Document core | IPC framing + protocol; supervisor/find LibreOffice (integrity-check a system copy) + per-instance profile `<state>/pho-docs/lo-profile/<id>/`; `.uno:*` allowlist + arg schema inside the bridge; spawn with the env allowlist (ARCHITECTURE §5) + `TMPDIR`/`TEMP`/`TMP`/`HOME`/`XDG_*` pinned to the session dir; C++ build + clang-tidy/clang-format + ASan/UBSan gate in `security-check.sh`/CI; open/save ODT/DOCX/RTF/TXT per [ARCHITECTURE.en.md](ARCHITECTURE.en.md) §3.1/§3.3 (open-first, session copy, temp `O_EXCL` 0600 + `fsync`, conditional publish, `SourceChanged`); settle A4 (shared vs per-document core); one native window per document via eframe/winit viewports; tiles from `getTileMode()`; keys/mouse + `postWindowExtTextInputEvent`; undo/redo, clipboard (per SECURITY §4), dirty; autosave + recovery per ARCHITECTURE §3.3/§4 (crash-loop breaker, total cap; autosave off only stops new drafts; drafts removed only after successful save/explicit discard; over cap refuses new draft + warning, never evicts); positive/negative tests: malformed/oversized IPC, pipe deadlock, crash mid-save, core hang, HTML/RTF clipboard, zip/XML bombs, `SourceChanged` TOCTOU, destination swapped after the check/while temp is written, pre-created/symlinked temp file, env allowlist, session/recovery quotas. | Open–edit–save roundtrip loses no data; document opens in its own native window; negative tests green; macros/Java-Python scripting/`file://`/DDE/OLE/hyperlinks never run automatically; C++ gate green |
+| **P3** Office-style editing UX | Working Home ribbon (font, size, B/I/U/S, colour, highlight, alignment, lists, styles gallery, line spacing, two-way toggle sync); selection/caret; Vietnamese IME; find/replace; zoom, page/word count; shortcuts + key tips; context menu; multi-window session polish (one window per document via eframe/winit viewports, `craft-window` `WindowList`/`WindowMenu`/restore (A7), hand off file paths to the running UI process) + handoff channel tests (socket/DACL permissions, oversized frames, traversal/symlink paths); text fallback for the canvas (AccessKit text + keyboard navigation). | Keyboard/AccessKit/contrast checklist passes; headless UI tests; multi-window smoke test (second window, Window menu, restore); text-writing demo |
 | **P4** Full ribbon | Insert (table, image, link, page break, header/footer, symbols), Layout (margins, orientation, size, columns), References (TOC, footnote/endnote), Review (spelling, track changes, comments), View (rulers, navigation, views); contextual tabs; print through PDF + OS/Rust print flow, PDF export. | Each tab has tests + behaviour check; PDF export correct |
 | **P5** Hardening & packaging | Per-OS sandbox for the core process (Linux Landlock/seccomp + network denial; macOS seatbelt `deny network`; Windows Job Object + AppContainer/Restricted Token), resource caps/timeout/kill; crash recovery UX; font fallback + bundle audited open-source Office-compatible fonts under OFL 1.1/Apache-2.0 (A6, no Microsoft proprietary or GPL/LGPL/AGPL fonts, pinned release + checksum); set the performance budget; a11y audit; 3-OS packaging with licence/attribution/`THIRD-PARTY-LICENSES.txt`/SHA-256 (exclude GPL components, LGPL/MPL-2.0 notices). | Security review + full negative tests; manual smoke on 3 OSes |
 | **P6** Preview release | Release workflow (separate R3), tag `v0.1.0-preview.1`, release notes; advisory operations ≤ 72 hours, preview fix ≤ 30 days. | Release smoke passes; human tags/publishes |
@@ -163,6 +165,31 @@ one core per document settled in P2; P0 tests multiple documents in one LOK proc
 
 **Chosen (2026-12-17):** MIT OR Apache-2.0; the bundled LibreOffice runtime follows the P0 audit
 (exclude GPL components, LGPL dynamic link + notice + source, MPL/CPL/CC-BY-SA/BSD/ICU/Apache/OpenLDAP notices per P0-SPIKE §7).
+
+### 7.6. A6 — Fonts
+
+| Option | Pros | Cons |
+|---|---|---|
+| **System fonts only** | No bundled font files, licence or size burden | Typography differs per OS; Microsoft fonts absent on Linux/macOS; poor Office fidelity |
+| **Bundle Microsoft proprietary fonts** | Exact Office typography | Not redistributable; licence prohibits bundling; excluded |
+| **Bundle audited open-source Office-compatible fonts under OFL 1.1/Apache-2.0 (chosen)** | Closer Office metrics/typography on every OS; legally redistributable; licence texts/notices/reserved names manageable | Extra size and licence/notice/source obligations; pin a release + checksum per font; excludes GPL/LGPL/AGPL fonts |
+
+**Chosen (2026-12-18):** system fonts as fallback plus an audited bundle of Office-compatible
+fonts under OFL 1.1 or Apache-2.0 only (Selawik, Carlito, Liberation 2.x, Caladea with pinned
+release and matching licence); never Microsoft proprietary or GPL/LGPL/AGPL fonts.
+
+### 7.7. A7 — Multi-window bookkeeping and frame policy
+
+| Option | Pros | Cons |
+|---|---|---|
+| **eframe/winit viewports only, hand-written roster/menu/restore** | No extra crate; full control; native windows via eframe | Reimplements per-window bookkeeping, Window/View menu, placement restore and per-OS titlebar/native-menu policy; easy to drift from other PHO apps |
+| **`craft-window` alongside eframe/winit viewports (chosen)** | Same frame/titlebar policy as PHO Typeset; `WindowList`/`WindowMenu` bookkeeping, placement restore and native macOS menu in one audited crate; no `unsafe`; no window-creation API needed | Adds craft-libs transitive deps (`craft-atomic`, `craft-settings`, `craft-win32` on Windows, `craft-appkit`/`muda` with `appkit` on macOS); needs `ui`/`appkit` features; `appkit` native menu is macOS-only (no-op elsewhere) |
+| **A separate native multi-window toolkit** | Could own window creation | Duplicates eframe/winit; new dependency and licence review; not justified for v1 |
+
+**Chosen (2026-12-18):** eframe/winit viewports create one native window per document;
+`craft-window` supplies titlebar/frame policy (`ui`), `WindowList`/`WindowMenu` bookkeeping,
+placement restore and macOS native menu (`appkit`). It is not a window-creation API and does not
+replace eframe viewports.
 
 ## 8. Risks
 
