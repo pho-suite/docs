@@ -162,21 +162,13 @@ cap (Windows: refuse reparse points) — **no** `canonicalize()` before opening 
 symlinks); after opening, verify from the checked handle/parent directory that the file is not
 under `<state>/pho-docs/`.
 
-Document viewports restore placement with `pho_behavior::placement::place` and the connected
-monitors. With a saved position, the position is kept only when the top strip overlaps one monitor
-by at least min(64 pt, width) × min(64 pt, height) (8 px slack per axis) and the fitted size is
-unchanged; otherwise the target is the monitor with the greatest qualifying top-strip overlap,
-else the window's saved monitor, else the monitor showing most of the window's area (nearest on
-a tie), else the primary, with size clamped to usable area/min. Without a saved position, target
-is the saved monitor key, else the caller's home monitor (primary when none) — no area/nearest
-step. Position is dropped when `Defaults::no_position` is set (the runtime sets it from
-`window_positions()`, e.g. Wayland); fullscreen returns only with `restore_fullscreen`. The eframe
-root shell window is created before monitors are known and passes none, so `place` leaves its
-position unchecked; once monitors are known `fit_first` maximizes it on non-macOS when
-`desktop::fits` estimates its saved outer size does not fit (full monitor size minus the 48 pt
-taskbar estimate, Normal windows only), but the app must still re-place the position (P1/P3).
-With the hardened store below, the runtime flushes changed placement at most once per second;
-the app adds a final flush on quit.
+Document viewports restore placement using `pho_behavior::placement::place` with the connected
+monitors and the platform's `Defaults` (`no_position` where positions are hidden, e.g. Wayland;
+`restore_fullscreen` only when intended). Visibility, clamping, saved-monitor preference and
+fallback are defined by `place` and its tests. The eframe root shell window is created before
+monitors are known and passes none, so its position is unchecked; the app must re-place it once
+monitors exist (P1/P3). With the hardened store below, the runtime flushes changed placement at
+most once per second; the app adds a final flush on quit.
 
 ## 4. Storage (planned)
 
@@ -187,7 +179,7 @@ the app adds a final flush on quit.
 | Recovery drafts | `<state>/pho-docs/recovery/<hash>/` | 0700, ≤ 64 MiB per draft, total ≤ 256 MiB; removed only after successful save or explicit user discard (autosave off only stops new drafts; never evict silently — over cap refuses the new draft + warning); refuse symlink/FIFO |
 | Recent | `<state>/pho-docs/recent.json` | 0600, atomic write, ≤ 2 MiB, refuse symlink/FIFO |
 | Settings | `<state>/pho-docs/settings.json` | 0600, atomic write, ≤ 1 MiB, refuse symlink/FIFO |
-| Window placement | `<state>/pho-docs/window.json` | non-sensitive geometry only; persistence requires a hardened `pho_window::restore::Store` supplied by a new craft-libs rev (R3 prerequisite; pinned rev's `Store::at` reopens by path, follows symlinks, blocks on FIFO, reads unbounded and keeps mode; `Store::in_memory()` is the interim and writes nothing — do not call `Store::at`). Hardened read: Unix open `O_RDONLY\|O_NOFOLLOW\|O_NONBLOCK\|O_CLOEXEC`, `fstat` `S_ISREG`, mode 0600 (wider → refuse and ignore), `st_size` + bounded read ≤ 64 KiB on that handle; Windows `FILE_FLAG_OPEN_REPARSE_POINT`, refuse reparse points/non-regular, DACL granting access only to current user/system, bounded read ≤ 64 KiB. Hardened write: same-dir temp `O_CREAT\|O_EXCL\|O_NOFOLLOW` 0600 (Windows user-only DACL) + fsync file + atomic rename + fsync parent dir, unlink temp on failure, verify resulting Windows DACL, never follow a destination link; parse the same JSON placement schema; use the state folder, not the default config folder |
+| Window placement | `<state>/pho-docs/window.json` | non-sensitive geometry only, opaque/hashed window keys (never file paths or document names); persistence requires a hardened `pho_window::restore::Store` from a new craft-libs rev (R3 prerequisite; pinned `Store::at` reopens by path, follows symlinks, blocks on FIFO, reads unbounded, keeps mode; interim `Store::in_memory()` writes nothing). Hardened read: Unix `O_RDONLY\|O_NOFOLLOW\|O_NONBLOCK\|O_CLOEXEC`, `fstat` `S_ISREG`, `st_uid == geteuid()`, mode 0600 (wider or wrong owner → refuse and ignore), bounded read ≤ 64 KiB on that handle; Windows `FILE_FLAG_OPEN_REPARSE_POINT`, refuse reparse points/non-regular, DACL grants access only to current user and SYSTEM, bounded read ≤ 64 KiB. Hardened write: serialized output ≤ 64 KiB (over cap → refuse and warn, keep old file); unique same-dir temp `O_WRONLY\|O_CREAT\|O_EXCL\|O_NOFOLLOW\|O_CLOEXEC` 0600 (Windows current-user+SYSTEM DACL verified before publish), fsync file, atomic rename, fsync parent dir, unlink temp on failure, verify resulting Windows DACL after replace (failure → remove/report the file), startup cleanup of stale temp files, never follow a destination link; same JSON schema; state folder, not default config folder |
 | LibreOffice profile | `<state>/pho-docs/lo-profile/<id>/` | 0700, one profile per instance, separate from the user's profile; cleaned on close/startup |
 
 `<state>` is the OS per-user state folder.

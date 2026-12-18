@@ -44,7 +44,7 @@ fork <https://github.com/storytold/winit>; PHO Docs code is `MIT OR Apache-2.0`.
 `craft-atomic` and `craft-settings` arrive transitively with `pho-window` (A7); declare them
 directly at the same craft-libs rev only when PHO Docs's own storage (`recent.json`/
 `settings.json`/recovery) reuses them. `window.json` persistence waits for the hardened
-`pho_window::restore::Store` (same-handle no-follow bounded read/write, size/mode/DACL checks)
+`pho_window::restore::Store` (bounded same-handle no-follow read and no-follow temp+rename write, size/mode/owner/DACL checks)
 in a new craft-libs rev — a separate R3 pin bump; until then use `Store::in_memory()` (runtime
 flushes write nothing) and persist no placement; do not call `Store::at` or use `craft-atomic`
 for this file.
