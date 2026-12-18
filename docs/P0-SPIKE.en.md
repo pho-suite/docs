@@ -12,9 +12,9 @@ processing core, initial performance numbers, and findings that feed the plan/ar
 26.8.3.1 works embedded through `libreofficekit_hook_2` with all four sample formats
 (ODT/DOCX/RTF/TXT), tile rendering, text editing (including Vietnamese via `ExtTextInput`),
 selection/copy/paste, ODT save and PDF export, and multiple documents in one process. **Not a
-full Go yet:** P0 gates remain open — licence audit for a minimal package set (§5), a core
-kill/restart test (not run), network sandbox could not be measured in this environment, full key
-mapping/IME (Telex/VNI) remains P2 work, and the 3-OS survey has not run.
+full Go yet:** P0 gates remain open — final SBOM/legal review + font policy for the 6-package set
+(§7), a core kill/restart test (not run), network sandbox could not be measured in this
+environment, full key mapping/IME (Telex/VNI) remains P2 work, and the 3-OS survey has not run.
 
 ## 2. Environment and method
 
@@ -96,7 +96,8 @@ mapping/IME (Telex/VNI) remains P2 work, and the 3-OS survey has not run.
   (rough counts: 68 "GNU General Public License", 4 "GNU Affero General Public License"). Because
   A5 excludes **GPL** components from the bundled runtime (LGPL only with dynamic link + notice +
   source; MPL-2.0 needs the source notice), **the full tarball cannot be bundled**; select a
-  minimal package set, drop extensions/Python/scripts, and do a from-scratch audit before P5.
+  minimal package set, drop extensions and the Python core, handle the remaining dual-licensed
+  scripts via MPL-2.0, and complete the SBOM/legal review as the P0 exit gate (§7).
 - **Sandbox:** `unshare -n` is not permitted in this environment (`Operation not permitted`), so
   network denial/Landlock/Job Object remain plan-only; verify in P5/a capable host.
 
@@ -140,19 +141,24 @@ Checked the official 42-package tarball and tried a minimal Writer + LOK set:
   passed. `lok_init` 1068 ms; load 7–247 ms; paint 3–22 ms; ODT save 155–171 ms; PDF 4–6 ms.
   Without `ooofonts`, rendering used system fonts (still produced valid tiles).
 - Preliminary licence audit of the 6-package set:
-  - No required GPL/AGPL file or component found in this set (header text scan + `LICENSE`/
-    `LICENSE.html`; `LICENSE.html` lists the full-edition library examples, so filter it when
-    generating `THIRD-PARTY-LICENSES.txt`).
+  - A source-header/licence-entry scan found no required GPL/AGPL file or component in this set
+    (file headers + `LICENSE`/`LICENSE.html`; `LICENSE.html` lists the full-edition library
+    examples, so filter it when generating `THIRD-PARTY-LICENSES.txt`). This is a preliminary
+    text scan, **not** the binary/SBOM legal review; the P0 no-GPL gate stays open until that
+    review.
   - `access2base.py`, `scriptforge.py`, `_License.xba` files and `share/numbertext/*.sor` are
     **MPL-2.0 or LGPL-3.0+/LGPL-2.1+** (take the MPL-2.0 option when distributing). `program/`
     still bundles third-party libraries under **LGPL/MPL/CPL/Apache/MIT**: CLucene
     (LGPL/Apache), lpsolve/libwpd/libwpg/libwps/liblangtag/GPGME/libassuan/libgpg-error
     (LGPL), libcmis (MPL/LGPL/GPL tri-licence), libmwaw/libstaroffice/librevenge/libodfgen
     (MPL), raptor2/rasqal/rdf (LGPL/Apache), CoinMP (CPL), PDFium (BSD), libxml2/libxslt/lcms2
-    (MIT) — needs notices + source offer (LGPL), MPL-2.0 source notice and SBOM/legal review
-    before P5.
-  - Excluded packages contain most of the GPL/AGPL exposure: `pyuno` (Python core/vendor),
-    extensions, `ooofonts` (includes Culmus GPLv2 fonts and the Linux Libertine/Biolinum group —
-    re-check font licences), dictionaries.
+    (MIT) — needs notices + source offer (LGPL), MPL-2.0 source notice and SBOM/legal review for
+    the P0 exit gate.
+  - Excluded packages are mostly size/attack-surface savings (extensions, `pyuno`/Python core,
+    dictionaries) and `ooofonts` (includes Culmus GPLv2 fonts and the Linux Libertine/Biolinum
+    group — re-check font licences). The excluded Python core also carries vendored files with
+    GPL/LGPL notices, and extensions carry their own mixed licences, so audit them if ever
+    included.
 - Remaining: lock the package list + font policy (use user fonts or bundle permissive fonts),
-  build the SBOM/`THIRD-PARTY-LICENSES.txt` from the actual set, legal review before P5.
+  build the SBOM/`THIRD-PARTY-LICENSES.txt` from the actual set, legal review as the P0 exit
+  gate (P5 reuses the audited set).

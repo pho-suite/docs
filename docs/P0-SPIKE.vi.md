@@ -11,9 +11,10 @@ lý của PHO Docs không, đo hiệu năng ban đầu và các phát hiện c�
 **Conditional go** cho hướng A1 (LOK qua tiến trình cầu nối riêng): LibreOffice 26.8.3.1 chạy
 được ở chế độ nhúng qua `libreofficekit_hook_2`, với bốn định dạng mẫu ODT/DOCX/RTF/TXT, render
 tile, sửa văn bản (kể cả chữ Việt qua `ExtTextInput`), chọn/copy/paste, lưu ODT và xuất PDF, nhiều
-tài liệu trong một tiến trình. **Chưa phải Go đầy đủ:** các gate P0 còn mở — audit license cho
-tập gói tối thiểu (mục 5), test kill/restart tiến trình lõi chưa chạy, sandbox mạng chưa đo được
-trong môi trường này, ghép phím/IME đầy đủ (Telex/VNI) cần P2, và khảo sát 3 OS chưa chạy.
+tài liệu trong một tiến trình. **Chưa phải Go đầy đủ:** các gate P0 còn mở — SBOM/legal review
+cuối + font policy cho tập 6 gói (mục 7), test kill/restart tiến trình lõi chưa chạy, sandbox
+mạng chưa đo được trong môi trường này, ghép phím/IME đầy đủ (Telex/VNI) cần P2, và khảo sát
+3 OS chưa chạy.
 
 ## 2. Môi trường và cách chạy
 
@@ -92,8 +93,9 @@ trong môi trường này, ghép phím/IME đầy đủ (Telex/VNI) cần P2, v�
   `scriptforge.py`, extension…; `LICENSE.html` nhắc nhiều giấy phép GPL/AGPL (đếm thô: 68 "GNU
   General Public License", 4 "GNU Affero General Public License"). Vì A5 cấm thành phần **GPL**
   trong runtime đóng gói (LGPL chỉ được link động kèm notice + nguồn; MPL-2.0 cần thông báo
-  nguồn), **không thể đóng gói nguyên tarball**; cần chọn tập gói tối thiểu, loại
-  extension/Python/script và audit from-scratch trước P5.
+  nguồn), **không thể đóng gói nguyên tarball**; cần chọn tập gói tối thiểu, loại extension và
+  Python core, xử lý các script còn lại theo MPL-2.0, và hoàn tất SBOM/legal review làm gate
+  đóng P0 (mục 7).
 - **Sandbox:** `unshare -n` không được phép trong môi trường này (`Operation not permitted`),
   nên phần chặn mạng/Landlock/Job Object vẫn chỉ là kế hoạch; kiểm ở P5/host hỗ trợ.
 
@@ -137,18 +139,22 @@ kết hợp (AGPL-3.0 chỉ đặt ra nếu sau này có dịch vụ mạng).
   `lok_init` 1068 ms; load 7–247 ms; paint 3–22 ms; save ODT 155–171 ms; PDF 4–6 ms. Không có
   `ooofonts`, render dùng font hệ thống (vẫn ra tile hợp lệ).
 - Audit license sơ bộ tập 6 gói:
-  - Không thấy file/thành phần GPL/AGPL bắt buộc trong tập này (quét header + `LICENSE`/
-    `LICENSE.html`; `LICENSE.html` liệt kê thư viện mẫu của cả bản đầy đủ nên phải lọc khi tạo
-    `THIRD-PARTY-LICENSES.txt`).
+  - Quét header/licence-entry chưa thấy file/thành phần GPL/AGPL bắt buộc trong tập này (header
+    file + `LICENSE`/`LICENSE.html`; `LICENSE.html` liệt kê thư viện mẫu của cả bản đầy đủ nên
+    phải lọc khi tạo `THIRD-PARTY-LICENSES.txt`). Đây chỉ là quét text sơ bộ, **chưa phải**
+    binary/SBOM legal review; gate không-GPL của P0 vẫn mở cho tới review đó.
   - `access2base.py`, `scriptforge.py`, các `_License.xba` và `share/numbertext/*.sor` là
     **MPL-2.0 hoặc LGPL-3.0+/LGPL-2.1+** (chọn nhánh MPL-2.0 khi phân phối). `program/` còn
     bundle thư viện bên thứ ba dạng **LGPL/MPL/CPL/Apache/MIT**: CLucene (LGPL/Apache),
     lpsolve/libwpd/libwpg/libwps/liblangtag/GPGME/libassuan/libgpg-error (LGPL),
     libcmis (MPL/LGPL/GPL tri-license), libmwaw/libstaroffice/librevenge/libodfgen (MPL),
     raptor2/rasqal/rdf (LGPL/Apache), CoinMP (CPL), PDFium (BSD), libxml2/libxslt/lcms2 (MIT)
-    — cần notice + source offer (LGPL), thông báo nguồn MPL-2.0 và SBOM/legal review trước P5.
-  - Các gói bị loại chứa phần lớn vấn đề GPL/AGPL: `pyuno` (Python core/vendor), extensions,
-    `ooofonts` (có font Culmus GPLv2 và nhóm Linux Libertine/Biolinum — kiểm lại license font),
-    dictionaries.
+    — cần notice + source offer (LGPL), thông báo nguồn MPL-2.0 và SBOM/legal review cho gate
+    đóng P0.
+  - Các gói bị loại chủ yếu để giảm kích thước/bề mặt tấn công (extensions, `pyuno`/Python
+    core, dictionaries) và `ooofonts` (có font Culmus GPLv2 và nhóm Linux Libertine/Biolinum —
+    kiểm lại license font). Python core bị loại cũng có file vendor ghi GPL/LGPL, extensions có
+    license hỗn hợp riêng, nên audit nếu bao giờ thêm lại.
 - Còn lại: chốt danh sách gói + font policy (dùng font người dùng hay bundle font permissive),
-  tạo SBOM/`THIRD-PARTY-LICENSES.txt` từ tập thật, legal review trước P5.
+  tạo SBOM/`THIRD-PARTY-LICENSES.txt` từ tập thật, legal review là gate đóng P0 (P5 dùng lại
+  tập đã audit).
