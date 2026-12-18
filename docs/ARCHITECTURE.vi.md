@@ -22,7 +22,7 @@ trình ở [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md); threat model chi tiết ở
    chưa được xem và xác nhận; không lưu/log secret.**
 6. **License:** mã PHO Docs (Rust, C++, docs) là `MIT OR Apache-2.0`; không link GPL/LGPL/AGPL vào
    mã dự án. Runtime LibreOffice đóng gói (MPL-2.0 và thành phần đi kèm) tuân thủ theo audit ở P0:
-   loại thành phần GPL, quản lý LGPL (link động + notice + nguồn) và thông báo nguồn MPL-2.0 khi
+   loại thành phần GPL, quản lý LGPL (link động + notice + nguồn) và notice/source notice MPL/CPL/CC-BY-SA/BSD/ICU/Apache/OpenLDAP theo P0-SPIKE §7 khi
    phân phối binary.
 7. **Giao diện kiểu Office, clean-room:** giống bố cục/hành vi chức năng, không tài sản/nhãn hiệu
    Microsoft.
@@ -203,7 +203,7 @@ sau khi mở, xác minh từ handle/thư mục cha đã kiểm rằng file khôn
 | A2 | Đóng gói runtime LibreOffice làm mặc định; chỉ nhận bản hệ thống khi khớp phiên bản ghim và qua kiểm tra đường dẫn/toàn vẹn | Nhất quán 3 OS, cài là chạy, ghim phiên bản. Duyệt 2026-12-17 |
 | A3 | Ghim một phiên bản LibreOffice/LOK; handshake từ chối lệch | ABI/hành vi ổn định, một ma trận test; nâng cấp là PR R3 riêng. Duyệt 2026-12-17 |
 | A4 | Mỗi tài liệu một cửa sổ native kiểu Office; chốt dùng chung một core hay mỗi tài liệu ở P2 | Giống Office, đặt song song/2 màn hình được. Duyệt 2026-12-17 |
-| A5 | Mã PHO Docs cấp phép `MIT OR Apache-2.0`; không link GPL/LGPL/AGPL vào mã dự án; runtime LibreOffice đóng gói theo audit P0 (loại GPL, LGPL link động + notice + nguồn, MPL-2.0 source notice) | Khớp PHO Typeset, craft-libs và egui; dùng được LibreOffice MPL-2.0; giữ linh hoạt license. Duyệt 2026-12-17 |
+| A5 | Mã PHO Docs cấp phép `MIT OR Apache-2.0`; không link GPL/LGPL/AGPL vào mã dự án; runtime LibreOffice đóng gói theo audit P0 (loại GPL, LGPL link động + notice + nguồn, MPL/CPL/CC-BY-SA/BSD/ICU/Apache/OpenLDAP notices per P0-SPIKE §7) | Khớp PHO Typeset, craft-libs và egui; dùng được LibreOffice MPL-2.0; giữ linh hoạt license. Duyệt 2026-12-17 |
 
 ## 8. Nợ kỹ thuật
 
