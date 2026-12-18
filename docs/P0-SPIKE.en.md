@@ -12,8 +12,9 @@ processing core, initial performance numbers, and findings that feed the plan/ar
 26.8.3.1 works embedded through `libreofficekit_hook_2` with all four sample formats
 (ODT/DOCX/RTF/TXT), tile rendering, text editing (including Vietnamese via `ExtTextInput`),
 selection/copy/paste, ODT save and PDF export, and multiple documents in one process. **Not a
-full Go yet:** P0 gates remain open — final SBOM/legal review + font policy for the provisional
-6-package Linux set (§7), product core bridge kill/restart (standalone LOK worker verified in
+full Go yet:** P0 gates remain open — final SBOM/legal review for the provisional 6-package
+Linux set (§7; font policy A6 decided: bundle audited open-source Office-compatible fonts, never
+Microsoft proprietary or GPL/LGPL/AGPL fonts), product core bridge kill/restart (standalone LOK worker verified in
 §8), full Telex/VNI composition in the UI (`postKeyEvent` Unicode mapping is verified in §9),
 the multi-window stack decision (`eframe` viewports vs `craft-window`), and the 3-OS survey has
 not run. Linux seccomp network sandbox is verified in §10; Landlock/filesystem and macOS/Windows
@@ -113,8 +114,10 @@ run is in §7.
   minimal package set; drop extensions and the Python core; then satisfy A5 across the remaining
   scripts and libraries recorded in §7 — LGPL dynamic-link + notice + source (strip or relink the
   statically linked MariaDB connector), MPL/MPL-1.1/CPL/CC-BY-SA 3.0/MIT-style/OpenLDAP/BSD/ICU
-  notices and MPL/CPL source notices, Apache-2.0 NOTICE — and complete the final SBOM/legal review and font
-  policy for the provisional Linux 6-package set as the P0 exit gate.
+  notices and MPL/CPL source notices, Apache-2.0 NOTICE — and complete the final SBOM/legal
+  review for the provisional Linux 6-package set as the P0 exit gate. Font policy A6 allows
+  bundling audited open-source Office-compatible fonts (Selawik/Carlito/Caladea/Liberation-class
+  OFL 1.1/Apache-2.0) but never Microsoft proprietary or GPL/LGPL/AGPL fonts.
 - **Sandbox:** unprivileged seccomp network denial works on this Linux host and LOK still loads,
   paints and exports PDF with the filter active (§10); `unshare -n` is not permitted here
   (`Operation not permitted`). Landlock/filesystem confinement and macOS/Windows sandboxes remain
@@ -122,8 +125,9 @@ run is in §7.
 
 ## 5. Next steps
 
-- **Still open in P0:** final SBOM/legal review + font policy for the provisional 6-package
-  Linux set (§7), product core bridge kill/restart (spike worker verified in §8), 3-OS survey
+- **Still open in P0:** final SBOM/legal review (including the A6 font bundle audit) for the
+  provisional 6-package Linux set (§7), product core bridge kill/restart (spike worker verified
+  in §8), 3-OS survey
   (macOS/Windows not run) and the multi-window stack decision (eframe viewports vs
   `craft-window`). Linux network seccomp is verified (§10); Landlock/filesystem and
   macOS/Windows sandbox integration is P5.
@@ -135,9 +139,12 @@ run is in §7.
 
 PHO Docs code stays **`MIT OR Apache-2.0`** (A5); the project is not switching to GPL/AGPL. The
 full official LibreOffice tarball is not bundled as-is; the provisional 6-package Linux set is
-trialled provisionally in §7 (selection locked only after the §7 SBOM/legal review and P5 repackaging) and the P0 exit gate requires its final SBOM/legal review and font policy with
-the obligations recorded there (LGPL dynamic-link + notice + source; strip or relink the static
-MariaDB connector; MPL/MPL-1.1/CPL/CC-BY-SA/Apache/BSD/ICU notices and source notices). Revisit
+trialled provisionally in §7 (selection locked only after the §7 SBOM/legal review and P5
+repackaging) and the P0 exit gate requires its final SBOM/legal review with the obligations
+recorded there (LGPL dynamic-link + notice + source; strip or relink the static MariaDB
+connector; MPL/MPL-1.1/CPL/CC-BY-SA/Apache/BSD/ICU notices and source notices). Font policy A6
+allows bundling audited open-source Office-compatible fonts (Selawik/Carlito/Caladea/Liberation
+OFL 1.1/Apache-2.0) and never Microsoft proprietary or GPL/LGPL/AGPL fonts. Revisit
 the licence decision only if the audit shows core/writer cannot work without a GPL/AGPL
 component; then consider GPL-3.0 for the whole combined work (AGPL-3.0 only if a network service
 is planned later).
@@ -168,9 +175,12 @@ Checked the official 42-package tarball and tried a minimal Writer + LOK set:
   unmet dependencies, while `apt install` resolves both and pulls the excluded `ooofonts`
   (GPLv2 Culmus fonts) and `images` (~50 MiB) back in. `ldd libmergedlo.so` also resolves about
   67 host libraries not in the tree (NSS/NSPR, cairo, glib/dbus, X11, cups, fontconfig/
-  freetype, krb5, …). P5 must repackage a curated runtime (or bundle permissive fonts), bundle
-  or declare the system libraries and audit the dependency-closed set; this is a provisional
-  Linux baseline, not the final bundle. The P0 gate applies only to this hand-extracted tree; the distributed `.deb`/apt set does not meet it until dependency-closed repackaging passes the same audit (P5).
+  freetype, krb5, …). P5 must repackage a curated runtime; under A6 bundle only audited
+  open-source Office-compatible font files (never the GPL-bearing `ooofonts` package as-is or
+  Microsoft proprietary or GPL/LGPL/AGPL fonts), bundle or declare the system libraries and audit the dependency-closed set;
+  this is a provisional Linux baseline, not the final bundle. The P0 gate applies only to this
+  hand-extracted tree; the distributed `.deb`/apt set does not meet it until dependency-closed
+  repackaging passes the same audit (P5).
 - Re-ran `lok_spike` with the 6 packages (fresh session/profile): exit 0; ODT/DOCX/RTF/TXT load,
   `paintTile` (tile mode BGRA; non-empty tiles, channel/glyph correctness not compared — §3), ODT save keeping content, PDF export, clipboard and multi-document all passed. `lok_init` 1068 ms; load 7–247 ms; paint 3–22 ms; ODT save 155–171 ms; PDF 4–6 ms.
   Without `ooofonts`, rendering used system fonts (still produced non-empty tiles). Also ran
@@ -213,13 +223,23 @@ Checked the official 42-package tarball and tried a minimal Writer + LOK set:
     SBOM/legal review.
   - Excluded packages are mostly size/attack-surface savings (extensions, `pyuno`/Python core,
     dictionaries) and `ooofonts` (includes Culmus GPLv2 fonts and the Linux Libertine/Biolinum
-    group — re-check font licences). The excluded Python core also carries vendored files with
+    group — A6 confirms this package stays excluded; no further font re-check). The excluded Python core also carries vendored files with
     GPL/LGPL notices, and extensions carry their own mixed licences, so audit them if ever
     included.
-- Remaining: lock the package list + font policy (use user fonts or bundle permissive fonts),
-  build the SBOM/`THIRD-PARTY-LICENSES.txt` from the actual set, legal review as the P0 exit
-  gate. This 6-package set is the Linux baseline (provisional); P5 repeats the component/licence
-  audit for the macOS/Windows packages after the 3-OS survey, and re-audits the repackaged Linux bundle (stripped/relinked MariaDB, bundled or declared host libraries, chosen fonts); re-audit whenever the package set changes.
+- **Font policy A6 (2026-12-18):** allow bundling audited open-source Office-compatible fonts
+  under **OFL 1.1 or Apache-2.0 only** — Selawik (OFL 1.1, Segoe UI-like), Carlito (OFL 1.1,
+  Calibri-like), Liberation 2.x (OFL 1.1, Arial/Times/Courier-like), Caladea (OFL 1.1 in the
+  current release; LO 26.8.3.1 `LICENSE` lists Apache-2.0 for its bundled copy — pin each font
+  release + checksum and record its matching licence/notice) — with licence texts/copyright
+  notices and reserved-name compliance; never bundle Microsoft proprietary fonts or
+  GPL/LGPL/AGPL fonts (`libobasis26.8-ooofonts` includes GPL Culmus/Libertine fonts, so that
+  package stays excluded); system fonts remain the fallback.
+- Remaining: lock the package list + the selected audited A6 font files, build the SBOM/
+  `THIRD-PARTY-LICENSES.txt` from the actual set, legal review as the P0 exit gate. This
+  6-package set is the Linux baseline (provisional); P5 repeats the component/licence audit for
+  the macOS/Windows packages after the 3-OS survey, and re-audits the repackaged Linux bundle
+  (stripped/relinked MariaDB, bundled or declared host libraries, selected A6 fonts); re-audit
+  whenever the package set changes.
 
 ## 8. Kill/restart and supervisor spike (2026-12-18)
 

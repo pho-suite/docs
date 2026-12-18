@@ -54,3 +54,12 @@ giữ trong `Cargo.lock`, `NOTICE` và `ATTRIBUTION.md` (dự kiến tạo ở s
 - Mọi thay đổi dependency/rev/SHA-256 manifest/LOK manifest là **R3** (chỉ human, PR riêng).
 - Nâng rev craft-libs hoặc phiên bản LibreOffice phải chạy lại toàn bộ gate + test tài liệu mẫu +
   smoke.
+
+## 5. Font (A6)
+
+Chỉ bundle font mã nguồn mở tương thích Office đã audit dưới OFL 1.1 hoặc Apache-2.0 — vd
+Selawik (OFL 1.1), Carlito (OFL 1.1), Liberation 2.x (OFL 1.1), Caladea (ghim release + checksum
+chính xác và ghi license tương ứng: bản hiện tại OFL 1.1; `LICENSE` LO 26.8.3.1 ghi Apache-2.0)
+— kèm license/copyright notice và tuân thủ reserved name; không bao giờ bundle font Microsoft
+proprietary hay font GPL/LGPL/AGPL (gói `libobasis26.8-ooofonts`
+vẫn bị loại). Font hệ thống vẫn là fallback.
