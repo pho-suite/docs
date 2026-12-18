@@ -215,6 +215,7 @@ under `<state>/pho-docs/`.
 | A3 | Pin one LibreOffice/LOK version; handshake refuses mismatch | Stable ABI/behaviour, one test matrix; upgrade is a separate R3 PR. Approved 2026-12-17 |
 | A4 | One native window per document, Office-style; shared core vs per-document settled in P2 | Office-like, side-by-side/two monitors work. Approved 2026-12-17 |
 | A5 | PHO Docs code licensed `MIT OR Apache-2.0`; no GPL/LGPL/AGPL linked into project code; bundled LibreOffice runtime per P0 audit (exclude GPL, LGPL dynamic link + notice + source, MPL/CPL/CC-BY-SA/BSD/ICU/Apache/OpenLDAP notices per P0-SPIKE §7) | Matches PHO Typeset, craft-libs and egui; works with LibreOffice MPL-2.0; keeps licence flexibility. Approved 2026-12-17 |
+| A6 | Bundle audited open-source Office-compatible fonts (Selawik OFL 1.1, Carlito OFL 1.1, Caladea Apache-2.0, Liberation OFL 1.1; licence/notices, reserved-name rules) with system fonts as fallback; never bundle Microsoft proprietary fonts or GPL fonts (`libobasis26.8-ooofonts` stays excluded) | Closer Office typography on all OSes and legally redistributable; avoids proprietary/GPL font obligations. Approved 2026-12-18 |
 
 ## 8. Technical debt
 

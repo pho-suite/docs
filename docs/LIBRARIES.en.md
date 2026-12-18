@@ -54,3 +54,10 @@ fork <https://github.com/storytold/winit>; PHO Docs code is `MIT OR Apache-2.0`.
 - Any dependency/rev/SHA-256 manifest/LOK manifest change is **R3** (human only, separate PR).
 - Raising the craft-libs rev or LibreOffice version re-runs all gates + sample-document tests +
   smoke.
+
+## 5. Fonts (A6)
+
+Bundle only audited open-source Office-compatible fonts — e.g. Selawik (OFL 1.1), Carlito
+(OFL 1.1), Caladea (Apache-2.0), Liberation (OFL 1.1) — with licence texts/notices and
+reserved-name compliance; never bundle Microsoft proprietary fonts or GPL fonts
+(`libobasis26.8-ooofonts` stays excluded as a package). System fonts remain the fallback.

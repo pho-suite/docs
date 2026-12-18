@@ -20,7 +20,7 @@ exists. The documentation map is [`docs/README.md`](docs/README.md); the quality
 process is [`docs/SECURE-SDLC.vi.md`](docs/SECURE-SDLC.vi.md)
 ([English](docs/SECURE-SDLC.en.md)); add checks and paths to it as files appear.
 
-Decisions A1–A5 (approved 2026-12-17) are in [`docs/ARCHITECTURE.vi.md`](docs/ARCHITECTURE.vi.md)
+Decisions A1–A6 (approved 2026-12-17/18; A6 allows bundling audited open-source Office-compatible fonts, never Microsoft fonts) are in [`docs/ARCHITECTURE.vi.md`](docs/ARCHITECTURE.vi.md)
 ([English](docs/ARCHITECTURE.en.md)) §7: LibreOfficeKit through a C++ bridge process, bundled pinned
 LibreOffice, Office-style native windows, Rust workspace without `unsafe`, `MIT OR Apache-2.0`.
 

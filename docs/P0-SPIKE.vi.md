@@ -12,7 +12,8 @@ lý của PHO Docs không, đo hiệu năng ban đầu và các phát hiện c�
 được ở chế độ nhúng qua `libreofficekit_hook_2`, với bốn định dạng mẫu ODT/DOCX/RTF/TXT, render
 tile, sửa văn bản (kể cả chữ Việt qua `ExtTextInput`), chọn/copy/paste, lưu ODT và xuất PDF, nhiều
 tài liệu trong một tiến trình. **Chưa phải Go đầy đủ:** các gate P0 còn mở — SBOM/legal review
-cuối + font policy cho tập 6 gói Linux tạm thời (mục 7), kill/restart cầu nối core sản phẩm
+cuối cho tập 6 gói Linux tạm thời (mục 7; font policy A6 đã quyết: bundle font mã nguồn mở
+tương thích Office đã audit, không bao giờ bundle font Microsoft), kill/restart cầu nối core sản phẩm
 (worker LOK spike độc lập đã kiểm ở mục 8), ghép Telex/VNI đầy đủ ở UI (mapping Unicode
 `postKeyEvent` đã kiểm ở mục 9), quyết định nền đa cửa sổ (`eframe` viewports vs
 `craft-window`), và khảo sát 3 OS chưa chạy. Sandbox mạng seccomp trên Linux đã kiểm ở mục 10;
@@ -107,7 +108,9 @@ Số dưới đây đo trên bản giải nén đầy đủ 42 gói (baseline); 
   Python core; sau đó đáp ứng A5 trên các script và thư viện còn lại ở mục 7 — LGPL dynamic-link
   + notice + source (loại bỏ hoặc relink connector MariaDB liên kết tĩnh), notice MPL/MPL-1.1/
   CPL/CC-BY-SA 3.0/BSD/ICU/MIT-style/OpenLDAP và thông báo nguồn MPL/CPL, Apache-2.0 NOTICE — và hoàn tất
-  SBOM/legal review cuối + font policy cho tập 6 gói Linux tạm thời làm gate đóng P0.
+  SBOM/legal review cuối cho tập 6 gói Linux tạm thời làm gate đóng P0. Font policy A6 cho phép
+  bundle font mã nguồn mở tương thích Office đã audit (nhóm Selawik/Carlito/Caladea/Liberation
+  OFL/Apache/MIT) nhưng không bao giờ bundle font Microsoft.
 - **Sandbox:** seccomp chặn mạng không cần đặc quyền chạy được trên host Linux này và LOK vẫn
   load, paint, xuất PDF khi filter bật (§10); `unshare -n` không được phép ở đây
   (`Operation not permitted`). Landlock/filesystem và sandbox macOS/Windows vẫn là việc tích hợp
@@ -115,8 +118,8 @@ Số dưới đây đo trên bản giải nén đầy đủ 42 gói (baseline); 
 
 ## 5. Việc tiếp theo
 
-- **P0 còn mở:** SBOM/legal review cuối + font policy cho tập 6 gói Linux tạm thời (mục 7),
-  kill/restart cầu nối core sản phẩm (worker spike đã kiểm ở mục 8), khảo sát 3 OS
+- **P0 còn mở:** SBOM/legal review cuối (gồm audit bundle font A6) cho tập 6 gói Linux tạm thời
+  (mục 7), kill/restart cầu nối core sản phẩm (worker spike đã kiểm ở mục 8), khảo sát 3 OS
   (macOS/Windows chưa chạy) và quyết định nền đa cửa sổ (`eframe` viewports vs
   `craft-window`). Seccomp mạng Linux đã kiểm (§10); tích hợp Landlock/filesystem và sandbox
   macOS/Windows thuộc P5.
@@ -128,9 +131,12 @@ Số dưới đây đo trên bản giải nén đầy đủ 42 gói (baseline); 
 
 Giữ **`MIT OR Apache-2.0`** (A5) cho mã PHO Docs; không chuyển dự án sang GPL/AGPL. Gói
 LibreOffice chính thức đầy đủ không được bundle nguyên trạng; tập 6 gói Linux tạm thời được
-thử tạm thời ở mục 7 (chỉ chốt sau SBOM/legal review mục 7 và repackage P5), và gate đóng P0 yêu cầu SBOM/legal review cuối + font policy với các nghĩa vụ ghi
-ở đó (LGPL dynamic-link + notice + nguồn; loại/relink connector MariaDB liên kết tĩnh; notice và
-source notice MPL/MPL-1.1/CPL/CC-BY-SA/Apache/BSD/ICU). Chỉ xem lại quyết định license nếu audit
+thử tạm thời ở mục 7 (chỉ chốt sau SBOM/legal review mục 7 và repackage P5), và gate đóng P0 yêu
+cầu SBOM/legal review cuối với các nghĩa vụ ghi ở đó (LGPL dynamic-link + notice + nguồn;
+loại/relink connector MariaDB liên kết tĩnh; notice và source notice
+MPL/MPL-1.1/CPL/CC-BY-SA/Apache/BSD/ICU). Font policy A6 cho phép bundle font mã nguồn mở tương
+thích Office đã audit (Selawik/Carlito/Caladea/Liberation OFL/Apache/MIT) và không bao giờ font
+Microsoft. Chỉ xem lại quyết định license nếu audit
 chứng minh core/writer bắt buộc phải có thành phần GPL/AGPL; khi đó cân nhắc GPL-3.0 cho toàn
 bộ tác phẩm kết hợp (AGPL-3.0 chỉ đặt ra nếu sau này có dịch vụ mạng).
 
@@ -158,9 +164,12 @@ bộ tác phẩm kết hợp (AGPL-3.0 chỉ đặt ra nếu sau này có dịch
   `libreoffice26.8` khai báo `Depends: libobasis26.8-images`: `dpkg -i` thường fail vì thiếu phụ
   thuộc, còn `apt install` sẽ kéo lại cả `ooofonts` (font Culmus GPLv2) và `images` (~50 MiB) đã
   bị loại. `ldd libmergedlo.so` cũng phân giải ~67 thư viện host không có trong cây (NSS/NSPR,
-  cairo, glib/dbus, X11, cups, fontconfig/freetype, krb5, …). P5 phải repackage runtime đã chọn
-  (hoặc bundle font permissive), bundle hoặc khai báo thư viện hệ thống và audit tập
-  dependency-closed; đây là baseline Linux tạm thời, chưa phải bundle cuối. Gate P0 chỉ áp cho cây giải nén tay này; bộ `.deb`/apt phân phối sẽ không đạt cho tới khi repackage dependency-closed qua cùng audit (P5).
+  cairo, glib/dbus, X11, cups, fontconfig/freetype, krb5, …). P5 phải repackage runtime đã chọn;
+  theo A6 chỉ bundle các file font mã nguồn mở tương thích Office đã audit (không bundle nguyên
+  gói `ooofonts` có font GPL hay font Microsoft), bundle hoặc khai báo thư viện hệ thống và audit
+  tập dependency-closed; đây là baseline Linux tạm thời, chưa phải bundle cuối. Gate P0 chỉ áp cho
+  cây giải nén tay này; bộ `.deb`/apt phân phối sẽ không đạt cho tới khi repackage dependency-closed
+  qua cùng audit (P5).
 - Chạy lại `lok_spike` với tập 6 gói (session/profile mới): exit 0; ODT/DOCX/RTF/TXT load,
   `paintTile` (tile mode BGRA; tile không rỗng, chưa so kênh/glyph — mục 3), lưu ODT giữ nội dung, xuất PDF, clipboard, đa tài liệu đều đạt.
   `lok_init` 1068 ms; load 7–247 ms; paint 3–22 ms; save ODT 155–171 ms; PDF 4–6 ms. Không có
@@ -203,10 +212,16 @@ bộ tác phẩm kết hợp (AGPL-3.0 chỉ đặt ra nếu sau này có dịch
     core, dictionaries) và `ooofonts` (có font Culmus GPLv2 và nhóm Linux Libertine/Biolinum —
     kiểm lại license font). Python core bị loại cũng có file vendor ghi GPL/LGPL, extensions có
     license hỗn hợp riêng, nên audit nếu bao giờ thêm lại.
-- Còn lại: chốt danh sách gói + font policy (dùng font người dùng hay bundle font permissive),
-  tạo SBOM/`THIRD-PARTY-LICENSES.txt` từ tập thật, legal review là gate đóng P0. Tập 6 gói này
-  là baseline Linux (tạm thời); P5 lặp lại audit thành phần/license cho gói macOS/Windows sau
-  khảo sát 3 OS, và audit lại bundle Linux sau repackage (MariaDB đã bỏ/relink, thư viện host đã bundle/khai báo, font đã chọn); audit lại mỗi khi đổi tập gói.
+- **Font policy A6 (2026-12-18):** cho phép bundle font mã nguồn mở tương thích Office — Selawik
+  (OFL 1.1, giống Segoe UI), Carlito (OFL 1.1, giống Calibri), Caladea (Apache-2.0, giống
+  Cambria), Liberation (OFL 1.1, giống Arial/Times/Courier) — kèm file license/notice và tuân thủ
+  reserved name; không bao giờ bundle font Microsoft proprietary hay font GPL (`libobasis26.8-ooofonts`
+  có font Culmus/Libertine GPL nên gói đó vẫn bị loại); font hệ thống vẫn là fallback.
+- Còn lại: chốt danh sách gói + các file font A6 đã audit được chọn, tạo SBOM/
+  `THIRD-PARTY-LICENSES.txt` từ tập thật, legal review là gate đóng P0. Tập 6 gói này là baseline
+  Linux (tạm thời); P5 lặp lại audit thành phần/license cho gói macOS/Windows sau khảo sát 3 OS,
+  và audit lại bundle Linux sau repackage (MariaDB đã bỏ/relink, thư viện host đã bundle/khai
+  báo, font A6 đã chọn); audit lại mỗi khi đổi tập gói.
 
 ## 8. Kill/restart và supervisor spike (2026-12-18)
 

@@ -204,6 +204,7 @@ sau khi mở, xác minh từ handle/thư mục cha đã kiểm rằng file khôn
 | A3 | Ghim một phiên bản LibreOffice/LOK; handshake từ chối lệch | ABI/hành vi ổn định, một ma trận test; nâng cấp là PR R3 riêng. Duyệt 2026-12-17 |
 | A4 | Mỗi tài liệu một cửa sổ native kiểu Office; chốt dùng chung một core hay mỗi tài liệu ở P2 | Giống Office, đặt song song/2 màn hình được. Duyệt 2026-12-17 |
 | A5 | Mã PHO Docs cấp phép `MIT OR Apache-2.0`; không link GPL/LGPL/AGPL vào mã dự án; runtime LibreOffice đóng gói theo audit P0 (loại GPL, LGPL link động + notice + nguồn, MPL/CPL/CC-BY-SA/BSD/ICU/Apache/OpenLDAP notices per P0-SPIKE §7) | Khớp PHO Typeset, craft-libs và egui; dùng được LibreOffice MPL-2.0; giữ linh hoạt license. Duyệt 2026-12-17 |
+| A6 | Bundle font mã nguồn mở tương thích Office đã audit (Selawik OFL 1.1, Carlito OFL 1.1, Caladea Apache-2.0, Liberation OFL 1.1; kèm license/notice, tuân thủ reserved name), font hệ thống làm fallback; không bundle font Microsoft proprietary hay font GPL (gói `libobasis26.8-ooofonts` vẫn bị loại) | Gần typography Office hơn trên mọi OS và phân phối hợp pháp; tránh nghĩa vụ font proprietary/GPL. Duyệt 2026-12-18 |
 
 ## 8. Nợ kỹ thuật
 
