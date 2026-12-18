@@ -12,10 +12,10 @@ lý của PHO Docs không, đo hiệu năng ban đầu và các phát hiện c�
 được ở chế độ nhúng qua `libreofficekit_hook_2`, với bốn định dạng mẫu ODT/DOCX/RTF/TXT, render
 tile, sửa văn bản (kể cả chữ Việt qua `ExtTextInput`), chọn/copy/paste, lưu ODT và xuất PDF, nhiều
 tài liệu trong một tiến trình. **Chưa phải Go đầy đủ:** các gate P0 còn mở — SBOM/legal review
-cuối + font policy cho tập 6 gói Linux tạm thời (mục 7), sandbox mạng chưa đo được trong môi
-trường này, `postKeyEvent` mapping (còn mở ở P0; ghép Telex/VNI đầy đủ ở P2), quyết định nền đa
-cửa sổ (`eframe` viewports vs `craft-window`), và khảo sát 3 OS chưa chạy. Kill/restart tiến
-trình lõi đã kiểm ở mục 8.
+cuối + font policy cho tập 6 gói Linux tạm thời (mục 7), kill/restart cầu nối core sản phẩm
+(worker LOK spike độc lập đã kiểm ở mục 8), sandbox mạng chưa đo được trong môi trường này,
+`postKeyEvent` mapping (còn mở ở P0; ghép Telex/VNI đầy đủ ở P2), quyết định nền đa cửa sổ
+(`eframe` viewports vs `craft-window`), và khảo sát 3 OS chưa chạy.
 
 ## 2. Môi trường và cách chạy
 
@@ -106,8 +106,9 @@ Số dưới đây đo trên bản giải nén đầy đủ 42 gói (baseline); 
 
 ## 5. Việc tiếp theo
 
-- **P0 còn mở:** SBOM/legal review cuối + font policy cho tập 6 gói Linux tạm thời (mục 7), xác
-  nhận sandbox mạng trên máy hỗ trợ, khảo sát 3 OS
+- **P0 còn mở:** SBOM/legal review cuối + font policy cho tập 6 gói Linux tạm thời (mục 7),
+  kill/restart cầu nối core sản phẩm (worker spike đã kiểm ở mục 8), xác nhận sandbox mạng trên
+  máy hỗ trợ, khảo sát 3 OS
   (macOS/Windows chưa chạy), trả lời `postKeyEvent` mapping và quyết định nền đa cửa sổ
   (`eframe` viewports vs `craft-window`).
 - **P1/P2:** scaffold Rust theo `BUILD-PLAN`, import các phát hiện trên vào cầu nối C++ (profile
@@ -207,14 +208,18 @@ thư mục session.
 
 | Trường hợp | Kết quả |
 |---|---|
-| I1 spawn → load+paint ready | 1764 ms (`init_ready_ms` 1760), nonzero 241906; lệnh paint 0 ms (cache) |
+| I1 spawn → load+paint ready | 1657 ms (`init_ready_ms` 1633), nonzero 241906; lệnh paint 0 ms (cache) |
 | I1 SIGKILL process group | rc -9, `group_left=[]`, SHA-256 của ODT nguồn không đổi |
-| I2 worker treo (SIGSTOP group) | group còn sống khi bị dừng; SIGKILL → rc -9, `group_left=[]` |
-| I3 restart → ready | 1198 ms (`init_ready_ms` 1195); paint OK (nonzero 241906) |
+| I2 worker treo (SIGSTOP group, trạng thái T) | group còn sống khi bị dừng; SIGKILL → rc -9, `group_left=[]` |
+| I3 restart → ready | 1096 ms (`init_ready_ms` 1094); paint OK (nonzero 241906) |
 | I3 thoát êm bằng `quit` | `BYE`, rc 0, `group_left=[]` |
 
-- Mỗi instance dùng thư mục `profile-<n>` và `session-<n>` mới với path URL; profile cũ của
-  instance bị kill không bị dùng lại.
+Supervisor assert tiền tố READY/PAINTED, pixel khác 0, mã thoát khi kill, process group rỗng,
+trạng thái `T` cho I2 và hash nguồn không đổi; sai là exit non-zero (lần chạy mới nhất:
+`ALL CHECKS PASSED`).
+
+- Mỗi instance dùng thư mục tạm mới (`inst-<n>-*/session`, `inst-<n>-*/profile`) với path URL;
+  profile cũ của instance bị kill không bị dùng lại.
 - Sau SIGKILL/SIGSTOP-kill không còn tiến trình nào trong process group của worker (không sót
   tiến trình con LOK trong thiết lập này), bản sao nguồn trong thư mục session giữ nguyên byte.
 - Restart dùng tiến trình worker mới; đo spawn→ready ~1.2 s (sau lần init nguội đầu ~1.8 s).

@@ -17,7 +17,23 @@ using Clock = std::chrono::steady_clock;
 static long ms(Clock::time_point a, Clock::time_point b) {
     return (long)std::chrono::duration_cast<std::chrono::milliseconds>(b - a).count();
 }
-static std::string fileUrl(const std::string& p) { return "file://" + p; }
+
+static std::string fileUrl(const std::string& absPath) {
+    static const char hex[] = "0123456789ABCDEF";
+    std::string out = "file://";
+    for (unsigned char c : absPath) {
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+            c == '-' || c == '_' || c == '.' || c == '~' || c == '/') {
+            out += static_cast<char>(c);
+        } else {
+            out += '%';
+            out += hex[c >> 4];
+            out += hex[c & 15];
+        }
+    }
+    return out;
+}
+
 static long countNonZero(const std::vector<unsigned char>& b) {
     long n = 0;
     for (size_t i = 0; i + 3 < b.size(); i += 4)
@@ -40,8 +56,13 @@ int main(int argc, char** argv) {
     std::vector<unsigned char> buf(512 * 512 * 4, 0);
     doc->pClass->paintTile(doc, buf.data(), 512, 512, 0, 0, 512 * 15, 512 * 15);
     auto t1 = Clock::now();
+    long nonzero = countNonZero(buf);
+    if (nonzero == 0) {
+        std::fprintf(stderr, "paint produced an empty tile\n");
+        return 3;
+    }
     std::printf("READY pid=%d init_ready_ms=%ld nonzero=%ld\n",
-                (int)getpid(), ms(t0, t1), countNonZero(buf));
+                (int)getpid(), ms(t0, t1), nonzero);
     std::fflush(stdout);
 
     char line[128];
@@ -63,6 +84,8 @@ int main(int argc, char** argv) {
             std::fflush(stdout);
         }
     }
-    // stdin EOF: keep the process alive so the supervisor can kill it/restart it.
-    for (;;) pause();
+    // stdin EOF: the supervisor is gone; exit cleanly so no worker is left behind.
+    doc->pClass->destroy(doc);
+    office->pClass->destroy(office);
+    return 0;
 }
