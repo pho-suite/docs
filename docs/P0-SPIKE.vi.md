@@ -12,9 +12,10 @@ lý của PHO Docs không, đo hiệu năng ban đầu và các phát hiện c�
 được ở chế độ nhúng qua `libreofficekit_hook_2`, với bốn định dạng mẫu ODT/DOCX/RTF/TXT, render
 tile, sửa văn bản (kể cả chữ Việt qua `ExtTextInput`), chọn/copy/paste, lưu ODT và xuất PDF, nhiều
 tài liệu trong một tiến trình. **Chưa phải Go đầy đủ:** các gate P0 còn mở — SBOM/legal review
-cuối + font policy cho tập 6 gói Linux tạm thời (mục 7), test kill/restart tiến trình lõi chưa chạy, sandbox
-mạng chưa đo được trong môi trường này, ghép phím/IME đầy đủ (Telex/VNI) cần P2, và khảo sát
-3 OS chưa chạy.
+cuối + font policy cho tập 6 gói Linux tạm thời (mục 7), test kill/restart tiến trình lõi chưa
+chạy, sandbox mạng chưa đo được trong môi trường này, `postKeyEvent` mapping (còn mở ở P0; ghép
+Telex/VNI đầy đủ ở P2), quyết định nền đa cửa sổ (`eframe` viewports vs `craft-window`), và
+khảo sát 3 OS chưa chạy.
 
 ## 2. Môi trường và cách chạy
 
@@ -98,8 +99,8 @@ Số dưới đây đo trên bản giải nén đầy đủ 42 gói (baseline); 
   nguồn), **không thể đóng gói nguyên tarball**; cần chọn tập gói tối thiểu, loại extension và
   Python core; sau đó đáp ứng A5 trên các script và thư viện còn lại ở mục 7 — LGPL dynamic-link
   + notice + source (loại bỏ hoặc relink connector MariaDB liên kết tĩnh), notice MPL/MPL-1.1/
-  CPL/BSD/ICU và thông báo nguồn MPL/CPL — và hoàn tất SBOM/legal review cuối + font policy cho
-  tập 6 gói Linux tạm thời làm gate đóng P0.
+  CPL/CC-BY-SA 3.0/BSD/ICU và thông báo nguồn MPL/CPL, Apache-2.0 NOTICE — và hoàn tất
+  SBOM/legal review cuối + font policy cho tập 6 gói Linux tạm thời làm gate đóng P0.
 - **Sandbox:** `unshare -n` không được phép trong môi trường này (`Operation not permitted`),
   nên phần chặn mạng/Landlock/Job Object vẫn chỉ là kế hoạch; kiểm ở P5/host hỗ trợ.
 
@@ -116,11 +117,12 @@ Số dưới đây đo trên bản giải nén đầy đủ 42 gói (baseline); 
 ## 6. Quyết định license (2026-12-18)
 
 Giữ **`MIT OR Apache-2.0`** (A5) cho mã PHO Docs; không chuyển dự án sang GPL/AGPL. Gói
-LibreOffice chính thức đầy đủ không được bundle nguyên trạng; P0 phải chọn tập gói tối thiểu
-(core/writer cần thiết) và audit để loại thành phần GPL/AGPL, quản lý LGPL (link động + notice +
-nguồn) và thông báo nguồn MPL-2.0. Chỉ xem lại quyết định license nếu audit chứng minh
-core/writer bắt buộc phải có thành phần GPL/AGPL; khi đó cân nhắc GPL-3.0 cho toàn bộ tác phẩm
-kết hợp (AGPL-3.0 chỉ đặt ra nếu sau này có dịch vụ mạng).
+LibreOffice chính thức đầy đủ không được bundle nguyên trạng; tập 6 gói Linux tạm thời được
+chọn ở mục 7, và gate đóng P0 yêu cầu SBOM/legal review cuối + font policy với các nghĩa vụ ghi
+ở đó (LGPL dynamic-link + notice + nguồn; loại/relink connector MariaDB liên kết tĩnh; notice và
+source notice MPL/MPL-1.1/CPL/CC-BY-SA/Apache/BSD/ICU). Chỉ xem lại quyết định license nếu audit
+chứng minh core/writer bắt buộc phải có thành phần GPL/AGPL; khi đó cân nhắc GPL-3.0 cho toàn
+bộ tác phẩm kết hợp (AGPL-3.0 chỉ đặt ra nếu sau này có dịch vụ mạng).
 
 ## 7. Audit tập gói tối thiểu (2026-12-18)
 
@@ -135,18 +137,20 @@ kết hợp (AGPL-3.0 chỉ đặt ra nếu sau này có dịch vụ mạng).
 | `libreoffice26.8` | 601 KiB | launcher/config/license/notice |
 | `libobasis26.8-libreofficekit-data` | 1.9 KiB | dữ liệu LOK |
 
-- Tổng 6 file `.deb`: 104.9 MiB (110.0 MB thập phân); cây giải nén 391 MB. Loại chính gồm
+- Tổng 6 file `.deb`: 104.9 MiB (110.0 MB thập phân); cây giải nén 391 MiB trên đĩa. Loại chính gồm
   Base/Calc/Impress/Math/Draw, extensions (script providers, mediawiki, nlpsolver, pdf-import,
   report-builder), `pyuno`/Python core, dictionaries, images, `libobasis26.8-ooofonts`, cùng các
   gói bị loại khác (`ooolinguistic`, `graphicfilter`, `xsltfilter`, `firebird`, `postgresql-sdbc`,
   `onlineupdate`, `librelogo`, `ogltrans`, `gnome-integration`, `kde-integration`,
   `libreoffice26.8-debian-menus`, `libreoffice26.8-en-us`, `libreoffice26.8-writer`).
-- **Chưa dependency-closed:** đây là cây giải nén tay (`dpkg-deb -x` không kiểm `Depends`).
-  `libobasis26.8-core` khai báo `Depends: libobasis26.8-ooofonts`, còn `libreoffice26.8` khai báo
-  `Depends: libobasis26.8-images`; cài 6 deb này bằng dpkg/apt sẽ kéo lại `ooofonts` (font Culmus
-  GPLv2) đã bị loại. P5 phải repackage runtime đã chọn (hoặc bundle font permissive) không kèm
-  các Depends đó và audit tập dependency-closed; đây là baseline Linux tạm thời, chưa phải
-  bundle cuối.
+- **Chưa dependency-closed / chưa self-contained:** đây là cây giải nén tay (`dpkg-deb -x` không
+  kiểm `Depends`). `libobasis26.8-core` khai báo `Depends: libobasis26.8-ooofonts`, còn
+  `libreoffice26.8` khai báo `Depends: libobasis26.8-images`: `dpkg -i` thường fail vì thiếu phụ
+  thuộc, còn `apt install` sẽ kéo lại cả `ooofonts` (font Culmus GPLv2) và `images` (~50 MiB) đã
+  bị loại. `ldd libmergedlo.so` cũng phân giải ~67 thư viện host không có trong cây (NSS/NSPR,
+  cairo, glib/dbus, X11, cups, fontconfig/freetype, krb5, …). P5 phải repackage runtime đã chọn
+  (hoặc bundle font permissive), bundle hoặc khai báo thư viện hệ thống và audit tập
+  dependency-closed; đây là baseline Linux tạm thời, chưa phải bundle cuối.
 - Chạy lại `lok_spike` với tập 6 gói (session/profile mới): exit 0; ODT/DOCX/RTF/TXT load,
   `paintTile` (BGRA), lưu ODT giữ nội dung, xuất PDF, clipboard, đa tài liệu đều đạt.
   `lok_init` 1068 ms; load 7–247 ms; paint 3–22 ms; save ODT 155–171 ms; PDF 4–6 ms. Không có
@@ -158,9 +162,10 @@ kết hợp (AGPL-3.0 chỉ đặt ra nếu sau này có dịch vụ mạng).
   - Quét header/licence-entry chưa thấy file/thành phần GPL/AGPL bắt buộc trong tập này (header
     file + `LICENSE`/`LICENSE.html`/`NOTICE`; `LICENSE` và `LICENSE.html` chứa mục của bản đầy
     đủ nên phải lọc về đúng tập thật khi tạo `THIRD-PARTY-LICENSES.txt`; duyệt `NOTICE` từng
-    mục: giữ Redland (có trong bundle theo nhánh Apache-2.0), loại/kiểm lại mục của thành phần
-    đã loại như Apache Lucene, BeanShell, OpenSSL). Đây chỉ là quét text sơ bộ, **chưa phải**
-    binary/SBOM legal review; gate không-GPL của P0 vẫn mở cho tới review đó.
+    mục: giữ Redland (có trong bundle theo nhánh Apache-2.0) và OpenSSL (3.5.9 liên kết tĩnh
+    trong `libcurl.so.4`, `libldapbe2lo.so`, `libmysqlclo.so`, Apache-2.0); loại/kiểm lại mục
+    của thành phần đã loại như Apache Lucene, BeanShell). Đây chỉ là quét text sơ bộ, **chưa
+    phải** binary/SBOM legal review; gate không-GPL của P0 vẫn mở cho tới review đó.
   - `program/access2base.py`, `program/scriptforge.py`, `program/scriptforge.pyi`,
     `share/Scripts/python/ScriptForgeHelper.py`, `share/basic/Access2Base/_License.xba` và
     `share/basic/ScriptForge/__License.xba` (+ các `__License.xba` SF* khác) là **MPL-2.0 hoặc
@@ -173,12 +178,15 @@ kết hợp (AGPL-3.0 chỉ đặt ra nếu sau này có dịch vụ mạng).
     libetonyek → **MPL-2.0**; libcmis → **MPL-1.1** (lựa chọn MPL 1.1 / LGPL v2+ / GPL v2+,
     không phải MPL-2.0); vẫn LGPL (thư viện động; notice + source offer): lpsolve, GPGME,
     libassuan, libgpg-error; CoinMP → CPL; PDFium/Skia → BSD; libxml2/libxslt/lcms2/libcurl →
-    MIT-style; ICU → ICU licence; OpenLDAP → OpenLDAP licence; HSQLDB → HSQL/BSD-style.
+    MIT-style; OpenSSL 3.5.9 → Apache-2.0 (liên kết tĩnh trong `libcurl.so.4`, `libldapbe2lo.so`
+    và `libmysqlclo.so`); ICU → ICU licence; OpenLDAP → OpenLDAP licence; HSQLDB → HSQL/BSD-style.
+    Liên kết tĩnh trong `libmergedlo.so`: Hyphen (`hnj_hyphen_*`, ba giấy phép GPL-2.0/LGPL-2.1/
+    MPL-1.1 → chọn **MPL-1.1**, không GPL/LGPL vì LGPL tĩnh không đạt A5) và MyThes (BSD-3).
     MariaDB Connector/C **được liên kết tĩnh vào `program/libmysqlclo.so`** (không có NEEDED
     `libmariadb`) theo LGPL-2.1, không đạt điều kiện dynamic-link của A5: gate đóng P0 yêu cầu
     hoặc bỏ connector này khỏi bundle Writer (ưu tiên; Writer không cần nó), hoặc ship
     `libmariadb` động kèm relink/source offer LGPL-2.1. Tất cả cần notice, thông báo nguồn
-    MPL/CPL, source offer LGPL nếu áp dụng và SBOM/legal review.
+    MPL/MPL-1.1/CPL, Apache-2.0 NOTICE, source offer LGPL nếu áp dụng và SBOM/legal review.
   - Các gói bị loại chủ yếu để giảm kích thước/bề mặt tấn công (extensions, `pyuno`/Python
     core, dictionaries) và `ooofonts` (có font Culmus GPLv2 và nhóm Linux Libertine/Biolinum —
     kiểm lại license font). Python core bị loại cũng có file vendor ghi GPL/LGPL, extensions có

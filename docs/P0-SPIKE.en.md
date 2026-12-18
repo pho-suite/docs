@@ -13,8 +13,10 @@ processing core, initial performance numbers, and findings that feed the plan/ar
 (ODT/DOCX/RTF/TXT), tile rendering, text editing (including Vietnamese via `ExtTextInput`),
 selection/copy/paste, ODT save and PDF export, and multiple documents in one process. **Not a
 full Go yet:** P0 gates remain open — final SBOM/legal review + font policy for the provisional
-6-package Linux set (§7), a core kill/restart test (not run), network sandbox could not be measured in this
-environment, full key mapping/IME (Telex/VNI) remains P2 work, and the 3-OS survey has not run.
+6-package Linux set (§7), a core kill/restart test (not run), network sandbox could not be
+measured in this environment, `postKeyEvent` mapping (still open in P0; full Telex/VNI
+composition in P2), the multi-window stack decision (`eframe` viewports vs `craft-window`), and
+the 3-OS survey has not run.
 
 ## 2. Environment and method
 
@@ -101,9 +103,9 @@ run is in §7.
   source; MPL-2.0 needs the source notice), **the full tarball cannot be bundled**; select a
   minimal package set; drop extensions and the Python core; then satisfy A5 across the remaining
   scripts and libraries recorded in §7 — LGPL dynamic-link + notice + source (strip or relink the
-  statically linked MariaDB connector), MPL/MPL-1.1/CPL/BSD/ICU notices and MPL/CPL source
-  notices — and complete the final SBOM/legal review and font policy for the provisional Linux
-  6-package set as the P0 exit gate.
+  statically linked MariaDB connector), MPL/MPL-1.1/CPL/CC-BY-SA 3.0/BSD/ICU notices and
+  MPL/CPL source notices, Apache-2.0 NOTICE — and complete the final SBOM/legal review and font
+  policy for the provisional Linux 6-package set as the P0 exit gate.
 - **Sandbox:** `unshare -n` is not permitted in this environment (`Operation not permitted`), so
   network denial/Landlock/Job Object remain plan-only; verify in P5/a capable host.
 
@@ -120,11 +122,13 @@ run is in §7.
 ## 6. Licence decision (2026-12-18)
 
 PHO Docs code stays **`MIT OR Apache-2.0`** (A5); the project is not switching to GPL/AGPL. The
-full official LibreOffice tarball is not bundled as-is; P0 must pick a minimal package set
-(required core/writer) and audit it to exclude GPL/AGPL components, manage LGPL (dynamic link +
-notice + source) and the MPL-2.0 source notice. Revisit the licence decision only if the audit
-shows core/writer cannot work without a GPL/AGPL component; then consider GPL-3.0 for the whole
-combined work (AGPL-3.0 only if a network service is planned later).
+full official LibreOffice tarball is not bundled as-is; the provisional 6-package Linux set is
+selected in §7 and the P0 exit gate requires its final SBOM/legal review and font policy with
+the obligations recorded there (LGPL dynamic-link + notice + source; strip or relink the static
+MariaDB connector; MPL/MPL-1.1/CPL/CC-BY-SA/Apache/BSD/ICU notices and source notices). Revisit
+the licence decision only if the audit shows core/writer cannot work without a GPL/AGPL
+component; then consider GPL-3.0 for the whole combined work (AGPL-3.0 only if a network service
+is planned later).
 
 ## 7. Minimal package-set audit (2026-12-18)
 
@@ -139,19 +143,22 @@ Checked the official 42-package tarball and tried a minimal Writer + LOK set:
 | `libreoffice26.8` | 601 KiB | launcher/config/licence/notice |
 | `libobasis26.8-libreofficekit-data` | 1.9 KiB | LOK data |
 
-- Total 6 `.deb` files: 104.9 MiB (110.0 MB decimal); 391 MB extracted tree. Main exclusions
+- Total 6 `.deb` files: 104.9 MiB (110.0 MB decimal); 391 MiB extracted on disk. Main exclusions
   include Base/Calc/Impress/Math/Draw, extensions (script providers, mediawiki, nlpsolver,
   pdf-import, report-builder), `pyuno`/Python core, dictionaries, images,
   `libobasis26.8-ooofonts`, plus the other dropped packages (`ooolinguistic`, `graphicfilter`,
   `xsltfilter`, `firebird`, `postgresql-sdbc`, `onlineupdate`, `librelogo`, `ogltrans`,
   `gnome-integration`, `kde-integration`, `libreoffice26.8-debian-menus`, `libreoffice26.8-en-us`,
   `libreoffice26.8-writer`).
-- **Not dependency-closed:** this is a hand-extracted tree (`dpkg-deb -x` does not enforce
-  `Depends`). `libobasis26.8-core` declares `Depends: libobasis26.8-ooofonts`, and
-  `libreoffice26.8` declares `Depends: libobasis26.8-images`; installing these six debs with
-  dpkg/apt would pull the excluded `ooofonts` (GPLv2 Culmus fonts) back in. P5 must repackage a
-  curated runtime (or bundle permissive fonts) without those Depends and audit the
-  dependency-closed set; this is a provisional Linux baseline, not the final bundle.
+- **Not dependency-closed / not self-contained:** this is a hand-extracted tree (`dpkg-deb -x`
+  does not enforce `Depends`). `libobasis26.8-core` declares `Depends: libobasis26.8-ooofonts`,
+  and `libreoffice26.8` declares `Depends: libobasis26.8-images`: plain `dpkg -i` fails on the
+  unmet dependencies, while `apt install` resolves both and pulls the excluded `ooofonts`
+  (GPLv2 Culmus fonts) and `images` (~50 MiB) back in. `ldd libmergedlo.so` also resolves about
+  67 host libraries not in the tree (NSS/NSPR, cairo, glib/dbus, X11, cups, fontconfig/
+  freetype, krb5, …). P5 must repackage a curated runtime (or bundle permissive fonts), bundle
+  or declare the system libraries and audit the dependency-closed set; this is a provisional
+  Linux baseline, not the final bundle.
 - Re-ran `lok_spike` with the 6 packages (fresh session/profile): exit 0; ODT/DOCX/RTF/TXT load,
   `paintTile` (BGRA), ODT save keeping content, PDF export, clipboard and multi-document all
   passed. `lok_init` 1068 ms; load 7–247 ms; paint 3–22 ms; ODT save 155–171 ms; PDF 4–6 ms.
@@ -164,10 +171,11 @@ Checked the official 42-package tarball and tried a minimal Writer + LOK set:
   - A source-header/licence-entry scan found no required GPL/AGPL file or component in this set
     (file headers + `LICENSE`/`LICENSE.html`/`NOTICE`; `LICENSE` and `LICENSE.html` carry
     full-edition entries, so filter those to the actual set when generating
-    `THIRD-PARTY-LICENSES.txt`; review `NOTICE` entry-by-entry: keep Redland, which is bundled
-    under the Apache-2.0 branch, and remove/verify excluded entries such as Apache Lucene,
-    BeanShell and OpenSSL). This is a preliminary text scan, **not** the binary/SBOM legal
-    review; the P0 no-GPL gate stays open until that review.
+    `THIRD-PARTY-LICENSES.txt`; review `NOTICE` entry-by-entry: keep Redland (bundled, Apache-2.0
+    branch) and OpenSSL (3.5.9 statically linked in `libcurl.so.4`, `libldapbe2lo.so`,
+    `libmysqlclo.so`, Apache-2.0); remove/verify excluded entries such as Apache Lucene and
+    BeanShell). This is a preliminary text scan, **not** the binary/SBOM legal review; the P0
+    no-GPL gate stays open until that review.
   - `program/access2base.py`, `program/scriptforge.py`, `program/scriptforge.pyi`,
     `share/Scripts/python/ScriptForgeHelper.py`, `share/basic/Access2Base/_License.xba` and
     `share/basic/ScriptForge/__License.xba` (+ other SF* `__License.xba`) are **MPL-2.0 or
@@ -180,13 +188,16 @@ Checked the official 42-package tarball and tried a minimal Writer + LOK set:
     libetonyek → **MPL-2.0**; libcmis → **MPL-1.1** (alternatives MPL 1.1 / LGPL v2+ / GPL v2+,
     not MPL-2.0); still LGPL (dynamic shared libraries; notice + source offer): lpsolve, GPGME,
     libassuan, libgpg-error; CoinMP → CPL; PDFium/Skia → BSD; libxml2/libxslt/lcms2/libcurl →
-    MIT-style; ICU → ICU licence; OpenLDAP → OpenLDAP licence; HSQLDB → HSQL/BSD-style.
-    MariaDB Connector/C is **statically compiled into `program/libmysqlclo.so`** (no
-    `libmariadb` NEEDED entry) under LGPL-2.1, which does not meet A5's dynamic-link condition:
-    the P0 exit gate requires either stripping this connector from the Writer bundle (preferred;
-    Writer does not need it) or shipping a dynamic `libmariadb` with an LGPL-2.1 relink/source
-    offer. All need the resulting notices, MPL/CPL source notices, LGPL source offer where
-    applicable, and SBOM/legal review.
+    MIT-style; OpenSSL 3.5.9 → Apache-2.0 (statically linked into `libcurl.so.4`,
+    `libldapbe2lo.so` and `libmysqlclo.so`); ICU → ICU licence; OpenLDAP → OpenLDAP licence;
+    HSQLDB → HSQL/BSD-style. Statically embedded in `libmergedlo.so`: Hyphen (`hnj_hyphen_*`,
+    GPL-2.0/LGPL-2.1/MPL-1.1 tri-licence → take **MPL-1.1**, not GPL/LGPL because static LGPL
+    fails A5) and MyThes (BSD-3). MariaDB Connector/C is **statically compiled into
+    `program/libmysqlclo.so`** (no `libmariadb` NEEDED entry) under LGPL-2.1, which does not meet
+    A5's dynamic-link condition: the P0 exit gate requires either stripping this connector from
+    the Writer bundle (preferred; Writer does not need it) or shipping a dynamic `libmariadb`
+    with an LGPL-2.1 relink/source offer. All need the resulting notices, MPL/MPL-1.1/CPL
+    source notices, Apache-2.0 NOTICE, LGPL source offer where applicable, and SBOM/legal review.
   - Excluded packages are mostly size/attack-surface savings (extensions, `pyuno`/Python core,
     dictionaries) and `ooofonts` (includes Culmus GPLv2 fonts and the Linux Libertine/Biolinum
     group — re-check font licences). The excluded Python core also carries vendored files with
