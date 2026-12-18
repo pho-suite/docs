@@ -68,8 +68,10 @@ run is in §7.
   `.uno:StateAccessibilityCheck`. No `.uno:Bold` state callback was observed in this run.
 - Multiple documents in one process: ODT + DOCX loaded and `paintTile`d (256×256) in the same
   `lok_init`.
-- Lock files: no `.~lock.*` or `*lock*` in the session dir after load/save (still set
-  `UseLocking=false` in the real profile).
+- Lock files: loading creates `.~lock.source.odt#` inside the session dir next to the copy (not
+  in the user's folder); destroying the document removes it. SIGKILL/SIGSTOP-kill leaves the
+  lock/profile in that instance's session dir for startup cleanup; the real profile sets
+  `UseLocking=false`.
 - Profile: the profile tree was created exactly at the explicit URL (`<…>/profile/run1/...`);
   `HOME` only had an empty `.config`, no LibreOffice profile.
 
@@ -91,14 +93,15 @@ run is in §7.
   `listPrefixLength`), `getA11yCaretPosition()`, and `LOK_CALLBACK_A11Y_*` callbacks; no full
   accessible-tree dump API. The text fallback (SelectAll/getTextSelection + AccessKit text) is
   needed; `getSelectionTypeAndText` returned 0/null in this attempt.
-- **`postKeyEvent` mapping verified (§9):** text is inserted only when the Unicode codepoint is
-  in `nCharCode` (`'X'`=88, `'à'`=U+00E0) and `nKeyCode`=0; key-only values (`nCharCode`=0,
-  `nKeyCode`='X') insert nothing. Events are asynchronous (`SfxLokHelper::postKeyEventAsync`), so
-  the queue must be pumped (`paintTile`/event loop or unipoll `runLoop`) before reading back.
-  Vietnamese precomposed codepoints insert correctly ("Xin chào " after AutoCorrect capitalizes
-  the sentence start). `postWindowKeyEvent` with window id 0 did not insert in this spike.
-  Telex/VNI composition stays client/OS-IME-side (or `postWindowExtTextInputEvent`); full UI
-  composition is P2 work.
+- **`postKeyEvent` mapping verified (§9):** text is inserted from a nonzero Unicode codepoint
+  in `nCharCode` (`'X'`=88, `'à'`=U+00E0); `nKeyCode`=0 is the recommended value but does not
+  gate insertion (`'X'` with key code 88 also inserts `XXX`), while `nCharCode`=0 with a real
+  VCL key code (`KEY_X`=535) inserts nothing. Events are asynchronous
+  (`SfxLokHelper::postKeyEventAsync`), so the queue must be pumped (`paintTile`/event loop or
+  unipoll `runLoop`) before reading back. Vietnamese precomposed codepoints insert correctly
+  ("Xin chào " after AutoCorrect capitalizes the sentence start). `postWindowKeyEvent` with
+  window id 0 did not insert in this spike. Telex/VNI composition stays client/OS-IME-side (or
+  `postWindowExtTextInputEvent`); full UI composition is P2 work.
 - **Explicit profile:** `lok_init_2` accepted the file URL profile and used that directory; on
   Linux it did not create a profile under `HOME`.
 - **Official package licences:** the full tarball has 42 debs including Python core,
@@ -244,28 +247,30 @@ group, stopped state `T` for I2 and unchanged source hashes, and exits non-zero 
 
 ## 9. postKeyEvent mapping (2026-12-18)
 
-Harness: `spike/p0-lok/probe_keys.cpp`, run on the 6-package set (§7) with
-`sample/p0/hello.odt` in the session dir and fresh profiles.
+Harness: `spike/p0-lok/probe_keys.cpp`, run on the 6-package set (§7) with `sample/p0/hello.odt`
+copied to `<session_dir>/source.odt` and fresh profiles.
 
-| Case (fresh doc each) | Observed selection after SelectAll |
+| Case (fresh doc each, pumped via paintTile/poll) | Observed selection after SelectAll |
 |---|---|
-| `postKeyEvent(KEYINPUT, 'X'=88, 0)` ×3 + pump | `XXXPHO Docs P0 sample` |
-| `postKeyEvent(KEYINPUT, 0, 'X'=88)` ×3 + pump | unchanged `PHO Docs P0 sample` |
-| `postKeyEvent(KEYINPUT, codepoint, 0)` for `xin chào ` + pump | `Xin chào PHO Docs P0 sample` (AutoCorrect capitalizes first letter) |
-| `postWindowKeyEvent(..., windowId=0, 'X', 0)` ×3 (probe5) | unchanged |
+| `postKeyEvent(KEYINPUT, 'X'=88, 0)` ×3 | `XXXPHO Docs P0 sample` |
+| `postKeyEvent(KEYINPUT, 0, KEY_X=535)` ×3 | unchanged `PHO Docs P0 sample` |
+| `postKeyEvent(KEYINPUT, 'X'=88, 'X'=88)` ×3 | `XXXPHO Docs P0 sample` (`nKeyCode` does not gate text) |
+| `postKeyEvent(KEYINPUT, codepoint, 0)` for `xin chào ` | `Xin chào PHO Docs P0 sample` (AutoCorrect capitalizes first letter) |
+| `postWindowKeyEvent(doc, 0, KEYINPUT, 'X'=88, 0)` ×3 | unchanged `PHO Docs P0 sample` |
 
-- Mapping: text input goes in `nCharCode` as a Unicode codepoint (BMP; precomposed Vietnamese
-  `à`=U+00E0 works), `nKeyCode`=0; keyCode-only does not insert text. `LOK_KEYEVENT_KEYINPUT` +
-  `KEYUP` are both posted.
+- Mapping: text comes from a nonzero Unicode codepoint in `nCharCode` (BMP; precomposed
+  Vietnamese `à`=U+00E0 works). `nKeyCode`=0 is recommended but does not gate insertion; a
+  key-only event (`nCharCode`=0 with real VCL `KEY_X`=535) inserts nothing.
+  `LOK_KEYEVENT_KEYINPUT` + `KEYUP` are both posted.
 - Events are asynchronous (`SfxLokHelper::postKeyEventAsync` → `Application::PostUserEvent`).
-  The queue must be pumped before reading back (`paintTile` + short sleeps in this probe, or the
-  unipoll `runLoop`); an immediate SelectAll/read saw nothing.
+  The queue must be pumped before reading back; `probe_keys.cpp` pumps with `paintTile` and
+  polls with a timeout instead of fixed sleeps. An immediate SelectAll/read saw nothing.
 - `postWindowKeyEvent(id=0)` did not insert in this headless spike; use `postKeyEvent` for the
   Writer document, or a real view/window id if the window path is needed.
 - Telex/VNI composition itself is client/OS-IME work: the UI composes characters and sends the
   resulting Unicode codepoints via `postKeyEvent` or `postWindowExtTextInputEvent` (already
   verified, §4); no LOK-side Vietnamese IME mode was found.
-- Caveat: in non-unipoll mode the probe aborted in LOK global destructors after `postKeyEvent`
-  once the document/office were destroyed (exit 139 even after the checks had printed);
-  `probe_keys.cpp` calls `_exit` after printing. The real bridge should run a unipoll/event loop
-  and re-verify clean shutdown in P2.
+- Each case destroys its document; `probe_keys.cpp` destroys the office and `_exit`s. A clean
+  turn (destroy doc → destroy office → `_exit`) left no `.~lock.*` in the session dir; non-unipoll
+  process return after `postKeyEvent` had aborted in LOK global destructors (exit 139), so the
+  real bridge should run a unipoll/event loop and re-verify clean shutdown in P2.

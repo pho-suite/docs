@@ -64,8 +64,9 @@ Số dưới đây đo trên bản giải nén đầy đủ 42 gói (baseline); 
   `.uno:StateAccessibilityCheck`. Không thấy callback trạng thái `.uno:Bold` trong lần chạy này.
 - Nhiều tài liệu trong một tiến trình: ODT + DOCX cùng load, cùng `paintTile` (256×256) thành
   công trong cùng `lok_init`.
-- Lockfile: không thấy `.~lock.*` hay `*lock*` trong thư mục session sau load/save (vẫn sẽ đặt
-  `UseLocking=false` trong profile thật).
+- Lockfile: khi load, LOK tạo `.~lock.source.odt#` trong thư mục session cạnh bản sao (không
+  phải thư mục người dùng); destroy tài liệu xoá nó. SIGKILL/SIGSTOP-kill để lại lock/profile
+  trong session của instance đó cho startup dọn; profile thật đặt `UseLocking=false`.
 - Profile: cây profile được tạo đúng tại URL tường minh (`<…>/profile/run1/...`); `HOME` chỉ có
   `.config` rỗng, không có profile LibreOffice.
 
@@ -87,9 +88,10 @@ Số dưới đây đo trên bản giải nén đầy đủ 42 gói (baseline); 
   `listPrefixLength`), `getA11yCaretPosition()`, và callback `LOK_CALLBACK_A11Y_*`; không có API
   dump toàn bộ cây accessible. Kế hoạch fallback chữ (SelectAll/getTextSelection + AccessKit
   text) là cần thiết; `getSelectionTypeAndText` trả 0/null trong lần thử này.
-- **Mapping `postKeyEvent` đã kiểm (§9):** chữ chỉ được chèn khi codepoint Unicode nằm ở
-  `nCharCode` (`'X'`=88, `'à'`=U+00E0) và `nKeyCode`=0; chỉ set key (`nCharCode`=0,
-  `nKeyCode`='X') không chèn gì. Sự kiện là bất đồng bộ (`SfxLokHelper::postKeyEventAsync`) nên
+- **Mapping `postKeyEvent` đã kiểm (§9):** chữ được chèn từ codepoint Unicode khác 0 trong
+  `nCharCode` (`'X'`=88, `'à'`=U+00E0); `nKeyCode`=0 là giá trị khuyến nghị nhưng không phải
+  điều kiện chèn (`'X'` với key code 88 cũng chèn `XXX`), còn `nCharCode`=0 với VCL key code
+  thật (`KEY_X`=535) không chèn gì. Sự kiện bất đồng bộ (`SfxLokHelper::postKeyEventAsync`) nên
   phải pump hàng đợi (`paintTile`/event loop hoặc `runLoop` unipoll) trước khi đọc lại. Codepoint
   tiếng Việt dựng sẵn chèn đúng ("Xin chào " sau khi AutoCorrect viết hoa đầu câu).
   `postWindowKeyEvent` với window id 0 không chèn trong spike này. Ghép Telex/VNI vẫn ở phía
@@ -232,27 +234,30 @@ trạng thái `T` cho I2 và hash nguồn không đổi; sai là exit non-zero (
 
 ## 9. Mapping postKeyEvent (2026-12-18)
 
-Harness: `spike/p0-lok/probe_keys.cpp`, chạy với tập 6 gói (§7), `sample/p0/hello.odt` trong
-thư mục session và profile mới.
+Harness: `spike/p0-lok/probe_keys.cpp`, chạy với tập 6 gói (§7), copy `sample/p0/hello.odt`
+thành `<session_dir>/source.odt`, profile mới.
 
-| Trường hợp (mỗi lần doc mới) | Vùng chọn quan sát sau SelectAll |
+| Trường hợp (doc mới mỗi lần, pump bằng paintTile/poll) | Vùng chọn quan sát sau SelectAll |
 |---|---|
-| `postKeyEvent(KEYINPUT, 'X'=88, 0)` ×3 + pump | `XXXPHO Docs P0 sample` |
-| `postKeyEvent(KEYINPUT, 0, 'X'=88)` ×3 + pump | không đổi `PHO Docs P0 sample` |
-| `postKeyEvent(KEYINPUT, codepoint, 0)` cho `xin chào ` + pump | `Xin chào PHO Docs P0 sample` (AutoCorrect viết hoa ký tự đầu) |
-| `postWindowKeyEvent(..., windowId=0, 'X', 0)` ×3 (probe5) | không đổi |
+| `postKeyEvent(KEYINPUT, 'X'=88, 0)` ×3 | `XXXPHO Docs P0 sample` |
+| `postKeyEvent(KEYINPUT, 0, KEY_X=535)` ×3 | không đổi `PHO Docs P0 sample` |
+| `postKeyEvent(KEYINPUT, 'X'=88, 'X'=88)` ×3 | `XXXPHO Docs P0 sample` (`nKeyCode` không chặn chèn chữ) |
+| `postKeyEvent(KEYINPUT, codepoint, 0)` cho `xin chào ` | `Xin chào PHO Docs P0 sample` (AutoCorrect viết hoa ký tự đầu) |
+| `postWindowKeyEvent(doc, 0, KEYINPUT, 'X'=88, 0)` ×3 | không đổi `PHO Docs P0 sample` |
 
-- Mapping: ký tự cần chèn đặt ở `nCharCode` dưới dạng codepoint Unicode (BMP; tiếng Việt dựng
-  sẵn `à`=U+00E0 chạy được), `nKeyCode`=0; chỉ set keyCode không chèn chữ. Gửi cả
-  `LOK_KEYEVENT_KEYINPUT` + `KEYUP`.
+- Mapping: chữ lấy từ codepoint Unicode khác 0 trong `nCharCode` (BMP; tiếng Việt dựng sẵn
+  `à`=U+00E0 chạy được). `nKeyCode`=0 là khuyến nghị nhưng không chặn chèn chữ; sự kiện chỉ key
+  (`nCharCode`=0 với VCL `KEY_X`=535 thật) không chèn gì. Gửi cả `LOK_KEYEVENT_KEYINPUT` +
+  `KEYUP`.
 - Sự kiện bất đồng bộ (`SfxLokHelper::postKeyEventAsync` → `Application::PostUserEvent`); phải
-  pump hàng đợi trước khi đọc lại (`paintTile` + sleep ngắn trong probe này, hoặc `runLoop`
-  unipoll); SelectAll/đọc ngay lập tức không thấy gì.
+  pump hàng đợi trước khi đọc lại; `probe_keys.cpp` pump bằng `paintTile` và poll có timeout
+  thay vì sleep cố định. SelectAll/đọc ngay lập tức không thấy gì.
 - `postWindowKeyEvent(id=0)` không chèn trong spike headless này; dùng `postKeyEvent` cho tài
   liệu Writer, hoặc window/view id thật nếu cần đường window.
 - Ghép Telex/VNI là việc client/OS IME: UI ghép ký tự rồi gửi codepoint Unicode qua
   `postKeyEvent` hoặc `postWindowExtTextInputEvent` (đã kiểm, §4); không thấy chế độ IME tiếng
   Việt phía LOK.
-- Lưu ý: ở chế độ non-unipoll, probe abort trong destructor toàn cục của LOK sau `postKeyEvent`
-  sau khi đã destroy tài liệu/office (exit 139 dù đã in kết quả); `probe_keys.cpp` gọi `_exit`
-  sau khi in. Bridge thật nên chạy vòng lặp unipoll/event loop và kiểm lại thoát sạch ở P2.
+- Mỗi case destroy tài liệu; `probe_keys.cpp` destroy office rồi `_exit`. Lượt sạch (destroy doc
+  → destroy office → `_exit`) không để lại `.~lock.*` trong thư mục session; còn return bình
+  thường ở chế độ non-unipoll sau `postKeyEvent` từng abort trong global destructors của LOK
+  (exit 139), nên bridge thật nên chạy event loop/unipoll và kiểm lại thoát sạch ở P2.
