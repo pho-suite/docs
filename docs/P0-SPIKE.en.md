@@ -14,7 +14,7 @@ processing core, initial performance numbers, and findings that feed the plan/ar
 selection/copy/paste, ODT save and PDF export, and multiple documents in one process. **Not a
 full Go yet:** P0 gates remain open — final SBOM/legal review for the provisional 6-package
 Linux set (§7; font policy A6 decided: bundle audited open-source Office-compatible fonts, never
-Microsoft fonts), product core bridge kill/restart (standalone LOK worker verified in
+Microsoft proprietary or GPL/LGPL/AGPL fonts), product core bridge kill/restart (standalone LOK worker verified in
 §8), full Telex/VNI composition in the UI (`postKeyEvent` Unicode mapping is verified in §9),
 the multi-window stack decision (`eframe` viewports vs `craft-window`), and the 3-OS survey has
 not run. Linux seccomp network sandbox is verified in §10; Landlock/filesystem and macOS/Windows
@@ -117,7 +117,7 @@ run is in §7.
   notices and MPL/CPL source notices, Apache-2.0 NOTICE — and complete the final SBOM/legal
   review for the provisional Linux 6-package set as the P0 exit gate. Font policy A6 allows
   bundling audited open-source Office-compatible fonts (Selawik/Carlito/Caladea/Liberation-class
-  OFL/Apache/MIT) but never Microsoft fonts.
+  OFL 1.1/Apache-2.0) but never Microsoft proprietary or GPL/LGPL/AGPL fonts.
 - **Sandbox:** unprivileged seccomp network denial works on this Linux host and LOK still loads,
   paints and exports PDF with the filter active (§10); `unshare -n` is not permitted here
   (`Operation not permitted`). Landlock/filesystem confinement and macOS/Windows sandboxes remain
@@ -144,7 +144,7 @@ repackaging) and the P0 exit gate requires its final SBOM/legal review with the 
 recorded there (LGPL dynamic-link + notice + source; strip or relink the static MariaDB
 connector; MPL/MPL-1.1/CPL/CC-BY-SA/Apache/BSD/ICU notices and source notices). Font policy A6
 allows bundling audited open-source Office-compatible fonts (Selawik/Carlito/Caladea/Liberation
-OFL/Apache/MIT) and never Microsoft fonts. Revisit
+OFL 1.1/Apache-2.0) and never Microsoft proprietary or GPL/LGPL/AGPL fonts. Revisit
 the licence decision only if the audit shows core/writer cannot work without a GPL/AGPL
 component; then consider GPL-3.0 for the whole combined work (AGPL-3.0 only if a network service
 is planned later).
@@ -177,7 +177,7 @@ Checked the official 42-package tarball and tried a minimal Writer + LOK set:
   67 host libraries not in the tree (NSS/NSPR, cairo, glib/dbus, X11, cups, fontconfig/
   freetype, krb5, …). P5 must repackage a curated runtime; under A6 bundle only audited
   open-source Office-compatible font files (never the GPL-bearing `ooofonts` package as-is or
-  Microsoft fonts), bundle or declare the system libraries and audit the dependency-closed set;
+  Microsoft proprietary or GPL/LGPL/AGPL fonts), bundle or declare the system libraries and audit the dependency-closed set;
   this is a provisional Linux baseline, not the final bundle. The P0 gate applies only to this
   hand-extracted tree; the distributed `.deb`/apt set does not meet it until dependency-closed
   repackaging passes the same audit (P5).
@@ -223,15 +223,17 @@ Checked the official 42-package tarball and tried a minimal Writer + LOK set:
     SBOM/legal review.
   - Excluded packages are mostly size/attack-surface savings (extensions, `pyuno`/Python core,
     dictionaries) and `ooofonts` (includes Culmus GPLv2 fonts and the Linux Libertine/Biolinum
-    group — re-check font licences). The excluded Python core also carries vendored files with
+    group — A6 confirms this package stays excluded; no further font re-check). The excluded Python core also carries vendored files with
     GPL/LGPL notices, and extensions carry their own mixed licences, so audit them if ever
     included.
-- **Font policy A6 (2026-12-18):** allow bundling open-source Office-compatible fonts —
-  Selawik (OFL 1.1, Segoe UI-like), Carlito (OFL 1.1, Calibri-like), Caladea (Apache-2.0,
-  Cambria-like), Liberation (OFL 1.1, Arial/Times/Courier-like) — with licence files/notices and
-  reserved-name compliance; never bundle Microsoft proprietary fonts or GPL fonts
-  (`libobasis26.8-ooofonts` includes GPL Culmus/Libertine fonts, so that package stays excluded);
-  system fonts remain the fallback.
+- **Font policy A6 (2026-12-18):** allow bundling audited open-source Office-compatible fonts
+  under **OFL 1.1 or Apache-2.0 only** — Selawik (OFL 1.1, Segoe UI-like), Carlito (OFL 1.1,
+  Calibri-like), Liberation 2.x (OFL 1.1, Arial/Times/Courier-like), Caladea (OFL 1.1 in the
+  current release; LO 26.8.3.1 `LICENSE` lists Apache-2.0 for its bundled copy — pin each font
+  release + checksum and record its matching licence/notice) — with licence texts/copyright
+  notices and reserved-name compliance; never bundle Microsoft proprietary fonts or
+  GPL/LGPL/AGPL fonts (`libobasis26.8-ooofonts` includes GPL Culmus/Libertine fonts, so that
+  package stays excluded); system fonts remain the fallback.
 - Remaining: lock the package list + the selected audited A6 font files, build the SBOM/
   `THIRD-PARTY-LICENSES.txt` from the actual set, legal review as the P0 exit gate. This
   6-package set is the Linux baseline (provisional); P5 repeats the component/licence audit for

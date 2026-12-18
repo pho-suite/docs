@@ -57,7 +57,9 @@ fork <https://github.com/storytold/winit>; PHO Docs code is `MIT OR Apache-2.0`.
 
 ## 5. Fonts (A6)
 
-Bundle only audited open-source Office-compatible fonts — e.g. Selawik (OFL 1.1), Carlito
-(OFL 1.1), Caladea (Apache-2.0), Liberation (OFL 1.1) — with licence texts/notices and
-reserved-name compliance; never bundle Microsoft proprietary fonts or GPL fonts
+Bundle only audited open-source Office-compatible fonts under OFL 1.1 or Apache-2.0 — e.g.
+Selawik (OFL 1.1), Carlito (OFL 1.1), Liberation 2.x (OFL 1.1), Caladea (pin exact release +
+checksum and record its matching licence: OFL 1.1 current; LO 26.8.3.1 LICENSE lists Apache-2.0)
+— with licence texts/copyright notices and reserved-name compliance; never bundle Microsoft
+proprietary fonts or GPL/LGPL/AGPL fonts
 (`libobasis26.8-ooofonts` stays excluded as a package). System fonts remain the fallback.

@@ -23,9 +23,10 @@ trình ở [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md); threat model chi tiết ở
 6. **License:** mã PHO Docs (Rust, C++, docs) là `MIT OR Apache-2.0`; không link GPL/LGPL/AGPL vào
    mã dự án. Runtime LibreOffice đóng gói (MPL-2.0 và thành phần đi kèm) tuân thủ theo audit ở P0:
    loại thành phần GPL, quản lý LGPL (link động + notice + nguồn) và notice/source notice MPL/CPL/CC-BY-SA/BSD/ICU/Apache/OpenLDAP theo P0-SPIKE §7 khi
-   phân phối binary.
-7. **Giao diện kiểu Office, clean-room:** giống bố cục/hành vi chức năng, không tài sản/nhãn hiệu
-   Microsoft.
+   phân phối binary. Font bundle theo A6: license OFL 1.1/Apache-2.0, copyright notice, tuân thủ
+   reserved name và ghim release + checksum; không bao giờ font Microsoft proprietary hay GPL/LGPL/AGPL.
+7. **Giao diện kiểu Office, clean-room:** giống bố cục/hành vi chức năng, không tài sản/font
+   proprietary hay nhãn hiệu Microsoft (font OFL/Apache theo A6 như Selawik được phép).
 8. **Phiên bản ghim:** đóng gói runtime LibreOffice mặc định; chỉ nhận bản hệ thống khi khớp phiên
    bản ghim và qua kiểm tra đường dẫn/toàn vẹn binary (A2, A3).
 
@@ -204,7 +205,7 @@ sau khi mở, xác minh từ handle/thư mục cha đã kiểm rằng file khôn
 | A3 | Ghim một phiên bản LibreOffice/LOK; handshake từ chối lệch | ABI/hành vi ổn định, một ma trận test; nâng cấp là PR R3 riêng. Duyệt 2026-12-17 |
 | A4 | Mỗi tài liệu một cửa sổ native kiểu Office; chốt dùng chung một core hay mỗi tài liệu ở P2 | Giống Office, đặt song song/2 màn hình được. Duyệt 2026-12-17 |
 | A5 | Mã PHO Docs cấp phép `MIT OR Apache-2.0`; không link GPL/LGPL/AGPL vào mã dự án; runtime LibreOffice đóng gói theo audit P0 (loại GPL, LGPL link động + notice + nguồn, MPL/CPL/CC-BY-SA/BSD/ICU/Apache/OpenLDAP notices per P0-SPIKE §7) | Khớp PHO Typeset, craft-libs và egui; dùng được LibreOffice MPL-2.0; giữ linh hoạt license. Duyệt 2026-12-17 |
-| A6 | Bundle font mã nguồn mở tương thích Office đã audit (Selawik OFL 1.1, Carlito OFL 1.1, Caladea Apache-2.0, Liberation OFL 1.1; kèm license/notice, tuân thủ reserved name), font hệ thống làm fallback; không bundle font Microsoft proprietary hay font GPL (gói `libobasis26.8-ooofonts` vẫn bị loại) | Gần typography Office hơn trên mọi OS và phân phối hợp pháp; tránh nghĩa vụ font proprietary/GPL. Duyệt 2026-12-18 |
+| A6 | Bundle font mã nguồn mở tương thích Office đã audit chỉ dưới OFL 1.1 hoặc Apache-2.0 (Selawik OFL 1.1, Carlito OFL 1.1, Liberation 2.x OFL 1.1, Caladea ghim release và license khớp — OFL 1.1 bản hiện tại, Apache-2.0 trong LO 26.8.3.1; kèm license text, copyright notice, tuân thủ reserved name, ghim release + checksum), font hệ thống làm fallback; không bundle font Microsoft proprietary hay font GPL/LGPL/AGPL (gói `libobasis26.8-ooofonts` vẫn bị loại) | Gần typography Office hơn trên mọi OS và phân phối hợp pháp; tránh nghĩa vụ font proprietary/copyleft. Duyệt 2026-12-18 |
 
 ## 8. Nợ kỹ thuật
 
