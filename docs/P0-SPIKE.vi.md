@@ -16,9 +16,9 @@ cuối cho tập 6 gói Linux tạm thời (mục 7; font policy A6 đã quyết
 tương thích Office đã audit dưới OFL 1.1/Apache-2.0, không bao giờ bundle font Microsoft
 proprietary hay GPL/LGPL/AGPL), kill/restart cầu nối core sản phẩm
 (worker LOK spike độc lập đã kiểm ở mục 8), ghép Telex/VNI đầy đủ ở UI (mapping Unicode
-`postKeyEvent` đã kiểm ở mục 9), và khảo sát 3 OS chưa chạy; đa cửa sổ A7 là
-`craft-window`. Sandbox mạng seccomp trên Linux đã kiểm ở mục 10;
-kiểm Landlock/filesystem và sandbox macOS/Windows để P5.
+`postKeyEvent` đã kiểm ở mục 9), và khảo sát 3 OS chưa chạy. Đa cửa sổ A7 đã quyết
+(`craft-window`), nối ở P1 và không kiểm ở spike này. Sandbox mạng seccomp trên Linux đã kiểm ở
+mục 10; kiểm Landlock/filesystem và sandbox macOS/Windows để P5.
 
 ## 2. Môi trường và cách chạy
 
@@ -120,11 +120,12 @@ Số dưới đây đo trên bản giải nén đầy đủ 42 gói (baseline); 
 
 - **P0 còn mở:** SBOM/legal review cuối (gồm audit bundle font A6) cho tập 6 gói Linux tạm thời
   (mục 7), kill/restart cầu nối core sản phẩm (worker spike đã kiểm ở mục 8), khảo sát 3 OS
-  (macOS/Windows chưa chạy). Đa cửa sổ A7 là `craft-window`. Seccomp mạng Linux đã kiểm (§10);
-  tích hợp Landlock/filesystem và sandbox macOS/Windows thuộc P5.
-- **P1/P2:** scaffold Rust theo `BUILD-PLAN`, import các phát hiện trên vào cầu nối C++ (profile
-  `-env:UserInstallation`, `postWindowExtTextInputEvent`, `getTileMode`, callback trạng thái,
-  `UseLocking=false`, allowlist `.uno:*`), test âm tính theo SECURITY §4.
+  (macOS/Windows chưa chạy). Seccomp mạng Linux đã kiểm (§10); tích hợp Landlock/filesystem
+  và sandbox macOS/Windows thuộc P5.
+- **P1/P2:** scaffold Rust theo `BUILD-PLAN`, nối `craft-window` vào shell P1 (A7), import các
+  phát hiện trên vào cầu nối C++ (profile `-env:UserInstallation`, `postWindowExtTextInputEvent`,
+  `getTileMode`, callback trạng thái, `UseLocking=false`, allowlist `.uno:*`), test âm tính theo
+  SECURITY §4.
 
 ## 6. Quyết định license (2026-12-18)
 
