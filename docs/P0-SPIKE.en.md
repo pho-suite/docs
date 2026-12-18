@@ -102,8 +102,8 @@ mapping/IME (Telex/VNI) remains P2 work, and the 3-OS survey has not run.
 
 ## 5. Next steps
 
-- **Still open in P0:** licence/third-party audit for a minimal runtime package set (no
-  GPL/AGPL), core kill/restart test, network-sandbox verification on a capable host, 3-OS survey
+- **Still open in P0:** final SBOM/legal review + font policy for the 6-package minimal set
+  (§7), core kill/restart test, network-sandbox verification on a capable host, 3-OS survey
   (macOS/Windows not run), `postKeyEvent` mapping, and the multi-window stack decision (eframe
   viewports vs `craft-window`).
 - **P1/P2:** scaffold Rust per `BUILD-PLAN`, feed these findings into the C++ bridge
@@ -118,3 +118,41 @@ full official LibreOffice tarball is not bundled as-is; P0 must pick a minimal p
 notice + source) and the MPL-2.0 source notice. Revisit the licence decision only if the audit
 shows core/writer cannot work without a GPL/AGPL component; then consider GPL-3.0 for the whole
 combined work (AGPL-3.0 only if a network service is planned later).
+
+## 7. Minimal package-set audit (2026-12-18)
+
+Checked the official 42-package tarball and tried a minimal Writer + LOK set:
+
+| Package | Deb | Role |
+|---|---|---|
+| `libreoffice26.8-ure` | 13M | URE runtime |
+| `libobasis26.8-core` | 89M | core, `libmergedlo.so`, shared config |
+| `libobasis26.8-writer` | 3.8M | Writer + ODT/DOCX/RTF/TXT filters |
+| `libobasis26.8-en-us` | 80K | English language pack |
+| `libreoffice26.8` | 604K | launcher/config/licence/notice |
+| `libobasis26.8-libreofficekit-data` | 4K | LOK data |
+
+- Total 6 packages ~107 MB deb / 391 MB extracted. Excludes Base/Calc/Impress/Math/Draw,
+  extensions (script providers, mediawiki, nlpsolver, pdf-import, report-builder), `pyuno`/
+  Python core, dictionaries, images and `libobasis26.8-ooofonts`.
+- Re-ran the spike with the 6 packages (fresh session/profile): exit 0; ODT/DOCX/RTF/TXT load,
+  `paintTile` (BGRA), ODT save keeping content, PDF export, clipboard and multi-document all
+  passed. `lok_init` 1068 ms; load 7–247 ms; paint 3–22 ms; ODT save 155–171 ms; PDF 4–6 ms.
+  Without `ooofonts`, rendering used system fonts (still produced valid tiles).
+- Preliminary licence audit of the 6-package set:
+  - No required GPL/AGPL file or component found in this set (header text scan + `LICENSE`/
+    `LICENSE.html`; `LICENSE.html` lists the full-edition library examples, so filter it when
+    generating `THIRD-PARTY-LICENSES.txt`).
+  - `access2base.py`, `scriptforge.py`, `_License.xba` files and `share/numbertext/*.sor` are
+    **MPL-2.0 or LGPL-3.0+/LGPL-2.1+** (take the MPL-2.0 option when distributing). `program/`
+    still bundles third-party libraries under **LGPL/MPL/CPL/Apache/MIT**: CLucene
+    (LGPL/Apache), lpsolve/libwpd/libwpg/libwps/liblangtag/GPGME/libassuan/libgpg-error
+    (LGPL), libcmis (MPL/LGPL/GPL tri-licence), libmwaw/libstaroffice/librevenge/libodfgen
+    (MPL), raptor2/rasqal/rdf (LGPL/Apache), CoinMP (CPL), PDFium (BSD), libxml2/libxslt/lcms2
+    (MIT) — needs notices + source offer (LGPL), MPL-2.0 source notice and SBOM/legal review
+    before P5.
+  - Excluded packages contain most of the GPL/AGPL exposure: `pyuno` (Python core/vendor),
+    extensions, `ooofonts` (includes Culmus GPLv2 fonts and the Linux Libertine/Biolinum group —
+    re-check font licences), dictionaries.
+- Remaining: lock the package list + font policy (use user fonts or bundle permissive fonts),
+  build the SBOM/`THIRD-PARTY-LICENSES.txt` from the actual set, legal review before P5.

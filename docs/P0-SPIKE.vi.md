@@ -99,7 +99,7 @@ trong môi trường này, ghép phím/IME đầy đủ (Telex/VNI) cần P2, v�
 
 ## 5. Việc tiếp theo
 
-- **P0 còn mở:** audit license/third-party cho tập gói tối thiểu (loại GPL/AGPL), test
+- **P0 còn mở:** chốt SBOM/legal + font policy cho tập 6 gói tối thiểu (mục 7), test
   kill/restart tiến trình lõi, xác nhận sandbox mạng trên máy hỗ trợ, khảo sát 3 OS
   (macOS/Windows chưa chạy), trả lời `postKeyEvent` mapping và quyết định nền đa cửa sổ
   (`eframe` viewports vs `craft-window`).
@@ -115,3 +115,40 @@ LibreOffice chính thức đầy đủ không được bundle nguyên trạng; P
 nguồn) và thông báo nguồn MPL-2.0. Chỉ xem lại quyết định license nếu audit chứng minh
 core/writer bắt buộc phải có thành phần GPL/AGPL; khi đó cân nhắc GPL-3.0 cho toàn bộ tác phẩm
 kết hợp (AGPL-3.0 chỉ đặt ra nếu sau này có dịch vụ mạng).
+
+## 7. Audit tập gói tối thiểu (2026-12-18)
+
+Đã kiểm tra tarball 42 gói chính thức và thử tập tối thiểu cho Writer + LOK:
+
+| Gói | Deb | Vai trò |
+|---|---|---|
+| `libreoffice26.8-ure` | 13M | URE runtime |
+| `libobasis26.8-core` | 89M | lõi, `libmergedlo.so`, config chia sẻ |
+| `libobasis26.8-writer` | 3.8M | Writer + filter DOCX/RTF/TXT/ODT |
+| `libobasis26.8-en-us` | 80K | gói ngôn ngữ tiếng Anh |
+| `libreoffice26.8` | 604K | launcher/config/license/notice |
+| `libobasis26.8-libreofficekit-data` | 4K | dữ liệu LOK |
+
+- Tổng 6 gói ~107 MB deb / 391 MB sau giải nén. Không gồm Base/Calc/Impress/Math/Draw,
+  extensions (script providers, mediawiki, nlpsolver, pdf-import, report-builder), `pyuno`/
+  Python core, dictionaries, images hay `libobasis26.8-ooofonts`.
+- Chạy lại spike với tập 6 gói (session/profile mới): exit 0; ODT/DOCX/RTF/TXT load,
+  `paintTile` (BGRA), lưu ODT giữ nội dung, xuất PDF, clipboard, đa tài liệu đều đạt.
+  `lok_init` 1068 ms; load 7–247 ms; paint 3–22 ms; save ODT 155–171 ms; PDF 4–6 ms. Không có
+  `ooofonts`, render dùng font hệ thống (vẫn ra tile hợp lệ).
+- Audit license sơ bộ tập 6 gói:
+  - Không thấy file/thành phần GPL/AGPL bắt buộc trong tập này (quét header + `LICENSE`/
+    `LICENSE.html`; `LICENSE.html` liệt kê thư viện mẫu của cả bản đầy đủ nên phải lọc khi tạo
+    `THIRD-PARTY-LICENSES.txt`).
+  - `access2base.py`, `scriptforge.py`, các `_License.xba` và `share/numbertext/*.sor` là
+    **MPL-2.0 hoặc LGPL-3.0+/LGPL-2.1+** (chọn nhánh MPL-2.0 khi phân phối). `program/` còn
+    bundle thư viện bên thứ ba dạng **LGPL/MPL/CPL/Apache/MIT**: CLucene (LGPL/Apache),
+    lpsolve/libwpd/libwpg/libwps/liblangtag/GPGME/libassuan/libgpg-error (LGPL),
+    libcmis (MPL/LGPL/GPL tri-license), libmwaw/libstaroffice/librevenge/libodfgen (MPL),
+    raptor2/rasqal/rdf (LGPL/Apache), CoinMP (CPL), PDFium (BSD), libxml2/libxslt/lcms2 (MIT)
+    — cần notice + source offer (LGPL), thông báo nguồn MPL-2.0 và SBOM/legal review trước P5.
+  - Các gói bị loại chứa phần lớn vấn đề GPL/AGPL: `pyuno` (Python core/vendor), extensions,
+    `ooofonts` (có font Culmus GPLv2 và nhóm Linux Libertine/Biolinum — kiểm lại license font),
+    dictionaries.
+- Còn lại: chốt danh sách gói + font policy (dùng font người dùng hay bundle font permissive),
+  tạo SBOM/`THIRD-PARTY-LICENSES.txt` từ tập thật, legal review trước P5.
