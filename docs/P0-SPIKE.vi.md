@@ -12,7 +12,7 @@ lý của PHO Docs không, đo hiệu năng ban đầu và các phát hiện c�
 được ở chế độ nhúng qua `libreofficekit_hook_2`, với bốn định dạng mẫu ODT/DOCX/RTF/TXT, render
 tile, sửa văn bản (kể cả chữ Việt qua `ExtTextInput`), chọn/copy/paste, lưu ODT và xuất PDF, nhiều
 tài liệu trong một tiến trình. **Chưa phải Go đầy đủ:** các gate P0 còn mở — SBOM/legal review
-cuối + font policy cho tập 6 gói (mục 7), test kill/restart tiến trình lõi chưa chạy, sandbox
+cuối + font policy cho tập 6 gói Linux tạm thời (mục 7), test kill/restart tiến trình lõi chưa chạy, sandbox
 mạng chưa đo được trong môi trường này, ghép phím/IME đầy đủ (Telex/VNI) cần P2, và khảo sát
 3 OS chưa chạy.
 
@@ -36,6 +36,8 @@ mạng chưa đo được trong môi trường này, ghép phím/IME đầy đ�
 - Tài liệu mẫu gốc ở [`sample/p0/`](../sample/p0/README.vi.md) với `SHA256SUMS`.
 
 ## 3. Kết quả đo
+
+Số dưới đây đo trên bản giải nén đầy đủ 42 gói (baseline); lần chạy tập 6 gói tối thiểu ở mục 7.
 
 | Định dạng | Load (ms) | Tile mode | Paint 512×512 (ms) | Pixel khác 0 (trên 262144) | Lưu ODT (ms) | Xuất PDF (ms) |
 |---|---|---|---|---|---|---|
@@ -94,14 +96,15 @@ mạng chưa đo được trong môi trường này, ghép phím/IME đầy đ�
   General Public License", 4 "GNU Affero General Public License"). Vì A5 cấm thành phần **GPL**
   trong runtime đóng gói (LGPL chỉ được link động kèm notice + nguồn; MPL-2.0 cần thông báo
   nguồn), **không thể đóng gói nguyên tarball**; cần chọn tập gói tối thiểu, loại extension và
-  Python core, xử lý các script còn lại theo MPL-2.0, và hoàn tất SBOM/legal review làm gate
-  đóng P0 (mục 7).
+  Python core; với các script còn lại, thư viện LGPL/MPL/CPL/BSD/ICU và connector MariaDB liên
+  kết tĩnh, theo các nghĩa vụ ở mục 7; hoàn tất SBOM/legal review và font policy làm gate đóng
+  P0.
 - **Sandbox:** `unshare -n` không được phép trong môi trường này (`Operation not permitted`),
   nên phần chặn mạng/Landlock/Job Object vẫn chỉ là kế hoạch; kiểm ở P5/host hỗ trợ.
 
 ## 5. Việc tiếp theo
 
-- **P0 còn mở:** chốt SBOM/legal + font policy cho tập 6 gói tối thiểu (mục 7), test
+- **P0 còn mở:** chốt SBOM/legal + font policy cho tập 6 gói Linux tạm thời (mục 7), test
   kill/restart tiến trình lõi, xác nhận sandbox mạng trên máy hỗ trợ, khảo sát 3 OS
   (macOS/Windows chưa chạy), trả lời `postKeyEvent` mapping và quyết định nền đa cửa sổ
   (`eframe` viewports vs `craft-window`).
@@ -131,9 +134,12 @@ kết hợp (AGPL-3.0 chỉ đặt ra nếu sau này có dịch vụ mạng).
 | `libreoffice26.8` | 604K | launcher/config/license/notice |
 | `libobasis26.8-libreofficekit-data` | 4K | dữ liệu LOK |
 
-- Tổng 6 gói ~107 MB deb / 391 MB sau giải nén. Không gồm Base/Calc/Impress/Math/Draw,
+- Tổng 6 gói ~107 MB deb / 391 MB sau giải nén. Loại chính gồm Base/Calc/Impress/Math/Draw,
   extensions (script providers, mediawiki, nlpsolver, pdf-import, report-builder), `pyuno`/
-  Python core, dictionaries, images hay `libobasis26.8-ooofonts`.
+  Python core, dictionaries, images, `libobasis26.8-ooofonts`, cùng các gói bị loại khác
+  (`ooolinguistic`, `graphicfilter`, `xsltfilter`, `firebird`, `postgresql-sdbc`, `onlineupdate`,
+  `librelogo`, `ogltrans`, `gnome-integration`, `kde-integration`, `libreoffice26.8-debian-menus`,
+  `libreoffice26.8-en-us`).
 - Chạy lại spike với tập 6 gói (session/profile mới): exit 0; ODT/DOCX/RTF/TXT load,
   `paintTile` (BGRA), lưu ODT giữ nội dung, xuất PDF, clipboard, đa tài liệu đều đạt.
   `lok_init` 1068 ms; load 7–247 ms; paint 3–22 ms; save ODT 155–171 ms; PDF 4–6 ms. Không có
@@ -150,19 +156,23 @@ kết hợp (AGPL-3.0 chỉ đặt ra nếu sau này có dịch vụ mạng).
     LGPL-3.0+** (chọn nhánh MPL-2.0 khi phân phối). `share/numbertext/hr.sor`, `sh.sor`,
     `sr.sor` mang header **CC-BY-SA 3.0 + LGPL-3.0+**, còn `LICENSE` ghi libnumbertext theo
     **BSD-3-Clause**; ghi cả hai và để SBOM/legal review chốt notice.
-  - `program/` bundle thư viện bên thứ ba (không đầy đủ) dạng **LGPL/MPL/CPL/Apache/MIT/BSD/
-    ICU**: CLucene (LGPL/Apache), lpsolve/libwpd/libwpg/libwps/liblangtag/GPGME/libassuan/
-    libgpg-error (LGPL), libcmis (**MPL 1.1 / LGPL v2+ / GPL v2+** — chọn MPL 1.1 hoặc LGPL v2+,
-    không phải MPL-2.0), libmwaw/libstaroffice/librevenge/libodfgen/liborcus/libetonyek (MPL),
-    raptor2/rasqal/rdf (LGPL/Apache), CoinMP (CPL), PDFium/Skia (BSD), libxml2/libxslt/lcms2/
-    libcurl (MIT-style), ICU (ICU licence), MariaDB Connector/C trong `libmysqlclo.so` (LGPL-2.1;
-    xác minh liên kết tĩnh/động trong SBOM), OpenLDAP (OpenLDAP licence), HSQLDB (HSQL/BSD-style).
-    Cần notice + source offer (LGPL), thông báo nguồn MPL/CPL áp dụng và SBOM/legal review cho
-    gate đóng P0.
+  - `program/` bundle thư viện bên thứ ba (không đầy đủ). Nhánh license chọn cho phân phối PHO:
+    CLucene và raptor2/rasqal/rdf → **Apache-2.0**;
+    libwpd/libwpg/libwps/libmwaw/libstaroffice/librevenge/libodfgen/liblangtag/liborcus/
+    libetonyek → **MPL-2.0**; libcmis → **MPL-1.1** (lựa chọn MPL 1.1 / LGPL v2+ / GPL v2+,
+    không phải MPL-2.0); vẫn LGPL (thư viện động; notice + source offer): lpsolve, GPGME,
+    libassuan, libgpg-error; CoinMP → CPL; PDFium/Skia → BSD; libxml2/libxslt/lcms2/libcurl →
+    MIT-style; ICU → ICU licence; OpenLDAP → OpenLDAP licence; HSQLDB → HSQL/BSD-style.
+    MariaDB Connector/C **được liên kết tĩnh vào `program/libmysqlclo.so`** (không có NEEDED
+    `libmariadb`) theo LGPL-2.1, không đạt điều kiện dynamic-link của A5: gate đóng P0 yêu cầu
+    hoặc bỏ connector này khỏi bundle Writer (ưu tiên; Writer không cần nó), hoặc ship
+    `libmariadb` động kèm relink/source offer LGPL-2.1. Tất cả cần notice, thông báo nguồn
+    MPL/CPL, source offer LGPL nếu áp dụng và SBOM/legal review.
   - Các gói bị loại chủ yếu để giảm kích thước/bề mặt tấn công (extensions, `pyuno`/Python
     core, dictionaries) và `ooofonts` (có font Culmus GPLv2 và nhóm Linux Libertine/Biolinum —
     kiểm lại license font). Python core bị loại cũng có file vendor ghi GPL/LGPL, extensions có
     license hỗn hợp riêng, nên audit nếu bao giờ thêm lại.
 - Còn lại: chốt danh sách gói + font policy (dùng font người dùng hay bundle font permissive),
-  tạo SBOM/`THIRD-PARTY-LICENSES.txt` từ tập thật, legal review là gate đóng P0 (P5 dùng lại
-  tập đã audit).
+  tạo SBOM/`THIRD-PARTY-LICENSES.txt` từ tập thật, legal review là gate đóng P0. Tập 6 gói này
+  là baseline Linux (tạm thời); P5 lặp lại audit thành phần/license cho gói macOS/Windows sau
+  khảo sát 3 OS.
