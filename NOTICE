@@ -9,9 +9,8 @@ See `LICENSE-MIT` and `LICENSE-APACHE`.
 PHO Docs uses software developed by the ArtCraft team and the Craft contributors:
 
 - the shared Craft libraries (`craft-ui`, `craft-theme`, `craft-i18n`, `craft-i18n-build`,
-  `craft-behavior`, `craft-host`, `craft-svg`, `craft-pdf`), MIT OR Apache-2.0,
+  `craft-behavior`, `craft-host`, `craft-svg`, `craft-pdf`, `craft-window`), MIT OR Apache-2.0,
   <https://github.com/storytold/craft-libs>
-  (`craft-window` is used only if the P0 multi-window decision selects it)
 - the patched `hayro` PDF reader and its `hayro-*` crates, MIT OR Apache-2.0,
   <https://github.com/storytold/craft-libs>
 - `vello_cpu` and `vello_common`, MIT OR Apache-2.0,

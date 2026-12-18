@@ -36,7 +36,7 @@ process in [SECURE-SDLC.en.md](SECURE-SDLC.en.md); detailed threat model in
 
 ```text
 apps/
-  pho-docs        desktop shell (eframe viewports or craft-window, settled in P0); calls ui-egui
+  pho-docs        eframe shell + craft-window (A7, one native window per document); calls ui-egui
   pho-docs-core   C++ bridge using LibreOfficeKit (LOK); MIT OR Apache-2.0 (wraps LOK MPL-2.0);
                   separate process; `.uno:*` allowlist + arg schema; lo-profile config disabling
                   macros/scripts/links
@@ -52,8 +52,8 @@ crates/
 ```
 
 - **Window model:** one native window per document, Office-style; shared core supervisor vs one
-  core per document settled in P2 (A4). Multi-window stack (eframe viewports or `craft-window`)
-  settled in P0; P0 tests multiple documents in one LOK process.
+  core per document settled in P2 (A4). Multi-window stack is `craft-window`
+  (A7); P0 tests multiple documents in one LOK process.
 - **Command catalog:** every UI action (ribbon, shortcut, menu, test) is an engine command id in
   `engine::commands`. Document-editing/formatting ids map to `.uno:*` commands on the bridge
   allowlist; app/file actions (New, Open, Save, Save As, Print, Export PDF, Options, zoom, window)
@@ -218,6 +218,7 @@ under `<state>/pho-docs/`.
 | A4 | One native window per document, Office-style; shared core vs per-document settled in P2 | Office-like, side-by-side/two monitors work. Approved 2026-12-17 |
 | A5 | PHO Docs code licensed `MIT OR Apache-2.0`; no GPL/LGPL/AGPL linked into project code; bundled LibreOffice runtime per P0 audit (exclude GPL, LGPL dynamic link + notice + source, MPL/CPL/CC-BY-SA/BSD/ICU/Apache/OpenLDAP notices per P0-SPIKE §7) | Matches PHO Typeset, craft-libs and egui; works with LibreOffice MPL-2.0; keeps licence flexibility. Approved 2026-12-17 |
 | A6 | Bundle audited open-source Office-compatible fonts under OFL 1.1 or Apache-2.0 only (Selawik OFL 1.1, Carlito OFL 1.1, Liberation 2.x OFL 1.1, Caladea with its pinned release matching licence — OFL 1.1 current, Apache-2.0 in LO 26.8.3.1; licence texts, copyright notices, reserved-name rules, release + checksum pin) with system fonts as fallback; never bundle Microsoft proprietary fonts or GPL/LGPL/AGPL fonts (`libobasis26.8-ooofonts` stays excluded) | Closer Office typography on all OSes and legally redistributable; avoids proprietary/copyleft font obligations. Approved 2026-12-18 |
+| A7 | Use `craft-window` (WindowList/WindowMenu/native menu/window restore, one native window per document), not eframe viewports | Matches A4 and PHO Typeset; provides multi-window bookkeeping, Window menu and restore without reinventing eframe viewports. Approved 2026-12-18 |
 
 ## 8. Technical debt
 

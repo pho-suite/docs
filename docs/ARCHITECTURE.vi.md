@@ -34,7 +34,7 @@ trình ở [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md); threat model chi tiết ở
 
 ```text
 apps/
-  pho-docs        desktop shell (eframe viewports hoặc craft-window, chốt ở P0); gọi ui-egui
+  pho-docs        eframe shell + craft-window (A7, mỗi tài liệu một cửa sổ native); gọi ui-egui
   pho-docs-core   cầu nối C++ dùng LibreOfficeKit (LOK); MIT OR Apache-2.0 (wrap LOK MPL-2.0);
                   tiến trình riêng; allowlist
                   `.uno:*` + schema args; cấu hình lo-profile tắt macro/script/link
@@ -51,8 +51,7 @@ crates/
 ```
 
 - **Mô hình cửa sổ:** mỗi tài liệu một cửa sổ native kiểu Office; một supervisor core dùng chung
-  hay một core mỗi tài liệu chốt ở P2 (A4). Nền đa cửa sổ (eframe viewports hay `craft-window`)
-  chốt ở P0; P0 thử nhiều tài liệu trong một tiến trình LOK.
+  hay một core mỗi tài liệu chốt ở P2 (A4). Nền đa cửa sổ là `craft-window` (A7); P0 thử nhiều tài liệu trong một tiến trình LOK.
 - **Command catalog:** mọi hành động UI (ribbon, phím tắt, menu, test) là một engine command id
   trong `engine::commands`. Id sửa/định dạng tài liệu ánh xạ sang lệnh `.uno:*` trong allowlist
   của cầu nối; hành động app/file (New, Open, Save, Save As, Print, Export PDF, Options, zoom,
@@ -206,6 +205,7 @@ sau khi mở, xác minh từ handle/thư mục cha đã kiểm rằng file khôn
 | A4 | Mỗi tài liệu một cửa sổ native kiểu Office; chốt dùng chung một core hay mỗi tài liệu ở P2 | Giống Office, đặt song song/2 màn hình được. Duyệt 2026-12-17 |
 | A5 | Mã PHO Docs cấp phép `MIT OR Apache-2.0`; không link GPL/LGPL/AGPL vào mã dự án; runtime LibreOffice đóng gói theo audit P0 (loại GPL, LGPL link động + notice + nguồn, MPL/CPL/CC-BY-SA/BSD/ICU/Apache/OpenLDAP notices per P0-SPIKE §7) | Khớp PHO Typeset, craft-libs và egui; dùng được LibreOffice MPL-2.0; giữ linh hoạt license. Duyệt 2026-12-17 |
 | A6 | Bundle font mã nguồn mở tương thích Office đã audit chỉ dưới OFL 1.1 hoặc Apache-2.0 (Selawik OFL 1.1, Carlito OFL 1.1, Liberation 2.x OFL 1.1, Caladea ghim release và license khớp — OFL 1.1 bản hiện tại, Apache-2.0 trong LO 26.8.3.1; kèm license text, copyright notice, tuân thủ reserved name, ghim release + checksum), font hệ thống làm fallback; không bundle font Microsoft proprietary hay font GPL/LGPL/AGPL (gói `libobasis26.8-ooofonts` vẫn bị loại) | Gần typography Office hơn trên mọi OS và phân phối hợp pháp; tránh nghĩa vụ font proprietary/copyleft. Duyệt 2026-12-18 |
+| A7 | Dùng `craft-window` (WindowList/WindowMenu/native menu/restore, mỗi tài liệu một cửa sổ native), không dùng eframe viewports | Khớp A4 và PHO Typeset; có sẵn bookkeeping đa cửa sổ, Window menu và restore. Duyệt 2026-12-18 |
 
 ## 8. Nợ kỹ thuật
 
