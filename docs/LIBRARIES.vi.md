@@ -26,8 +26,9 @@ kiện nào.
 `craft-settings` (Windows: `craft-win32`; macOS với `appkit`: `craft-appkit`), cùng các crate
 bên thứ ba trực tiếp `serde`, `serde_json`, Linux/BSD `wayland-client`/`x11rb`, Windows
 `winsafe`/`raw-window-handle`, macOS `muda`/`objc2*`; các crate transit sâu hơn (vd `toml`,
-`toml_edit` qua `craft-settings`) vào `Cargo.lock` và audit license lúc scaffold. Mọi crate
-craft-libs đều MIT OR Apache-2.0.
+`toml_edit` qua `craft-settings`) vào `Cargo.lock` và audit license lúc scaffold. Các crate
+craft-libs trong bảng này là MIT OR Apache-2.0 (mặc định workspace); không phải mọi crate trong
+suite đều vậy (vd `craft-http-url` chỉ Apache-2.0) — kiểm từng crate trong SBOM.
 
 Trong `Cargo.toml`, crate upstream `craft-*` được alias `pho-*` như PHO Typeset; tên package gốc
 giữ trong `Cargo.lock`, `NOTICE` và `ATTRIBUTION.md` (dự kiến tạo ở scaffold). `[patch.crates-io]` ghim `hayro`,

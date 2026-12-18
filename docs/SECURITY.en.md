@@ -30,7 +30,7 @@ architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
 | Documents and files (`pho-docs-core`, `crates/core`, `engine`) | path traversal, symlink, FIFO, reparse point, TOCTOU, overwriting outside the chosen file, data loss, embedded macros/scripts, `file://`/DDE/OLE/external links, hostile hyperlinks, archive/XML bombs | one containment helper (lexical check: absolute/no `..`/`.`; open `O_NOFOLLOW` first, no `canonicalize()` before open); open-first copy, session-only load/export, conditional publish and `SourceChanged` per [ARCHITECTURE.en.md](ARCHITECTURE.en.md) §3.1, §3.3; file locking off (`UseLocking=false`); macros/scripts off, no auto-fetch, hyperlinks `http`/`https` only after confirmation; size caps; recovery drafts per §2/§3 and [ARCHITECTURE.en.md](ARCHITECTURE.en.md) §4 |
 | IPC and LOK bridge (`crates/protocol`, `pho-docs-core`) | malformed/oversized frames, integer overflow, oversized tiles, version mismatch, core crash/hang, `.uno:*` command outside the allowlist, abnormal args, pipe deadlock | version handshake, caps on size/tile count/command count + bounded queues, `.uno:*` allowlist + arg schema inside the bridge, timeout, process group + kill tree, core restart + recovery, paths restricted to user-chosen file/session/state |
 | External process (`crates/core`, `pho-docs-core`) | running unintended commands, failing to kill the tree, inheriting the user's profile/env, network access, trojaned system binary, memory/disk exhaustion | own process group, separate argv (no shell), per-instance profile `<state>/pho-docs/lo-profile/<id>/` passed explicitly via `-env:UserInstallation=file://...` (never derived from HOME/XDG/APPDATA), env allowlist on spawn + `TMPDIR`/`TEMP`/`TMP`/`HOME`/`XDG_*` pinned to the session dir, memory cap on RSS (Linux cgroup `memory.max`/RSS monitor, Windows Job Object, initial 2 GiB; `RLIMIT_AS` only as a generous fallback), per-file write cap (`RLIMIT_FSIZE`), runtime session-quota monitoring (kill core + clean on overrun), per-OS sandbox denying network (Linux Landlock/seccomp + deny network; macOS seatbelt `deny network`; Windows Job Object + AppContainer/Restricted Token — evaluated in P0), path/integrity check for a system LibreOffice fallback, cancel/timeout kills the whole group |
-| User storage (`recent.json`, `settings.json`, `window.json`, recovery) | symlink/FIFO/overwrite, file-permission leaks, size growth, crash loop from a draft or placement store | 0600/0700, atomic writes, caps (`window.json` ≤ 64 KiB; recovery ≤ 64 MiB per draft, ≤ 256 MiB total), guard `window.json` before `Store::at` (lstat/`O_NOFOLLOW\|O_NONBLOCK`, `S_ISREG`, enforce 0600), autosave off only stops new drafts, drafts removed only after successful save or explicit user discard, never evict silently (over cap → refuse new draft + warning), breaker after 2 consecutive crashes stops auto-reopen and asks the user, never read symlinks/FIFOs |
+| User storage (`recent.json`, `settings.json`, `window.json`, recovery) | symlink/FIFO/overwrite, file-permission leaks, size growth, crash loop from a draft or placement store | 0600/0700, atomic writes, caps (`window.json` ≤ 64 KiB; recovery ≤ 64 MiB per draft, ≤ 256 MiB total), checked loader for `window.json` (open `O_NOFOLLOW\|O_NONBLOCK\|O_CLOEXEC`, verify `S_ISREG`/0600/≤ 64 KiB on that handle and parse it; no path re-open), autosave off only stops new drafts, drafts removed only after successful save or explicit user discard, never evict silently (over cap → refuse new draft + warning), breaker after 2 consecutive crashes stops auto-reopen and asks the user, never read symlinks/FIFOs |
 | Network/AI | sending document content out, leaking keys | no hidden network; request must be previewed + confirmed; hyperlinks `http`/`https` only after confirmation; AI outside v1; when added, keys only from env and never stored/logged |
 | Single-instance handoff (`apps/pho-docs`) | another user/spoofed sender passing paths, malformed/oversized frames, traversal/symlink/FIFO paths | per-user-only channel (macOS open-file event; Unix domain socket in a user-owned 0700 directory under `<state>/pho-docs/` or `$XDG_RUNTIME_DIR`, `chmod 0600` after bind, reject pre-existing paths/sockets not owned by the user, verify peer credentials (`SO_PEERCRED`/`getpeereid`); Windows named pipe per-user DACL + `PIPE_REJECT_REMOTE_CLIENTS`), length framing + size cap, received paths must be absolute, without `..`/`.`, with an allowed document extension (ODT/DOCX/RTF/TXT), not inside `<state>/pho-docs/` (lexical check with OS separator/case normalisation, reject non-canonical Windows `\\?\`/`\\.\`/UNC/drive-relative forms), then opened directly with `O_NOFOLLOW \| O_NONBLOCK \| O_CLOEXEC` + `S_ISREG` + size cap (Windows: refuse reparse points), no `canonicalize()` before open; after open, verify from the checked handle/parent directory that the file is not under `<state>/pho-docs/` |
 | UI/a11y | stuck focus, untranslated strings, core crash losing drafts | AccessKit tests, ui-check + i18n check, core in its own process, recovery |
@@ -48,7 +48,8 @@ architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
    explicit user discard, never silently evicted; over-cap documents get no new draft + a
    warning. Open/copy, conditional publish and `SourceChanged` procedure:
    [ARCHITECTURE.en.md](ARCHITECTURE.en.md) §3.1, §3.3.
-4. Every read/write path comes from a file the user chose or the state folder (session/recovery);
+4. Every read/write path comes from a file the user chose or the state folder
+   (session/recovery/window placement);
    check lexical containment (absolute/no `..`/`.`); open with `O_NOFOLLOW` first then verify (no
    `canonicalize()` before open); never treat a symlink/FIFO/reparse point as a valid file. The
    core never opens the user's file directly and never creates `.~lock.*` in the user's folder.
@@ -72,8 +73,8 @@ architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
    network; macOS seatbelt `deny network`; Windows Job Object + AppContainer/Restricted Token —
    evaluated in P0; Landlock alone does not block network).
 8. Every input has a cap. Binding now: recovery ≤ 64 MiB per draft and ≤ 256 MiB total (never
-   evict existing drafts; over cap refuses the new draft with a warning), recent ≤ 2 MiB,
-   settings ≤ 1 MiB, session/temp ≤ 512 MiB per session and ≤ 1 GiB total, core memory ≤ 2 GiB
+   evict existing drafts; over cap refuses the new draft with a warning), `window.json` ≤ 64 KiB,
+   recent ≤ 2 MiB, settings ≤ 1 MiB, session/temp ≤ 512 MiB per session and ≤ 1 GiB total, core memory ≤ 2 GiB
    initial on actual RSS (Linux cgroup `memory.max`/RSS monitor, Windows Job Object; `RLIMIT_AS` only as a generous fallback), per-file write cap (`RLIMIT_FSIZE`), with
    **runtime** session-quota monitoring that kills the core and cleans up on overrun. File, IPC,
    tile and bounded IPC queues/backpressure caps are settled in P2.
@@ -122,7 +123,8 @@ architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
   credentials (must refuse/not hand off).
 - **Stores:** `recent.json`/`settings.json`/`window.json`/recovery as symlink/FIFO/corrupt/
   oversized (`window.json` over 64 KiB, pre-existing mode wider than 0600, write failure during
-  placement save); write failure mid-rename; recovery causing a crash loop (after 2 crashes stop
+  placement save); symlink/FIFO swapped before `window.json` open (same-handle read, no path
+  re-open); write failure mid-rename; recovery causing a crash loop (after 2 crashes stop
   auto-reopen, ask the user); total recovery cap reached (refuse new draft + warning, never evict
   existing drafts); autosave off must not delete existing drafts; drafts removed only after
   successful save or explicit user discard; session temp quota exceeded (cleanup/refuse).

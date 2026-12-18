@@ -26,8 +26,10 @@ and under what conditions.
 `craft-settings` (Windows: `craft-win32`; macOS with `appkit`: `craft-appkit`), plus direct
 third-party crates `serde`, `serde_json`, Linux/BSD `wayland-client`/`x11rb`, Windows
 `winsafe`/`raw-window-handle`, macOS `muda`/`objc2*`; deeper transitive crates (e.g. `toml`,
-`toml_edit` via `craft-settings`) enter `Cargo.lock` and the scaffold licence audit. All
-craft-libs crates are MIT OR Apache-2.0.
+`toml_edit` via `craft-settings`) enter `Cargo.lock` and the scaffold licence audit. The
+craft-libs crates listed in this table are MIT OR Apache-2.0 (workspace default); not every
+crate in the suite shares that (e.g. `craft-http-url` is Apache-2.0 only) — check each crate in
+the SBOM.
 
 In `Cargo.toml`, upstream `craft-*` crates are aliased `pho-*` like PHO Typeset; the original
 package names remain in `Cargo.lock`, `NOTICE` and `ATTRIBUTION.md` (planned at scaffold). `[patch.crates-io]` pins

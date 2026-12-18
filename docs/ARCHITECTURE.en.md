@@ -162,13 +162,15 @@ cap (Windows: refuse reparse points) — **no** `canonicalize()` before opening 
 symlinks); after opening, verify from the checked handle/parent directory that the file is not
 under `<state>/pho-docs/`.
 
-Window placement is restored at startup from `pho_window::restore::Store::at` (only after the
-path guard below) via `pho_behavior::placement::place`, with the connected monitors passed for
-every window, including the root shell window (no monitors leaves saved geometry unchecked).
-`place` targets the monitor showing the saved window, else its saved monitor, else the nearest,
-else the primary; it fits the size to the usable area/min and keeps the exact position only when
-fully visible and unclamped; Wayland restores size only. The runtime flushes changed placement at
-most once per second; the app must add a final flush on quit.
+Document viewports restore placement with `pho_behavior::placement::place` and the connected
+monitors: the saved position is kept only when at least 64×64 pt of the top strip lies on one
+monitor and the fitted size is unchanged; otherwise the target is the monitor with the greatest
+top-strip overlap, else the window's saved monitor, else the nearest, else the primary, with size
+clamped to usable area/min. Position is dropped when `Defaults::no_position` is set (the runtime
+sets it from `window_positions()`, e.g. Wayland); fullscreen returns only with `restore_fullscreen`.
+The eframe root shell window is created before monitors are known and passes none, so its saved
+geometry stays unchecked; the app must re-place it once monitors are known (P1/P3). The runtime
+flushes changed placement at most once per second; the app adds a final flush on quit.
 
 ## 4. Storage (planned)
 
@@ -179,7 +181,7 @@ most once per second; the app must add a final flush on quit.
 | Recovery drafts | `<state>/pho-docs/recovery/<hash>/` | 0700, ≤ 64 MiB per draft, total ≤ 256 MiB; removed only after successful save or explicit user discard (autosave off only stops new drafts; never evict silently — over cap refuses the new draft + warning); refuse symlink/FIFO |
 | Recent | `<state>/pho-docs/recent.json` | 0600, atomic write, ≤ 2 MiB, refuse symlink/FIFO |
 | Settings | `<state>/pho-docs/settings.json` | 0600, atomic write, ≤ 1 MiB, refuse symlink/FIFO |
-| Window placement | `<state>/pho-docs/window.json` | non-sensitive geometry only; 0600, ≤ 64 KiB, atomic write via `craft-atomic`; guard before `Store::at` (`lstat`/`O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC`, `S_ISREG`, enforce 0600, reject symlink/FIFO — `Store::at` itself follows symlinks, blocks on a FIFO, keeps an existing mode and reads unbounded); use `Store::at`, not the default config folder |
+| Window placement | `<state>/pho-docs/window.json` | non-sensitive geometry only; P1/P2 must add a checked loader or harden `craft-window`: open with `O_NOFOLLOW\|O_NONBLOCK\|O_CLOEXEC`, verify `S_ISREG`, mode 0600 and size ≤ 64 KiB (`st_size` + bounded read) on that handle, and parse from it — never lstat-then-`Store::at`, which reopens by path, follows symlinks, blocks on a FIFO, reads unbounded and keeps an existing mode; tighten to 0600 and write atomically via `craft-atomic`; use the state folder, not the default config folder |
 | LibreOffice profile | `<state>/pho-docs/lo-profile/<id>/` | 0700, one profile per instance, separate from the user's profile; cleaned on close/startup |
 
 `<state>` is the OS per-user state folder.

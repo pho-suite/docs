@@ -153,13 +153,15 @@ sau đó mở trực tiếp bằng `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` + kiể
 (Windows: từ chối reparse point) — **không** `canonicalize()` trước khi mở (tránh đi theo symlink);
 sau khi mở, xác minh từ handle/thư mục cha đã kiểm rằng file không nằm dưới `<state>/pho-docs/`.
 
-Vị trí cửa sổ được khôi phục lúc khởi động từ `pho_window::restore::Store::at` (chỉ sau guard
-đường dẫn dưới đây) qua `pho_behavior::placement::place`, truyền các màn hình đang nối cho mọi
-cửa sổ kể cả cửa sổ shell gốc (không có monitor thì hình học đã lưu không được kiểm). `place`
-chọn màn hình đang hiển thị cửa sổ đã lưu, không thì màn hình đã lưu, không thì gần nhất, không
-thì primary; kẹp kích thước vào vùng dùng được/min và chỉ giữ nguyên vị trí khi cửa sổ hiện đủ và
-không bị kẹp; Wayland chỉ khôi phục kích thước. Runtime flush thay đổi vị trí nhiều nhất mỗi giây
-một lần; app phải thêm lần flush cuối khi thoát.
+Viewport tài liệu khôi phục vị trí bằng `pho_behavior::placement::place` với các màn hình đang
+nối: chỉ giữ vị trí đã lưu khi có ít nhất 64×64 pt dải trên cùng nằm trên một màn hình và kích
+thước sau khi kẹp không đổi; nếu không thì chọn màn hình có phần dải trên chồng nhiều nhất, không
+thì màn hình đã lưu, không thì gần nhất, không thì primary, kích thước kẹp vào vùng dùng được/min.
+Vị trí bị bỏ khi đặt `Defaults::no_position` (runtime đặt từ `window_positions()`, vd Wayland);
+fullscreen chỉ trở lại với `restore_fullscreen`. Cửa sổ shell gốc của eframe tạo trước khi biết
+màn hình nên truyền danh sách rỗng, hình học đã lưu không được kiểm; app phải đặt lại nó khi đã
+có màn hình (P1/P3). Runtime flush vị trí thay đổi nhiều nhất mỗi giây một lần; app thêm lần flush
+cuối khi thoát.
 
 ## 4. Lưu trữ (dự kiến)
 
@@ -170,7 +172,7 @@ một lần; app phải thêm lần flush cuối khi thoát.
 | Recovery draft | `<state>/pho-docs/recovery/<hash>/` | 0700, ≤ 64 MiB mỗi draft, tổng ≤ 256 MiB; chỉ xoá sau khi lưu thành công hoặc người dùng xác nhận bỏ (tắt autosave chỉ ngừng tạo draft mới; không tự đuổi draft cũ — chạm trần thì từ chối draft mới + cảnh báo); từ chối symlink/FIFO |
 | Recent | `<state>/pho-docs/recent.json` | 0600, ghi atomic, ≤ 2 MiB, từ chối symlink/FIFO |
 | Settings | `<state>/pho-docs/settings.json` | 0600, ghi atomic, ≤ 1 MiB, từ chối symlink/FIFO |
-| Vị trí cửa sổ | `<state>/pho-docs/window.json` | chỉ hình học không nhạy cảm; 0600, ≤ 64 KiB, ghi atomic qua `craft-atomic`; guard trước `Store::at` (`lstat`/`O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC`, `S_ISREG`, ép 0600, từ chối symlink/FIFO — `Store::at` tự nó đi theo symlink, chặn ở FIFO, giữ mode cũ và đọc không giới hạn); dùng `Store::at`, không phải thư mục config mặc định |
+| Vị trí cửa sổ | `<state>/pho-docs/window.json` | chỉ hình học không nhạy cảm; P1/P2 phải thêm loader có kiểm tra hoặc vá `craft-window`: mở bằng `O_NOFOLLOW\|O_NONBLOCK\|O_CLOEXEC`, kiểm `S_ISREG`, mode 0600 và kích thước ≤ 64 KiB (`st_size` + đọc có giới hạn) trên chính handle đó, parse từ đó — không lstat-rồi-`Store::at` (tự mở lại theo đường dẫn, theo symlink, chặn ở FIFO, đọc không giới hạn và giữ mode cũ); siết 0600 và ghi atomic qua `craft-atomic`; dùng thư mục state, không phải thư mục config mặc định |
 | Profile LibreOffice | `<state>/pho-docs/lo-profile/<id>/` | 0700, mỗi instance một profile, tách khỏi profile người dùng; dọn khi đóng/khởi động |
 
 `<state>` là thư mục state theo người dùng của OS.
