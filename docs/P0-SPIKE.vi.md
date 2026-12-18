@@ -25,7 +25,7 @@ khảo sát 3 OS chưa chạy.
   `download.documentfoundation.org`, SHA-256 chính thức
   `e7cd3538e85818ff9dd9bb65386769fde927011242aace5a144989f4000dcabf` — đã kiểm tra khớp.
 - Giải nén 42 gói `.deb` vào prefix cục bộ `/tmp/pho-docs-p0/lo/root` (`dpkg-deb -x`), không cài
-  hệ thống; `ldd libmergedlo.so` không thiếu thư viện.
+  hệ thống; `ldd libmergedlo.so` không thiếu thư viện trên host này: ~67 thư viện hệ thống lấy từ host, không bundle (mục 7).
 - Header LibreOfficeKit lấy từ tag `libreoffice-26.8.3.1` (`include/LibreOfficeKit/*.h`), biên
   dịch với `-DLOK_USE_UNSTABLE_API`; mã spike ở `spike/p0-lok/` (`lok_spike.cpp`, `probe2.cpp`,
   `probe3.cpp`).
@@ -88,8 +88,8 @@ Số dưới đây đo trên bản giải nén đầy đủ 42 gói (baseline); 
   dump toàn bộ cây accessible. Kế hoạch fallback chữ (SelectAll/getTextSelection + AccessKit
   text) là cần thiết; `getSelectionTypeAndText` trả 0/null trong lần thử này.
 - **`postKeyEvent` với char code thô không chèn chữ** (`X`/`Y`/`Z` không xuất hiện trong ODT đã
-  lưu). Cần map virtual key/char code đúng (và bộ gõ Telex/VNI) ở P2; `ExtTextInput` đã là đường
-  đi cho văn bản đã soạn.
+  lưu). Chứng minh key mapping tối thiểu vẫn mở ở P0; map virtual key/char code đầy đủ (và bộ gõ
+  Telex/VNI) ở P2; `ExtTextInput` đã là đường đi cho văn bản đã soạn.
 - **Profile tường minh:** `lok_init_2` nhận profile URL file và dùng đúng thư mục đó; trên Linux
   không thấy nó tự tạo profile dưới `HOME`.
 - **License gói chính thức:** tarball đầy đủ có 42 deb, gồm Python core, `access2base.py`,
@@ -99,7 +99,7 @@ Số dưới đây đo trên bản giải nén đầy đủ 42 gói (baseline); 
   nguồn), **không thể đóng gói nguyên tarball**; cần chọn tập gói tối thiểu, loại extension và
   Python core; sau đó đáp ứng A5 trên các script và thư viện còn lại ở mục 7 — LGPL dynamic-link
   + notice + source (loại bỏ hoặc relink connector MariaDB liên kết tĩnh), notice MPL/MPL-1.1/
-  CPL/CC-BY-SA 3.0/BSD/ICU và thông báo nguồn MPL/CPL, Apache-2.0 NOTICE — và hoàn tất
+  CPL/CC-BY-SA 3.0/BSD/ICU/MIT-style/OpenLDAP và thông báo nguồn MPL/CPL, Apache-2.0 NOTICE — và hoàn tất
   SBOM/legal review cuối + font policy cho tập 6 gói Linux tạm thời làm gate đóng P0.
 - **Sandbox:** `unshare -n` không được phép trong môi trường này (`Operation not permitted`),
   nên phần chặn mạng/Landlock/Job Object vẫn chỉ là kế hoạch; kiểm ở P5/host hỗ trợ.
@@ -118,7 +118,7 @@ Số dưới đây đo trên bản giải nén đầy đủ 42 gói (baseline); 
 
 Giữ **`MIT OR Apache-2.0`** (A5) cho mã PHO Docs; không chuyển dự án sang GPL/AGPL. Gói
 LibreOffice chính thức đầy đủ không được bundle nguyên trạng; tập 6 gói Linux tạm thời được
-chọn ở mục 7, và gate đóng P0 yêu cầu SBOM/legal review cuối + font policy với các nghĩa vụ ghi
+thử tạm thời ở mục 7 (chỉ chốt sau SBOM/legal review mục 7 và repackage P5), và gate đóng P0 yêu cầu SBOM/legal review cuối + font policy với các nghĩa vụ ghi
 ở đó (LGPL dynamic-link + notice + nguồn; loại/relink connector MariaDB liên kết tĩnh; notice và
 source notice MPL/MPL-1.1/CPL/CC-BY-SA/Apache/BSD/ICU). Chỉ xem lại quyết định license nếu audit
 chứng minh core/writer bắt buộc phải có thành phần GPL/AGPL; khi đó cân nhắc GPL-3.0 cho toàn
@@ -150,16 +150,16 @@ bộ tác phẩm kết hợp (AGPL-3.0 chỉ đặt ra nếu sau này có dịch
   bị loại. `ldd libmergedlo.so` cũng phân giải ~67 thư viện host không có trong cây (NSS/NSPR,
   cairo, glib/dbus, X11, cups, fontconfig/freetype, krb5, …). P5 phải repackage runtime đã chọn
   (hoặc bundle font permissive), bundle hoặc khai báo thư viện hệ thống và audit tập
-  dependency-closed; đây là baseline Linux tạm thời, chưa phải bundle cuối.
+  dependency-closed; đây là baseline Linux tạm thời, chưa phải bundle cuối. Gate P0 chỉ áp cho cây giải nén tay này; bộ `.deb`/apt phân phối sẽ không đạt cho tới khi repackage dependency-closed qua cùng audit (P5).
 - Chạy lại `lok_spike` với tập 6 gói (session/profile mới): exit 0; ODT/DOCX/RTF/TXT load,
-  `paintTile` (BGRA), lưu ODT giữ nội dung, xuất PDF, clipboard, đa tài liệu đều đạt.
+  `paintTile` (tile mode BGRA; tile không rỗng, chưa so kênh/glyph — mục 3), lưu ODT giữ nội dung, xuất PDF, clipboard, đa tài liệu đều đạt.
   `lok_init` 1068 ms; load 7–247 ms; paint 3–22 ms; save ODT 155–171 ms; PDF 4–6 ms. Không có
   `ooofonts`, render dùng font hệ thống (vẫn ra tile không rỗng). Chạy thêm `probe2` và `probe3`
   trên cùng tập 6 gói: chọn văn bản (`getTextSelection` sau SelectAll: 123 byte UTF-8), paste
   token, `ExtTextInput` "xin chào", `.uno:Bold` tạo span đậm, callback `STATE_CHANGED` và
   accessibility focused paragraph đều đạt; `postKeyEvent` char thô vẫn không gõ chữ.
 - Audit license sơ bộ tập 6 gói:
-  - Quét header/licence-entry chưa thấy file/thành phần GPL/AGPL bắt buộc trong tập này (header
+  - Quét header/licence-entry chưa thấy thành phần GPL-only/AGPL trong tập này (file dual/tri-license chọn nhánh không-GPL ghi dưới đây) (header
     file + `LICENSE`/`LICENSE.html`/`NOTICE`; `LICENSE` và `LICENSE.html` chứa mục của bản đầy
     đủ nên phải lọc về đúng tập thật khi tạo `THIRD-PARTY-LICENSES.txt`; duyệt `NOTICE` từng
     mục: giữ Redland (có trong bundle theo nhánh Apache-2.0) và OpenSSL (3.5.9 liên kết tĩnh
@@ -185,8 +185,9 @@ bộ tác phẩm kết hợp (AGPL-3.0 chỉ đặt ra nếu sau này có dịch
     MariaDB Connector/C **được liên kết tĩnh vào `program/libmysqlclo.so`** (không có NEEDED
     `libmariadb`) theo LGPL-2.1, không đạt điều kiện dynamic-link của A5: gate đóng P0 yêu cầu
     hoặc bỏ connector này khỏi bundle Writer (ưu tiên; Writer không cần nó), hoặc ship
-    `libmariadb` động kèm relink/source offer LGPL-2.1. Tất cả cần notice, thông báo nguồn
-    MPL/MPL-1.1/CPL, Apache-2.0 NOTICE, source offer LGPL nếu áp dụng và SBOM/legal review.
+    `libmariadb` động kèm relink/source offer LGPL-2.1. Tất cả cần notice (gồm MIT-style/OpenLDAP
+    và CC-BY-SA 3.0 attribution/share-alike cho numbertext), thông báo nguồn MPL/MPL-1.1/CPL,
+    Apache-2.0 NOTICE, source offer LGPL nếu áp dụng và SBOM/legal review.
   - Các gói bị loại chủ yếu để giảm kích thước/bề mặt tấn công (extensions, `pyuno`/Python
     core, dictionaries) và `ooofonts` (có font Culmus GPLv2 và nhóm Linux Libertine/Biolinum —
     kiểm lại license font). Python core bị loại cũng có file vendor ghi GPL/LGPL, extensions có
@@ -194,4 +195,4 @@ bộ tác phẩm kết hợp (AGPL-3.0 chỉ đặt ra nếu sau này có dịch
 - Còn lại: chốt danh sách gói + font policy (dùng font người dùng hay bundle font permissive),
   tạo SBOM/`THIRD-PARTY-LICENSES.txt` từ tập thật, legal review là gate đóng P0. Tập 6 gói này
   là baseline Linux (tạm thời); P5 lặp lại audit thành phần/license cho gói macOS/Windows sau
-  khảo sát 3 OS.
+  khảo sát 3 OS, và audit lại bundle Linux sau repackage (MariaDB đã bỏ/relink, thư viện host đã bundle/khai báo, font đã chọn); audit lại mỗi khi đổi tập gói.

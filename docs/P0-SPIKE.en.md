@@ -26,7 +26,7 @@ the 3-OS survey has not run.
   `download.documentfoundation.org`, official SHA-256
   `e7cd3538e85818ff9dd9bb65386769fde927011242aace5a144989f4000dcabf` — verified.
 - 42 `.deb` packages extracted into a local prefix `/tmp/pho-docs-p0/lo/root` (`dpkg-deb -x`), no
-  system install; `ldd libmergedlo.so` had no missing libraries.
+  system install; `ldd libmergedlo.so` had no missing libraries on this host; about 67 system libraries were resolved from the host, not bundled (§7).
 - LibreOfficeKit headers from tag `libreoffice-26.8.3.1` (`include/LibreOfficeKit/*.h`), compiled
   with `-DLOK_USE_UNSTABLE_API`; spike code in `spike/p0-lok/` (`lok_spike.cpp`, `probe2.cpp`,
   `probe3.cpp`).
@@ -92,7 +92,7 @@ run is in §7.
   accessible-tree dump API. The text fallback (SelectAll/getTextSelection + AccessKit text) is
   needed; `getSelectionTypeAndText` returned 0/null in this attempt.
 - **`postKeyEvent` with raw char codes does not type text** (`X`/`Y`/`Z` did not appear in the
-  saved ODT). Proper virtual-key/char-code mapping (and Telex/VNI composition) needs P2 work;
+  saved ODT). A minimal key-mapping proof is still open in P0; full virtual-key/char-code mapping (and Telex/VNI composition) needs P2 work;
   `ExtTextInput` is the working path for composed text.
 - **Explicit profile:** `lok_init_2` accepted the file URL profile and used that directory; on
   Linux it did not create a profile under `HOME`.
@@ -103,8 +103,8 @@ run is in §7.
   source; MPL-2.0 needs the source notice), **the full tarball cannot be bundled**; select a
   minimal package set; drop extensions and the Python core; then satisfy A5 across the remaining
   scripts and libraries recorded in §7 — LGPL dynamic-link + notice + source (strip or relink the
-  statically linked MariaDB connector), MPL/MPL-1.1/CPL/CC-BY-SA 3.0/BSD/ICU notices and
-  MPL/CPL source notices, Apache-2.0 NOTICE — and complete the final SBOM/legal review and font
+  statically linked MariaDB connector), MPL/MPL-1.1/CPL/CC-BY-SA 3.0/MIT-style/OpenLDAP/BSD/ICU
+  notices and MPL/CPL source notices, Apache-2.0 NOTICE — and complete the final SBOM/legal review and font
   policy for the provisional Linux 6-package set as the P0 exit gate.
 - **Sandbox:** `unshare -n` is not permitted in this environment (`Operation not permitted`), so
   network denial/Landlock/Job Object remain plan-only; verify in P5/a capable host.
@@ -123,7 +123,7 @@ run is in §7.
 
 PHO Docs code stays **`MIT OR Apache-2.0`** (A5); the project is not switching to GPL/AGPL. The
 full official LibreOffice tarball is not bundled as-is; the provisional 6-package Linux set is
-selected in §7 and the P0 exit gate requires its final SBOM/legal review and font policy with
+trialled provisionally in §7 (selection locked only after the §7 SBOM/legal review and P5 repackaging) and the P0 exit gate requires its final SBOM/legal review and font policy with
 the obligations recorded there (LGPL dynamic-link + notice + source; strip or relink the static
 MariaDB connector; MPL/MPL-1.1/CPL/CC-BY-SA/Apache/BSD/ICU notices and source notices). Revisit
 the licence decision only if the audit shows core/writer cannot work without a GPL/AGPL
@@ -158,17 +158,16 @@ Checked the official 42-package tarball and tried a minimal Writer + LOK set:
   67 host libraries not in the tree (NSS/NSPR, cairo, glib/dbus, X11, cups, fontconfig/
   freetype, krb5, …). P5 must repackage a curated runtime (or bundle permissive fonts), bundle
   or declare the system libraries and audit the dependency-closed set; this is a provisional
-  Linux baseline, not the final bundle.
+  Linux baseline, not the final bundle. The P0 gate applies only to this hand-extracted tree; the distributed `.deb`/apt set does not meet it until dependency-closed repackaging passes the same audit (P5).
 - Re-ran `lok_spike` with the 6 packages (fresh session/profile): exit 0; ODT/DOCX/RTF/TXT load,
-  `paintTile` (BGRA), ODT save keeping content, PDF export, clipboard and multi-document all
-  passed. `lok_init` 1068 ms; load 7–247 ms; paint 3–22 ms; ODT save 155–171 ms; PDF 4–6 ms.
+  `paintTile` (tile mode BGRA; non-empty tiles, channel/glyph correctness not compared — §3), ODT save keeping content, PDF export, clipboard and multi-document all passed. `lok_init` 1068 ms; load 7–247 ms; paint 3–22 ms; ODT save 155–171 ms; PDF 4–6 ms.
   Without `ooofonts`, rendering used system fonts (still produced non-empty tiles). Also ran
   `probe2` and `probe3` on the same 6-package set: selection (`getTextSelection` after
   SelectAll: 123 bytes UTF-8), paste token, `ExtTextInput` "xin chào", `.uno:Bold` bold spans,
   `STATE_CHANGED` callbacks and accessibility focused paragraph all passed; raw-char
   `postKeyEvent` still did not type.
 - Preliminary licence audit of the 6-package set:
-  - A source-header/licence-entry scan found no required GPL/AGPL file or component in this set
+  - A source-header/licence-entry scan found no GPL-only/AGPL component in this set (dual/tri-licensed files take the non-GPL branches recorded below)
     (file headers + `LICENSE`/`LICENSE.html`/`NOTICE`; `LICENSE` and `LICENSE.html` carry
     full-edition entries, so filter those to the actual set when generating
     `THIRD-PARTY-LICENSES.txt`; review `NOTICE` entry-by-entry: keep Redland (bundled, Apache-2.0
@@ -196,8 +195,10 @@ Checked the official 42-package tarball and tried a minimal Writer + LOK set:
     `program/libmysqlclo.so`** (no `libmariadb` NEEDED entry) under LGPL-2.1, which does not meet
     A5's dynamic-link condition: the P0 exit gate requires either stripping this connector from
     the Writer bundle (preferred; Writer does not need it) or shipping a dynamic `libmariadb`
-    with an LGPL-2.1 relink/source offer. All need the resulting notices, MPL/MPL-1.1/CPL
-    source notices, Apache-2.0 NOTICE, LGPL source offer where applicable, and SBOM/legal review.
+    with an LGPL-2.1 relink/source offer. All need the resulting notices (including
+    MIT-style/OpenLDAP notices and CC-BY-SA 3.0 attribution/share-alike for numbertext),
+    MPL/MPL-1.1/CPL source notices, Apache-2.0 NOTICE, LGPL source offer where applicable, and
+    SBOM/legal review.
   - Excluded packages are mostly size/attack-surface savings (extensions, `pyuno`/Python core,
     dictionaries) and `ooofonts` (includes Culmus GPLv2 fonts and the Linux Libertine/Biolinum
     group — re-check font licences). The excluded Python core also carries vendored files with
@@ -206,4 +207,4 @@ Checked the official 42-package tarball and tried a minimal Writer + LOK set:
 - Remaining: lock the package list + font policy (use user fonts or bundle permissive fonts),
   build the SBOM/`THIRD-PARTY-LICENSES.txt` from the actual set, legal review as the P0 exit
   gate. This 6-package set is the Linux baseline (provisional); P5 repeats the component/licence
-  audit for the macOS/Windows packages after the 3-OS survey.
+  audit for the macOS/Windows packages after the 3-OS survey, and re-audits the repackaged Linux bundle (stripped/relinked MariaDB, bundled or declared host libraries, chosen fonts); re-audit whenever the package set changes.

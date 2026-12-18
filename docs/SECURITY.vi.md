@@ -34,7 +34,7 @@ Anh); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).
 | Mạng/AI | gửi nội dung tài liệu ra ngoài, lộ key | không mạng ngầm; request phải xem trước + xác nhận; hyperlink chỉ `http`/`https` sau xác nhận; AI ngoài v1; khi thêm thì key chỉ từ env, không lưu/log |
 | Kênh chuyển file single-instance (`apps/pho-docs`) | tiến trình khác user/spoof gửi đường dẫn, khung hỏng/quá trần, đường dẫn traversal/symlink/FIFO | kênh chỉ per-user (macOS open-file event; Unix domain socket trong thư mục 0700 của user dưới `<state>/pho-docs/` hoặc `$XDG_RUNTIME_DIR`, `chmod 0600` sau bind, từ chối đường dẫn/socket dựng sẵn không thuộc user, kiểm peer credentials (`SO_PEERCRED`/`getpeereid`); Windows named pipe DACL per-user + `PIPE_REJECT_REMOTE_CLIENTS`), khung độ dài + trần kích thước, đường dẫn nhận phải tuyệt đối, không `..`/`.`, extension tài liệu cho phép (ODT/DOCX/RTF/TXT), không trong `<state>/pho-docs/` (kiểm lexical chuẩn hóa phân cách/hoa-thường theo OS, từ chối dạng Windows không chuẩn `\\?\`/`\\.\`/UNC/drive-relative), rồi mở trực tiếp `O_NOFOLLOW \| O_NONBLOCK \| O_CLOEXEC` + `S_ISREG` + trần (Windows: từ chối reparse point), không `canonicalize()` trước khi mở; sau khi mở xác minh từ handle/thư mục cha đã kiểm rằng file không nằm dưới `<state>/pho-docs/` |
 | UI/a11y | focus kẹt, chuỗi chưa dịch, crash lõi làm mất draft | AccessKit test, ui-check + i18n check, lõi tách tiến trình, recovery |
-| Supply chain | license cấm (GPL/LGPL/AGPL) trong mã dự án, phiên bản LibreOffice trôi, CVE | A2/A3/A5: ghim và đóng gói; audit license LibreOffice + third-party ở P0 (loại thành phần GPL, LGPL link động + notice + nguồn, MPL-2.0 source notice); dependency check trong CI khi scaffold; đổi pin là PR R3 riêng |
+| Supply chain | license cấm (GPL/LGPL/AGPL) trong mã dự án, phiên bản LibreOffice trôi, CVE | A2/A3/A5: ghim và đóng gói; audit license LibreOffice + third-party ở P0 (loại thành phần GPL, LGPL link động + notice + nguồn, MPL/CPL/CC-BY-SA/BSD/ICU/Apache/OpenLDAP notices per P0-SPIKE §7); dependency check trong CI khi scaffold; đổi pin là PR R3 riêng |
 
 ## 3. Bất biến (invariant)
 
@@ -79,7 +79,7 @@ Anh); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).
    có giới hạn/backpressure chốt ở P2.
 9. License: mã PHO Docs (Rust, C++, docs) là `MIT OR Apache-2.0` và không link GPL/LGPL/AGPL;
    kiểm kê license LibreOffice + thành phần đi kèm ở P0 — loại thành phần GPL khỏi runtime đóng
-   gói, quản lý LGPL (link động + notice + nguồn), thông báo nguồn MPL-2.0 cho binary đã phân
+   gói, quản lý LGPL (link động + notice + nguồn), notice/source notice MPL/CPL/CC-BY-SA/BSD/ICU/Apache/OpenLDAP theo P0-SPIKE §7 cho binary đã phân
    phối, công bố file MPL bị sửa.
 10. Không dùng tài sản/nhãn hiệu Microsoft; icon gốc qua `craft-ui`.
 11. Thay đổi hành vi UI phải qua ratchet của `scripts/ui-check.sh` và có chuỗi i18n.

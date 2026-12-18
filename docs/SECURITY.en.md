@@ -34,7 +34,7 @@ architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
 | Network/AI | sending document content out, leaking keys | no hidden network; request must be previewed + confirmed; hyperlinks `http`/`https` only after confirmation; AI outside v1; when added, keys only from env and never stored/logged |
 | Single-instance handoff (`apps/pho-docs`) | another user/spoofed sender passing paths, malformed/oversized frames, traversal/symlink/FIFO paths | per-user-only channel (macOS open-file event; Unix domain socket in a user-owned 0700 directory under `<state>/pho-docs/` or `$XDG_RUNTIME_DIR`, `chmod 0600` after bind, reject pre-existing paths/sockets not owned by the user, verify peer credentials (`SO_PEERCRED`/`getpeereid`); Windows named pipe per-user DACL + `PIPE_REJECT_REMOTE_CLIENTS`), length framing + size cap, received paths must be absolute, without `..`/`.`, with an allowed document extension (ODT/DOCX/RTF/TXT), not inside `<state>/pho-docs/` (lexical check with OS separator/case normalisation, reject non-canonical Windows `\\?\`/`\\.\`/UNC/drive-relative forms), then opened directly with `O_NOFOLLOW \| O_NONBLOCK \| O_CLOEXEC` + `S_ISREG` + size cap (Windows: refuse reparse points), no `canonicalize()` before open; after open, verify from the checked handle/parent directory that the file is not under `<state>/pho-docs/` |
 | UI/a11y | stuck focus, untranslated strings, core crash losing drafts | AccessKit tests, ui-check + i18n check, core in its own process, recovery |
-| Supply chain | banned licences (GPL/LGPL/AGPL) in project code, drifting LibreOffice version, CVEs | A2/A3/A5: pin and bundle; P0 licence audit of LibreOffice + third-party components (exclude GPL, LGPL dynamic link + notice + source, MPL-2.0 source notice); dependency check in CI at scaffold; pin changes are separate R3 PRs |
+| Supply chain | banned licences (GPL/LGPL/AGPL) in project code, drifting LibreOffice version, CVEs | A2/A3/A5: pin and bundle; P0 licence audit of LibreOffice + third-party components (exclude GPL, LGPL dynamic link + notice + source, MPL/CPL/CC-BY-SA/BSD/ICU/Apache/OpenLDAP notices per P0-SPIKE §7); dependency check in CI at scaffold; pin changes are separate R3 PRs |
 
 ## 3. Invariants
 
@@ -79,7 +79,7 @@ architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
    tile and bounded IPC queues/backpressure caps are settled in P2.
 9. Licence: PHO Docs code (Rust, C++, docs) is `MIT OR Apache-2.0` with no GPL/LGPL/AGPL linked;
    P0 audits LibreOffice + bundled component licences — exclude GPL components from the bundled
-   runtime, handle LGPL (dynamic link + notice + source), provide the MPL-2.0 source notice for
+   runtime, handle LGPL (dynamic link + notice + source), provide the MPL/CPL/CC-BY-SA/BSD/ICU/Apache/OpenLDAP notices per P0-SPIKE §7 for
    distributed binaries and publish modified MPL files.
 10. No Microsoft assets or trademarks; original icons via `craft-ui`.
 11. UI behaviour changes pass the `scripts/ui-check.sh` ratchet and have i18n strings.

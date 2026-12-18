@@ -23,7 +23,7 @@ process in [SECURE-SDLC.en.md](SECURE-SDLC.en.md); detailed threat model in
 6. **Licence:** PHO Docs code (Rust, C++, docs) is `MIT OR Apache-2.0`; no GPL/LGPL/AGPL linked
    into project code. The bundled LibreOffice runtime (MPL-2.0 and bundled components) follows the
    P0 audit: exclude GPL components, handle LGPL (dynamic link + notice + source) and provide the
-   MPL-2.0 source notice when distributing binaries.
+   MPL/CPL/CC-BY-SA/BSD/ICU/Apache/OpenLDAP notices per P0-SPIKE §7 when distributing binaries.
 7. **Office-style UI, clean-room:** same functional layout/behaviour, no Microsoft assets or
    trademarks.
 8. **Pinned version:** the LibreOffice runtime is bundled by default; a system copy is accepted
@@ -214,7 +214,7 @@ under `<state>/pho-docs/`.
 | A2 | Bundle the LibreOffice runtime by default; accept a system copy only when it matches the pinned version and passes path/integrity checks | Consistent on 3 OSes, install and run, pinned version. Approved 2026-12-17 |
 | A3 | Pin one LibreOffice/LOK version; handshake refuses mismatch | Stable ABI/behaviour, one test matrix; upgrade is a separate R3 PR. Approved 2026-12-17 |
 | A4 | One native window per document, Office-style; shared core vs per-document settled in P2 | Office-like, side-by-side/two monitors work. Approved 2026-12-17 |
-| A5 | PHO Docs code licensed `MIT OR Apache-2.0`; no GPL/LGPL/AGPL linked into project code; bundled LibreOffice runtime per P0 audit (exclude GPL, LGPL dynamic link + notice + source, MPL-2.0 source notice) | Matches PHO Typeset, craft-libs and egui; works with LibreOffice MPL-2.0; keeps licence flexibility. Approved 2026-12-17 |
+| A5 | PHO Docs code licensed `MIT OR Apache-2.0`; no GPL/LGPL/AGPL linked into project code; bundled LibreOffice runtime per P0 audit (exclude GPL, LGPL dynamic link + notice + source, MPL/CPL/CC-BY-SA/BSD/ICU/Apache/OpenLDAP notices per P0-SPIKE §7) | Matches PHO Typeset, craft-libs and egui; works with LibreOffice MPL-2.0; keeps licence flexibility. Approved 2026-12-17 |
 
 ## 8. Technical debt
 

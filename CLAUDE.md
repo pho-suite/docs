@@ -35,6 +35,6 @@ Conventions:
   trust, sandbox or size limits without human approval.
 - License: PHO Docs code is `MIT OR Apache-2.0` (`LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`). Do
   not link GPL/LGPL/AGPL into project code; the bundled LibreOffice runtime follows the P0 licence
-  audit (exclude GPL components, LGPL dynamic link + notice + source, MPL-2.0 source notice).
+  audit (exclude GPL components, LGPL dynamic link + notice + source, MPL/CPL/CC-BY-SA/BSD/ICU/Apache/OpenLDAP notices per P0-SPIKE §7).
 - Code rules for PHO apps (no `unsafe`, original assets recorded in `ATTRIBUTION.md`, local-first
   data, i18n, UI design system) apply once the scaffold exists; add them here with the scaffold.
