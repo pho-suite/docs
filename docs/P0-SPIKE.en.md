@@ -30,7 +30,7 @@ sandbox checks remain P5 work.
   system install; `ldd libmergedlo.so` had no missing libraries on this host; about 67 system libraries were resolved from the host, not bundled (§7).
 - LibreOfficeKit headers from tag `libreoffice-26.8.3.1` (`include/LibreOfficeKit/*.h`), compiled
   with `-DLOK_USE_UNSTABLE_API`; spike code in `spike/p0-lok/` (`lok_spike.cpp`, `probe2.cpp`,
-  `probe3.cpp`).
+  `probe3.cpp`, `lok_worker.cpp`, `supervisor_spike.py`, `probe_keys.cpp`, `probe_sandbox.cpp`).
 - Process ran with the minimal env: `PATH`, `LANG`/`LC_ALL`/`LC_CTYPE`, `TZ`; `HOME`, `TMPDIR`,
   `TEMP`, `TMP`, `XDG_CACHE_HOME`/`XDG_CONFIG_HOME`/`XDG_DATA_HOME`/`XDG_STATE_HOME` pointed into
   the session dir; profile passed explicitly as file URL
@@ -283,10 +283,14 @@ copied to `<session_dir>/source.odt` and fresh profiles.
 Harness: `spike/p0-lok/probe_sandbox.cpp`, run on the 6-package set (§7) with
 `sample/p0/hello.odt` copied to `<session_dir>/source.odt`.
 
-- Installs an unprivileged seccomp BPF filter (`PR_SET_NO_NEW_PRIVS` + `PR_SET_SECCOMP`)
-  returning `EPERM` for socket, socketpair, connect, bind, listen, accept, accept4, sendto,
-  recvfrom, sendmsg and recvmsg. After the filter `socket(AF_INET, SOCK_STREAM, 0)` returns `-1`,
-  errno 1 (`Operation not permitted`).
+- Installs an unprivileged seccomp BPF filter (`PR_SET_NO_NEW_PRIVS` + `PR_SET_SECCOMP`) that
+  first requires `seccomp_data.arch == AUDIT_ARCH_X86_64` (non-native ABIs such as i386
+  `int 0x80` get `EPERM`) and rejects the x32 syscall bit, then returns `EPERM` for socket,
+  socketpair, connect, bind, listen, accept, accept4, sendto, recvfrom, sendmsg, recvmsg,
+  sendmmsg, recvmmsg and io_uring_setup/enter/register.
+- The probe calls all 16 denied syscalls via `syscall(nr, -1, 0, …)`; each returns `-1` with
+  `errno` `EPERM` (`denied_syscalls=16 eperm=16`), and `socket(AF_INET, SOCK_STREAM, 0)` returns
+  `-1` (`Operation not permitted`).
 - With the filter active, `lok_init_2` loads `source.odt`, `paintTile` 512×512 yields 241906
   non-zero pixels, and `saveAs` writes a PDF whose first bytes are `%PDF`; `SANDBOX_PROBE=PASS`,
   exit 0.

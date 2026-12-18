@@ -29,7 +29,7 @@ kiểm Landlock/filesystem và sandbox macOS/Windows để P5.
   hệ thống; `ldd libmergedlo.so` không thiếu thư viện trên host này: ~67 thư viện hệ thống lấy từ host, không bundle (mục 7).
 - Header LibreOfficeKit lấy từ tag `libreoffice-26.8.3.1` (`include/LibreOfficeKit/*.h`), biên
   dịch với `-DLOK_USE_UNSTABLE_API`; mã spike ở `spike/p0-lok/` (`lok_spike.cpp`, `probe2.cpp`,
-  `probe3.cpp`).
+  `probe3.cpp`, `lok_worker.cpp`, `supervisor_spike.py`, `probe_keys.cpp`, `probe_sandbox.cpp`).
 - Tiến trình chạy với env rút gọn: `PATH`, `LANG`/`LC_ALL`/`LC_CTYPE`, `TZ`; `HOME`, `TMPDIR`,
   `TEMP`, `TMP`, `XDG_CACHE_HOME`/`XDG_CONFIG_HOME`/`XDG_DATA_HOME`/`XDG_STATE_HOME` trỏ vào thư
   mục session; profile truyền tường minh bằng URL file `file:///tmp/pho-docs-p0/session/run1/profile/run1`.
@@ -270,9 +270,13 @@ thành `<session_dir>/source.odt`, profile mới.
 Harness: `spike/p0-lok/probe_sandbox.cpp`, chạy với tập 6 gói (§7), copy `sample/p0/hello.odt`
 thành `<session_dir>/source.odt`.
 
-- Cài seccomp BPF không cần đặc quyền (`PR_SET_NO_NEW_PRIVS` + `PR_SET_SECCOMP`) trả `EPERM`
-  cho socket, socketpair, connect, bind, listen, accept, accept4, sendto, recvfrom, sendmsg và
-  recvmsg. Sau filter, `socket(AF_INET, SOCK_STREAM, 0)` trả `-1`, errno 1
+- Cài seccomp BPF không cần đặc quyền (`PR_SET_NO_NEW_PRIVS` + `PR_SET_SECCOMP`): trước tiên
+  yêu cầu `seccomp_data.arch == AUDIT_ARCH_X86_64` (ABI khác như i386 `int 0x80` nhận `EPERM`)
+  và chặn bit syscall x32, rồi trả `EPERM` cho socket, socketpair, connect, bind, listen,
+  accept, accept4, sendto, recvfrom, sendmsg, recvmsg, sendmmsg, recvmmsg và
+  io_uring_setup/enter/register.
+- Probe gọi cả 16 syscall bị cấm qua `syscall(nr, -1, 0, …)`; tất cả trả `-1` với `errno`
+  `EPERM` (`denied_syscalls=16 eperm=16`), và `socket(AF_INET, SOCK_STREAM, 0)` trả `-1`
   (`Operation not permitted`).
 - Khi filter bật, `lok_init_2` load `source.odt`, `paintTile` 512×512 ra 241906 pixel khác 0,
   và `saveAs` ghi PDF có 4 byte đầu `%PDF`; `SANDBOX_PROBE=PASS`, exit 0.
