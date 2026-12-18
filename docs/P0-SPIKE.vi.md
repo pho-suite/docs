@@ -13,9 +13,10 @@ lý của PHO Docs không, đo hiệu năng ban đầu và các phát hiện c�
 tile, sửa văn bản (kể cả chữ Việt qua `ExtTextInput`), chọn/copy/paste, lưu ODT và xuất PDF, nhiều
 tài liệu trong một tiến trình. **Chưa phải Go đầy đủ:** các gate P0 còn mở — SBOM/legal review
 cuối + font policy cho tập 6 gói Linux tạm thời (mục 7), kill/restart cầu nối core sản phẩm
-(worker LOK spike độc lập đã kiểm ở mục 8), sandbox mạng chưa đo được trong môi trường này,
-ghép Telex/VNI đầy đủ ở UI (mapping Unicode `postKeyEvent` đã kiểm ở mục 9), quyết định nền đa
-cửa sổ (`eframe` viewports vs `craft-window`), và khảo sát 3 OS chưa chạy.
+(worker LOK spike độc lập đã kiểm ở mục 8), ghép Telex/VNI đầy đủ ở UI (mapping Unicode
+`postKeyEvent` đã kiểm ở mục 9), quyết định nền đa cửa sổ (`eframe` viewports vs
+`craft-window`), và khảo sát 3 OS chưa chạy. Sandbox mạng seccomp trên Linux đã kiểm ở mục 10;
+kiểm Landlock/filesystem và sandbox macOS/Windows để P5.
 
 ## 2. Môi trường và cách chạy
 
@@ -28,7 +29,7 @@ cửa sổ (`eframe` viewports vs `craft-window`), và khảo sát 3 OS chưa ch
   hệ thống; `ldd libmergedlo.so` không thiếu thư viện trên host này: ~67 thư viện hệ thống lấy từ host, không bundle (mục 7).
 - Header LibreOfficeKit lấy từ tag `libreoffice-26.8.3.1` (`include/LibreOfficeKit/*.h`), biên
   dịch với `-DLOK_USE_UNSTABLE_API`; mã spike ở `spike/p0-lok/` (`lok_spike.cpp`, `probe2.cpp`,
-  `probe3.cpp`).
+  `probe3.cpp`, `lok_worker.cpp`, `supervisor_spike.py`, `probe_keys.cpp`, `probe_sandbox.cpp`).
 - Tiến trình chạy với env rút gọn: `PATH`, `LANG`/`LC_ALL`/`LC_CTYPE`, `TZ`; `HOME`, `TMPDIR`,
   `TEMP`, `TMP`, `XDG_CACHE_HOME`/`XDG_CONFIG_HOME`/`XDG_DATA_HOME`/`XDG_STATE_HOME` trỏ vào thư
   mục session; profile truyền tường minh bằng URL file `file:///tmp/pho-docs-p0/session/run1/profile/run1`.
@@ -107,16 +108,18 @@ Số dưới đây đo trên bản giải nén đầy đủ 42 gói (baseline); 
   + notice + source (loại bỏ hoặc relink connector MariaDB liên kết tĩnh), notice MPL/MPL-1.1/
   CPL/CC-BY-SA 3.0/BSD/ICU/MIT-style/OpenLDAP và thông báo nguồn MPL/CPL, Apache-2.0 NOTICE — và hoàn tất
   SBOM/legal review cuối + font policy cho tập 6 gói Linux tạm thời làm gate đóng P0.
-- **Sandbox:** `unshare -n` không được phép trong môi trường này (`Operation not permitted`),
-  nên phần chặn mạng/Landlock/Job Object vẫn chỉ là kế hoạch; kiểm ở P5/host hỗ trợ.
+- **Sandbox:** seccomp chặn mạng không cần đặc quyền chạy được trên host Linux này và LOK vẫn
+  load, paint, xuất PDF khi filter bật (§10); `unshare -n` không được phép ở đây
+  (`Operation not permitted`). Landlock/filesystem và sandbox macOS/Windows vẫn là việc tích hợp
+  P5.
 
 ## 5. Việc tiếp theo
 
 - **P0 còn mở:** SBOM/legal review cuối + font policy cho tập 6 gói Linux tạm thời (mục 7),
-  kill/restart cầu nối core sản phẩm (worker spike đã kiểm ở mục 8), xác nhận sandbox mạng trên
-  máy hỗ trợ, khảo sát 3 OS
+  kill/restart cầu nối core sản phẩm (worker spike đã kiểm ở mục 8), khảo sát 3 OS
   (macOS/Windows chưa chạy) và quyết định nền đa cửa sổ (`eframe` viewports vs
-  `craft-window`).
+  `craft-window`). Seccomp mạng Linux đã kiểm (§10); tích hợp Landlock/filesystem và sandbox
+  macOS/Windows thuộc P5.
 - **P1/P2:** scaffold Rust theo `BUILD-PLAN`, import các phát hiện trên vào cầu nối C++ (profile
   `-env:UserInstallation`, `postWindowExtTextInputEvent`, `getTileMode`, callback trạng thái,
   `UseLocking=false`, allowlist `.uno:*`), test âm tính theo SECURITY §4.
@@ -261,3 +264,23 @@ thành `<session_dir>/source.odt`, profile mới.
   → destroy office → `_exit`) không để lại `.~lock.*` trong thư mục session; còn return bình
   thường ở chế độ non-unipoll sau `postKeyEvent` từng abort trong global destructors của LOK
   (exit 139), nên bridge thật nên chạy event loop/unipoll và kiểm lại thoát sạch ở P2.
+
+## 10. Probe sandbox mạng (2026-12-18)
+
+Harness: `spike/p0-lok/probe_sandbox.cpp`, chạy với tập 6 gói (§7), copy `sample/p0/hello.odt`
+thành `<session_dir>/source.odt`.
+
+- Cài seccomp BPF không cần đặc quyền (`PR_SET_NO_NEW_PRIVS` + `PR_SET_SECCOMP`): trước tiên
+  yêu cầu `seccomp_data.arch == AUDIT_ARCH_X86_64` (ABI khác như i386 `int 0x80` nhận `EPERM`)
+  và chặn bit syscall x32, rồi trả `EPERM` cho socket, socketpair, connect, bind, listen,
+  accept, accept4, sendto, recvfrom, sendmsg, recvmsg, sendmmsg, recvmmsg và
+  io_uring_setup/enter/register.
+- Probe gọi cả 16 syscall bị cấm qua `syscall(nr, -1, 0, …)`; tất cả trả `-1` với `errno`
+  `EPERM` (`denied_syscalls=16 eperm=16`), và `socket(AF_INET, SOCK_STREAM, 0)` trả `-1`
+  (`Operation not permitted`).
+- Khi filter bật, `lok_init_2` load `source.odt`, `paintTile` 512×512 ra 241906 pixel khác 0,
+  và `saveAs` ghi PDF có 4 byte đầu `%PDF`; `SANDBOX_PROBE=PASS`, exit 0.
+- Giới hạn: `unshare -n` fail với `Operation not permitted` trong môi trường này nên chưa thử
+  network namespace; Landlock/filesystem và sandbox macOS/Windows (seatbelt, Job
+  Object/AppContainer) vẫn là tích hợp P5; P5 phải bật filter khi spawn `pho-docs-core` thật và
+  thêm test âm tính thử gọi mạng.

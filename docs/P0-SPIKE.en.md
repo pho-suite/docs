@@ -14,9 +14,10 @@ processing core, initial performance numbers, and findings that feed the plan/ar
 selection/copy/paste, ODT save and PDF export, and multiple documents in one process. **Not a
 full Go yet:** P0 gates remain open — final SBOM/legal review + font policy for the provisional
 6-package Linux set (§7), product core bridge kill/restart (standalone LOK worker verified in
-§8), network sandbox could not be measured in this environment, full Telex/VNI composition in
-the UI (`postKeyEvent` Unicode mapping is verified in §9), the multi-window stack decision
-(`eframe` viewports vs `craft-window`), and the 3-OS survey has not run.
+§8), full Telex/VNI composition in the UI (`postKeyEvent` Unicode mapping is verified in §9),
+the multi-window stack decision (`eframe` viewports vs `craft-window`), and the 3-OS survey has
+not run. Linux seccomp network sandbox is verified in §10; Landlock/filesystem and macOS/Windows
+sandbox checks remain P5 work.
 
 ## 2. Environment and method
 
@@ -29,7 +30,7 @@ the UI (`postKeyEvent` Unicode mapping is verified in §9), the multi-window sta
   system install; `ldd libmergedlo.so` had no missing libraries on this host; about 67 system libraries were resolved from the host, not bundled (§7).
 - LibreOfficeKit headers from tag `libreoffice-26.8.3.1` (`include/LibreOfficeKit/*.h`), compiled
   with `-DLOK_USE_UNSTABLE_API`; spike code in `spike/p0-lok/` (`lok_spike.cpp`, `probe2.cpp`,
-  `probe3.cpp`).
+  `probe3.cpp`, `lok_worker.cpp`, `supervisor_spike.py`, `probe_keys.cpp`, `probe_sandbox.cpp`).
 - Process ran with the minimal env: `PATH`, `LANG`/`LC_ALL`/`LC_CTYPE`, `TZ`; `HOME`, `TMPDIR`,
   `TEMP`, `TMP`, `XDG_CACHE_HOME`/`XDG_CONFIG_HOME`/`XDG_DATA_HOME`/`XDG_STATE_HOME` pointed into
   the session dir; profile passed explicitly as file URL
@@ -114,16 +115,18 @@ run is in §7.
   statically linked MariaDB connector), MPL/MPL-1.1/CPL/CC-BY-SA 3.0/MIT-style/OpenLDAP/BSD/ICU
   notices and MPL/CPL source notices, Apache-2.0 NOTICE — and complete the final SBOM/legal review and font
   policy for the provisional Linux 6-package set as the P0 exit gate.
-- **Sandbox:** `unshare -n` is not permitted in this environment (`Operation not permitted`), so
-  network denial/Landlock/Job Object remain plan-only; verify in P5/a capable host.
+- **Sandbox:** unprivileged seccomp network denial works on this Linux host and LOK still loads,
+  paints and exports PDF with the filter active (§10); `unshare -n` is not permitted here
+  (`Operation not permitted`). Landlock/filesystem confinement and macOS/Windows sandboxes remain
+  P5 integration work.
 
 ## 5. Next steps
 
 - **Still open in P0:** final SBOM/legal review + font policy for the provisional 6-package
-  Linux set (§7), product core bridge kill/restart (spike worker verified in §8),
-  network-sandbox verification on a capable host, 3-OS survey
+  Linux set (§7), product core bridge kill/restart (spike worker verified in §8), 3-OS survey
   (macOS/Windows not run) and the multi-window stack decision (eframe viewports vs
-  `craft-window`).
+  `craft-window`). Linux network seccomp is verified (§10); Landlock/filesystem and
+  macOS/Windows sandbox integration is P5.
 - **P1/P2:** scaffold Rust per `BUILD-PLAN`, feed these findings into the C++ bridge
   (`-env:UserInstallation`, `postWindowExtTextInputEvent`, `getTileMode`, state callbacks,
   `UseLocking=false`, `.uno:*` allowlist), add the negative tests from SECURITY §4.
@@ -274,3 +277,24 @@ copied to `<session_dir>/source.odt` and fresh profiles.
   turn (destroy doc → destroy office → `_exit`) left no `.~lock.*` in the session dir; non-unipoll
   process return after `postKeyEvent` had aborted in LOK global destructors (exit 139), so the
   real bridge should run a unipoll/event loop and re-verify clean shutdown in P2.
+
+## 10. Network sandbox probe (2026-12-18)
+
+Harness: `spike/p0-lok/probe_sandbox.cpp`, run on the 6-package set (§7) with
+`sample/p0/hello.odt` copied to `<session_dir>/source.odt`.
+
+- Installs an unprivileged seccomp BPF filter (`PR_SET_NO_NEW_PRIVS` + `PR_SET_SECCOMP`) that
+  first requires `seccomp_data.arch == AUDIT_ARCH_X86_64` (non-native ABIs such as i386
+  `int 0x80` get `EPERM`) and rejects the x32 syscall bit, then returns `EPERM` for socket,
+  socketpair, connect, bind, listen, accept, accept4, sendto, recvfrom, sendmsg, recvmsg,
+  sendmmsg, recvmmsg and io_uring_setup/enter/register.
+- The probe calls all 16 denied syscalls via `syscall(nr, -1, 0, …)`; each returns `-1` with
+  `errno` `EPERM` (`denied_syscalls=16 eperm=16`), and `socket(AF_INET, SOCK_STREAM, 0)` returns
+  `-1` (`Operation not permitted`).
+- With the filter active, `lok_init_2` loads `source.odt`, `paintTile` 512×512 yields 241906
+  non-zero pixels, and `saveAs` writes a PDF whose first bytes are `%PDF`; `SANDBOX_PROBE=PASS`,
+  exit 0.
+- Limits: `unshare -n` fails with `Operation not permitted` in this environment, so network
+  namespace isolation was not tested. Landlock/filesystem confinement and macOS/Windows sandbox
+  mechanisms (seatbelt, Job Object/AppContainer) remain P5 integration; P5 must enable the
+  filter on the real `pho-docs-core` spawn and add a negative network-attempt test.
