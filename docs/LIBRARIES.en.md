@@ -22,8 +22,11 @@ and under what conditions.
 | `serde`, `serde_json` | pinned at scaffold | IPC protocol |
 | LibreOffice/LOK | one pinned version (A3), MPL-2.0 | Processing core; bundled runtime by default (A2) |
 
-`pho-window` pulls `craft-atomic`, `craft-behavior`, `craft-host` and `craft-settings`, on Windows
-`craft-win32`, and with `appkit` on macOS `craft-appkit` (plus `muda`/`objc2*`); all
+`pho-window` pulls the craft-libs crates `craft-atomic`, `craft-behavior`, `craft-host`,
+`craft-settings` (Windows: `craft-win32`; macOS with `appkit`: `craft-appkit`), plus direct
+third-party crates `serde`, `serde_json`, Linux/BSD `wayland-client`/`x11rb`, Windows
+`winsafe`/`raw-window-handle`, macOS `muda`/`objc2*`; deeper transitive crates (e.g. `toml`,
+`toml_edit` via `craft-settings`) enter `Cargo.lock` and the scaffold licence audit. All
 craft-libs crates are MIT OR Apache-2.0.
 
 In `Cargo.toml`, upstream `craft-*` crates are aliased `pho-*` like PHO Typeset; the original
@@ -35,6 +38,10 @@ craft-libs <https://github.com/storytold/craft-libs>, storytold egui fork
 fork <https://github.com/storytold/winit>; PHO Docs code is `MIT OR Apache-2.0`.
 
 ## 2. Candidates (not yet used)
+
+`craft-atomic` and `craft-settings` arrive transitively with `pho-window` (A7); declare them
+directly at the same craft-libs rev only when PHO Docs's own storage (`recent.json`/
+`settings.json`/recovery) reuses them.
 
 | Library | To replace / do | Condition |
 |---|---|---|

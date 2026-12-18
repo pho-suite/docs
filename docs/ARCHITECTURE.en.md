@@ -162,11 +162,13 @@ cap (Windows: refuse reparse points) — **no** `canonicalize()` before opening 
 symlinks); after opening, verify from the checked handle/parent directory that the file is not
 under `<state>/pho-docs/`.
 
-Window placement is restored at startup with `craft_window::restore::Store::at` +
-`craft_behavior::placement::place` against the connected monitors: saved positions/sizes are
-clamped to the usable area, an off-screen
-window moves to the nearest (else primary) monitor, and Wayland restores size only; geometry is
-saved on move/resize/close.
+Window placement is restored at startup from `pho_window::restore::Store::at` (only after the
+path guard below) via `pho_behavior::placement::place`, with the connected monitors passed for
+every window, including the root shell window (no monitors leaves saved geometry unchecked).
+`place` targets the monitor showing the saved window, else its saved monitor, else the nearest,
+else the primary; it fits the size to the usable area/min and keeps the exact position only when
+fully visible and unclamped; Wayland restores size only. The runtime flushes changed placement at
+most once per second; the app must add a final flush on quit.
 
 ## 4. Storage (planned)
 
@@ -177,7 +179,7 @@ saved on move/resize/close.
 | Recovery drafts | `<state>/pho-docs/recovery/<hash>/` | 0700, ≤ 64 MiB per draft, total ≤ 256 MiB; removed only after successful save or explicit user discard (autosave off only stops new drafts; never evict silently — over cap refuses the new draft + warning); refuse symlink/FIFO |
 | Recent | `<state>/pho-docs/recent.json` | 0600, atomic write, ≤ 2 MiB, refuse symlink/FIFO |
 | Settings | `<state>/pho-docs/settings.json` | 0600, atomic write, ≤ 1 MiB, refuse symlink/FIFO |
-| Window placement | `<state>/pho-docs/window.json` | 0600, atomic write via `craft-atomic`, ≤ 64 KiB, refuse symlink/FIFO; non-sensitive geometry only; `Store::at` (not the default config folder) |
+| Window placement | `<state>/pho-docs/window.json` | non-sensitive geometry only; 0600, ≤ 64 KiB, atomic write via `craft-atomic`; guard before `Store::at` (`lstat`/`O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC`, `S_ISREG`, enforce 0600, reject symlink/FIFO — `Store::at` itself follows symlinks, blocks on a FIFO, keeps an existing mode and reads unbounded); use `Store::at`, not the default config folder |
 | LibreOffice profile | `<state>/pho-docs/lo-profile/<id>/` | 0700, one profile per instance, separate from the user's profile; cleaned on close/startup |
 
 `<state>` is the OS per-user state folder.

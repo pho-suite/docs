@@ -22,9 +22,12 @@ kiện nào.
 | `serde`, `serde_json` | phiên bản ghim khi scaffold | Giao thức IPC |
 | LibreOffice/LOK | một phiên bản ghim (A3), MPL-2.0 | Lõi xử lý; đóng gói runtime mặc định (A2) |
 
-`pho-window` kéo theo `craft-atomic`, `craft-behavior`, `craft-host` và `craft-settings`, trên
-Windows là `craft-win32`, và với `appkit` trên macOS là `craft-appkit` (cùng `muda`/`objc2*`); mọi
-crate craft-libs đều MIT OR Apache-2.0.
+`pho-window` kéo theo các crate craft-libs `craft-atomic`, `craft-behavior`, `craft-host`,
+`craft-settings` (Windows: `craft-win32`; macOS với `appkit`: `craft-appkit`), cùng các crate
+bên thứ ba trực tiếp `serde`, `serde_json`, Linux/BSD `wayland-client`/`x11rb`, Windows
+`winsafe`/`raw-window-handle`, macOS `muda`/`objc2*`; các crate transit sâu hơn (vd `toml`,
+`toml_edit` qua `craft-settings`) vào `Cargo.lock` và audit license lúc scaffold. Mọi crate
+craft-libs đều MIT OR Apache-2.0.
 
 Trong `Cargo.toml`, crate upstream `craft-*` được alias `pho-*` như PHO Typeset; tên package gốc
 giữ trong `Cargo.lock`, `NOTICE` và `ATTRIBUTION.md` (dự kiến tạo ở scaffold). `[patch.crates-io]` ghim `hayro`,
@@ -35,6 +38,9 @@ giữ trong `Cargo.lock`, `NOTICE` và `ATTRIBUTION.md` (dự kiến tạo ở s
 <https://github.com/storytold/winit>; mã PHO Docs là `MIT OR Apache-2.0`.
 
 ## 2. Ứng viên (chưa dùng)
+
+`craft-atomic` và `craft-settings` đến transit cùng `pho-window` (A7); chỉ khai báo trực tiếp ở
+cùng rev craft-libs khi lưu trữ của chính PHO Docs (`recent.json`/`settings.json`/recovery) dùng lại.
 
 | Thư viện | Thay / làm gì | Điều kiện |
 |---|---|---|

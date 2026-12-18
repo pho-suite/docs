@@ -17,7 +17,7 @@ Linux set (§7; font policy A6 decided: bundle audited open-source Office-compat
 Microsoft proprietary or GPL/LGPL/AGPL fonts), product core bridge kill/restart (standalone LOK worker verified in
 §8), full Telex/VNI composition in the UI (`postKeyEvent` Unicode mapping is verified in §9),
 and the 3-OS survey has not run. A7 is decided (`craft-window` for frame policy/bookkeeping/
-restore alongside eframe/winit viewports), wired in P1 and not tested here. Linux seccomp network sandbox is verified in §10; Landlock/filesystem and
+restore alongside eframe/winit viewports), wired across P1–P3 and not tested here. Linux seccomp network sandbox is verified in §10; Landlock/filesystem and
 macOS/Windows sandbox checks remain P5 work.
 
 ## 2. Environment and method
@@ -130,11 +130,11 @@ run is in §7.
   in §8), and 3-OS survey (macOS/Windows not run).
   Linux network seccomp is verified (§10); Landlock/filesystem and macOS/Windows sandbox
   integration is P5.
-- **P1/P2:** scaffold Rust per `BUILD-PLAN`, wire `craft-window` (A7 frame policy/bookkeeping/
-  restore; eframe/winit viewports create document windows), feed
-  these findings into the C++ bridge (`-env:UserInstallation`, `postWindowExtTextInputEvent`,
-  `getTileMode`, state callbacks, `UseLocking=false`, `.uno:*` allowlist), add the negative tests
-  from SECURITY §4.
+- **P1/P2/P3:** scaffold Rust per `BUILD-PLAN`; wire `craft-window` (A7: frame policy and
+  restore store in P1, `WindowList` with document windows in P2, `WindowMenu`/smoke test in P3;
+  eframe/winit viewports create the windows); feed these findings into the C++ bridge
+  (`-env:UserInstallation`, `postWindowExtTextInputEvent`, `getTileMode`, state callbacks,
+  `UseLocking=false`, `.uno:*` allowlist), add the negative tests from SECURITY §4.
 
 ## 6. Licence decision (2026-12-18)
 

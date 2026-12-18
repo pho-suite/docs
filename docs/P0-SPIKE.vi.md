@@ -17,8 +17,8 @@ tương thích Office đã audit dưới OFL 1.1/Apache-2.0, không bao giờ bu
 proprietary hay GPL/LGPL/AGPL), kill/restart cầu nối core sản phẩm
 (worker LOK spike độc lập đã kiểm ở mục 8), ghép Telex/VNI đầy đủ ở UI (mapping Unicode
 `postKeyEvent` đã kiểm ở mục 9), và khảo sát 3 OS chưa chạy. A7 đã quyết (`craft-window` cho
-chính sách khung/bookkeeping/khôi phục, cùng viewport eframe/winit), nối ở P1 và không kiểm ở spike
-này. Sandbox mạng seccomp trên Linux đã kiểm ở mục 10; kiểm Landlock/filesystem và sandbox
+chính sách khung/bookkeeping/khôi phục, cùng viewport eframe/winit), nối xuyên P1–P3 và không kiểm
+ở spike này. Sandbox mạng seccomp trên Linux đã kiểm ở mục 10; kiểm Landlock/filesystem và sandbox
 macOS/Windows để P5.
 
 ## 2. Môi trường và cách chạy
@@ -123,11 +123,11 @@ Số dưới đây đo trên bản giải nén đầy đủ 42 gói (baseline); 
   (mục 7), kill/restart cầu nối core sản phẩm (worker spike đã kiểm ở mục 8), khảo sát 3 OS
   (macOS/Windows chưa chạy). Seccomp mạng Linux đã kiểm (§10); tích hợp Landlock/filesystem
   và sandbox macOS/Windows thuộc P5.
-- **P1/P2:** scaffold Rust theo `BUILD-PLAN`, nối `craft-window` (A7 chính sách khung/bookkeeping/
-  khôi phục; viewport eframe/winit tạo cửa sổ tài liệu), import các
-  phát hiện trên vào cầu nối C++ (profile `-env:UserInstallation`, `postWindowExtTextInputEvent`,
-  `getTileMode`, callback trạng thái, `UseLocking=false`, allowlist `.uno:*`), test âm tính theo
-  SECURITY §4.
+- **P1/P2/P3:** scaffold Rust theo `BUILD-PLAN`; nối `craft-window` (A7: chính sách khung và
+  store khôi phục ở P1, `WindowList` với cửa sổ tài liệu ở P2, `WindowMenu`/smoke test ở P3;
+  viewport eframe/winit tạo cửa sổ); import các phát hiện trên vào cầu nối C++ (profile
+  `-env:UserInstallation`, `postWindowExtTextInputEvent`, `getTileMode`, callback trạng thái,
+  `UseLocking=false`, allowlist `.uno:*`), test âm tính theo SECURITY §4.
 
 ## 6. Quyết định license (2026-12-18)
 
