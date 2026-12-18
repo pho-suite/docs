@@ -42,9 +42,10 @@ giữ trong `Cargo.lock`, `NOTICE` và `ATTRIBUTION.md` (dự kiến tạo ở s
 
 `craft-atomic` và `craft-settings` đến transit cùng `pho-window` (A7); chỉ khai báo trực tiếp ở
 cùng rev craft-libs khi lưu trữ của chính PHO Docs (`recent.json`/`settings.json`/recovery) dùng lại.
-Store `window.json` có kiểm tra phía app dùng temp+rename no-follow riêng và không dùng
-`craft-atomic` hay `Store::at` khi upstream còn theo link đích/đọc không no-follow; nhận bản vá
-upstream là một lần bump rev R3 riêng.
+Lưu trữ `window.json` chờ `pho_window::restore::Store` đã vá (đọc/ghi no-follow có giới hạn trên
+cùng handle, kiểm kích thước/mode/DACL) ở rev craft-libs mới — một lần bump pin R3 riêng; tới khi
+đó dùng `Store::in_memory()` (flush của runtime không ghi gì) và không lưu vị trí; không gọi
+`Store::at` hay dùng `craft-atomic` cho file này.
 
 | Thư viện | Thay / làm gì | Điều kiện |
 |---|---|---|

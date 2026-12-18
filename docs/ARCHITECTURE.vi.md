@@ -154,16 +154,19 @@ sau đó mở trực tiếp bằng `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` + kiể
 sau khi mở, xác minh từ handle/thư mục cha đã kiểm rằng file không nằm dưới `<state>/pho-docs/`.
 
 Viewport tài liệu khôi phục vị trí bằng `pho_behavior::placement::place` với các màn hình đang
-nối. Chỉ giữ vị trí đã lưu khi dải trên cùng chồng lên một màn hình ít nhất min(64 pt, rộng) ×
-min(64 pt, cao) (mỗi trục 8 px slack) và kích thước sau khi kẹp không đổi; nếu không thì chọn màn
-hình có phần dải trên chồng nhiều nhất đạt ngưỡng, không thì màn hình đã lưu của cửa sổ, không thì
-màn hình hiển thị phần lớn diện tích cửa sổ (gần nhất khi hòa), không thì primary, kích thước kẹp
-vào vùng dùng được/min. Vị trí bị bỏ khi đặt `Defaults::no_position` (runtime đặt từ
-`window_positions()`, vd Wayland); fullscreen chỉ trở lại với `restore_fullscreen`. Cửa sổ shell
-gốc của eframe tạo trước khi biết màn hình nên truyền danh sách rỗng, `place` không kiểm vị trí;
-khi đã biết màn hình, `fit_first` của runtime maximize nó nếu kích thước ngoài đã lưu không vừa
-vùng dùng được trên non-macOS, nhưng app vẫn phải đặt lại vị trí (P1/P3). Runtime flush vị trí
-thay đổi nhiều nhất mỗi giây một lần; app thêm lần flush cuối khi thoát.
+nối. Khi có vị trí đã lưu, chỉ giữ vị trí khi dải trên cùng chồng lên một màn hình ít nhất
+min(64 pt, rộng) × min(64 pt, cao) (mỗi trục 8 px slack) và kích thước sau khi kẹp không đổi; nếu
+không thì chọn màn hình có phần dải trên chồng nhiều nhất đạt ngưỡng, không thì màn hình đã lưu
+của cửa sổ, không thì màn hình hiển thị phần lớn diện tích cửa sổ (gần nhất khi hòa), không thì
+primary, kích thước kẹp vào vùng dùng được/min. Khi không có vị trí đã lưu, đích là màn hình theo
+key đã lưu, không thì home của caller (primary khi không có) — không có bước diện tích/gần nhất.
+Vị trí bị bỏ khi đặt `Defaults::no_position` (runtime đặt từ `window_positions()`, vd Wayland);
+fullscreen chỉ trở lại với `restore_fullscreen`. Cửa sổ shell gốc của eframe tạo trước khi biết
+màn hình nên truyền danh sách rỗng, `place` không kiểm vị trí; khi đã biết màn hình, `fit_first`
+maximize nó trên non-macOS khi `desktop::fits` ước lượng kích thước ngoài đã lưu không vừa (toàn
+bộ kích thước monitor trừ ước lượng taskbar 48 pt, chỉ cửa sổ Normal), nhưng app vẫn phải đặt lại
+vị trí (P1/P3). Với store đã vá dưới đây, runtime flush vị trí thay đổi nhiều nhất mỗi giây một
+lần; app thêm lần flush cuối khi thoát.
 
 ## 4. Lưu trữ (dự kiến)
 
@@ -174,7 +177,7 @@ thay đổi nhiều nhất mỗi giây một lần; app thêm lần flush cuối
 | Recovery draft | `<state>/pho-docs/recovery/<hash>/` | 0700, ≤ 64 MiB mỗi draft, tổng ≤ 256 MiB; chỉ xoá sau khi lưu thành công hoặc người dùng xác nhận bỏ (tắt autosave chỉ ngừng tạo draft mới; không tự đuổi draft cũ — chạm trần thì từ chối draft mới + cảnh báo); từ chối symlink/FIFO |
 | Recent | `<state>/pho-docs/recent.json` | 0600, ghi atomic, ≤ 2 MiB, từ chối symlink/FIFO |
 | Settings | `<state>/pho-docs/settings.json` | 0600, ghi atomic, ≤ 1 MiB, từ chối symlink/FIFO |
-| Vị trí cửa sổ | `<state>/pho-docs/window.json` | chỉ hình học không nhạy cảm; store vị trí có kiểm tra phía app ở P1/P2 (không dùng `pho_window::restore::Store::at`: nó mở lại theo đường dẫn, theo symlink, chặn ở FIFO, đọc không giới hạn và giữ mode; vá upstream là thay đổi R3 riêng kèm bump pin). Unix: mở `O_RDONLY\|O_NOFOLLOW\|O_NONBLOCK\|O_CLOEXEC`, `fstat` `S_ISREG`, mode 0600 (rộng hơn → từ chối và bỏ qua), `st_size` + đọc có giới hạn ≤ 64 KiB trên chính handle đó. Windows: `FILE_FLAG_OPEN_REPARSE_POINT`, từ chối reparse point/file không thường, kiểm DACL thuộc user, đọc có giới hạn ≤ 64 KiB. Ghi temp cùng thư mục `O_CREAT\|O_EXCL\|O_NOFOLLOW` 0600 + fsync + rename atomic thay chính entry đó (không bao giờ theo link đích; Windows temp DACL chỉ user + replace không follow reparse); parse cùng schema JSON vị trí; dùng thư mục state, không phải thư mục config mặc định |
+| Vị trí cửa sổ | `<state>/pho-docs/window.json` | chỉ hình học không nhạy cảm; lưu trữ cần `pho_window::restore::Store` đã vá từ rev craft-libs mới (điều kiện tiên quyết R3; `Store::at` ở rev ghim tự mở lại theo đường dẫn, theo symlink, chặn ở FIFO, đọc không giới hạn và giữ mode; `Store::in_memory()` là tạm thời và không ghi gì — không gọi `Store::at`). Đọc đã vá: Unix mở `O_RDONLY\|O_NOFOLLOW\|O_NONBLOCK\|O_CLOEXEC`, `fstat` `S_ISREG`, mode 0600 (rộng hơn → từ chối và bỏ qua), `st_size` + đọc có giới hạn ≤ 64 KiB trên chính handle đó; Windows `FILE_FLAG_OPEN_REPARSE_POINT`, từ chối reparse point/file không thường, DACL chỉ cấp cho user hiện tại/system, đọc có giới hạn ≤ 64 KiB. Ghi đã vá: temp cùng thư mục `O_CREAT\|O_EXCL\|O_NOFOLLOW` 0600 (Windows DACL chỉ user) + fsync file + rename atomic + fsync thư mục cha, xoá temp khi lỗi, xác minh DACL Windows sau khi thay, không bao giờ theo link đích; parse cùng schema JSON vị trí; dùng thư mục state, không phải thư mục config mặc định |
 | Profile LibreOffice | `<state>/pho-docs/lo-profile/<id>/` | 0700, mỗi instance một profile, tách khỏi profile người dùng; dọn khi đóng/khởi động |
 
 `<state>` là thư mục state theo người dùng của OS.

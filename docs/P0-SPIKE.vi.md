@@ -17,7 +17,7 @@ tương thích Office đã audit dưới OFL 1.1/Apache-2.0, không bao giờ bu
 proprietary hay GPL/LGPL/AGPL), kill/restart cầu nối core sản phẩm
 (worker LOK spike độc lập đã kiểm ở mục 8), ghép Telex/VNI đầy đủ ở UI (mapping Unicode
 `postKeyEvent` đã kiểm ở mục 9), và khảo sát 3 OS chưa chạy. A7 đã quyết (`craft-window` cho
-chính sách khung/bookkeeping/khôi phục, cùng viewport eframe/winit), nối xuyên P1–P3 và không kiểm
+chính sách khung/bookkeeping/khôi phục, cùng viewport eframe/winit), dự kiến cho P1–P3 và không kiểm
 ở spike này. Sandbox mạng seccomp trên Linux đã kiểm ở mục 10; kiểm Landlock/filesystem và sandbox
 macOS/Windows để P5.
 
@@ -125,7 +125,8 @@ Số dưới đây đo trên bản giải nén đầy đủ 42 gói (baseline); 
   và sandbox macOS/Windows thuộc P5.
 - **P1/P2/P3:** scaffold Rust theo `BUILD-PLAN`; nối `craft-window` (A7: chính sách khung ở P1,
   `WindowList` với cửa sổ tài liệu ở P2, `WindowMenu`/smoke test ở P3; viewport eframe/winit tạo
-  cửa sổ) và store vị trí `window.json` có kiểm tra phía app ở P1; import các phát hiện trên vào
+  cửa sổ) và store vị trí `craft-window` có lưu trữ đã vá ở P1 (điều kiện tiên quyết craft-libs R3;
+  `Store::in_memory()` tới lúc đó); import các phát hiện trên vào
   cầu nối C++ (profile `-env:UserInstallation`, `postWindowExtTextInputEvent`, `getTileMode`,
   callback trạng thái, `UseLocking=false`, allowlist `.uno:*`), test âm tính theo SECURITY §4.
 
