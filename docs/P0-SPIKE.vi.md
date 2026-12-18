@@ -14,8 +14,8 @@ tile, sửa văn bản (kể cả chữ Việt qua `ExtTextInput`), chọn/copy/
 tài liệu trong một tiến trình. **Chưa phải Go đầy đủ:** các gate P0 còn mở — SBOM/legal review
 cuối + font policy cho tập 6 gói Linux tạm thời (mục 7), kill/restart cầu nối core sản phẩm
 (worker LOK spike độc lập đã kiểm ở mục 8), sandbox mạng chưa đo được trong môi trường này,
-`postKeyEvent` mapping (còn mở ở P0; ghép Telex/VNI đầy đủ ở P2), quyết định nền đa cửa sổ
-(`eframe` viewports vs `craft-window`), và khảo sát 3 OS chưa chạy.
+ghép Telex/VNI đầy đủ ở UI (mapping Unicode `postKeyEvent` đã kiểm ở mục 9), quyết định nền đa
+cửa sổ (`eframe` viewports vs `craft-window`), và khảo sát 3 OS chưa chạy.
 
 ## 2. Môi trường và cách chạy
 
@@ -87,9 +87,13 @@ Số dưới đây đo trên bản giải nén đầy đủ 42 gói (baseline); 
   `listPrefixLength`), `getA11yCaretPosition()`, và callback `LOK_CALLBACK_A11Y_*`; không có API
   dump toàn bộ cây accessible. Kế hoạch fallback chữ (SelectAll/getTextSelection + AccessKit
   text) là cần thiết; `getSelectionTypeAndText` trả 0/null trong lần thử này.
-- **`postKeyEvent` với char code thô không chèn chữ** (`X`/`Y`/`Z` không xuất hiện trong ODT đã
-  lưu). Chứng minh key mapping tối thiểu vẫn mở ở P0; map virtual key/char code đầy đủ (và bộ gõ
-  Telex/VNI) ở P2; `ExtTextInput` đã là đường đi cho văn bản đã soạn.
+- **Mapping `postKeyEvent` đã kiểm (§9):** chữ chỉ được chèn khi codepoint Unicode nằm ở
+  `nCharCode` (`'X'`=88, `'à'`=U+00E0) và `nKeyCode`=0; chỉ set key (`nCharCode`=0,
+  `nKeyCode`='X') không chèn gì. Sự kiện là bất đồng bộ (`SfxLokHelper::postKeyEventAsync`) nên
+  phải pump hàng đợi (`paintTile`/event loop hoặc `runLoop` unipoll) trước khi đọc lại. Codepoint
+  tiếng Việt dựng sẵn chèn đúng ("Xin chào " sau khi AutoCorrect viết hoa đầu câu).
+  `postWindowKeyEvent` với window id 0 không chèn trong spike này. Ghép Telex/VNI vẫn ở phía
+  client/OS IME (hoặc `postWindowExtTextInputEvent`); ghép đầy đủ trên UI là việc P2.
 - **Profile tường minh:** `lok_init_2` nhận profile URL file và dùng đúng thư mục đó; trên Linux
   không thấy nó tự tạo profile dưới `HOME`.
 - **License gói chính thức:** tarball đầy đủ có 42 deb, gồm Python core, `access2base.py`,
@@ -109,8 +113,8 @@ Số dưới đây đo trên bản giải nén đầy đủ 42 gói (baseline); 
 - **P0 còn mở:** SBOM/legal review cuối + font policy cho tập 6 gói Linux tạm thời (mục 7),
   kill/restart cầu nối core sản phẩm (worker spike đã kiểm ở mục 8), xác nhận sandbox mạng trên
   máy hỗ trợ, khảo sát 3 OS
-  (macOS/Windows chưa chạy), trả lời `postKeyEvent` mapping và quyết định nền đa cửa sổ
-  (`eframe` viewports vs `craft-window`).
+  (macOS/Windows chưa chạy) và quyết định nền đa cửa sổ (`eframe` viewports vs
+  `craft-window`).
 - **P1/P2:** scaffold Rust theo `BUILD-PLAN`, import các phát hiện trên vào cầu nối C++ (profile
   `-env:UserInstallation`, `postWindowExtTextInputEvent`, `getTileMode`, callback trạng thái,
   `UseLocking=false`, allowlist `.uno:*`), test âm tính theo SECURITY §4.
@@ -158,7 +162,8 @@ bộ tác phẩm kết hợp (AGPL-3.0 chỉ đặt ra nếu sau này có dịch
   `ooofonts`, render dùng font hệ thống (vẫn ra tile không rỗng). Chạy thêm `probe2` và `probe3`
   trên cùng tập 6 gói: chọn văn bản (`getTextSelection` sau SelectAll: 123 byte UTF-8), paste
   token, `ExtTextInput` "xin chào", `.uno:Bold` tạo span đậm, callback `STATE_CHANGED` và
-  accessibility focused paragraph đều đạt; `postKeyEvent` char thô vẫn không gõ chữ.
+  accessibility focused paragraph đều đạt; `postKeyEvent` chỉ key (`nCharCode`=0) vẫn không gõ
+  chữ (mapping Unicode ở §9).
 - Audit license sơ bộ tập 6 gói:
   - Quét header/licence-entry chưa thấy thành phần GPL-only/AGPL trong tập này (file dual/tri-license chọn nhánh không-GPL ghi dưới đây) (header
     file + `LICENSE`/`LICENSE.html`/`NOTICE`; `LICENSE` và `LICENSE.html` chứa mục của bản đầy
@@ -224,3 +229,30 @@ trạng thái `T` cho I2 và hash nguồn không đổi; sai là exit non-zero (
   tiến trình con LOK trong thiết lập này), bản sao nguồn trong thư mục session giữ nguyên byte.
 - Restart dùng tiến trình worker mới; đo spawn→ready ~1.2 s (sau lần init nguội đầu ~1.8 s).
   Luồng recovery-draft trên UI thuộc P2, chưa chạy ở đây.
+
+## 9. Mapping postKeyEvent (2026-12-18)
+
+Harness: `spike/p0-lok/probe_keys.cpp`, chạy với tập 6 gói (§7), `sample/p0/hello.odt` trong
+thư mục session và profile mới.
+
+| Trường hợp (mỗi lần doc mới) | Vùng chọn quan sát sau SelectAll |
+|---|---|
+| `postKeyEvent(KEYINPUT, 'X'=88, 0)` ×3 + pump | `XXXPHO Docs P0 sample` |
+| `postKeyEvent(KEYINPUT, 0, 'X'=88)` ×3 + pump | không đổi `PHO Docs P0 sample` |
+| `postKeyEvent(KEYINPUT, codepoint, 0)` cho `xin chào ` + pump | `Xin chào PHO Docs P0 sample` (AutoCorrect viết hoa ký tự đầu) |
+| `postWindowKeyEvent(..., windowId=0, 'X', 0)` ×3 (probe5) | không đổi |
+
+- Mapping: ký tự cần chèn đặt ở `nCharCode` dưới dạng codepoint Unicode (BMP; tiếng Việt dựng
+  sẵn `à`=U+00E0 chạy được), `nKeyCode`=0; chỉ set keyCode không chèn chữ. Gửi cả
+  `LOK_KEYEVENT_KEYINPUT` + `KEYUP`.
+- Sự kiện bất đồng bộ (`SfxLokHelper::postKeyEventAsync` → `Application::PostUserEvent`); phải
+  pump hàng đợi trước khi đọc lại (`paintTile` + sleep ngắn trong probe này, hoặc `runLoop`
+  unipoll); SelectAll/đọc ngay lập tức không thấy gì.
+- `postWindowKeyEvent(id=0)` không chèn trong spike headless này; dùng `postKeyEvent` cho tài
+  liệu Writer, hoặc window/view id thật nếu cần đường window.
+- Ghép Telex/VNI là việc client/OS IME: UI ghép ký tự rồi gửi codepoint Unicode qua
+  `postKeyEvent` hoặc `postWindowExtTextInputEvent` (đã kiểm, §4); không thấy chế độ IME tiếng
+  Việt phía LOK.
+- Lưu ý: ở chế độ non-unipoll, probe abort trong destructor toàn cục của LOK sau `postKeyEvent`
+  sau khi đã destroy tài liệu/office (exit 139 dù đã in kết quả); `probe_keys.cpp` gọi `_exit`
+  sau khi in. Bridge thật nên chạy vòng lặp unipoll/event loop và kiểm lại thoát sạch ở P2.

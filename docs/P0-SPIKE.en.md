@@ -14,9 +14,9 @@ processing core, initial performance numbers, and findings that feed the plan/ar
 selection/copy/paste, ODT save and PDF export, and multiple documents in one process. **Not a
 full Go yet:** P0 gates remain open — final SBOM/legal review + font policy for the provisional
 6-package Linux set (§7), product core bridge kill/restart (standalone LOK worker verified in
-§8), network sandbox could not be measured in this environment, `postKeyEvent` mapping (still
-open in P0; full Telex/VNI composition in P2), the multi-window stack decision (`eframe`
-viewports vs `craft-window`), and the 3-OS survey has not run.
+§8), network sandbox could not be measured in this environment, full Telex/VNI composition in
+the UI (`postKeyEvent` Unicode mapping is verified in §9), the multi-window stack decision
+(`eframe` viewports vs `craft-window`), and the 3-OS survey has not run.
 
 ## 2. Environment and method
 
@@ -91,9 +91,14 @@ run is in §7.
   `listPrefixLength`), `getA11yCaretPosition()`, and `LOK_CALLBACK_A11Y_*` callbacks; no full
   accessible-tree dump API. The text fallback (SelectAll/getTextSelection + AccessKit text) is
   needed; `getSelectionTypeAndText` returned 0/null in this attempt.
-- **`postKeyEvent` with raw char codes does not type text** (`X`/`Y`/`Z` did not appear in the
-  saved ODT). A minimal key-mapping proof is still open in P0; full virtual-key/char-code mapping (and Telex/VNI composition) needs P2 work;
-  `ExtTextInput` is the working path for composed text.
+- **`postKeyEvent` mapping verified (§9):** text is inserted only when the Unicode codepoint is
+  in `nCharCode` (`'X'`=88, `'à'`=U+00E0) and `nKeyCode`=0; key-only values (`nCharCode`=0,
+  `nKeyCode`='X') insert nothing. Events are asynchronous (`SfxLokHelper::postKeyEventAsync`), so
+  the queue must be pumped (`paintTile`/event loop or unipoll `runLoop`) before reading back.
+  Vietnamese precomposed codepoints insert correctly ("Xin chào " after AutoCorrect capitalizes
+  the sentence start). `postWindowKeyEvent` with window id 0 did not insert in this spike.
+  Telex/VNI composition stays client/OS-IME-side (or `postWindowExtTextInputEvent`); full UI
+  composition is P2 work.
 - **Explicit profile:** `lok_init_2` accepted the file URL profile and used that directory; on
   Linux it did not create a profile under `HOME`.
 - **Official package licences:** the full tarball has 42 debs including Python core,
@@ -114,8 +119,8 @@ run is in §7.
 - **Still open in P0:** final SBOM/legal review + font policy for the provisional 6-package
   Linux set (§7), product core bridge kill/restart (spike worker verified in §8),
   network-sandbox verification on a capable host, 3-OS survey
-  (macOS/Windows not run), `postKeyEvent` mapping, and the multi-window stack decision (eframe
-  viewports vs `craft-window`).
+  (macOS/Windows not run) and the multi-window stack decision (eframe viewports vs
+  `craft-window`).
 - **P1/P2:** scaffold Rust per `BUILD-PLAN`, feed these findings into the C++ bridge
   (`-env:UserInstallation`, `postWindowExtTextInputEvent`, `getTileMode`, state callbacks,
   `UseLocking=false`, `.uno:*` allowlist), add the negative tests from SECURITY §4.
@@ -165,8 +170,8 @@ Checked the official 42-package tarball and tried a minimal Writer + LOK set:
   Without `ooofonts`, rendering used system fonts (still produced non-empty tiles). Also ran
   `probe2` and `probe3` on the same 6-package set: selection (`getTextSelection` after
   SelectAll: 123 bytes UTF-8), paste token, `ExtTextInput` "xin chào", `.uno:Bold` bold spans,
-  `STATE_CHANGED` callbacks and accessibility focused paragraph all passed; raw-char
-  `postKeyEvent` still did not type.
+  `STATE_CHANGED` callbacks and accessibility focused paragraph all passed; key-only
+  `postKeyEvent` (`nCharCode`=0) still did not type (Unicode mapping in §9).
 - Preliminary licence audit of the 6-package set:
   - A source-header/licence-entry scan found no GPL-only/AGPL component in this set (dual/tri-licensed files take the non-GPL branches recorded below)
     (file headers + `LICENSE`/`LICENSE.html`/`NOTICE`; `LICENSE` and `LICENSE.html` carry
@@ -236,3 +241,31 @@ group, stopped state `T` for I2 and unchanged source hashes, and exits non-zero 
   child processes in this setup), and the source copy in the session dir stayed byte-identical.
 - Restart uses a new worker process; measured spawn→ready ~1.2 s (after first cold init ~1.8 s).
   Recovery-draft UI flow is P2, not exercised here.
+
+## 9. postKeyEvent mapping (2026-12-18)
+
+Harness: `spike/p0-lok/probe_keys.cpp`, run on the 6-package set (§7) with
+`sample/p0/hello.odt` in the session dir and fresh profiles.
+
+| Case (fresh doc each) | Observed selection after SelectAll |
+|---|---|
+| `postKeyEvent(KEYINPUT, 'X'=88, 0)` ×3 + pump | `XXXPHO Docs P0 sample` |
+| `postKeyEvent(KEYINPUT, 0, 'X'=88)` ×3 + pump | unchanged `PHO Docs P0 sample` |
+| `postKeyEvent(KEYINPUT, codepoint, 0)` for `xin chào ` + pump | `Xin chào PHO Docs P0 sample` (AutoCorrect capitalizes first letter) |
+| `postWindowKeyEvent(..., windowId=0, 'X', 0)` ×3 (probe5) | unchanged |
+
+- Mapping: text input goes in `nCharCode` as a Unicode codepoint (BMP; precomposed Vietnamese
+  `à`=U+00E0 works), `nKeyCode`=0; keyCode-only does not insert text. `LOK_KEYEVENT_KEYINPUT` +
+  `KEYUP` are both posted.
+- Events are asynchronous (`SfxLokHelper::postKeyEventAsync` → `Application::PostUserEvent`).
+  The queue must be pumped before reading back (`paintTile` + short sleeps in this probe, or the
+  unipoll `runLoop`); an immediate SelectAll/read saw nothing.
+- `postWindowKeyEvent(id=0)` did not insert in this headless spike; use `postKeyEvent` for the
+  Writer document, or a real view/window id if the window path is needed.
+- Telex/VNI composition itself is client/OS-IME work: the UI composes characters and sends the
+  resulting Unicode codepoints via `postKeyEvent` or `postWindowExtTextInputEvent` (already
+  verified, §4); no LOK-side Vietnamese IME mode was found.
+- Caveat: in non-unipoll mode the probe aborted in LOK global destructors after `postKeyEvent`
+  once the document/office were destroyed (exit 139 even after the checks had printed);
+  `probe_keys.cpp` calls `_exit` after printing. The real bridge should run a unipoll/event loop
+  and re-verify clean shutdown in P2.
