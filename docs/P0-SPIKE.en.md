@@ -12,13 +12,14 @@ processing core, initial performance numbers, and findings that feed the plan/ar
 26.8.3.1 works embedded through `libreofficekit_hook_2` with all four sample formats
 (ODT/DOCX/RTF/TXT), tile rendering, text editing (including Vietnamese via `ExtTextInput`),
 selection/copy/paste, ODT save and PDF export, and multiple documents in one process. **Not a
-full Go yet:** P0 gates remain open — final SBOM/legal review (blocked; §7.1–§7.2: no supplier
-SBOM/legal sign-off, help/numbertext notices remain; 2B glyph blocker resolved by revised A6
-2026-12-20: bundled fonts only, application-font-only via `SAL_NON_APPLICATION_FONT_USE=1` +
-`FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`, no system fonts used or rejected; MariaDB connector and OpenSymbol removed
-in the stripped baseline) for the provisional 6-package Linux set (§7; A6 revised 2026-12-20:
-only audited bundled OFL 1.1/Apache-2.0 fonts, never Microsoft proprietary or GPL/LGPL/AGPL
-fonts), product core
+full Go yet:** P0 gates remain open — final SBOM/legal review (blocked only by TDF
+SBOM/component manifest + human legal sign-off; help/BeanShell/numbertext notice blockers
+resolved locally by stripping and draft notice texts prepared; 2B glyph blocker resolved by
+revised A6 2026-12-20: bundled fonts only, application-font-only via
+`SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`, no
+system fonts used or rejected; MariaDB connector, OpenSymbol and notice assets removed in the
+curated baseline) for the provisional 6-package Linux set (§7; A6 revised 2026-12-20: only
+audited bundled OFL 1.1/Apache-2.0 fonts, never Microsoft proprietary or GPL/LGPL/AGPL fonts), product core
 bridge kill/restart (standalone LOK worker verified in
 §8), full Telex/VNI composition in the UI (`postKeyEvent` Unicode mapping is verified in §9),
 and the 3-OS survey has not run. A7 is decided (`craft-window` for frame policy/bookkeeping/
@@ -119,8 +120,9 @@ run is in §7.
   source; MPL-2.0 needs the source notice), **the full tarball cannot be bundled**; select a
   minimal package set; drop extensions and the Python core; then satisfy A5 across the remaining
   scripts and libraries recorded in §7 — LGPL dynamic-link + notice + source (decision 1A removes
-  the statically linked MariaDB connector, §7.2; no relink planned), MPL/MPL-1.1/CPL/CC-BY-SA
-  3.0/MIT-style/OpenLDAP/BSD/ICU notices and MPL/CPL source notices, Apache-2.0 NOTICE — and complete the final SBOM/legal
+  the statically linked MariaDB connector, §7.2; no relink planned), MPL/MPL-1.1/CPL/MIT-style/
+  OpenLDAP/BSD/ICU notices and MPL/CPL source notices, Apache-2.0 NOTICE (CC-BY-SA 3.0 no longer
+  applies after stripping the three numbertext `.sor` files, §7.2) — and complete the final SBOM/legal
   review for the provisional Linux 6-package set as the P0 exit gate. Font policy A6 (revised
   2026-12-20) uses only audited bundled OFL 1.1/Apache-2.0 fonts (bundled Noto/STIX symbols;
   future Office-compatible additions Selawik/Carlito/Caladea/Liberation-class) with LibreOffice
@@ -132,9 +134,10 @@ run is in §7.
 
 ## 5. Next steps
 
-- **Still open in P0:** final SBOM/legal review (including A6/2B font audit; blocked, §7.1–§7.2;
-  2B glyph blocker resolved by revised A6 2026-12-20) for the provisional 6-package Linux set
-  (§7; use the stripped baseline in §7.2), product core
+- **Still open in P0:** final SBOM/legal review (including A6/2B font audit; blocked only by
+  TDF SBOM/component manifest + human legal sign-off, §7.1–§7.2; notice assets stripped and
+  draft deliverables prepared; 2B glyph blocker resolved by revised A6 2026-12-20) for the
+  provisional 6-package Linux set (§7; use the curated baseline in §7.2), product core
   bridge kill/restart (spike worker verified
   in §8), and 3-OS survey (macOS/Windows not run).
   Linux network seccomp is verified (§10); Landlock/filesystem and macOS/Windows sandbox
@@ -154,7 +157,8 @@ full official LibreOffice tarball is not bundled as-is; the provisional 6-packag
 trialled provisionally in §7 (selection locked only after the §7 SBOM/legal review and P5
 repackaging) and the P0 exit gate requires its final SBOM/legal review with the obligations
 recorded there (LGPL dynamic-link + notice + source; decision 1A removes the static MariaDB
-connector, §7.2 — no relink; MPL/MPL-1.1/CPL/CC-BY-SA/Apache/BSD/ICU notices and source notices). Font policy A6
+connector, §7.2 — no relink; MPL/MPL-1.1/CPL/Apache/BSD/ICU notices and source notices; CC-BY-SA
+no longer present after stripping numbertext `.sor`). Font policy A6
 revised 2026-12-20 uses only audited bundled OFL 1.1/Apache-2.0 fonts (Selawik/Carlito/Caladea/
 Liberation or bundled Noto/STIX) with LibreOffice application-font-only and never Microsoft
 proprietary or GPL/LGPL/AGPL fonts. Revisit
@@ -205,18 +209,17 @@ Checked the official 42-package tarball and tried a minimal Writer + LOK set:
 - Preliminary licence audit of the 6-package set:
   - A source-header/licence-entry scan found no GPL-only/AGPL component in this set (dual/tri-licensed files take the non-GPL branches recorded below)
     (file headers + `LICENSE`/`LICENSE.html`/`NOTICE`; `LICENSE` and `LICENSE.html` carry
-    full-edition entries, so filter those to the actual set when generating
-    `THIRD-PARTY-LICENSES.txt`; review `NOTICE` entry-by-entry: keep Redland (bundled, Apache-2.0
-    branch) and OpenSSL (3.5.9 statically linked in `libcurl.so.4`, `libldapbe2lo.so`,
-    `libmysqlclo.so`, Apache-2.0); remove/verify excluded entries such as Apache Lucene and
-    BeanShell). This is a preliminary text scan, **not** the binary/SBOM legal review; the P0
-    no-GPL gate stays open until that review.
+    full-edition entries; filtered draft deliverables were produced in §7.2 follow-up,
+    removing excluded entries such as Apache Lucene, BeanShell, OpenSymbol and MariaDB
+    Connector/C; final filtering/legal review remains pending). This is a preliminary text
+    scan, **not** the binary/SBOM legal review; the P0 no-GPL gate stays open until that review.
   - `program/access2base.py`, `program/scriptforge.py`, `program/scriptforge.pyi`,
     `share/Scripts/python/ScriptForgeHelper.py`, `share/basic/Access2Base/_License.xba` and
     `share/basic/ScriptForge/__License.xba` (+ other SF* `__License.xba`) are **MPL-2.0 or
     LGPL-3.0+** (take the MPL-2.0 branch when distributing). `share/numbertext/hr.sor`, `sh.sor`
-    and `sr.sor` carry **CC-BY-SA 3.0 + LGPL-3.0+** headers, while `LICENSE` lists libnumbertext
-    under **BSD-3-Clause**; record both and let the SBOM/legal review settle the notice text.
+    and `sr.sor` carried **CC-BY-SA 3.0 + LGPL-3.0+** headers, while `LICENSE` lists
+    libnumbertext under **BSD-3-Clause**; those three files were stripped in the §7.2 follow-up,
+    removing the conflict.
   - `program/` bundles third-party shared libraries (non-exhaustive). Chosen licence branches for
     PHO distribution: CLucene and raptor2/rasqal/rdf → **Apache-2.0**;
     libwpd/libwpg/libwps/libmwaw/libstaroffice/librevenge/libodfgen/liblangtag/liborcus/
@@ -232,9 +235,9 @@ Checked the official 42-package tarball and tried a minimal Writer + LOK set:
     A5's dynamic-link condition: decision 1A (2026-12-20) removes this connector and its MySQL
     SDBC registration from the curated bundle (§7.2; no relink planned) and excludes it from
     notices/source. All need the resulting notices (including
-    MIT-style/OpenLDAP notices and CC-BY-SA 3.0 attribution/share-alike for numbertext),
-    MPL/MPL-1.1/CPL source notices, Apache-2.0 NOTICE, LGPL source offer where applicable, and
-    SBOM/legal review.
+    MIT-style/OpenLDAP notices; CC-BY-SA 3.0 for numbertext applies only to the three
+    `.sor` files stripped in §7.2), MPL/MPL-1.1/CPL source notices, Apache-2.0 NOTICE, LGPL
+    source offer where applicable, draft deliverables in §7.2, and SBOM/legal review.
   - Excluded packages are mostly size/attack-surface savings (extensions, `pyuno`/Python core,
     dictionaries) and `ooofonts` (includes Culmus GPLv2 fonts and the Linux Libertine/Biolinum
     group — A6 confirms this package stays excluded; no further font re-check). The excluded Python core also carries vendored files with
@@ -250,15 +253,16 @@ Checked the official 42-package tarball and tried a minimal Writer + LOK set:
   release matching licence) need licence texts/copyright notices/reserved-name compliance and
   release + checksum. Never Microsoft proprietary or GPL/LGPL/AGPL fonts
   (`libobasis26.8-ooofonts` stays excluded). 2B glyph tests PASS under this policy (§7.2).
-- Remaining (blocked, §7.1–§7.2): use the stripped baseline (§7.2) with revised A6
-  application-font-only env/config, lock the package list + font files, build the
-  SBOM/`THIRD-PARTY-LICENSES.txt` from the actual set (excluding removed MariaDB Connector/C
-  and OpenSymbol; including the five bundled fonts + OFL licences), legal review as the P0 exit gate. This
-  6-package set is the Linux baseline (provisional); P5 repeats the component/licence audit for
-  the macOS/Windows packages after the 3-OS survey, and re-audits the repackaged Linux bundle
+- Remaining (blocked, §7.1–§7.2): use the curated baseline `minimal-root-curated` (§7.2) with
+  revised A6 application-font-only env/config; only TDF SBOM/component manifest + human legal
+  sign-off remain before locking the package list + font files and finalising
+  `THIRD-PARTY-LICENSES.txt`/`NOTICE`/source offers from the draft deliverables (MariaDB
+  Connector/C, OpenSymbol, help JS/CSS, BeanShell and 3 numbertext `.sor` files removed; five
+  bundled fonts + OFL licences included). Legal review is the P0 exit gate; this 6-package set
+  is the Linux baseline (provisional). P5 repeats the component/licence audit for the
+  macOS/Windows packages after the 3-OS survey, and re-audits the repackaged Linux bundle
   (MariaDB connector removed by 1A, bundled or declared host libraries, selected A6/2B fonts);
-  re-audit
-  whenever the package set changes.
+  re-audit whenever the package set changes.
 
 ### 7.1. SBOM/legal review — blocked (2026-12-20)
 
@@ -271,55 +275,36 @@ Unique `NEEDED` sonames: 117 — 62 in-tree, 55 host (not in tree). Licence scan
 non-ELF files (including 22 JARs) plus ELF string checks found no GPL-only or AGPL-only
 component in this set; 11 ScriptForge/Access2Base files are MPL-2.0 or LGPL-3.0+ (take MPL-2.0).
 
-**Gate result: blocked — not clean.** A local scan is not a supplier SBOM or legal sign-off;
-these items remain:
+**Gate result: still blocked — only two human/partner inputs remain; not clean:** (1) TDF
+SBOM/component manifest, (2) human legal sign-off. Local notice blockers were resolved by
+stripping and draft deliverables (§7.2 follow-up), but these two cannot be self-certified.
 
-- **No authoritative SBOM/component manifest.** The tarball ships 42 `.deb` files + readmes
-  only. `LICENSE`/`LICENSE.html` are full-edition (include excluded fonts, dictionaries,
-  extensions); `NOTICE` includes Apache Lucene, absent from this set, and BeanShell — its
-  extension/engine is excluded, but 17 `.bsh` sample scripts remain in `share/Scripts/beanshell/`
-  (verify their headers/notice; do not drop the BeanShell notice blindly); `LICENSE` has no
-  OpenSymbol entry. Statically embedded components cannot be exhaustively attributed
-  from stripped binaries (confirmed examples: in `libmergedlo.so` libjpeg-turbo 3.1.0, libpng,
-  libtiff, expat, libeot, Zstd, Hyphen, MyThes, Numbertext; OpenSSL 3.5.9 inside
-  `libcurl.so.4`/`libldapbe2lo.so`/`libmysqlclo.so` (original tree; libmysqlclo removed in §7.2);
-  libcmis inside `libucpcmis1lo.so`). Need the TDF source tag/build manifest or a supplier component SBOM, then human legal review.
-- **Static MariaDB Connector/C (1A resolved in stripped baseline, §7.2).** `libmysqlclo.so` has
-  no `NEEDED` `libmariadb` entry; it contains `mariadb-connector-c` path strings, MariaDB and
-  LGPL markers, and a static OpenSSL 3.5.9. Decision 1A removes the connector and its MySQL
-  SDBC registration from the curated tree; exclude Connector/C from third-party notices/source
-  offers; the final package must use the stripped tree (dynamic relink no longer planned).
-- **Font A6 (revised 2026-12-20; 2A removed OpenSymbol; 2B fonts, glyph test resolved §7.2).** The original six packages contain
-  exactly one font file, `program/resource/common/fonts/opens___.ttf` (OpenSymbol 102.12,
-  207,992 bytes, SHA-256 `f543e6e2d7275557a839a164941c0a86e5f2c3f2a0042bfc434c88c6dde9e140`).
-  It has no `LICENSE` font entry and no licence field in the TTF name table; the upstream SFD has
-  no licence header, and Debian copyright (libreoffice `4:26.8.3.1-3`) records `OpenSymbol.sfd`
-  as MPL-2.0 (some Apache-2.0 material). A6 permits bundled fonts only under OFL 1.1 or
-  Apache-2.0; decision 2A removes the font (exclude OpenSymbol from notices/source); decision 2B
-  adds five unmodified OFL 1.1 fonts (Noto Sans Symbols 2/Symbols/Math, Noto Sans, STIXGeneral)
-  with licences/reserved names + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`; revised A6 (2026-12-20) runs LibreOffice
-  application-font-only via `SAL_NON_APPLICATION_FONT_USE=1` — glyph tests PASS (§7.2). Include
-  the five fonts/OFL notices; exclude OpenSymbol.
-- **Help third-party assets lack notices.** `help/flexsearch.compact.debug.js` (FlexSearch
-  0.8.200, Apache-2.0), `help/prism.js` and `help/prism.css` (PrismJS 1.28.0, MIT),
-  `help/normalize.css` (normalize.css 8.0.0, MIT), `help/paginathing.js` (Paginathing, MIT),
-  `help/polyfills.js` (jszhou polyfill MIT; Larry Davis snippet BSD; further MDN polyfills
-  `String.prototype.startsWith`/`Element.prototype.matches` and a StackOverflow `Set`-iterator
-  snippet with no licence terms recorded in the file — verify or replace) are not in
-  `LICENSE`/`NOTICE`. Add notices or drop `help` from the bundle; Colibre icons in
-  `help/media/icon-themes` are CC0 (`COPYING-ICONS`).
-- **Numbertext conflict.** `share/numbertext/hr.sor`, `sh.sor`, `sr.sor` carry CC-BY-SA 3.0 +
-  LGPL-3.0+ headers, while `LICENSE` lists libnumbertext as BSD-3. Legal review must settle
-  the chosen branch, attribution/share-alike and source obligations.
-- **Deliverables not produced.** Filtered `THIRD-PARTY-LICENSES.txt` covering all notice
-  families in §7 (MPL, MPL-1.1, CPL, CC-BY-SA 3.0, BSD, ICU, MIT-style, OpenLDAP, Apache-2.0
-  NOTICE, LGPL source offer), source notices/offers for MPL/LGPL/CPL, Apache-2.0 `NOTICE`
-  (trim absent Lucene only), and human/legal sign-off; exclude the removed MariaDB Connector/C
-  and OpenSymbol from the notice/source scope, and include the five 2B OFL fonts with their
-  licence/copyright/reserved-name notices. Missing data must come from TDF/legal, not be
-  guessed.
+- **No authoritative SBOM/component manifest (TDF/partner).** The tarball ships 42 `.deb`
+  files + readmes only. `LICENSE`/`LICENSE.html` are full-edition (include excluded fonts,
+  dictionaries, extensions); `NOTICE` includes Apache Lucene (absent) and BeanShell — its
+  engine/extension is absent, while 17 `.bsh` sample scripts were present in the six-package
+  baseline and removed in the curated follow-up; `LICENSE` has no OpenSymbol entry. Statically embedded components cannot be exhaustively
+  attributed from stripped binaries (confirmed examples: in `libmergedlo.so` libjpeg-turbo
+  3.1.0, libpng, libtiff, expat, libeot, Zstd, Hyphen, MyThes, Numbertext; OpenSSL 3.5.9 in
+  `libcurl.so.4`/`libldapbe2lo.so` (MariaDB `libmysqlclo.so` removed in §7.2); libcmis inside
+  `libucpcmis1lo.so`). Need the TDF source tag/build manifest or a supplier component SBOM.
+- **No human legal sign-off.** Draft `THIRD-PARTY-LICENSES.draft.txt`, `NOTICE.draft.txt`,
+  `SOURCE-OFFERS.draft.md` and font licences are in
+  `../.cache/pho-docs/libreoffice-26.8.3/audit-stripped/deliverables/` (paths/SHA-256 in §7.2 follow-up). `THIRD-PARTY-LICENSES.draft.txt`/`NOTICE.draft.txt` are filtered verbatim
+  licence/notice bodies from actual upstream files (not invented); `SOURCE-OFFERS.draft.md`
+  is an authored draft checklist with pending TDF inputs/URLs. None is legal sign-off; legal
+  review must reconcile them with the TDF manifest, final source-offer text/URLs and notice scope.
 
-### 7.2. Approved fixes 1A/2A/2B and stripped baseline (2026-12-20)
+**Resolved locally in the curated baseline (§7.2 follow-up):** stripped the six help JS/CSS
+assets (`flexsearch.compact.debug.js`, `prism.js`, `prism.css`, `normalize.css`,
+`paginathing.js`, `polyfills.js`), all 17 BeanShell `.bsh` sample scripts (and their 7
+`parcel-descriptor.xml`), and `share/numbertext/{hr,sh,sr}.sor`; retests pass. MariaDB
+Connector/C and OpenSymbol were removed earlier by 1A/2A; 2B fonts/OFL notices are included.
+Remaining help HTML/JS/default CSS and CC0 Colibre icons are LO/CC0 (COPYING-ICONS), not
+third-party JS/CSS notice blockers; numbertext `.sor` CC-BY-SA conflict is gone. No target
+asset had to be kept.
+
+### 7.2. Approved fixes 1A/2A/2B and curated baseline (2026-12-20)
 
 Decisions approved 2026-12-20: **1A** remove `libmysqlclo.so` (MariaDB Connector/C) from the
 curated bundle; **2A** remove `opens___.ttf` (OpenSymbol); **2B** bundle audited OFL 1.1 symbol
@@ -329,8 +314,10 @@ Apache-2.0**; LibreOffice runs application-font-only via `SAL_NON_APPLICATION_FO
 rejected; opting into system fonts later is a separate decision. Bundle licence requirements
 are unchanged (no Microsoft proprietary or GPL/LGPL/AGPL fonts).
 
-Curated tree: `../.cache/pho-docs/libreoffice-26.8.3/minimal-root-stripped/` (original
-`minimal-root/` kept for comparison). Changes:
+Curated tree: `../.cache/pho-docs/libreoffice-26.8.3/minimal-root-curated/` (P0 baseline; made
+from `minimal-root-stripped/`, kept as the pre-notice-strip copy; original `minimal-root/`
+also kept). The 1A/2A/2B changes below were applied on stripped and carried into curated; the
+notice-asset strip is in the follow-up at the end of §7.2. Changes:
 - removed `program/libmysqlclo.so` (6,251,312 bytes) and
   `program/resource/common/fonts/opens___.ttf` (207,992 bytes);
 - removed the `libmysqlclo.so`/`MysqlCDriver` component from `program/services/services.rdb` and
@@ -342,8 +329,10 @@ Curated tree: `../.cache/pho-docs/libreoffice-26.8.3/minimal-root-stripped/` (or
   no `rejectfont`; SHA-256 `36006c3e4fb77725316c50ec37199fa2ee580351ebd26aba26608a617f96ccab`);
 - P1/P2 launcher/supervisor must pass `SAL_NON_APPLICATION_FONT_USE=1` +
   `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf` (BUILD-PLAN P1/P2);
-- audit/SBOM/notice scope excludes MariaDB Connector/C and OpenSymbol and includes the five
-  OFL fonts + licence files; third-party licence text still not regenerated.
+- audit/SBOM/notice scope excludes MariaDB Connector/C, OpenSymbol, the six help JS/CSS
+  assets, BeanShell scripts and three numbertext `.sor` files (follow-up below), and includes
+  the five OFL fonts + licence files; draft notice/licence texts prepared in §7.2 follow-up,
+  final legal text pending sign-off.
 
 | Font | Release / pin | SHA-256 |
 |---|---|---|
@@ -357,8 +346,9 @@ Full release-zip and licence hashes, sources, reserved names (`STIX Fonts`, `TM 
 none declared) are in cache `fonts/SHA256SUMS.zip`, `fonts/SHA256SUMS.fonts` and
 `audit-stripped/FONTS-2B.md`.
 
-Stripped audit (`audit-stripped/`): 8,698 files / 383,087,714 bytes; 153 ELF (143 shared objects,
-10 executables); 117 unique `NEEDED` sonames (62 in-tree, 55 host). No `libmysqlclo.so` file,
+Pre-notice-strip audit (`audit-stripped/`, `minimal-root-stripped`): 8,698 files /
+383,087,558 bytes (current files; earlier `inventory.json` snapshot 383,087,714 bytes predates
+the final 1,146-byte `pho-fonts.conf`); 153 ELF (143 shared objects, 10 executables); 117 unique `NEEDED` sonames (62 in-tree, 55 host). No `libmysqlclo.so` file,
 `NEEDED` entry, service or registry reference; `readelf`/`ldd`/grep log in
 `audit-stripped/stripped-checks.log`. Generic LO binaries still contain `sdbc:mysql:mysqlc`
 driver-ID strings (`libdbalo.so`, `libdbaxmllo.so`, `libmergedlo.so`, `libmysql_jdbclo.so`) and
@@ -393,6 +383,39 @@ component registration).
   (`out-final-font-test/`, `out-2b-glyphs-focused/`, `out-stix-test/`) retained for comparison.
   No Liberation bundle was added; body text uses bundled STIX/Noto (future body-font additions
   must be audited OFL 1.1/Apache-2.0).
+
+**Notice-asset strip and draft deliverables (2026-12-20 follow-up):**
+- Curated copy `../.cache/pho-docs/libreoffice-26.8.3/minimal-root-curated/` (prior
+  `minimal-root-stripped/` kept): 8,665 files / 382,880,628 bytes; removed 33 files /
+  206,930 bytes: six help JS/CSS assets, `share/Scripts/beanshell/` (17 `.bsh` + 7
+  `parcel-descriptor.xml`), and `share/numbertext/{hr,sh,sr}.sor`. Hash manifest:
+  `audit-stripped/strip-removed.sha256`. ELF counts (153; 117 NEEDED) unchanged. Remaining
+  help files (HTML/LO JS/default CSS, CC0 icons) were kept: no third-party JS/CSS notice
+  obligation, not required by Writer/LOK (local help search/pagination styling may be
+  degraded). None of the stripped assets was required by tests.
+- Retested curated tree with final A6 env/config
+  (`SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`):
+  `lok_spike` rc 0 (ODT/DOCX/RTF/TXT load/paint/save/PDF/clipboard/multi; saved PDF text
+  verified), `probe2` rc 0 (saved paste.odt has `PASTED-TOKEN`, ime.odt has `xin chào`,
+  bold.odt has bold span), `probe3` rc 0 (a11y/selection), `probe_glyphs` rc 0 + checker PASS:
+  `glyphs.odt` 82/82, 7 ordered sequences, 2 bullet markers; `glyphs-focused.odt` 45/45, 6
+  ordered; PNG/PDF visual clean (open both PDFs in image viewer checked). Evidence:
+  `audit-stripped/curated-*.log`, `out-curated-*`, `curated-glyphs*.log`,
+  `out-curated-glyphs*/pdf-1.png`, `audit-stripped/strip-test.log`.
+- Draft deliverables in `../.cache/pho-docs/libreoffice-26.8.3/audit-stripped/deliverables/`
+  (licence/notice bodies copied verbatim from upstream `LICENSE`/`NOTICE`/bundled files;
+  `SOURCE-OFFERS.draft.md` is an authored draft checklist with pending TDF URLs/inputs; not
+  legal sign-off):
+  `THIRD-PARTY-LICENSES.draft.txt` SHA-256
+  `7c6608390821c872aa15d2378f97e78d7007d19dd2d4992b6266e49742cc4866`,
+  `NOTICE.draft.txt` `956410775095cb8338d50ba195f654f3db6825742d45c5fe664a91b0c71dc807`,
+  `SOURCE-OFFERS.draft.md` `b2e96a58e6ee24dae4da06f6f059d0219c86737f04ed67d3ff24a4afc251cbf2`;
+  `font-licenses/` copies the four Noto OFL text files and the STIX licence PDF; `SHA256SUMS`
+  covers all.
+  Filter removes Lucene/BeanShell/OpenSymbol/MariaDB and absent full-edition fonts/
+  dictionaries/extensions; CC-BY-SA 3.0 is no longer present after `.sor` stripping.
+- Remaining blockers are only TDF SBOM/component manifest + human legal sign-off (§7.1);
+  final source-offer text/URLs and notice filtering must be confirmed against that manifest.
 
 ## 8. Kill/restart and supervisor spike (2026-12-18)
 
