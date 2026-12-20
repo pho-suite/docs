@@ -73,10 +73,23 @@ impl Workspace {
         }
         self.started = true;
         let paths = std::mem::take(&mut self.initial_paths);
+        let mut first_error: Option<Notice> = None;
+        let mut failures = 0_usize;
         for path in paths {
             if let Err(error) = self.open_path(&path) {
-                self.root_dialog = Some(open_error_notice(error));
+                failures += 1;
+                if first_error.is_none() {
+                    first_error = Some(open_error_notice(error));
+                }
             }
+        }
+        if let Some(mut notice) = first_error {
+            if failures > 1 {
+                let more = (failures - 1).to_string();
+                let suffix = i18n::tf("{count} more document(s) could not be opened", &[("count", &more)]);
+                notice.body = format!("{} {suffix}", notice.body);
+            }
+            self.root_dialog = Some(notice);
         }
     }
 
@@ -443,6 +456,10 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         } else {
             return Some(DocAction::Close);
         }
+    }
+
+    if document.text_fallback {
+        return show_text_fallback(document, ui, menu);
     }
 
     if let Some(page) = document.backstage {
@@ -1081,55 +1098,127 @@ fn home_ribbon(document: &mut DocumentWindow, ui: &mut Ui, toolbar: &mut Option<
     });
 }
 
-fn render_fallback_lines(ui: &mut Ui, lines: &[String], current: usize) {
+fn show_text_fallback(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) -> Option<DocAction> {
+    let tokens = theme::tokens(ui);
+    let mut window_focus: Option<WindowId> = None;
+    let mut leave = false;
+    egui::Panel::top(("pho-docs-fallback-top", &document.session_id)).exact_size(theme::size::TOP_BAR).show_separator_line(false).show(ui, |ui| {
+        ui.horizontal_centered(|ui| {
+            ui.label(RichText::new(&document.name).strong().color(tokens.text_primary));
+            ui.label(RichText::new(i18n::t("Text mode (read-only)")).color(tokens.text_secondary));
+            ui.menu_button(i18n::t("Window"), |ui| {
+                for entry in menu.entries() {
+                    let label = if entry.dirty { format!("{} *", entry.title) } else { entry.title.clone() };
+                    if ui.selectable_label(entry.active, label).clicked() {
+                        window_focus = Some(entry.id);
+                    }
+                }
+            });
+        });
+    });
+    egui::Panel::bottom(("pho-docs-fallback-status", &document.session_id)).exact_size(theme::size::STATUS_BAR).show_separator_line(true).show(
+        ui,
+        |ui| {
+            ui.horizontal_centered(|ui| {
+                if button(ui, i18n::t("Leave text mode"), Variant::PRIMARY) {
+                    leave = true;
+                }
+                ui.separator();
+                if document.is_dirty() {
+                    ui.label(RichText::new(i18n::t("Modified")).color(tokens.text_secondary));
+                } else {
+                    ui.label(i18n::t("Saved"));
+                }
+            });
+        },
+    );
+    egui::CentralPanel::default().frame(egui::Frame::new().fill(tokens.surface)).show(ui, |ui| {
+        render_text_fallback(document, ui);
+    });
+    if leave {
+        document.leave_text_fallback();
+        ui.ctx().request_repaint();
+        return None;
+    }
+    if let Some(target) = window_focus {
+        return Some(DocAction::Focus(target));
+    }
+    show_overlays(document, ui)
+}
+
+fn render_fallback_lines(ui: &mut Ui, lines: &[String], current: usize, scroll_to: Option<usize>) {
     let tokens = theme::tokens(ui);
     if lines.is_empty() {
         ui.label(RichText::new(i18n::t("The document has no text.")).color(tokens.text_secondary));
         return;
     }
-    for (index, line) in lines.iter().enumerate() {
-        let selected = index == current;
-        let marker = if selected { "› " } else { "  " };
-        let text = format!("{marker}{}: {line}", index + 1);
-        let rich = if selected { RichText::new(text).strong().color(tokens.accent) } else { RichText::new(text).color(tokens.text_primary) };
-        let response = ui.label(rich);
-        if selected {
-            response.scroll_to_me(Some(Align::Center));
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(ui, 20.0, lines.len(), |ui, row_range| {
+        for index in row_range {
+            let line = &lines[index];
+            let selected = index == current;
+            let marker = if selected { "› " } else { "  " };
+            let text = format!("{marker}{}: {line}", index + 1);
+            let rich = if selected { RichText::new(text).strong().color(tokens.accent) } else { RichText::new(text).color(tokens.text_primary) };
+            let response = ui.label(rich);
+            if selected && scroll_to == Some(index) {
+                response.scroll_to_me(Some(Align::Center));
+            }
         }
-    }
+    });
 }
 
 fn render_text_fallback(document: &mut DocumentWindow, ui: &mut Ui) {
     let tokens = theme::tokens(ui);
-    let events = ui.input(|input| input.events.clone());
-    for event in events {
-        if let egui::Event::Key { key, pressed: true, .. } = event {
-            match key {
-                egui::Key::Escape => {
-                    document.leave_text_fallback();
-                    ui.ctx().request_repaint();
-                    return;
+    let blocked = document.close_dialog || document.dialog.is_some() || document.action_panel.is_some();
+    if !blocked {
+        let events = ui.input_mut(|input| {
+            let events = input.events.clone();
+            input.events.retain(|event| {
+                !matches!(
+                    event,
+                    egui::Event::Key {
+                        key: egui::Key::Escape
+                            | egui::Key::ArrowUp
+                            | egui::Key::ArrowDown
+                            | egui::Key::PageUp
+                            | egui::Key::PageDown
+                            | egui::Key::Home
+                            | egui::Key::End,
+                        pressed: true,
+                        ..
+                    }
+                )
+            });
+            events
+        });
+        for event in events {
+            if let egui::Event::Key { key, pressed: true, .. } = event {
+                match key {
+                    egui::Key::Escape => {
+                        document.leave_text_fallback();
+                        ui.ctx().request_repaint();
+                        return;
+                    }
+                    egui::Key::ArrowUp => document.move_fallback(false, -1),
+                    egui::Key::ArrowDown => document.move_fallback(false, 1),
+                    egui::Key::PageUp => document.move_fallback(true, -1),
+                    egui::Key::PageDown => document.move_fallback(true, 1),
+                    egui::Key::Home => document.set_fallback_index(0),
+                    egui::Key::End => document.set_fallback_index(document.fallback_lines.len().saturating_sub(1)),
+                    _ => {}
                 }
-                egui::Key::ArrowUp => document.move_fallback(false, -1),
-                egui::Key::ArrowDown => document.move_fallback(false, 1),
-                egui::Key::PageUp => document.move_fallback(true, -1),
-                egui::Key::PageDown => document.move_fallback(true, 1),
-                egui::Key::Home => document.fallback_index = 0,
-                egui::Key::End => document.fallback_index = document.fallback_lines.len().saturating_sub(1),
-                _ => {}
             }
         }
     }
+    let scroll_target = document.fallback_scroll_to.take();
     ui.vertical(|ui| {
-        ui.label(RichText::new(i18n::t("Text mode")).strong().color(tokens.text_primary));
+        ui.label(RichText::new(i18n::t("Text mode (read-only)")).strong().color(tokens.text_primary));
         ui.label(
             RichText::new(i18n::t("Use Up, Down, Page Up, Page Down, Home and End to read lines; Escape leaves Text mode."))
                 .color(tokens.text_secondary),
         );
         ui.separator();
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            render_fallback_lines(ui, &document.fallback_lines, document.fallback_index);
-        });
+        render_fallback_lines(ui, &document.fallback_lines, document.fallback_index, scroll_target);
     });
 }
 
@@ -1859,8 +1948,10 @@ mod tests {
         ctx.set_fonts(egui::FontDefinitions::empty());
         ctx.enable_accesskit();
         let lines = vec!["xin chào".to_owned(), "second paragraph".to_owned()];
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            render_fallback_lines(ui, &lines, 1);
+        let input =
+            egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0))), ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| {
+            render_fallback_lines(ui, &lines, 1, Some(1));
         });
         output.textures_delta.clear();
         let update = output.platform_output.accesskit_update.unwrap_or_else(|| panic!("accesskit tree"));
@@ -1887,5 +1978,38 @@ mod tests {
         let remaining = workspace.windows.get_mut(ids[1]).unwrap_or_else(|| panic!("second window"));
         remaining.insert_text("still here").unwrap_or_else(|error| panic!("second window edit: {error}"));
         assert!(remaining.is_dirty());
+    }
+    #[test]
+    fn fallback_accepts_truncated_text_restores_caret_and_invalidates() {
+        let dir = TestDir::new("fallback2");
+        let path = dir.user_doc("fallback2.odt", source_bytes());
+        let mut workspace = Workspace::new(None, Some(dir.config()));
+        let id = workspace.open_path(&path).unwrap_or_else(|error| panic!("open: {error}"));
+        let state_root = dir.path().join("state");
+        let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        document.send_command(".uno:TestStateTruncated", None).unwrap_or_else(|error| panic!("truncated setup: {error}"));
+        document.caret_position = Some((1200, 2400));
+        document.load_text_fallback().unwrap_or_else(|error| panic!("fallback truncated: {error}"));
+        assert!(document.text_fallback);
+        assert!(!document.fallback_lines.is_empty());
+        assert!(document.fallback_scroll_to == Some(0) || document.fallback_index == 0);
+        let session_file = state_root.join("pho-docs").join("session").join(&document.session_id).join("last_mouse.txt");
+        let mouse = fs::read_to_string(&session_file).unwrap_or_default();
+        assert!(mouse.contains("1200,2400"), "caret restore mouse not sent: {mouse:?}");
+        document.mark_edited();
+        assert!(!document.text_fallback, "edits must invalidate and leave stale fallback lines");
+        assert!(document.fallback_lines.is_empty());
+    }
+
+    #[test]
+    fn startup_reports_first_error_and_more_failures() {
+        let dir = TestDir::new("multi-error");
+        let missing1 = dir.path().join("missing-one.odt");
+        let missing2 = dir.path().join("missing-two.odt");
+        let mut workspace = Workspace::new_with_paths(vec![missing1, missing2], Some(dir.config()));
+        workspace.startup();
+        let notice = workspace.root_dialog.clone().unwrap_or_else(|| panic!("error notice"));
+        assert_eq!(notice.title, "Could not open document");
+        assert!(notice.body.contains("1 more document(s) could not be opened"), "{}", notice.body);
     }
 }

@@ -448,6 +448,17 @@ def run_document_and_negative_tests(bridge, session):
     selected = reply.get("selection", "") if reply.get("type") == "state" else ""
     if not selected.strip() or len(selected) > 200 or "Second paragraph" in selected:
         raise RuntimeError(f"Shift+End did not extend a line-sized selection: {reply}")
+
+    # Direction check: Ctrl+Home then Shift+Down extends downward from the document start.
+    cmd(".uno:SelectAll")
+    key("ctrl-home", 0x0404, 2)
+    reply, _, _ = bridge.request({"type": "paint_tile", "width": 64, "height": 64, "x_twips": 0, "y_twips": 0})
+    key("shift-down", 0x0400, 1)
+    reply, _, _ = bridge.request({"type": "paint_tile", "width": 64, "height": 64, "x_twips": 0, "y_twips": 0})
+    reply, _, _ = bridge.request({"type": "state"})
+    selected_down = reply.get("selection", "") if reply.get("type") == "state" else ""
+    if not selected_down.strip() or "xin chào" not in selected_down.lower() or "second paragraph" in selected_down.lower():
+        raise RuntimeError(f"Shift+Down did not extend forward from Ctrl+Home: {reply}")
     bridge.shutdown()
 
 

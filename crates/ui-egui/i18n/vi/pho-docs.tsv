@@ -125,3 +125,5 @@
 	Leave text mode	Rời chế độ văn bản
 	The document has no text.	Tài liệu không có văn bản.
 	Use Up, Down, Page Up, Page Down, Home and End to read lines; Escape leaves Text mode.	Dùng Lên, Xuống, Page Up, Page Down, Home và End để đọc từng dòng; Escape rời chế độ văn bản.
+	Text mode (read-only)	Chế độ văn bản (chỉ đọc)
+	{count} more document(s) could not be opened	Không mở được thêm {count} tài liệu

@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md)
 
-**Updated:** 2026-12-20. **Status:** process in effect; P1 Rust scaffold, P2 slices 1–3c (bridge/engine/Office UI clipboard+recovery+restart) and the mechanical gates
+**Updated:** 2026-12-21. **Status:** process in effect; P1 Rust scaffold, P2 slices 1–3c (bridge/engine/Office UI clipboard+recovery+restart), P3 slices a/b (Home ribbon/keyboard selection/AccessKit text fallback) and the mechanical gates
 (`scripts/ui-check.sh`, `scripts/security-check.sh`, `cargo deny check`) exist; the C++ bridge and
 document core gates are added with P2. How PHO Docs ensures
 quality and security for every change, whether written by a human or an agent.

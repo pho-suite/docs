@@ -2,7 +2,7 @@
 
 **English:** [SECURE-SDLC.en.md](SECURE-SDLC.en.md)
 
-**Cập nhật:** 2026-12-20. **Trạng thái:** quy trình đang áp dụng; scaffold Rust P1, các slice P2 1–3c, P3 slice a/b (bridge/engine/UI Office clipboard+recovery+restart) và gate máy
+**Cập nhật:** 2026-12-21. **Trạng thái:** quy trình đang áp dụng; scaffold Rust P1, các slice P2 1–3c, P3 slice a/b (bridge/engine/UI Office clipboard+recovery+restart) và gate máy
 móc (`scripts/ui-check.sh`, `scripts/security-check.sh`, `cargo deny check`) đã có; gate cầu nối
 C++ và lõi tài liệu được thêm ở P2. Cách PHO Docs đảm bảo chất lượng và bảo mật cho mọi thay đổi,
 dù do người hay agent viết.
