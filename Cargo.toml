@@ -14,6 +14,10 @@ repository = "https://github.com/pho-suite/docs"
 # internal
 pho-docs-ui-egui = { path = "crates/ui-egui" }
 
+# IPC JSON protocol (already present transitively in Cargo.lock; direct workspace pin for P2).
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
 # UI: storytold egui/eframe and winit forks (same revisions as PHO Typeset, LIBRARIES P1 pin).
 egui = { git = "https://github.com/storytold/egui.git", rev = "b9770908e0f304896f9658d239a7b29cf8af1564" }
 eframe = { git = "https://github.com/storytold/egui.git", rev = "b9770908e0f304896f9658d239a7b29cf8af1564" }
