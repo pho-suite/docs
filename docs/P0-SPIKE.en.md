@@ -281,28 +281,30 @@ stripping and draft deliverables (§7.2 follow-up), but these two cannot be self
 
 - **No authoritative SBOM/component manifest (TDF/partner).** The tarball ships 42 `.deb`
   files + readmes only. `LICENSE`/`LICENSE.html` are full-edition (include excluded fonts,
-  dictionaries, extensions); `NOTICE` includes Apache Lucene and BeanShell even though absent;
-  `LICENSE` has no OpenSymbol entry. Statically embedded components cannot be exhaustively
+  dictionaries, extensions); `NOTICE` includes Apache Lucene (absent) and BeanShell — its
+  engine/extension is absent, while 17 `.bsh` sample scripts were present in the six-package
+  baseline and removed in the curated follow-up; `LICENSE` has no OpenSymbol entry. Statically embedded components cannot be exhaustively
   attributed from stripped binaries (confirmed examples: in `libmergedlo.so` libjpeg-turbo
   3.1.0, libpng, libtiff, expat, libeot, Zstd, Hyphen, MyThes, Numbertext; OpenSSL 3.5.9 in
   `libcurl.so.4`/`libldapbe2lo.so` (MariaDB `libmysqlclo.so` removed in §7.2); libcmis inside
   `libucpcmis1lo.so`). Need the TDF source tag/build manifest or a supplier component SBOM.
 - **No human legal sign-off.** Draft `THIRD-PARTY-LICENSES.draft.txt`, `NOTICE.draft.txt`,
   `SOURCE-OFFERS.draft.md` and font licences are in
-  `../.cache/pho-docs/libreoffice-26.8.3/audit-stripped/deliverables/` (paths/SHA-256 in §7.2 follow-up). They are filtered from
-  actual upstream files/library files, not invented, but are not legal sign-off; legal review
-  must reconcile them with the TDF manifest, final source-offer text/URLs and notice scope.
+  `../.cache/pho-docs/libreoffice-26.8.3/audit-stripped/deliverables/` (paths/SHA-256 in §7.2 follow-up). `THIRD-PARTY-LICENSES.draft.txt`/`NOTICE.draft.txt` are filtered verbatim
+  licence/notice bodies from actual upstream files (not invented); `SOURCE-OFFERS.draft.md`
+  is an authored draft checklist with pending TDF inputs/URLs. None is legal sign-off; legal
+  review must reconcile them with the TDF manifest, final source-offer text/URLs and notice scope.
 
 **Resolved locally in the curated baseline (§7.2 follow-up):** stripped the six help JS/CSS
 assets (`flexsearch.compact.debug.js`, `prism.js`, `prism.css`, `normalize.css`,
-`paginathing.js`, `polyfills.js`), all 17 BeanShell `.bsh` sample scripts (and their 6
+`paginathing.js`, `polyfills.js`), all 17 BeanShell `.bsh` sample scripts (and their 7
 `parcel-descriptor.xml`), and `share/numbertext/{hr,sh,sr}.sor`; retests pass. MariaDB
 Connector/C and OpenSymbol were removed earlier by 1A/2A; 2B fonts/OFL notices are included.
 Remaining help HTML/JS/default CSS and CC0 Colibre icons are LO/CC0 (COPYING-ICONS), not
 third-party JS/CSS notice blockers; numbertext `.sor` CC-BY-SA conflict is gone. No target
 asset had to be kept.
 
-### 7.2. Approved fixes 1A/2A/2B and stripped baseline (2026-12-20)
+### 7.2. Approved fixes 1A/2A/2B and curated baseline (2026-12-20)
 
 Decisions approved 2026-12-20: **1A** remove `libmysqlclo.so` (MariaDB Connector/C) from the
 curated bundle; **2A** remove `opens___.ttf` (OpenSymbol); **2B** bundle audited OFL 1.1 symbol
@@ -312,8 +314,10 @@ Apache-2.0**; LibreOffice runs application-font-only via `SAL_NON_APPLICATION_FO
 rejected; opting into system fonts later is a separate decision. Bundle licence requirements
 are unchanged (no Microsoft proprietary or GPL/LGPL/AGPL fonts).
 
-Curated tree: `../.cache/pho-docs/libreoffice-26.8.3/minimal-root-stripped/` (original
-`minimal-root/` kept for comparison). Changes:
+Curated tree: `../.cache/pho-docs/libreoffice-26.8.3/minimal-root-curated/` (P0 baseline; made
+from `minimal-root-stripped/`, kept as the pre-notice-strip copy; original `minimal-root/`
+also kept). The 1A/2A/2B changes below were applied on stripped and carried into curated; the
+notice-asset strip is in the follow-up at the end of §7.2. Changes:
 - removed `program/libmysqlclo.so` (6,251,312 bytes) and
   `program/resource/common/fonts/opens___.ttf` (207,992 bytes);
 - removed the `libmysqlclo.so`/`MysqlCDriver` component from `program/services/services.rdb` and
@@ -325,9 +329,10 @@ Curated tree: `../.cache/pho-docs/libreoffice-26.8.3/minimal-root-stripped/` (or
   no `rejectfont`; SHA-256 `36006c3e4fb77725316c50ec37199fa2ee580351ebd26aba26608a617f96ccab`);
 - P1/P2 launcher/supervisor must pass `SAL_NON_APPLICATION_FONT_USE=1` +
   `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf` (BUILD-PLAN P1/P2);
-- audit/SBOM/notice scope excludes MariaDB Connector/C and OpenSymbol and includes the five
-  OFL fonts + licence files; draft notice/licence texts prepared in §7.2 follow-up, final legal
-  text pending sign-off.
+- audit/SBOM/notice scope excludes MariaDB Connector/C, OpenSymbol, the six help JS/CSS
+  assets, BeanShell scripts and three numbertext `.sor` files (follow-up below), and includes
+  the five OFL fonts + licence files; draft notice/licence texts prepared in §7.2 follow-up,
+  final legal text pending sign-off.
 
 | Font | Release / pin | SHA-256 |
 |---|---|---|
@@ -341,8 +346,9 @@ Full release-zip and licence hashes, sources, reserved names (`STIX Fonts`, `TM 
 none declared) are in cache `fonts/SHA256SUMS.zip`, `fonts/SHA256SUMS.fonts` and
 `audit-stripped/FONTS-2B.md`.
 
-Stripped audit (`audit-stripped/`): 8,698 files / 383,087,714 bytes; 153 ELF (143 shared objects,
-10 executables); 117 unique `NEEDED` sonames (62 in-tree, 55 host). No `libmysqlclo.so` file,
+Pre-notice-strip audit (`audit-stripped/`, `minimal-root-stripped`): 8,698 files /
+383,087,558 bytes (current files; earlier `inventory.json` snapshot 383,087,714 bytes predates
+the final 1,146-byte `pho-fonts.conf`); 153 ELF (143 shared objects, 10 executables); 117 unique `NEEDED` sonames (62 in-tree, 55 host). No `libmysqlclo.so` file,
 `NEEDED` entry, service or registry reference; `readelf`/`ldd`/grep log in
 `audit-stripped/stripped-checks.log`. Generic LO binaries still contain `sdbc:mysql:mysqlc`
 driver-ID strings (`libdbalo.so`, `libdbaxmllo.so`, `libmergedlo.so`, `libmysql_jdbclo.so`) and
@@ -381,7 +387,7 @@ component registration).
 **Notice-asset strip and draft deliverables (2026-12-20 follow-up):**
 - Curated copy `../.cache/pho-docs/libreoffice-26.8.3/minimal-root-curated/` (prior
   `minimal-root-stripped/` kept): 8,665 files / 382,880,628 bytes; removed 33 files /
-  206,930 bytes: six help JS/CSS assets, `share/Scripts/beanshell/` (17 `.bsh` + 6
+  206,930 bytes: six help JS/CSS assets, `share/Scripts/beanshell/` (17 `.bsh` + 7
   `parcel-descriptor.xml`), and `share/numbertext/{hr,sh,sr}.sor`. Hash manifest:
   `audit-stripped/strip-removed.sha256`. ELF counts (153; 117 NEEDED) unchanged. Remaining
   help files (HTML/LO JS/default CSS, CC0 icons) were kept: no third-party JS/CSS notice
@@ -396,13 +402,16 @@ component registration).
   ordered; PNG/PDF visual clean (open both PDFs in image viewer checked). Evidence:
   `audit-stripped/curated-*.log`, `out-curated-*`, `curated-glyphs*.log`,
   `out-curated-glyphs*/pdf-1.png`, `audit-stripped/strip-test.log`.
-- Draft deliverables in `../.cache/pho-docs/libreoffice-26.8.3/audit-stripped/deliverables/` (built verbatim from upstream
-  `LICENSE`/`NOTICE`/bundled files; not legal sign-off):
+- Draft deliverables in `../.cache/pho-docs/libreoffice-26.8.3/audit-stripped/deliverables/`
+  (licence/notice bodies copied verbatim from upstream `LICENSE`/`NOTICE`/bundled files;
+  `SOURCE-OFFERS.draft.md` is an authored draft checklist with pending TDF URLs/inputs; not
+  legal sign-off):
   `THIRD-PARTY-LICENSES.draft.txt` SHA-256
   `7c6608390821c872aa15d2378f97e78d7007d19dd2d4992b6266e49742cc4866`,
   `NOTICE.draft.txt` `956410775095cb8338d50ba195f654f3db6825742d45c5fe664a91b0c71dc807`,
   `SOURCE-OFFERS.draft.md` `b2e96a58e6ee24dae4da06f6f059d0219c86737f04ed67d3ff24a4afc251cbf2`;
-  `font-licenses/` copies the actual Noto OFL/STIX PDF files; `SHA256SUMS` covers all.
+  `font-licenses/` copies the four Noto OFL text files and the STIX licence PDF; `SHA256SUMS`
+  covers all.
   Filter removes Lucene/BeanShell/OpenSymbol/MariaDB and absent full-edition fonts/
   dictionaries/extensions; CC-BY-SA 3.0 is no longer present after `.sor` stripping.
 - Remaining blockers are only TDF SBOM/component manifest + human legal sign-off (§7.1);

@@ -267,8 +267,9 @@ bằng strip và deliverable nháp (bước tiếp theo mục 7.2), nhưng hai t
 
 - **Không có SBOM/component manifest tin cậy (TDF/đối tác).** Tarball chỉ có 42 `.deb` +
   readme. `LICENSE`/`LICENSE.html` là bản đầy đủ (gồm font, dictionary, extension đã loại);
-  `NOTICE` có Apache Lucene và BeanShell dù không có trong tập; `LICENSE` không có mục
-  OpenSymbol. Thành phần nhúng tĩnh không thể liệt kê đầy đủ từ binary đã strip (ví dụ xác
+  `NOTICE` có Apache Lucene (không có trong tập) và BeanShell — engine/extension không có,
+  nhưng 17 script mẫu `.bsh` từng có trong baseline 6 gói và đã bị bỏ ở bước curated tiếp
+  theo; `LICENSE` không có mục OpenSymbol. Thành phần nhúng tĩnh không thể liệt kê đầy đủ từ binary đã strip (ví dụ xác
   nhận: trong `libmergedlo.so` có libjpeg-turbo 3.1.0, libpng, libtiff, expat, libeot, Zstd,
   Hyphen, MyThes, Numbertext; OpenSSL 3.5.9 trong `libcurl.so.4`/`libldapbe2lo.so`
   (`libmysqlclo.so` đã bỏ ở mục 7.2); libcmis trong `libucpcmis1lo.so`). Cần source
@@ -276,18 +277,20 @@ bằng strip và deliverable nháp (bước tiếp theo mục 7.2), nhưng hai t
 - **Chưa có ký duyệt pháp lý của người.** Deliverable nháp
   `THIRD-PARTY-LICENSES.draft.txt`, `NOTICE.draft.txt`, `SOURCE-OFFERS.draft.md` và license
   font nằm trong `../.cache/pho-docs/libreoffice-26.8.3/audit-stripped/deliverables/` (đường dẫn/SHA-256 ở bước tiếp theo mục 7.2).
-  Chúng được lọc từ file gốc/thư viện thực tế, không bịa, nhưng không phải ký duyệt pháp lý;
-  legal review phải đối chiếu với manifest TDF, chốt text/URL source offer và phạm vi notice.
+  `THIRD-PARTY-LICENSES.draft.txt`/`NOTICE.draft.txt` là thân licence/notice nguyên văn được
+  lọc từ file gốc thực tế (không bịa); `SOURCE-OFFERS.draft.md` là checklist nháp tự soạn còn
+  chờ đầu vào/URL từ TDF. Không file nào là ký duyệt pháp lý; legal review phải đối chiếu
+  manifest TDF, chốt text/URL source offer và phạm vi notice.
 
 **Đã xử lý cục bộ ở baseline curated (bước tiếp theo mục 7.2):** strip sáu asset help JS/CSS
 (`flexsearch.compact.debug.js`, `prism.js`, `prism.css`, `normalize.css`, `paginathing.js`,
-`polyfills.js`), toàn bộ 17 script mẫu BeanShell `.bsh` (và 6 `parcel-descriptor.xml`), và
+`polyfills.js`), toàn bộ 17 script mẫu BeanShell `.bsh` (và 7 `parcel-descriptor.xml`), và
 `share/numbertext/{hr,sh,sr}.sor`; test lại đều PASS. MariaDB Connector/C và OpenSymbol đã bỏ
 từ trước bằng 1A/2A; 5 font 2B/OFL notice được gồm. Help HTML/JS/default CSS còn lại và icon
 Colibre CC0 là của LO/CC0 (`COPYING-ICONS`), không phải blocker notice JS/CSS bên thứ ba;
 xung đột CC-BY-SA của numbertext `.sor` đã hết. Không asset mục tiêu nào phải giữ.
 
-### 7.2. Quyết định 1A/2A/2B đã duyệt và baseline stripped (2026-12-20)
+### 7.2. Quyết định 1A/2A/2B đã duyệt và baseline curated (2026-12-20)
 
 Quyết định đã duyệt 2026-12-20: **1A** bỏ `libmysqlclo.so` (MariaDB Connector/C) khỏi bundle
 đã chọn; **2A** bỏ `opens___.ttf` (OpenSymbol); **2B** bundle font symbol OFL 1.1 đã audit;
@@ -297,8 +300,10 @@ LibreOffice chạy application-font-only qua `SAL_NON_APPLICATION_FONT_USE=1` +
 không bị reject; opt-in font hệ thống sau này là quyết định riêng. Yêu cầu license bundle không
 đổi (không font Microsoft proprietary hay GPL/LGPL/AGPL).
 
-Cây đã chọn: `../.cache/pho-docs/libreoffice-26.8.3/minimal-root-stripped/` (giữ nguyên
-`minimal-root/` gốc để đối chiếu). Thay đổi:
+Cây đã chọn: `../.cache/pho-docs/libreoffice-26.8.3/minimal-root-curated/` (baseline P0; tạo
+từ `minimal-root-stripped/`, giữ làm bản trước khi strip notice; giữ luôn `minimal-root/` gốc).
+Thay đổi 1A/2A/2B dưới đây làm trên stripped rồi mang sang curated; phần strip asset notice ở
+bước tiếp theo cuối mục 7.2. Thay đổi:
 - bỏ `program/libmysqlclo.so` (6.251.312 byte) và
   `program/resource/common/fonts/opens___.ttf` (207.992 byte);
 - bỏ component `libmysqlclo.so`/`MysqlCDriver` khỏi `program/services/services.rdb` và node
@@ -311,8 +316,10 @@ Cây đã chọn: `../.cache/pho-docs/libreoffice-26.8.3/minimal-root-stripped/`
   `36006c3e4fb77725316c50ec37199fa2ee580351ebd26aba26608a617f96ccab`);
 - launcher/supervisor P1/P2 phải truyền `SAL_NON_APPLICATION_FONT_USE=1` +
   `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf` (BUILD-PLAN P1/P2);
-- phạm vi audit/SBOM/notice loại MariaDB Connector/C và OpenSymbol, gồm 5 font OFL + file
-  license; text notice/license nháp đã soạn ở bước tiếp theo mục 7.2, bản pháp lý cuối chờ ký duyệt.
+- phạm vi audit/SBOM/notice loại MariaDB Connector/C, OpenSymbol, sáu asset help JS/CSS,
+  script BeanShell và ba file numbertext `.sor` (bước tiếp theo dưới đây), gồm 5 font OFL +
+  file license; text notice/license nháp đã soạn ở bước tiếp theo mục 7.2, bản pháp lý cuối
+  chờ ký duyệt.
 
 | Font | Phát hành / pin | SHA-256 |
 |---|---|---|
@@ -326,8 +333,9 @@ Hash đầy đủ của zip phát hành/giấy phép, nguồn, reserved name (`S
 không khai báo) ở cache `fonts/SHA256SUMS.zip`, `fonts/SHA256SUMS.fonts`,
 `audit-stripped/FONTS-2B.md`.
 
-Audit bản stripped (`audit-stripped/`): 8.698 file / 383.087.714 byte; 153 ELF (143 shared
-object, 10 executable); 117 soname `NEEDED` duy nhất (62 trong cây, 55 host). Không còn file
+Audit trước khi strip notice (`audit-stripped/`, `minimal-root-stripped`): 8.698 file /
+383.087.558 byte (file hiện tại; snapshot `inventory.json` cũ ghi 383.087.714 byte trước khi
+có `pho-fonts.conf` cuối 1.146 byte); 153 ELF (143 shared object, 10 executable); 117 soname `NEEDED` duy nhất (62 trong cây, 55 host). Không còn file
 `libmysqlclo.so`, entry `NEEDED`, service hay registry reference; log `readelf`/`ldd`/grep ở
 `audit-stripped/stripped-checks.log`. Binary LO chung vẫn còn chuỗi ID driver
 `sdbc:mysql:mysqlc` (`libdbalo.so`, `libdbaxmllo.so`, `libmergedlo.so`, `libmysql_jdbclo.so`)
@@ -366,7 +374,7 @@ duyệt font/config 2B và A6 sửa application-font-only.
 **Strip asset notice và deliverable nháp (bước tiếp theo 2026-12-20):**
 - Bản curated `../.cache/pho-docs/libreoffice-26.8.3/minimal-root-curated/` (giữ
   `minimal-root-stripped/` trước đó): 8.665 file / 382.880.628 byte; bỏ 33 file / 206.930
-  byte: sáu asset help JS/CSS, `share/Scripts/beanshell/` (17 `.bsh` + 6
+  byte: sáu asset help JS/CSS, `share/Scripts/beanshell/` (17 `.bsh` + 7
   `parcel-descriptor.xml`), và `share/numbertext/{hr,sh,sr}.sor`. Manifest hash:
   `audit-stripped/strip-removed.sha256`. Số ELF (153; 117 NEEDED) không đổi. Help còn lại
   (HTML/JS của LO/default CSS, icon CC0) được giữ: không có nghĩa vụ notice JS/CSS bên thứ ba,
@@ -381,13 +389,16 @@ duyệt font/config 2B và A6 sửa application-font-only.
   PNG/PDF visual sạch (đã mở cả hai PDF dạng ảnh kiểm tra). Bằng chứng:
   `audit-stripped/curated-*.log`, `out-curated-*`, `curated-glyphs*.log`,
   `out-curated-glyphs*/pdf-1.png`, `audit-stripped/strip-test.log`.
-- Deliverable nháp trong `../.cache/pho-docs/libreoffice-26.8.3/audit-stripped/deliverables/` (dựng nguyên văn từ
-  `LICENSE`/`NOTICE`/file bundle gốc; chưa phải ký duyệt pháp lý):
+- Deliverable nháp trong `../.cache/pho-docs/libreoffice-26.8.3/audit-stripped/deliverables/`
+  (thân licence/notice sao nguyên văn từ `LICENSE`/`NOTICE`/file bundle gốc;
+  `SOURCE-OFFERS.draft.md` là checklist nháp tự soạn còn chờ URL/đầu vào TDF; chưa phải ký
+  duyệt pháp lý):
   `THIRD-PARTY-LICENSES.draft.txt` SHA-256
   `7c6608390821c872aa15d2378f97e78d7007d19dd2d4992b6266e49742cc4866`,
   `NOTICE.draft.txt` `956410775095cb8338d50ba195f654f3db6825742d45c5fe664a91b0c71dc807`,
   `SOURCE-OFFERS.draft.md` `b2e96a58e6ee24dae4da06f6f059d0219c86737f04ed67d3ff24a4afc251cbf2`;
-  `font-licenses/` sao chép đúng file OFL Noto/PDF STIX; `SHA256SUMS` phủ toàn bộ. Bộ lọc bỏ
+  `font-licenses/` sao chép đúng bốn file text OFL Noto và file PDF license STIX;
+  `SHA256SUMS` phủ toàn bộ. Bộ lọc bỏ
   Lucene/BeanShell/OpenSymbol/MariaDB và font/dictionary/extension bản đầy đủ không có mặt;
   CC-BY-SA 3.0 không còn sau khi strip `.sor`.
 - Blocker còn lại chỉ là SBOM/component manifest TDF + ký duyệt pháp lý của người (§7.1);
