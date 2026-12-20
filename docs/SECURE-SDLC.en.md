@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md)
 
-**Updated:** 2026-12-20. **Status:** process in effect; P1 Rust scaffold, P2 bridge/engine slices and the mechanical gates
+**Updated:** 2026-12-20. **Status:** process in effect; P1 Rust scaffold, P2 slices 1–3c (bridge/engine/Office UI clipboard+recovery+restart) and the mechanical gates
 (`scripts/ui-check.sh`, `scripts/security-check.sh`, `cargo deny check`) exist; the C++ bridge and
 document core gates are added with P2. How PHO Docs ensures
 quality and security for every change, whether written by a human or an agent.
@@ -25,7 +25,7 @@ quality and security for every change, whether written by a human or an agent.
 | **R2** | trust boundary: reading/writing files and documents, spawning external processes, download/unpack/install, packaging/licence bundle, network/AI, MCP, store/settings, `scripts/`, `.github/` (except `workflows/`) | approved plan, 4-question threat-check, negative/abuse test, independent review, human CODEOWNERS |
 | **R3** | dependency/rev/SHA-256 manifest, `.github/workflows/` (CI/release workflows), signing/release, network/hyperlink confirmation permissions or runtime trust | human only; separate PR; never mixed with normal changes |
 
-R2 paths in this repo: `crates/protocol/`, `crates/core/`, `crates/engine/`, `core/` (C++ bridge), `crates/ui-egui/src/document.rs`, `crates/ui-egui/src/shell.rs` (engine/path/canvas edge), `scripts/`, `.github/` except `workflows/`, and trust-boundary files listed in `.github/CODEOWNERS` (following PHO Typeset's pattern). P2 slice 3b (UI multi-window + tile canvas) is R2: its four-question threat check and negative/state tests are recorded in [SECURITY.en.md](SECURITY.en.md) §5.
+R2 paths in this repo: `crates/protocol/`, `crates/core/`, `crates/engine/`, `core/` (C++ bridge), `crates/ui-egui/src/document.rs`, `crates/ui-egui/src/shell.rs` (engine/path/canvas edge), `scripts/`, `.github/` except `workflows/`, and trust-boundary files listed in `.github/CODEOWNERS` (following PHO Typeset's pattern). P2 slices 3b/3c (Office UI multi-window + tile canvas + clipboard/recovery/restart) are R2: their four-question threat checks and negative/state tests are recorded in [SECURITY.en.md](SECURITY.en.md) §5.
 
 ## 3. Secure SDLC — phases
 

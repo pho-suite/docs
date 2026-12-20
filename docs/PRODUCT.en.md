@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [PRODUCT.vi.md](PRODUCT.vi.md)
 
-**Updated:** 2026-12-20. **Status:** plan/prototype; P1 scaffold and P2 slices 1–3b exist (bridge, engine, UI multi-window + tile canvas vertical slice); full P3+ UX pending. This file says what PHO Docs *is*,
+**Updated:** 2026-12-20. **Status:** plan/prototype; P1 scaffold and P2 slices 1–3c exist (bridge, engine, UI multi-window + tile canvas + text clipboard/recovery/restart vertical slice); full P3+ UX pending. This file says what PHO Docs *is*,
 *what users will be able to do* and *what it deliberately does not do*. The build plan is in
 [BUILD-PLAN.en.md](BUILD-PLAN.en.md); architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md);
 the process is in [SECURE-SDLC.en.md](SECURE-SDLC.en.md).
@@ -18,7 +18,7 @@ A **local-first, single-user** word processor for PHO Suite:
   Toolbar, key tips, shortcuts) as a clean-room implementation — no Microsoft assets or trademarks;
 - a document is a file on disk; no account, no upload; macros are always off.
 
-## 2. Interface and experience (planned, with a P2 slice 3b prototype path)
+## 2. Interface and experience (planned, with a P2 slices 3b/3c prototype path)
 
 **Decision (2026-12-20):** the whole UI follows Microsoft Office desktop as a clean-room
 behavioural target — not Typeset. PHO Docs builds its own Backstage, Quick Access Toolbar, ribbon
@@ -26,15 +26,17 @@ tabs, status bar, tile canvas and dialogs in `crates/ui-egui` from `craft-ui`/`c
 primitives + `theme.rs` tokens, with English/Vietnamese i18n and AccessKit names. No Microsoft
 assets, icons, logos, fonts or trademarks; no copied Typeset components or craft-ui fork.
 
-Current prototype (P2 slice 3b): an Office-style shell with Backstage (File) as the main
+Current prototype (P2 slices 3b/3c): an Office-style shell with Backstage (File) as the main
 navigation (Home/New/Open/Recent/Info/Save/Save As/Print/Export PDF/Options), Quick Access
 Toolbar, ribbon tabs (Home wires Bold/Italic/Underline/Cut/Copy/Select All/Undo/Redo/zoom; Insert/
 Layout/References/Review/View are P3/P4 frames), one native window per document, tile canvas +
 text/IME/key/mouse relay, Save/Save As/Export PDF, dirty close with Save/Discard/Cancel,
 SourceChanged/recovery/core-crash notices and a status bar (status/page/word placeholder/zoom/
 language/dirty). Deferred: full ribbon commands, real word/page counts and navigation panes,
-HTML/RTF clipboard filtering and `.uno:Paste` (plain-text paste only), OS clipboard Copy export,
-recovery restore, automatic core restart, async engine calls and 3-OS smoke.
+rich HTML/RTF clipboard filtering and `.uno:Paste` (plain-text clipboard only; selection copy
+refuses ≥ 256 KiB), async engine calls, real word/page counts and 3-OS smoke. Slice 3c has OS
+text Copy/Cut/Paste through the OS clipboard, recovery draft Restore/Discard/Keep dialog,
+automatic core restart with the 2-crash breaker, and UTF-8 TXT save/export.
 
 1. **Backstage (File):** New, Open, Recent, Info, Save, Save As, Print, Export PDF, Options —
    the main File navigation layer (implemented as pages in slice 3b; Open/Save/Save As/Export PDF
@@ -44,7 +46,7 @@ recovery restore, automatic core restart, async engine calls and 3-OS smoke.
    Picture); status bar (page, word count, language, zoom, dirty); Navigation pane, Comments/Track
    changes pane; context menu; light/dark; English + Vietnamese.
 
-## 3. Planned features (P2 slice 3b shows a vertical prototype path; rest planned)
+## 3. Planned features (P2 slices 3b/3c show a vertical prototype path; rest planned)
 
 | Area | Planned | Notes / limits |
 |---|---|---|

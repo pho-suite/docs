@@ -26,6 +26,8 @@ pub const MAX_TILE_DIMENSION: u32 = 1024;
 pub const MAX_TILE_BYTES: usize = 4 * 1024 * 1024;
 /// Maximum `.uno:*` argument JSON length in bytes.
 pub const MAX_COMMAND_ARGS_BYTES: usize = 4096;
+/// Maximum visible selection text returned by the bridge (must match `kMaxSelectionBytes`).
+pub const MAX_SELECTION_BYTES: usize = 256 * 1024;
 /// Maximum ext-text-input payload in bytes.
 pub const MAX_EXT_TEXT_BYTES: usize = 4096;
 /// Maximum session file name length in bytes.
@@ -323,14 +325,42 @@ pub enum BridgeEvent {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum BridgeResponse {
-    Hello { protocol: u16, product: String, version: String, build_id: String, lok_ready: bool },
-    DocumentOpened { width_twips: i64, height_twips: i64, tile_mode: i32 },
-    Tile { width: u32, height: u32, tile_mode: i32, byte_len: u32 },
-    Accepted { operation: String },
-    State { selection: String },
-    Saved { name: String, format: String, bytes: u64 },
+    Hello {
+        protocol: u16,
+        product: String,
+        version: String,
+        build_id: String,
+        lok_ready: bool,
+    },
+    DocumentOpened {
+        width_twips: i64,
+        height_twips: i64,
+        tile_mode: i32,
+    },
+    Tile {
+        width: u32,
+        height: u32,
+        tile_mode: i32,
+        byte_len: u32,
+    },
+    Accepted {
+        operation: String,
+    },
+    State {
+        selection: String,
+        #[serde(default)]
+        truncated: bool,
+    },
+    Saved {
+        name: String,
+        format: String,
+        bytes: u64,
+    },
     Bye,
-    Error { code: String, message: String },
+    Error {
+        code: String,
+        message: String,
+    },
 }
 
 /// Bounded FIFO of frames used between producer and consumer threads.

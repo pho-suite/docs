@@ -2,8 +2,8 @@
 
 **English:** [LIBRARIES.en.md](LIBRARIES.en.md)
 
-**Cập nhật:** 2026-12-20. **Trạng thái:** scaffold P1 và P2 slice 1–3b đã ghim trong `Cargo.toml`/`Cargo.lock`;
-UI nguyên mẫu gọi crate engine nội bộ (3b không thêm dependency bên ngoài nào). Thư viện dùng gì
+**Cập nhật:** 2026-12-20. **Trạng thái:** scaffold P1 và P2 slice 1–3c đã ghim trong `Cargo.toml`/`Cargo.lock`;
+UI nguyên mẫu gọi crate engine nội bộ (3b/3c không thêm dependency bên ngoài nào; clipboard handle của craft-ui đã được ghim sẵn). Thư viện dùng gì
 từ `storytold/craft-libs`, egui fork, LibreOffice và các thư viện Rust khác; dùng về sau trong
 điều kiện nào.
 
@@ -31,9 +31,10 @@ bên thứ ba trực tiếp `serde`, `serde_json`, Linux/BSD `wayland-client`/`x
 craft-libs trong bảng này là MIT OR Apache-2.0 (mặc định workspace); không phải mọi crate trong
 suite đều vậy (vd `craft-http-url` chỉ Apache-2.0) — kiểm từng crate trong SBOM.
 
-`Cargo.lock` (cập nhật 2026-12-20 cho P2 slice 1–3b) ghi 574 entry package (569 bên ngoài +
+`Cargo.lock` (cập nhật 2026-12-20 cho P2 slice 1–3c) ghi 574 entry package (569 bên ngoài +
 năm package workspace); slice 3b chỉ thêm cạnh nội bộ từ `pho-docs-ui-egui` tới
-`pho-docs-engine`/`pho-docs-protocol` (không thêm crate ngoài hay pin mới); `cargo deny check` (advisory, ban, license, source)
+`pho-docs-engine`/`pho-docs-protocol` và slice 3c không thêm dependency (clipboard handle của
+craft-ui đã được ghim sẵn); không thêm crate ngoài hay pin mới; `cargo deny check` (advisory, ban, license, source)
 đạt với `deny.toml` của scaffold và không thêm ngoại lệ license. `[patch.crates-io]` của workspace
 phản chiếu rev egui/winit fork; crate craft-libs dùng ở P1 ghim đúng rev trên. Crate upstream
 `craft-*` được alias `pho-*` trong `Cargo.toml`; tên package gốc giữ trong `Cargo.lock`, `NOTICE`

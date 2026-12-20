@@ -217,7 +217,7 @@ fn rejects_symlink_fifo_oversize_and_symlink_destination() {
 }
 
 #[test]
-fn txt_save_refused_and_permissions_preserved_on_overwrite() {
+fn txt_save_utf8_and_permissions_preserved_on_overwrite() {
     let dir = TestDir::new("perm");
     let config = dir.config();
     let destination = dir.user_doc("doc.odt", source_bytes());
@@ -229,7 +229,68 @@ fn txt_save_refused_and_permissions_preserved_on_overwrite() {
     assert_eq!(mode, 0o640);
 
     let txt = dir.path().join("out.txt");
-    let error = session.save_as(&txt).err().unwrap_or_else(|| panic!("txt save must fail"));
+    session.save_as(&txt).unwrap_or_else(|error| panic!("txt save-as: {error}"));
+    assert_eq!(fs::read(&txt).unwrap_or_default(), source_bytes());
+
+    // A TXT document whose exported bytes are not UTF-8 must be rejected, not written.
+    let bad = dir.user_doc("bad.txt", &[0xff, 0xfe, b'x']);
+    let mut bad_session = Session::open(dir.config(), "sess-bad-txt", &bad).unwrap_or_else(|error| panic!("open bad txt: {error}"));
+    bad_session.mark_dirty();
+    let error = bad_session.save().err().unwrap_or_else(|| panic!("non-UTF-8 TXT save must fail"));
     assert!(matches!(error, EngineError::InvalidDocument(_)), "{error}");
-    assert!(!txt.exists());
+    assert_eq!(fs::read(&bad).unwrap_or_default(), &[0xff, 0xfe, b'x']);
+}
+
+#[test]
+fn restore_draft_loads_draft_and_keeps_it_until_save_or_discard() {
+    let dir = TestDir::new("restore");
+    let destination = dir.user_doc("doc.odt", source_bytes());
+    let mut session = Session::open(dir.config(), "sess-restore", &destination).unwrap_or_else(|error| panic!("open: {error}"));
+    session.mark_dirty();
+    assert!(session.autosave().unwrap_or_else(|error| panic!("autosave: {error}")));
+    let draft_path = session.recovery().draft_path(session.recovery_key()).unwrap_or_else(|| panic!("draft path"));
+    let recovered = b"PK\x03\x04recovered-draft-payload";
+    fs::write(&draft_path, recovered).unwrap_or_else(|error| panic!("write draft: {error}"));
+    assert!(session.restore_draft().unwrap_or_else(|error| panic!("restore: {error}")));
+    assert!(session.is_dirty());
+    assert_eq!(fs::read(session.session_dir().join("source.odt")).unwrap_or_default(), recovered);
+    assert!(session.recovery_draft_exists(), "draft stays until save or explicit discard");
+    let saved = session.save().unwrap_or_else(|error| panic!("save restored: {error}"));
+    assert_eq!(saved, destination);
+    assert_eq!(fs::read(&destination).unwrap_or_default(), recovered);
+    assert!(!session.recovery_draft_exists());
+
+    // Invalid draft bytes are refused and left untouched.
+    let second = dir.user_doc("second.odt", source_bytes());
+    let mut session = Session::open(dir.config(), "sess-restore-bad", &second).unwrap_or_else(|error| panic!("open second: {error}"));
+    session.mark_dirty();
+    assert!(session.autosave().unwrap_or_else(|error| panic!("autosave second: {error}")));
+    let draft_path = session.recovery().draft_path(session.recovery_key()).unwrap_or_else(|| panic!("draft path"));
+    fs::write(&draft_path, b"not-an-odt").unwrap_or_else(|error| panic!("write bad draft: {error}"));
+    let error = session.restore_draft().err().unwrap_or_else(|| panic!("bad draft restore must fail"));
+    assert!(matches!(error, EngineError::InvalidDocument(_)), "{error}");
+    assert!(draft_path.is_file());
+}
+
+#[test]
+fn restart_core_recovers_dirty_draft_and_discard_clears_it() {
+    let dir = TestDir::new("restart");
+    let destination = dir.user_doc("doc.odt", source_bytes());
+    let mut session = Session::open(dir.config(), "sess-restart", &destination).unwrap_or_else(|error| panic!("open: {error}"));
+    session.mark_dirty();
+    assert!(session.autosave().unwrap_or_else(|error| panic!("autosave: {error}")));
+    let draft_path = session.recovery().draft_path(session.recovery_key()).unwrap_or_else(|| panic!("draft path"));
+    let recovered = b"PK\x03\x04restart-draft";
+    fs::write(&draft_path, recovered).unwrap_or_else(|error| panic!("write draft: {error}"));
+    let restored = session.restart_core().unwrap_or_else(|error| panic!("restart: {error}"));
+    assert!(restored);
+    assert!(session.is_dirty());
+    assert_eq!(fs::read(session.session_dir().join("source.odt")).unwrap_or_default(), recovered);
+    session.discard_draft().unwrap_or_else(|error| panic!("discard: {error}"));
+    assert!(!session.recovery_draft_exists());
+
+    let clean_reopen = Session::open(dir.config(), "sess-restart-clean", &destination).unwrap_or_else(|error| panic!("open clean: {error}"));
+    let mut clean = clean_reopen;
+    assert!(!clean.restart_core().unwrap_or_else(|error| panic!("restart clean: {error}")));
+    assert!(!clean.is_dirty());
 }

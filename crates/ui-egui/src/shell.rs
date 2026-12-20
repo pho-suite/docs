@@ -387,6 +387,7 @@ enum ToolbarAction {
     Redo,
     Cut,
     Copy,
+    Paste,
     SelectAll,
     Bold,
     Italic,
@@ -492,6 +493,9 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                     }
                     if button(ui, i18n::t("Copy"), Variant::GHOST) {
                         toolbar = Some(ToolbarAction::Copy);
+                    }
+                    if button(ui, i18n::t("Paste"), Variant::GHOST) {
+                        toolbar = Some(ToolbarAction::Paste);
                     }
                     if button(ui, i18n::t("Select All"), Variant::GHOST) {
                         toolbar = Some(ToolbarAction::SelectAll);
@@ -791,6 +795,24 @@ fn run_autosave_if_due(document: &mut DocumentWindow, ui: &mut Ui) {
 }
 
 fn show_overlays(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction> {
+    if document.recovery_dialog {
+        match show_recovery_dialog(document, ui) {
+            RecoveryReply::Restore => {
+                if let Err(error) = document.restore_recovery_draft() {
+                    document.handle_error(error);
+                }
+            }
+            RecoveryReply::Discard => {
+                if let Err(error) = document.discard_recovery_draft() {
+                    document.handle_error(error);
+                }
+            }
+            RecoveryReply::Keep | RecoveryReply::Dismissed => {
+                document.recovery_dialog = false;
+            }
+            RecoveryReply::Open => {}
+        }
+    }
     if document.close_dialog {
         match show_unsaved_dialog(document, ui) {
             CloseReply::Picked(UnsavedChoice::Save) => {
@@ -839,8 +861,11 @@ fn apply_toolbar_action(document: &mut DocumentWindow, action: ToolbarAction, ct
         }
         ToolbarAction::Undo => run_command(document, ".uno:Undo", None),
         ToolbarAction::Redo => run_command(document, ".uno:Redo", None),
-        ToolbarAction::Cut => run_command(document, ".uno:Cut", None),
-        ToolbarAction::Copy => run_command(document, ".uno:Copy", None),
+        ToolbarAction::Cut => copy_or_cut_to_clipboard(document, true, ctx),
+        ToolbarAction::Copy => copy_or_cut_to_clipboard(document, false, ctx),
+        ToolbarAction::Paste => {
+            ctx.send_viewport_cmd_to(document.viewport_id, egui::ViewportCommand::RequestPaste);
+        }
         ToolbarAction::SelectAll => run_command(document, ".uno:SelectAll", None),
         ToolbarAction::Bold => run_command(document, ".uno:Bold", Some(bool_args("Bold", true))),
         ToolbarAction::Italic => run_command(document, ".uno:Italic", Some(bool_args("Italic", true))),
@@ -951,7 +976,7 @@ fn process_canvas_input(document: &mut DocumentWindow, ui: &mut Ui, rect: egui::
         let result = match event {
             egui::Event::Text(text) if !text.is_empty() => document.insert_text(&text),
             egui::Event::Ime(egui::ImeEvent::Commit(text)) => document.insert_text(&text),
-            egui::Event::Paste(text) => document.insert_text(&text),
+            egui::Event::Paste(text) => document.paste_clipboard_text(&text),
             egui::Event::Key { key, pressed, modifiers, .. } if !modifiers.command => {
                 if let Some(key_code) = lok_key_code(key) {
                     let event = if pressed { KeyEventKind::KeyInput } else { KeyEventKind::KeyUp };
@@ -1016,6 +1041,89 @@ fn mouse_modifiers(modifiers: egui::Modifiers) -> i32 {
         value |= 4;
     }
     value
+}
+
+fn write_clipboard_text(ctx: &egui::Context, text: &str) -> Result<(), String> {
+    let clipboard = pho_ui::runtime::commands::ClipboardHandle::of(ctx);
+    clipboard.offer(&[pho_ui::runtime::commands::ClipItem::Text(std::sync::Arc::from(text))]).map(|_| ()).map_err(|error| error.to_string())
+}
+
+fn copy_or_cut_to_clipboard(document: &mut DocumentWindow, cut: bool, ctx: &egui::Context) {
+    match document.selected_text() {
+        Err(error) => {
+            document.handle_error(error);
+        }
+        Ok(selection) => {
+            if let Some(text) = selection
+                && let Err(detail) = write_clipboard_text(ctx, &text)
+            {
+                let notice = Notice {
+                    title: i18n::t("Clipboard unavailable").to_owned(),
+                    body: i18n::tf("The system clipboard could not be updated: {detail}", &[("detail", &detail)]),
+                };
+                document.status = Some(notice.title.clone());
+                document.dialog = Some(notice);
+                ctx.request_repaint();
+                return;
+            }
+            if let Err(error) = document.finish_clipboard_command(cut) {
+                document.handle_error(error);
+            } else {
+                paint_if_needed(document);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RecoveryReply {
+    Open,
+    Dismissed,
+    Restore,
+    Discard,
+    Keep,
+}
+
+fn show_recovery_dialog(document: &DocumentWindow, ui: &mut Ui) -> RecoveryReply {
+    let mut open = true;
+    let mut picked: Option<RecoveryReply> = None;
+    let title = i18n::t("Recovery draft available");
+    let message =
+        i18n::tf("A recovery draft exists for {name}. Restore it into the editor, discard it, or keep it for later.", &[("name", &document.name)]);
+    let shown = Dialog::new(title).pad(Pad::Control).opened(Bind::bound(&mut open)).show(ui, |ui, _cx| {
+        let measuring = pho_ui::runtime::measure::active(ui.ctx());
+        let draw = |ui: &mut Ui, picked: &mut Option<RecoveryReply>| {
+            ui.label(message.clone());
+            ui.add_space(theme::spacing::MD);
+            ui.horizontal(|ui| {
+                if button(ui, i18n::t("Restore"), Variant::PRIMARY) {
+                    *picked = Some(RecoveryReply::Restore);
+                }
+                if button(ui, i18n::t("Discard"), Variant::GHOST) {
+                    *picked = Some(RecoveryReply::Discard);
+                }
+                if button(ui, i18n::t("Keep draft"), Variant::GHOST) {
+                    *picked = Some(RecoveryReply::Keep);
+                }
+            });
+        };
+        if measuring {
+            ui.push_id("measuring", |ui| {
+                let mut ignored = None;
+                draw(ui, &mut ignored);
+            });
+        } else {
+            draw(ui, &mut picked);
+        }
+        let _ = ui.allocate_space(egui::vec2(1.0, theme::spacing::MD));
+    });
+    if let Some(choice) = picked {
+        choice
+    } else if !open || shown.output.closed.is_some() {
+        RecoveryReply::Dismissed
+    } else {
+        RecoveryReply::Open
+    }
 }
 
 fn show_unsaved_dialog(document: &DocumentWindow, ui: &mut Ui) -> CloseReply {
@@ -1278,34 +1386,95 @@ mod tests {
     }
 
     #[test]
-    fn crash_breaker_notice_and_recovery_draft_warning_on_reopen() {
+    fn clipboard_selection_command_and_paste_caps() {
+        let dir = TestDir::new("clipboard");
+        let mut workspace = Workspace::new(None, Some(dir.config()));
+        let path = dir.user_doc("clip.odt", source_bytes());
+        let id = workspace.open_path(&path).unwrap_or_else(|error| panic!("open: {error}"));
+        let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        assert_eq!(document.selected_text().unwrap_or_default(), Some("fake".to_owned()));
+        document.finish_clipboard_command(false).unwrap_or_else(|error| panic!("copy: {error}"));
+        assert!(!document.is_dirty());
+        document.finish_clipboard_command(true).unwrap_or_else(|error| panic!("cut: {error}"));
+        assert!(document.is_dirty());
+        document.send_command(".uno:TestStateTruncated", None).unwrap_or_else(|error| panic!("truncated-state setup: {error}"));
+        let truncated = document.selected_text().err().unwrap_or_else(|| panic!("truncated selection must refuse copy"));
+        assert!(matches!(truncated, EngineError::InvalidDocument(_)), "{truncated}");
+        document.paste_clipboard_text("xin chào").unwrap_or_else(|error| panic!("paste: {error}"));
+        let too_large = "x".repeat(crate::document::MAX_CLIPBOARD_TEXT_BYTES + 1);
+        let error = document.paste_clipboard_text(&too_large).err().unwrap_or_else(|| panic!("oversized paste must fail"));
+        assert!(matches!(error, EngineError::InvalidDocument(_)), "{error}");
+        let error = document.paste_clipboard_text("a\0b").err().unwrap_or_else(|| panic!("NUL paste must fail"));
+        assert!(matches!(error, EngineError::InvalidDocument(_)), "{error}");
+    }
+
+    #[test]
+    fn crash_restart_breaker_and_recovery_dialog_restore_discard() {
         let dir = TestDir::new("recovery");
         let config = dir.config();
         let mut workspace = Workspace::new(None, Some(config.clone()));
         let path = dir.user_doc("recover.odt", source_bytes());
         let id = workspace.open_path(&path).unwrap_or_else(|error| panic!("open: {error}"));
-        let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
-        document.insert_text("draft").unwrap_or_else(|error| panic!("text: {error}"));
-        let first = document.handle_error(EngineError::Protocol(ProtocolError::ZeroLength));
-        assert_eq!(first.title, "Document core stopped");
-        assert!(document.core_crashed);
-        let second = document.handle_error(EngineError::Protocol(ProtocolError::ZeroLength));
-        assert_eq!(second.title, "Document core stopped repeatedly");
+        {
+            let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+            document.insert_text("draft").unwrap_or_else(|error| panic!("text: {error}"));
+            let first = document.handle_error(EngineError::Protocol(ProtocolError::ZeroLength));
+            assert_eq!(first.title, "Document core restarted");
+            assert!(!document.core_crashed);
+            let second = document.handle_error(EngineError::Protocol(ProtocolError::ZeroLength));
+            assert_eq!(second.title, "Document core stopped repeatedly");
+            assert!(document.core_crashed);
+        }
 
+        // Real fake-bridge exit with a dirty autorecovery draft: core restarts and loads draft.
         let mut retry_workspace = Workspace::new(None, Some(config));
         drop(workspace);
-        // Autosave the draft in a clean session, then close without saving to keep it.
         let id = retry_workspace.open_path(&path).unwrap_or_else(|error| panic!("reopen: {error}"));
-        let document = retry_workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
-        document.insert_text("recover me").unwrap_or_else(|error| panic!("text: {error}"));
-        document.last_edit = Some(Instant::now() - AUTOSAVE_DELAY);
-        assert!(document.autosave_if_due(Instant::now()).unwrap_or_else(|error| panic!("autosave: {error}")));
+        {
+            let document = retry_workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+            document.insert_text("recover me").unwrap_or_else(|error| panic!("text: {error}"));
+            document.last_edit = Some(Instant::now() - AUTOSAVE_DELAY);
+            assert!(document.autosave_if_due(Instant::now()).unwrap_or_else(|error| panic!("autosave: {error}")));
+            let error = document.send_command(".uno:TestCrash", None).err().unwrap_or_else(|| panic!("fake core crash must fail the command"));
+            let notice = document.handle_error(error);
+            assert_eq!(notice.title, "Document core restarted");
+            assert!(!document.core_crashed);
+            assert!(document.is_dirty());
+            assert!(document.recovery_draft_exists());
+            assert!(!document.tiles.is_empty());
+            document.save().unwrap_or_else(|error| panic!("save restored draft: {error}"));
+            assert!(!document.recovery_draft_exists());
+        }
         let reopen_path = path.clone();
         drop(retry_workspace);
 
+        // Reopening with a kept draft exposes restore and discard actions.
+        let mut create_draft = Workspace::new(None, Some(dir.config()));
+        let id = create_draft.open_path(&reopen_path).unwrap_or_else(|error| panic!("reopen 2: {error}"));
+        {
+            let document = create_draft.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+            document.insert_text("keep draft").unwrap_or_else(|error| panic!("text: {error}"));
+            document.last_edit = Some(Instant::now() - AUTOSAVE_DELAY);
+            assert!(document.autosave_if_due(Instant::now()).unwrap_or_else(|error| panic!("autosave: {error}")));
+        }
+        drop(create_draft);
+
         let mut reopened = Workspace::new(None, Some(dir.config()));
-        let id = reopened.open_path(&reopen_path).unwrap_or_else(|error| panic!("reopen 2: {error}"));
-        let document = reopened.windows.get(id).unwrap_or_else(|| panic!("window"));
-        assert_eq!(document.dialog.as_ref().map(|notice| notice.title.as_str()), Some("Recovery draft available"));
+        let id = reopened.open_path(&reopen_path).unwrap_or_else(|error| panic!("reopen 3: {error}"));
+        {
+            let document = reopened.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+            assert!(document.recovery_dialog);
+            document.restore_recovery_draft().unwrap_or_else(|error| panic!("restore dialog: {error}"));
+            assert!(!document.recovery_dialog);
+            assert!(document.is_dirty());
+            assert!(document.recovery_draft_exists());
+            document.save().unwrap_or_else(|error| panic!("save restored: {error}"));
+            assert!(!document.recovery_draft_exists());
+            document.insert_text("discard me").unwrap_or_else(|error| panic!("text: {error}"));
+            document.last_edit = Some(Instant::now() - AUTOSAVE_DELAY);
+            assert!(document.autosave_if_due(Instant::now()).unwrap_or_else(|error| panic!("autosave 2: {error}")));
+            document.discard_recovery_draft().unwrap_or_else(|error| panic!("discard dialog: {error}"));
+            assert!(!document.recovery_draft_exists());
+        }
     }
 }

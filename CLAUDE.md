@@ -17,12 +17,14 @@ you depart from a SHOULD, say so and why in the PR.
 
 **PHO Docs** is a word processor prototype for PHO Suite: **LibreOffice** is the processing core,
 the UI/UX is written in **Rust**, and the layout and behaviour follow **Microsoft Office**
-(clean-room). P0 spike results, the P1 Rust scaffold and P2 slices 1–3b (protocol, supervisor, C++
-profile/allowlist, LOK open/tile/input/save, Rust engine safe open/save/recovery, and the UI
-multi-window + tile canvas vertical slice) exist. P2 slice 3b is still a prototype: the document
-window paints a capped tile grid and relays input/IME and allowlisted commands; full ribbon,
-plain-text-only paste (`.uno:Paste`/HTML/RTF clipboard sanitisation deferred), recovery-draft
-restore, automatic core restart, real page counts and async engine calls remain deferred. P0's final SBOM/legal review is deferred with its two blockers open (TDF SBOM/component
+(clean-room). P0 spike results, the P1 Rust scaffold and P2 slices 1–3c (protocol, supervisor, C++
+profile/allowlist, LOK open/tile/input/save, Rust engine safe open/save/recovery/restart, and the
+Office-style UI multi-window + tile canvas + text clipboard vertical slice) exist. P2 slice 3c
+adds OS text Copy/Cut/Paste, recovery-draft restore/discard, automatic core restart with the
+2-crash breaker and UTF-8 TXT save/export. The document window still paints a capped tile grid,
+relays input/IME and allowlisted commands, and is synchronous; rich HTML/RTF clipboard is not
+read/accepted (plain text only; a rich sanitizer needs a clipboard backend/R3 dependency), real
+page counts, full ribbon and 3-OS smoke remain deferred. P0's final SBOM/legal review is deferred with its two blockers open (TDF SBOM/component
 manifest + human legal sign-off; see [`docs/P0-SPIKE.en.md`](docs/P0-SPIKE.en.md) §7.1); P0 Go is
 not claimed. The documentation map is [`docs/README.md`](docs/README.md); the quality and security
 process is [`docs/SECURE-SDLC.vi.md`](docs/SECURE-SDLC.vi.md)
@@ -33,7 +35,7 @@ Layout:
 
 - `apps/pho-docs` — eframe launcher: optional first CLI argument is an absolute/relative document
   path; root window via eframe/winit and `craft-window` frame policy `policy::apply`.
-- `crates/ui-egui` — P2 slice 3b prototype UI built clean-room Office-style in `crates/ui-egui`
+- `crates/ui-egui` — P2 slices 3b/3c prototype UI built clean-room Office-style in `crates/ui-egui`
   (not Typeset layout/components): `document.rs` owns one engine `Session` per document window
   (A4) with tile grid/BGRA→RGBA conversion, text/IME/key/mouse relay and allowlisted commands;
   `shell.rs` provides the Office-style shell — Backstage (File) as main navigation (Home/New/Open/
@@ -43,13 +45,16 @@ Layout:
   tracked in `pho_window::WindowList`/`WindowMenu` (A7), tile canvas, status bar (status/page/
   words/zoom/language/dirty), dirty close confirmation, craft-ui `Alert`/`Dialog` notices;
   `craft-theme` tokens and `craft-i18n` en/vi; `Store::in_memory()` only (hardened placement
-  `Store` is upstream craft-libs R3 prerequisite; never call `Store::at` until then). No Microsoft
-  assets/fonts/trademarks and no copied Typeset components. Known slice limitations: capped tile
-  grid (12 tiles, page 1/1 label, words shown as em dash), synchronous engine calls, plain-text
-  paste through `Event::Paste`→`ExtTextInput` (no `.uno:Paste`, no HTML/RTF clipboard sanitisation
-  or OS clipboard Copy export yet), recovery draft warning/discard but no draft restore,
-  crash-breaker warning but no automatic core restart; full ribbon commands, real word/page
-  counts, navigation panes and 3-OS smoke are later P3/P5.
+  `Store` is upstream craft-libs R3 prerequisite; never call `Store::at` until then). Slice 3c
+  wires Copy/Cut through engine selection + craft-ui OS clipboard offer, Paste through
+  RequestPaste/plain-text Event::Paste with 1 MiB cap/NUL rejection, recovery Restore/Discard/Keep
+  dialog, automatic core restart (2-consecutive-crash breaker) and TXT UTF-8 export/save. No
+  Microsoft assets/fonts/trademarks and no copied Typeset components. Known limitations: capped
+  tile grid (12 tiles, page 1/1 label, words shown as em dash), synchronous engine calls, rich
+  HTML/RTF clipboard is not read/accepted (plain text only; `.uno:Paste` remains disallowed, so no
+  HTML/RTF enters the document; a sanitized rich path needs an R3 clipboard backend and negative
+  tests), selection copy refuses ≥ 256 KiB selections rather than truncating; full ribbon
+  commands, real word/page counts, navigation panes and 3-OS smoke are later P3/P5.
 - `crates/protocol` — R2 length-prefixed IPC framing (`json`/`state`/`bytes`), caps and bounded
   queues, tile/msg validation; `crates/core` — R2 supervisor for the C++ bridge (argv no shell,
   env allowlist, per-session dirs/profile URL, per-instance `registrymodifications.xcu` profile
@@ -109,7 +114,7 @@ Code rules and checks for the scaffold:
   `crates/ui-egui/i18n/vi/pho-docs.tsv`; missing rows fall back to English.
 - Assets and dependency provenance are recorded in `ATTRIBUTION.md`, `NOTICE`, `docs/LIBRARIES.*`
   and `Cargo.lock`; never add a dependency or change a pin in an ordinary code PR (R3, human only).
-- The slice 3b Office-style UI calls only `pho-docs-engine` (`Session::forward`; it builds
+- The slice 3b/3c Office-style UI calls only `pho-docs-engine` (`Session::forward`; it builds
   `pho-docs-protocol` request values directly as an internal workspace edge, never talks to the
   bridge directly, and sends no raw OS clipboard into `.uno:Paste`). The P2 supervisor (slices 1–2) passes `SAL_NON_APPLICATION_FONT_USE=1` and
   `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf` (A6), pins `HOME`/`TMP*`/`XDG_*` to the

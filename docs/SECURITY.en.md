@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [SECURITY.vi.md](SECURITY.vi.md)
 
-**Updated:** 2026-12-20. **Status:** model with P2 slice 3b prototype; P1 UI scaffold and P2 slices 1–3b (protocol, supervisor, bridge, Rust engine safe open/save/recovery, UI multi-window + tile canvas vertical slice) exist. PHO Docs' threat model,
+**Updated:** 2026-12-20. **Status:** model with P2 slice 3c prototype; P1 UI scaffold and P2 slices 1–3c (protocol, supervisor, bridge, Rust engine safe open/save/recovery/restart, UI multi-window + tile canvas + text clipboard vertical slice) exist. PHO Docs' threat model,
 the invariants that must hold and the abuse-case groups to test. The working process is in
 [SECURE-SDLC.en.md](SECURE-SDLC.en.md); report bugs per [`SECURITY.md`](../SECURITY.md);
 architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
@@ -150,29 +150,31 @@ architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
 
 ## 5. Known improvements
 
-P1 UI scaffold and P2 slices 1–3b exist. The bridge profile config disables macros, Python
+P1 UI scaffold and P2 slices 1–3c exist. The bridge profile config disables macros, Python
 runtime, active content (OLE/DDE), OLE automation and file locking; `.uno:*` commands require the
 allowlist and arg schema; files are restricted to the session directory and tile/arg/frame caps
 are enforced. `crates/engine` implements no-follow open-first copy, baseline identity+hash,
-`SourceChanged` refusal, temp-file publish and bounded recovery drafts with crash-loop breaker.
-Slice 3b UI is an Office-style clean-room shell built in `crates/ui-egui` from craft-ui/theme
-primitives (Backstage File navigation, QAT, ribbon tabs, status bar; no Microsoft assets or
-copied Typeset components); it calls only the engine, paints bridge tiles after validating
-mode/dimensions/length, relays text/IME and key/mouse input, exposes only the fixed allowlisted
-commands, asks Save/Discard/Cancel on dirty close, and surfaces SourceChanged, recovery and
-crash-breaker notices in en/vi. Remaining limits: no `.uno:Paste` or HTML/RTF sanitisation/OS clipboard Copy
-export (plain-text `Event::Paste` through `ExtTextInput` only); recovery drafts warn/discard but
-cannot be restored yet; a stopped core warns and trips the breaker but automatic restart is not
-wired; engine calls are synchronous, tiles are capped at 12 per document and page status is 1/1;
-TXT export UTF-8 filter; OS exchange/displaced-backup publish (current overwrite verify+rename
-fallback); full sandbox and 3-OS smoke remain P5.
+`SourceChanged` refusal, temp-file publish, bounded recovery drafts with crash-loop breaker,
+draft restore (ODT package validated, bounded, no-follow read), session-source refresh after save,
+automatic core restart and UTF-8 TXT export validation. Slice 3c UI adds OS text Copy/Cut/Paste
+(selection cap 256 KiB refuses possible truncation; plain-text paste cap 1 MiB/NUL rejection,
+HTML/RTF never read or accepted; `.uno:Paste` disallowed), recovery Restore/Discard/Keep dialog,
+automatic core restart with the breaker stopping auto-reopen after 2 consecutive crashes, and
+UTF-8 (BOM) TXT save/export through the LOK `txt`/`UTF8` filter revalidated in Rust. Remaining
+limits: rich HTML/RTF clipboard is not read/accepted (a sanitized rich path needs an R3 clipboard
+backend dependency and negative tests); selection copy refuses ≥ 256 KiB and paste > 1 MiB;
+engine calls are synchronous, tiles are capped at 12 per document and page status is 1/1/words
+placeholder; OS exchange/displaced-backup publish (current overwrite verify+rename fallback);
+full ribbon/navigation panes P3/P4; full sandbox and 3-OS smoke remain P5; P0 blockers deferred.
 
-Slice 3b R2 threat check (2026-12-20): (1) untrusted input is the document path typed/CLI-passed,
-document bytes/content and bridge tile/callback replies; (2) it cannot leave the chosen file or
-state directory because UI passes absolute-cleaned paths to the engine's no-follow containment
-and never talks to the bridge directly; (3) data loss is prevented by refusing overwrite on
-SourceChanged while keeping a draft, explicit Save/Discard/Cancel on dirty close, validated tile
-replies and crash warnings; no secrets/network are added; (4) negative/state tests in
-`crates/ui-egui` (`tile_mode`/dimension rejection, SourceChanged preserves external file + draft,
-crash breaker wording, recovery warning on reopen, Backstage/ribbon state, clean-room
-asset/i18n/raw-colour guards) and the unchanged protocol/engine/C++ abuse tests prove the controls. Update this section after every review and at the quarterly review.
+Slice 3c R2 threat check (2026-12-20): (1) untrusted input is document path/content, bridge
+tile/callback/selection replies and OS clipboard plain text; (2) clipboard text goes only through
+`ExtTextInput` chunks to LOK (never to `.uno:Paste`), HTML/RTF formats are not read, recovery ODT
+draft is read no-follow with cap and magic check, TXT output is validated UTF-8, and session
+source writes stay under the private session dir; (3) data loss is prevented by refusing
+truncated selections, 1 MiB/NUL paste caps, keeping drafts until explicit save/discard, restoring
+drafts on explicit action, and auto-restarting a crashed core from the latest draft or saved
+source while the breaker stops after 2 crashes; (4) tests in `crates/ui-egui` (selection/copy/cut,
+oversized/NUL paste rejection, actual fake-core crash restart + breaker + draft restore/discard)
+and `crates/engine` (TXT UTF-8 rejection, draft restore/keep-until-save, invalid draft refusal,
+restart recovery) plus C++ smoke TXT UTF-8 output prove the controls. Update this section after every review and at the quarterly review.

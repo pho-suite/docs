@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [BUILD-PLAN.vi.md](BUILD-PLAN.vi.md)
 
-**Updated:** 2026-12-20. **Status:** plan; P1 Rust scaffold and P2 slices 1–3b (bridge, Rust engine open/save/recovery, UI multi-window + tile canvas vertical slice) exist.
+**Updated:** 2026-12-20. **Status:** plan; P1 Rust scaffold and P2 slices 1–3c (bridge, Rust engine open/save/recovery/restart, UI multi-window + tile canvas + text clipboard vertical slice) exist; P2 gate local evidence green, rich HTML/RTF clipboard deferred.
 **P1 note (2026-12-20):** P1 scaffold work started while P0 is deferred with open final-review
 blockers (TDF SBOM/component manifest + human legal sign-off; see P0-SPIKE §7.1). P0 Go is not
 claimed. **P2 note (2026-12-20):** slices 1–2 (protocol, supervisor, bridge profile hardening,
@@ -13,10 +13,15 @@ per document viewport via `WindowList`/`WindowMenu`, tile canvas, input/IME rela
 commands, Save/Save As/Export PDF, dirty close flow, SourceChanged/recovery/crash notices) are
 built. Decision A8 (2026-12-20): whole UI follows Microsoft Office desktop clean-room, PHO Docs
 builds its own components with craft-ui/theme primitives; not Typeset, no Microsoft assets or
-copied components. Slice 3b is a prototype vertical slice: capped 12-tile grid/page 1/1/word
-placeholder, synchronous engine calls, plain-text paste only (no `.uno:Paste`, HTML/RTF
-sanitisation or OS clipboard Copy export), no draft restore, no automatic core restart; full
-ribbon commands/real word count/navigation panes remain P3. P0 final blockers
+copied components. Slice 3b was a prototype vertical slice: capped 12-tile grid/page 1/1/word
+placeholder, synchronous engine calls; full ribbon commands/real word count/navigation panes
+remain P3. P2 slice 3c (2026-12-20) adds
+OS text Copy/Cut/Paste (selection 256 KiB refusal cap; paste 1 MiB/NUL caps; HTML/RTF never
+read/accepted), recovery Restore/Discard/Keep dialog, automatic core restart with 2-crash breaker,
+UTF-8 (BOM) TXT save/export via LOK `txt`/`UTF8` filter validated in Rust, and session-source
+refresh after save. Remaining P2 debt: rich HTML/RTF clipboard sanitization needs an R3 clipboard
+backend; selection/paste caps; synchronous engine calls; 12-tile grid/page 1/1/words placeholder;
+overwrite rename fallback. P0 final blockers
 still open (P0 Go not claimed). PHO Docs is the word processor app
 for PHO Suite: **LibreOffice** is the processing core, the UI/UX is written in **Rust**, and the
 layout and behaviour follow **Microsoft Office** (clean-room). The working process is in

@@ -9,7 +9,6 @@
 	Language	Ngôn ngữ
 	English	Tiếng Anh
 	Tiếng Việt	Tiếng Việt
-	A recovery draft exists for this document. Restoring drafts into the editor is deferred; the draft is kept until a successful save or explicit discard.	Đã có bản nháp khôi phục cho tài liệu này. Việc khôi phục bản nháp vào trình soạn thảo sẽ làm sau; bản nháp được giữ đến khi lưu thành công hoặc bỏ rõ ràng.
 	Absolute destination path	Đường dẫn đích tuyệt đối
 	Absolute path to an ODT, DOCX, RTF or TXT file	Đường dẫn tuyệt đối tới tệp ODT, DOCX, RTF hoặc TXT
 	Automatic reopen is paused after repeated core stops. Close the window and reopen the document after checking the recovery draft.	Tự động mở lại đã tạm dừng sau nhiều lần lõi dừng. Hãy đóng cửa sổ và mở lại tài liệu sau khi kiểm tra bản nháp khôi phục.
@@ -46,7 +45,6 @@
 	Select All	Chọn tất cả
 	Source file changed	Tệp gốc đã thay đổi
 	The bundled sample document could not be located.	Không tìm thấy tài liệu mẫu đi kèm.
-	The document core stopped unexpectedly. A recovery draft is kept when possible; restarting the core is not implemented yet. Close the window and reopen the document.	Lõi tài liệu dừng bất ngờ. Bản nháp khôi phục được giữ khi có thể; khởi động lại lõi chưa được làm. Hãy đóng cửa sổ và mở lại tài liệu.
 	The document could not be opened: {detail}	Không thể mở tài liệu: {detail}
 	The file on disk changed after it was opened, or the destination changed before writing. Overwriting is blocked to protect external changes. Use Save As to keep your work in a new file; your recovery draft is kept.	Tệp trên đĩa đã thay đổi sau khi mở, hoặc đích đã đổi trước khi ghi. Ghi đè bị chặn để bảo vệ thay đổi bên ngoài. Hãy dùng Lưu thành để giữ công việc trong tệp mới; bản nháp khôi phục của bạn được giữ.
 	The operation failed: {detail}	Thao tác thất bại: {detail}
@@ -81,3 +79,14 @@
 	The {tab} ribbon is planned for P3/P4. Home has the working prototype commands.	Ribbon {tab} dự kiến ở P3/P4. Tab Trang đầu có các lệnh nguyên mẫu đang chạy.
 	View	Xem
 	Words: —	Từ: —
+	Paste	Dán
+	Clipboard unavailable	Không dùng được clipboard
+	The system clipboard could not be updated: {detail}	Không thể cập nhật clipboard hệ thống: {detail}
+	A recovery draft exists for {name}. Restore it into the editor, discard it, or keep it for later.	Có bản nháp khôi phục cho {name}. Khôi phục vào trình soạn thảo, bỏ đi, hoặc giữ lại sau.
+	Restore	Khôi phục
+	Keep draft	Giữ bản nháp
+	Recovery draft restored	Đã khôi phục bản nháp
+	Document core restarted	Lõi tài liệu đã khởi động lại
+	The document core was restarted and the recovery draft was loaded. Save to keep the recovered changes.	Lõi tài liệu đã khởi động lại và tải bản nháp khôi phục. Hãy lưu để giữ thay đổi đã khôi phục.
+	The document core was restarted from the last saved copy. Unsaved edits not yet written to a recovery draft could not be kept.	Lõi tài liệu đã khởi động lại từ bản đã lưu gần nhất. Thay đổi chưa lưu và chưa kịp ghi vào bản nháp khôi phục không thể giữ.
+	The document core could not be restarted: {detail}. Close the window and reopen the document; your recovery draft is kept when possible.	Không thể khởi động lại lõi tài liệu: {detail}. Hãy đóng cửa sổ và mở lại tài liệu; bản nháp khôi phục được giữ khi có thể.
