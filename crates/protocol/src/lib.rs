@@ -245,6 +245,39 @@ pub const MAX_KEY_MODIFIERS: u32 = KEY_MODIFIER_SHIFT | KEY_MODIFIER_CTRL | KEY_
 /// Maximum base key code accepted by the bridge (VCL modifier bits are added by the bridge).
 pub const MAX_BASE_KEY_CODE: u32 = 0x0FFF;
 
+/// Handoff protocol version and frame cap for the local UI process channel.
+pub const HANDOFF_PROTOCOL_VERSION: u16 = 1;
+pub const MAX_HANDOFF_BYTES: usize = 16 * 1024;
+
+/// One local handoff message from a second UI invocation to the running UI process.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandoffRequest {
+    pub protocol: u16,
+    pub client: String,
+    pub paths: Vec<String>,
+}
+
+/// Encodes a handoff request as a 4-byte big-endian length prefix plus JSON payload.
+pub fn encode_handoff(request: &HandoffRequest) -> Result<Vec<u8>, ProtocolError> {
+    let payload = serde_json::to_vec(request).map_err(ProtocolError::Json)?;
+    let length = u32::try_from(payload.len()).map_err(|_| ProtocolError::FrameTooLarge { length: payload.len(), limit: MAX_HANDOFF_BYTES })?;
+    if payload.is_empty() || payload.len() > MAX_HANDOFF_BYTES {
+        return Err(ProtocolError::FrameTooLarge { length: payload.len(), limit: MAX_HANDOFF_BYTES });
+    }
+    let mut out = Vec::with_capacity(payload.len() + 4);
+    out.extend_from_slice(&length.to_be_bytes());
+    out.extend_from_slice(&payload);
+    Ok(out)
+}
+
+/// Decodes a handoff payload (without the 4-byte length prefix), bounded before allocation.
+pub fn decode_handoff(payload: &[u8]) -> Result<HandoffRequest, ProtocolError> {
+    if payload.is_empty() || payload.len() > MAX_HANDOFF_BYTES {
+        return Err(ProtocolError::FrameTooLarge { length: payload.len(), limit: MAX_HANDOFF_BYTES });
+    }
+    serde_json::from_slice(payload).map_err(ProtocolError::Json)
+}
+
 /// Key event direction for [`BridgeRequest::Key`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -548,5 +581,15 @@ mod tests {
         let frame = Frame::bytes(vec![0; 10]).unwrap_or_else(|error| panic!("bytes: {error}"));
         assert!(matches!(bytes_capped.push(frame), Err(ProtocolError::QueueFull { .. })));
         assert_eq!(bytes_capped.bytes(), 0);
+    }
+    #[test]
+    fn handoff_roundtrip_is_bounded() {
+        let request = HandoffRequest { protocol: HANDOFF_PROTOCOL_VERSION, client: "pho-docs/ui".into(), paths: vec!["/tmp/hello.odt".into()] };
+        let bytes = encode_handoff(&request).unwrap_or_else(|error| panic!("encode: {error}"));
+        let length = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+        assert_eq!(length, bytes.len() - 4);
+        assert_eq!(decode_handoff(&bytes[4..]).unwrap_or_else(|error| panic!("decode: {error}")), request);
+        assert!(encode_handoff(&HandoffRequest { paths: vec!["x".repeat(MAX_HANDOFF_BYTES)], ..request }).is_err());
+        assert!(decode_handoff(&vec![b' '; MAX_HANDOFF_BYTES + 1]).is_err());
     }
 }

@@ -127,3 +127,18 @@
 	Use Up, Down, Page Up, Page Down, Home and End to read lines; Escape leaves Text mode.	Dùng Lên, Xuống, Page Up, Page Down, Home và End để đọc từng dòng; Escape rời chế độ văn bản.
 	Text mode (read-only)	Chế độ văn bản (chỉ đọc)
 	{count} more document(s) could not be opened	Không mở được thêm {count} tài liệu
+	Find	Tìm
+	Find text	Nội dung tìm
+	Previous	Trước
+	Next	Tiếp
+	Replace	Thay thế
+	Replace with	Thay bằng
+	Replace All	Thay thế tất cả
+	Close	Đóng
+	Match found	Đã tìm thấy
+	No matches	Không có kết quả
+	Replaced 1 match	Đã thay thế 1 kết quả
+	Replaced all matches	Đã thay thế tất cả kết quả
+	Document handoff failed	Chuyển tài liệu sang tiến trình đang chạy thất bại
+	The document handoff request was rejected: {detail}	Yêu cầu chuyển tài liệu bị từ chối: {detail}
+	Opened a document from another launch	Đã mở tài liệu từ lần khởi chạy khác

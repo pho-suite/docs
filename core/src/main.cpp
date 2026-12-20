@@ -690,7 +690,8 @@ bool known_command(const std::string &command) {
     if (is_no_arg_command(command))
         return true;
     return command == ".uno:Bold" || command == ".uno:Italic" || command == ".uno:Underline" || command == ".uno:Strikeout" ||
-           command == ".uno:CharFontName" || command == ".uno:FontColor" || command == ".uno:CharBackColor" || command == ".uno:StyleApply";
+           command == ".uno:CharFontName" || command == ".uno:FontColor" || command == ".uno:CharBackColor" || command == ".uno:StyleApply" ||
+           command == ".uno:ExecuteSearch";
 }
 
 struct ArgSchema {
@@ -738,6 +739,49 @@ bool choose_color(const std::string &command, const std::string &value) {
     return true;
 }
 
+bool parse_execute_search_args(const std::string &args) {
+    std::size_t pos = 0;
+    auto expect = [&](const char *literal) {
+        const std::string wanted(literal);
+        if (args.compare(pos, wanted.size(), wanted) != 0)
+            return false;
+        pos += wanted.size();
+        return true;
+    };
+    auto read_value = [&](std::size_t max_bytes, bool nonempty, std::string *out) {
+        const std::size_t start = pos;
+        while (pos < args.size() && args[pos] != '"') {
+            const unsigned char c = static_cast<unsigned char>(args[pos]);
+            if (c < 0x20u || c == '\\')
+                return false;
+            ++pos;
+        }
+        if (pos >= args.size() || pos - start > max_bytes || (nonempty && pos == start))
+            return false;
+        if (out != nullptr)
+            out->assign(args.substr(start, pos - start));
+        ++pos;
+        return true;
+    };
+    if (!expect("{\"SearchItem.SearchString\":{\"type\":\"string\",\"value\":\"") || !read_value(512, true, nullptr))
+        return false;
+    if (!expect("},\"SearchItem.Backward\":{\"type\":\"boolean\",\"value\":\"") || !read_value(5, true, nullptr))
+        return false;
+    if (args.compare(pos - 6, 5, "false") != 0 && args.compare(pos - 5, 4, "true") != 0)
+        return false;
+    if (args.compare(pos, 2, "}}") == 0)
+        return pos + 2 == args.size();
+    if (!expect("},\"SearchItem.ReplaceString\":{\"type\":\"string\",\"value\":\"") || !read_value(512, false, nullptr))
+        return false;
+    if (!expect("},\"SearchItem.Command\":{\"type\":\"long\",\"value\":\"") || !read_value(1, true, nullptr))
+        return false;
+    if (args[pos - 2] != '2' && args[pos - 2] != '3')
+        return false;
+    if (!expect("}}"))
+        return false;
+    return pos == args.size();
+}
+
 bool check_command_args(const std::string &command, const std::map<std::string, JsonScalar> &request, std::string &error) {
     if (!known_command(command)) {
         error = "command is not in the .uno allowlist";
@@ -760,6 +804,13 @@ bool check_command_args(const std::string &command, const std::map<std::string, 
     if (args.size() > kMaxArgsBytes) {
         error = "arguments exceed cap";
         return false;
+    }
+    if (command == ".uno:ExecuteSearch") {
+        if (!parse_execute_search_args(args)) {
+            error = "search arguments do not match the allowlist schema";
+            return false;
+        }
+        return true;
     }
     if (command == ".uno:StyleApply") {
         if (!is_allowed_style_apply(args)) {

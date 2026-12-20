@@ -249,6 +249,26 @@ fn parse_true(value: &str) -> bool {
     value == "true" || value == "1"
 }
 
+fn find_value_valid(value: &str, allow_empty: bool) -> bool {
+    value.len() <= 512 && (allow_empty || !value.is_empty()) && !value.chars().any(|c| c == '"' || c == '\\' || c.is_control())
+}
+
+fn selection_matches(selection: &str, query: &str) -> bool {
+    selection.to_lowercase().contains(&query.to_lowercase())
+}
+
+pub(crate) fn search_args(query: &str, backward: bool) -> String {
+    format!(
+        "{{\"SearchItem.SearchString\":{{\"type\":\"string\",\"value\":\"{query}\"}},\"SearchItem.Backward\":{{\"type\":\"boolean\",\"value\":\"{backward}\"}}}}"
+    )
+}
+
+pub(crate) fn replace_args(query: &str, replacement: &str, backward: bool, command: u8) -> String {
+    format!(
+        "{{\"SearchItem.SearchString\":{{\"type\":\"string\",\"value\":\"{query}\"}},\"SearchItem.Backward\":{{\"type\":\"boolean\",\"value\":\"{backward}\"}},\"SearchItem.ReplaceString\":{{\"type\":\"string\",\"value\":\"{replacement}\"}},\"SearchItem.Command\":{{\"type\":\"long\",\"value\":\"{command}\"}}}}"
+    )
+}
+
 fn parse_caret_position(payload: &str) -> Option<(i32, i32)> {
     let mut parts = payload.split(',').map(str::trim);
     let x = parts.next()?.parse::<i32>().ok()?;
@@ -386,6 +406,12 @@ pub(crate) struct DocumentWindow {
     pub(crate) fallback_index: usize,
     pub(crate) fallback_scroll_to: Option<usize>,
     pub(crate) caret_position: Option<(i32, i32)>,
+    pub(crate) find_open: bool,
+    pub(crate) find_replace: bool,
+    pub(crate) find_query: String,
+    pub(crate) find_replacement: String,
+    pub(crate) find_status: Option<String>,
+    pub(crate) find_focus_query: bool,
     pub(crate) activate_once: bool,
     pub(crate) last_title: Option<String>,
 }
@@ -436,6 +462,12 @@ impl DocumentWindow {
             fallback_index: 0,
             fallback_scroll_to: None,
             caret_position: None,
+            find_open: false,
+            find_replace: false,
+            find_query: String::new(),
+            find_replacement: String::new(),
+            find_status: None,
+            find_focus_query: false,
             activate_once: true,
             last_title: None,
         };
@@ -760,6 +792,72 @@ impl DocumentWindow {
 
     pub(crate) fn toggle_key_tips(&mut self) {
         self.key_tips = !self.key_tips;
+    }
+
+    pub(crate) fn open_find(&mut self, replace: bool) {
+        self.backstage = None;
+        self.action_panel = None;
+        self.find_open = true;
+        self.find_replace = replace;
+        self.find_focus_query = true;
+        self.find_status = None;
+    }
+
+    pub(crate) fn close_find(&mut self) {
+        self.find_open = false;
+        self.find_replace = false;
+        self.find_status = None;
+        self.find_focus_query = false;
+    }
+
+    fn find_args_checked(&self) -> Result<(&str, &str), EngineError> {
+        let query = self.find_query.as_str();
+        let replacement = self.find_replacement.as_str();
+        if !find_value_valid(query, false) {
+            return Err(EngineError::InvalidDocument("find text must be 1..=512 bytes with no quotes, backslashes or control characters".into()));
+        }
+        if !find_value_valid(replacement, true) {
+            return Err(EngineError::InvalidDocument(
+                "replacement must be at most 512 bytes with no quotes, backslashes or control characters".into(),
+            ));
+        }
+        Ok((query, replacement))
+    }
+
+    /// Runs LOK's allowlisted `.uno:ExecuteSearch` find next/previous; true when a match is selected.
+    pub(crate) fn find_next(&mut self, backward: bool) -> Result<bool, EngineError> {
+        let (query, _) = self.find_args_checked()?;
+        let query = query.to_owned();
+        let args = search_args(&query, backward);
+        self.send_command(".uno:ExecuteSearch", Some(args))?;
+        let found = self.selected_text()?.is_some_and(|selection| selection_matches(&selection, &query));
+        self.find_status = Some(if found { i18n::t("Match found").to_owned() } else { i18n::t("No matches").to_owned() });
+        Ok(found)
+    }
+
+    /// Replaces the current match (or selects and replaces the next match).
+    pub(crate) fn replace_current(&mut self) -> Result<bool, EngineError> {
+        let (query, replacement) = self.find_args_checked()?;
+        let (query, replacement) = (query.to_owned(), replacement.to_owned());
+        let already = self.selected_text()?.is_some_and(|selection| selection_matches(&selection, &query));
+        if !already && !self.find_next(false)? {
+            return Ok(false);
+        }
+        let args = replace_args(&query, &replacement, false, 2);
+        self.send_command(".uno:ExecuteSearch", Some(args))?;
+        self.mark_edited();
+        self.find_status = Some(i18n::t("Replaced 1 match").to_owned());
+        Ok(true)
+    }
+
+    pub(crate) fn replace_all(&mut self) -> Result<(), EngineError> {
+        let (query, replacement) = self.find_args_checked()?;
+        let (query, replacement) = (query.to_owned(), replacement.to_owned());
+        let args = replace_args(&query, &replacement, false, 3);
+        self.send_command(".uno:ExecuteSearch", Some(args))?;
+        self.mark_edited();
+        self.find_status = Some(i18n::t("Replaced all matches").to_owned());
+        Ok(())
     }
 
     /// Loads document text into the AccessKit text fallback view. The bounded State read may
@@ -1262,5 +1360,22 @@ mod tests {
         let frame = pho_docs_protocol::Frame::json(&request).unwrap_or_else(|error| panic!("encode: {error}"));
         let decoded: BridgeRequest = frame.decode_json().unwrap_or_else(|error| panic!("decode: {error}"));
         assert_eq!(decoded, request);
+    }
+    #[test]
+    fn find_args_and_value_validation() {
+        assert!(find_value_valid("xin chào", false));
+        assert!(find_value_valid("", true));
+        assert!(!find_value_valid("", false));
+        assert!(!find_value_valid("bad\"quote", false));
+        assert!(!find_value_valid("bad\\slash", false));
+        assert!(!find_value_valid("line\nbreak", false));
+        assert_eq!(
+            search_args("Hello", true),
+            "{\"SearchItem.SearchString\":{\"type\":\"string\",\"value\":\"Hello\"},\"SearchItem.Backward\":{\"type\":\"boolean\",\"value\":\"true\"}}"
+        );
+        assert_eq!(
+            replace_args("xin chào", "tạm biệt", false, 3),
+            "{\"SearchItem.SearchString\":{\"type\":\"string\",\"value\":\"xin chào\"},\"SearchItem.Backward\":{\"type\":\"boolean\",\"value\":\"false\"},\"SearchItem.ReplaceString\":{\"type\":\"string\",\"value\":\"tạm biệt\"},\"SearchItem.Command\":{\"type\":\"long\",\"value\":\"3\"}}"
+        );
     }
 }

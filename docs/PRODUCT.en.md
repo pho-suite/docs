@@ -18,7 +18,7 @@ A **local-first, single-user** word processor for PHO Suite:
   Toolbar, key tips, shortcuts) as a clean-room implementation — no Microsoft assets or trademarks;
 - a document is a file on disk; no account, no upload; macros are always off.
 
-## 2. Interface and experience (planned, with P2 3b/3c + P3 slices a/b prototype path)
+## 2. Interface and experience (planned, with P2 3b/3c + P3 slices a/b/c prototype path)
 
 **Decision (2026-12-20):** the whole UI follows Microsoft Office desktop as a clean-room
 behavioural target — not Typeset. PHO Docs builds its own Backstage, Quick Access Toolbar, ribbon

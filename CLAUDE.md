@@ -30,9 +30,17 @@ FontHeight crashed or were ignored in smoke so are not exposed; Shift+arrow/Home
 text fallback AccessKit, restore/second-window smoke and handoff channel are P3b; P3 slice b now
 adds Key modifier flags (Shift/Ctrl/Alt mapped to VCL bits; Shift+arrows/Home/End, Ctrl+Home/End,
 word movement), an AccessKit Text mode fallback (read-only line labels + Up/Down/Page/Home/End/
-Escape; bounded SelectAll read ≤256 KiB), Window menu per document and multi-path CLI startup;
-remaining P3c: handoff channel, placement restore (Store::in_memory, upstream R3), other ribbon
-tabs/navigation, rich HTML/RTF
+Escape; bounded SelectAll read ≤256 KiB), Window menu per document and multi-path CLI startup.
+P3 slice c adds Find/Replace via allowlisted `.uno:ExecuteSearch` SearchItem schemas (Ctrl+F/H,
+next/prev, Replace current, Replace all, Vietnamese/ASCII search; query/replacement ≤512 bytes,
+no quotes/backslashes/controls; LOK gives found/no-match not match counts) and a Unix-only local
+handoff channel (`<state>/pho-docs/handoff.sock`, 0700 dir, 0600 socket, owner/mode checks,
+bounded 16 KiB frames, no symlinks/traversal/inside-state/unsupported extensions, stale cleanup,
+300 ms timeouts; second launch sends paths and exits). Peer SO_PEERCRED needs libc/unsafe so is
+not used; same-user access relies on dir/socket permissions. Remaining debt: placement restore
+(Store::in_memory, upstream R3), other ribbon tabs/navigation P4, rich HTML/RTF
+clipboard (R3 backend), style/list callbacks not emitted by pinned LOK, 3-OS smoke and handoff
+non-Unix support.
 clipboard needs an R3 backend; full other ribbon tabs and 3-OS smoke remain deferred. P0's final SBOM/legal review is deferred with its two blockers open (TDF SBOM/component
 manifest + human legal sign-off; see [`docs/P0-SPIKE.en.md`](docs/P0-SPIKE.en.md) §7.1); P0 Go is
 not claimed. The documentation map is [`docs/README.md`](docs/README.md); the quality and security
