@@ -1,7 +1,7 @@
 //! Session lifecycle, bridge relay, safe open/save and recovery integration.
 
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -16,6 +16,7 @@ use crate::fs_safe::{
 use crate::recovery::{CrashBreaker, RecoveryError, RecoveryLimits, RecoveryStore};
 
 pub const DEFAULT_MAX_DOCUMENT_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
 
 /// Resolves a state root to an absolute path without `.`/`..` components. Relative config/env
 /// values resolve against the current directory; parent traversal is rejected for safety.
@@ -214,6 +215,7 @@ pub struct Session {
     recovery_key: String,
     crash_breaker: CrashBreaker,
     export_counter: u64,
+    image_counter: u64,
 }
 
 impl Session {
@@ -296,6 +298,7 @@ impl Session {
             recovery_key,
             crash_breaker: CrashBreaker::default(),
             export_counter: 0,
+            image_counter: 0,
         };
         let reply = session.bridge_request(BridgeRequest::Open { name: session.source_name.clone() })?;
         match reply.response {
@@ -459,17 +462,86 @@ impl Session {
         format!("pho-docs-export-{serial}.{format}")
     }
 
+    /// Copies a local regular image into the private session directory for LOK insertion.
+    /// Rejects relative/unsafe paths, symlinks/FIFOs/directories, unsupported or oversized
+    /// images, and never reads outside the validated path or writes outside the session.
+    pub fn import_image(&mut self, source: &Path) -> Result<PathBuf, EngineError> {
+        let source = validate_user_path(source, &self.config.state_root)?;
+        let ext = extension_of(&source)?;
+        if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "bmp") {
+            return Err(EngineError::InvalidDocument("unsupported image extension".into()));
+        }
+        let mut input = open_nofollow(&source).map_err(|error| EngineError::UnsafePath(format!("{}: {error}", source.display())))?;
+        let metadata = input.metadata()?;
+        if !metadata.is_file() {
+            return Err(EngineError::UnsafePath("image is not a regular file".into()));
+        }
+        if metadata.len() == 0 {
+            return Err(EngineError::InvalidDocument("image is empty".into()));
+        }
+        if metadata.len() > MAX_IMAGE_BYTES {
+            return Err(EngineError::TooLarge(metadata.len()));
+        }
+        let serial = self.image_counter;
+        self.image_counter = self.image_counter.saturating_add(1);
+        let destination = self.session_dir.join(format!("image-{serial}.{ext}"));
+        let mut output = create_private_file(&destination)?;
+        let copy_result = (|| -> io::Result<u64> {
+            let mut total = 0_u64;
+            let mut buffer = [0_u8; 8192];
+            loop {
+                let read = input.read(&mut buffer)?;
+                if read == 0 {
+                    break;
+                }
+                total = total.saturating_add(read as u64);
+                if total > MAX_IMAGE_BYTES {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "image exceeds cap"));
+                }
+                output.write_all(&buffer[..read])?;
+            }
+            sync_file(&output)?;
+            sync_parent_dir(&self.session_dir)?;
+            Ok(total)
+        })();
+        let total = match copy_result {
+            Ok(total) => total,
+            Err(error) => {
+                drop(output);
+                let _ = fs::remove_file(&destination);
+                return Err(if error.kind() == io::ErrorKind::InvalidData {
+                    EngineError::TooLarge(MAX_IMAGE_BYTES + 1)
+                } else {
+                    EngineError::Io(error)
+                });
+            }
+        };
+        if total == 0 {
+            drop(output);
+            let _ = fs::remove_file(&destination);
+            return Err(EngineError::InvalidDocument("image is empty".into()));
+        }
+        Ok(destination)
+    }
+
     pub fn state_root(&self) -> &Path {
         &self.config.state_root
     }
 
-    /// Returns the current visible text selection and whether the bridge truncated it.
-    pub fn selection_text(&mut self) -> Result<(String, bool), EngineError> {
+    /// Returns the current visible text selection, truncation flag and the bridge events (state
+    /// callbacks / geometry updates) that arrived with the State reply.
+    pub fn selection_text_with_events(&mut self) -> Result<(String, bool, Vec<BridgeEvent>), EngineError> {
         let reply = self.bridge_request(BridgeRequest::State)?;
         match reply.response {
-            BridgeResponse::State { selection, truncated } => Ok((selection, truncated)),
+            BridgeResponse::State { selection, truncated } => Ok((selection, truncated, reply.events)),
             other => Err(EngineError::InvalidReply(format!("unexpected state reply: {other:?}"))),
         }
+    }
+
+    /// Compatibility helper when callers only need the selection text.
+    pub fn selection_text(&mut self) -> Result<(String, bool), EngineError> {
+        let (selection, truncated, _events) = self.selection_text_with_events()?;
+        Ok((selection, truncated))
     }
 
     /// Replaces the session's source copy with freshly exported/saved bytes via a private temp file.

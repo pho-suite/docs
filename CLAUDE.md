@@ -43,10 +43,21 @@ truthful disabled placeholders/tooltips and contextual selection hook, New blank
 (private RTF seed in `<state>/pho-docs-new/`, untitled until Save As, seed cleaned), Navigation
 Pane bounded text outline (≤256 KiB, refresh-only, no fake heading jump), Styles Pane, Insert Page
 Break (`.uno:InsertPagebreak` no-arg allowlist) and PDF print preview in the per-user state area
-(OS printer dialog deferred). Remaining debt: placement restore (`Store::in_memory`, upstream R3),
-Layout/References/Review ribbon commands, Insert table/picture/link, ruler, richer panes/views
-P4b/c, rich HTML/RTF clipboard (R3 backend), style/list callbacks not emitted by pinned LOK,
-list removal, non-Linux handoff, and 3-OS smoke. P0's final SBOM/legal review is deferred with its two
+(OS printer dialog deferred). P4 slice b1 adds strict Insert Table (dialog rows×columns 1..20)
+and Insert Picture (engine `import_image` validates regular/no-symlink/no-FIFO/≤10 MiB image and
+copies to session; bridge validates canonical session path), Layout Orientation
+(Portrait/Landscape via strict `.uno:Orientation` `isLandscape` preserving paper size, re-applied
+with tracked size) and Size (A4/A5/Letter/Legal via `AttributePageSize` PaperFormat), Home gaps (RightPara, increment/decrement/hanging indent,
+paragraph spacing increase/decrease, 1.15/Double line spacing, SubScript/SuperScript,
+ResetAttributes clear formatting, ControlCodes formatting marks), Ruler from real LOK
+DOCUMENT_SIZE_CHANGED geometry (margin bands only from nonzero RULER_UPDATE; no fake handles),
+and a C++ callback event mutex fixing an ASan callback/save race; RightPara/SpacePara2/SubScript/
+SuperScript/SpacePara115 now work reliably. Remaining debt/blockers: placement restore
+(`Store::in_memory`, upstream R3), blocked LOK dialog-only page Margins and Link/Hyperlink,
+absolute FontHeight, first-line/right indent, separate paragraph before/after spacing and At
+least line spacing, Design/References/Review/View depth, P4b2 native pickers/Options/Info/Print
+richer/Styles manage, richer panes/views, rich HTML/RTF clipboard (R3 backend), style/list
+callbacks not emitted by pinned LOK, list removal, non-Linux handoff, and 3-OS smoke. P0's final SBOM/legal review is deferred with its two
 blockers open (TDF SBOM/component manifest + human legal sign-off; see
 [`docs/P0-SPIKE.en.md`](docs/P0-SPIKE.en.md) §7.1); P0 Go is not claimed. The documentation map is
 [`docs/README.md`](docs/README.md); the quality and security process is
@@ -65,8 +76,9 @@ Layout:
   Recent/Info/Save/Save As/Print/Export PDF/Options; Options disabled truthfully), command registry
   in `commands.rs` for QAT/ribbon/Backstage metadata, shortcuts, availability/reasons and
   contextual hook, ribbon tabs (Home/Insert/Layout/References/Review/View; Home formatting plus
-  Insert Page Break, View panes/zoom, planned commands disabled with reasons), Navigation Pane
-  bounded outline, Styles Pane, Find bar (Ctrl+F/H, focus-aware canvas gating, Escape
+  Insert Page Break/Table/Picture, Layout Orientation/Size, Home gaps, View panes/zoom/Ruler,
+  blocked/planned commands disabled with reasons), Navigation Pane bounded outline, Styles Pane,
+  Insert Table/Picture dialogs, Find bar (Ctrl+F/H, focus-aware canvas gating, Escape
   closes/consumes), AccessKit Text mode fallback,
   one eframe viewport per document tracked in `pho_window::WindowList`/`WindowMenu` (A7), tile
   canvas, status bar (status/page/words/zoom/language/dirty), dirty close confirmation, craft-ui
@@ -81,22 +93,25 @@ Layout:
   limitations: capped tile grid (12 tiles), synchronous engine calls, rich HTML/RTF clipboard is
   not read/accepted (plain text only; `.uno:Paste` remains disallowed, so no HTML/RTF enters the
   document; a sanitized rich path needs an R3 clipboard backend and negative tests); selection copy
-  refuses ≥256 KiB selections rather than truncating; RightPara/SpacePara2/RemoveBullets/
-  SpacePara115/DefaultNumbering/absolute FontHeight are not exposed (LOK crash/no effect in
-  smoke); Layout/References/Review commands, table/picture/link insert, ruler, OS printer dialog,
-  richer panes/views and non-Linux handoff remain deferred (see `docs/UI-PLAN.en.md`).
+  refuses ≥256 KiB selections rather than truncating; RemoveBullets/DefaultNumbering and
+  absolute FontHeight are not exposed (LOK crash/no effect); page Margins and Link/Hyperlink are
+  blocked (pinned LOK interactive-dialog only), first-line/right indent and separate before/after
+  paragraph spacing/At least line spacing remain disabled blockers; Core wheel callback race fixed
+  with mutex; Design/References/Review depth, OS printer dialog, richer panes/views and non-Linux
+  handoff remain deferred (see `docs/UI-PLAN.en.md`).
 - `crates/protocol` — R2 length-prefixed IPC framing (`json`/`state`/`bytes`), caps and bounded
   queues, tile/msg validation; `crates/core` — R2 supervisor for the C++ bridge (argv no shell,
   env allowlist, per-session dirs/profile URL, per-instance `registrymodifications.xcu` profile
   hardening, handshake, process-group kill/timeout/restart).
 - `crates/engine` — R2 document engine: no-follow open-first session copy, baseline identity+hash,
   `SourceChanged` refusal, temp-file publish, bounded recovery drafts/crash-loop breaker, bridge
-  relay, private New blank seed helper (`<state>/pho-docs-new/`) and the Linux-only handoff socket
-  server/client (`handoff.rs`); called by `crates/ui-egui` (internal workspace edge only, no new
-  external deps).
+  relay, bounded `import_image`, private New blank seed helper (`<state>/pho-docs-new/`) and the
+  Linux-only handoff socket server/client (`handoff.rs`); called by `crates/ui-egui` (internal
+  workspace edge only, no new external deps).
 - `core/` — C++20 `pho-docs-core` LibreOfficeKit bridge (`core/src/main.cpp`): opens only session
   files, forwards bounded tiles/state/callbacks, input and `postWindowExtTextInputEvent`,
-  validates the `.uno:*` allowlist + arg schema (including no-arg `InsertPagebreak`), and
+  validates the `.uno:*` allowlist + arg schema (InsertTable, InsertGraphic, AttributePageSize,
+  no-arg formatting/indent commands), protects callback buffering with a mutex, and
   saves/exports under the session dir; built
   against cached LOK headers via `PHO_DOCS_LOK_HEADERS`/`PHO_DOCS_LO_PROGRAM` and CMake
   `-DLOK_HEADERS=...`.

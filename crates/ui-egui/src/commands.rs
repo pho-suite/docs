@@ -28,11 +28,25 @@ pub(crate) enum CommandId {
     Highlight,
     AlignLeft,
     AlignCenter,
+    AlignRight,
     AlignJustify,
     Bullet,
     Numbering,
+    IndentIncrease,
+    IndentDecrease,
+    HangingIndent,
+    FirstLineIndent,
+    RightIndent,
+    ParagraphSpacingIncrease,
+    ParagraphSpacingDecrease,
     ParagraphStyle,
     LineSpacing,
+    SubScript,
+    SuperScript,
+    ClearFormatting,
+    FormattingMarks,
+    FormatPainter,
+    FontSize,
     ZoomOut,
     ZoomIn,
     ZoomReset,
@@ -48,9 +62,15 @@ pub(crate) enum CommandId {
     InsertTable,
     InsertPicture,
     InsertLink,
+    InsertCoverPage,
+    InsertBlankPage,
     PageMargins,
-    PageOrientation,
-    PageSize,
+    OrientationLandscape,
+    OrientationPortrait,
+    PageSizeA4,
+    PageSizeLetter,
+    PageSizeA5,
+    PageSizeLegal,
     InsertToc,
     InsertFootnote,
     ReviewComments,
@@ -163,11 +183,37 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
     CommandSpec { id: CommandId::Highlight, label: "Highlight", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
     CommandSpec { id: CommandId::AlignLeft, label: "Left", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
     CommandSpec { id: CommandId::AlignCenter, label: "Center", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::AlignRight, label: "Right", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
     CommandSpec { id: CommandId::AlignJustify, label: "Justify", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
     CommandSpec { id: CommandId::Bullet, label: "Bullets", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
     CommandSpec { id: CommandId::Numbering, label: "Numbering", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::IndentIncrease, label: "Increase Indent", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::IndentDecrease, label: "Decrease Indent", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::HangingIndent, label: "Hanging Indent", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::FirstLineIndent, label: "First line indent", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+    CommandSpec { id: CommandId::RightIndent, label: "Right indent", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+    CommandSpec {
+        id: CommandId::ParagraphSpacingIncrease,
+        label: "Increase paragraph spacing",
+        shortcuts: NO_SHORTCUTS,
+        implemented: true,
+        requires_core: true,
+    },
+    CommandSpec {
+        id: CommandId::ParagraphSpacingDecrease,
+        label: "Decrease paragraph spacing",
+        shortcuts: NO_SHORTCUTS,
+        implemented: true,
+        requires_core: true,
+    },
     CommandSpec { id: CommandId::ParagraphStyle, label: "Styles", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
     CommandSpec { id: CommandId::LineSpacing, label: "Line spacing", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::SubScript, label: "Subscript", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::SuperScript, label: "Superscript", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::ClearFormatting, label: "Clear formatting", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::FormattingMarks, label: "Formatting marks", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::FormatPainter, label: "Format Painter", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+    CommandSpec { id: CommandId::FontSize, label: "Font size", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
     CommandSpec { id: CommandId::ZoomOut, label: "Zoom out", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
     CommandSpec { id: CommandId::ZoomIn, label: "Zoom in", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
     CommandSpec { id: CommandId::ZoomReset, label: "Reset zoom", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
@@ -179,18 +225,24 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
     CommandSpec { id: CommandId::ToggleNavPane, label: "Navigation Pane", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
     CommandSpec { id: CommandId::ToggleStylesPane, label: "Styles Pane", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
     CommandSpec { id: CommandId::InsertPagebreak, label: "Page Break", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
-    CommandSpec { id: CommandId::InsertTable, label: "Table", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
-    CommandSpec { id: CommandId::InsertPicture, label: "Picture", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+    CommandSpec { id: CommandId::InsertTable, label: "Table", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::InsertPicture, label: "Picture", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
     CommandSpec { id: CommandId::InsertLink, label: "Link", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+    CommandSpec { id: CommandId::InsertCoverPage, label: "Cover Page", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+    CommandSpec { id: CommandId::InsertBlankPage, label: "Blank Page", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
     CommandSpec { id: CommandId::PageMargins, label: "Margins", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
-    CommandSpec { id: CommandId::PageOrientation, label: "Orientation", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
-    CommandSpec { id: CommandId::PageSize, label: "Size", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+    CommandSpec { id: CommandId::OrientationLandscape, label: "Landscape", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::OrientationPortrait, label: "Portrait", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::PageSizeA4, label: "A4", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::PageSizeLetter, label: "Letter", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::PageSizeA5, label: "A5", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::PageSizeLegal, label: "Legal", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
     CommandSpec { id: CommandId::InsertToc, label: "Table of Contents", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
     CommandSpec { id: CommandId::InsertFootnote, label: "Footnote", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
     CommandSpec { id: CommandId::ReviewComments, label: "Comments", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
     CommandSpec { id: CommandId::ReviewTrackChanges, label: "Track Changes", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
     CommandSpec { id: CommandId::Spelling, label: "Spelling", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
-    CommandSpec { id: CommandId::Ruler, label: "Ruler", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+    CommandSpec { id: CommandId::Ruler, label: "Ruler", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
     CommandSpec { id: CommandId::TableDesign, label: "Table Design", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
     CommandSpec { id: CommandId::TableLayout, label: "Table Layout", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
     CommandSpec { id: CommandId::PictureFormat, label: "Picture Format", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
@@ -228,7 +280,25 @@ pub(crate) enum Availability {
 pub(crate) fn command_availability(id: CommandId, state: CommandState) -> Availability {
     let spec = command_spec(id);
     if !spec.implemented {
-        return Availability::Disabled(i18n::t("This command is not wired to the document backend yet (planned for P4b)."));
+        let reason = match id {
+            CommandId::FontSize => {
+                i18n::t("Absolute font size is disabled: pinned LibreOfficeKit's FontHeight command is a no-op (use Grow/Shrink).")
+            }
+            CommandId::FirstLineIndent | CommandId::RightIndent => {
+                i18n::t("First-line and right indents are disabled: pinned LibreOfficeKit exposes no working non-interactive command.")
+            }
+            CommandId::InsertLink => i18n::t(
+                "Hyperlink insertion is disabled: pinned LibreOfficeKit exposes only an interactive dialog, with no non-interactive insert schema.",
+            ),
+            CommandId::PageMargins => {
+                i18n::t("Page margins are disabled: pinned LibreOfficeKit exposes margin controls only through an interactive dialog.")
+            }
+            CommandId::InsertCoverPage | CommandId::InsertBlankPage | CommandId::FormatPainter => {
+                i18n::t("This command is planned for P4b2 and is not wired yet.")
+            }
+            _ => i18n::t("This command is not implemented yet (planned for P4c or later)."),
+        };
+        return Availability::Disabled(reason);
     }
     if spec.requires_core && state.core_crashed {
         return Availability::Disabled(i18n::t("The document core is stopped; close or reopen the document before using this command."));
@@ -302,18 +372,25 @@ pub(crate) struct RibbonGroup {
 }
 
 pub(crate) const RIBBON_GROUPS: &[RibbonGroup] = &[
-    RibbonGroup { tab: RibbonTab::Home, label: "Clipboard", commands: &[CommandId::Paste, CommandId::Cut, CommandId::Copy] },
+    RibbonGroup {
+        tab: RibbonTab::Home,
+        label: "Clipboard",
+        commands: &[CommandId::Paste, CommandId::Cut, CommandId::Copy, CommandId::FormatPainter],
+    },
     RibbonGroup {
         tab: RibbonTab::Home,
         label: "Font",
         commands: &[
             CommandId::FontFamily,
+            CommandId::FontSize,
             CommandId::GrowFont,
             CommandId::ShrinkFont,
             CommandId::Bold,
             CommandId::Italic,
             CommandId::Underline,
             CommandId::Strikeout,
+            CommandId::SubScript,
+            CommandId::SuperScript,
             CommandId::FontColor,
             CommandId::Highlight,
         ],
@@ -324,10 +401,20 @@ pub(crate) const RIBBON_GROUPS: &[RibbonGroup] = &[
         commands: &[
             CommandId::AlignLeft,
             CommandId::AlignCenter,
+            CommandId::AlignRight,
             CommandId::AlignJustify,
             CommandId::Bullet,
             CommandId::Numbering,
+            CommandId::IndentDecrease,
+            CommandId::IndentIncrease,
+            CommandId::HangingIndent,
+            CommandId::FirstLineIndent,
+            CommandId::RightIndent,
             CommandId::LineSpacing,
+            CommandId::ParagraphSpacingIncrease,
+            CommandId::ParagraphSpacingDecrease,
+            CommandId::FormattingMarks,
+            CommandId::ClearFormatting,
         ],
     },
     RibbonGroup { tab: RibbonTab::Home, label: "Styles", commands: &[CommandId::ParagraphStyle, CommandId::ToggleStylesPane] },
@@ -338,11 +425,27 @@ pub(crate) const RIBBON_GROUPS: &[RibbonGroup] = &[
         label: "Zoom",
         commands: &[CommandId::ZoomOut, CommandId::ZoomIn, CommandId::ZoomReset, CommandId::DiscardDraft],
     },
-    RibbonGroup { tab: RibbonTab::Insert, label: "Pages", commands: &[CommandId::InsertPagebreak] },
+    RibbonGroup {
+        tab: RibbonTab::Insert,
+        label: "Pages",
+        commands: &[CommandId::InsertPagebreak, CommandId::InsertCoverPage, CommandId::InsertBlankPage],
+    },
     RibbonGroup { tab: RibbonTab::Insert, label: "Tables", commands: &[CommandId::InsertTable] },
     RibbonGroup { tab: RibbonTab::Insert, label: "Illustrations", commands: &[CommandId::InsertPicture] },
     RibbonGroup { tab: RibbonTab::Insert, label: "Links", commands: &[CommandId::InsertLink] },
-    RibbonGroup { tab: RibbonTab::Layout, label: "Page Setup", commands: &[CommandId::PageMargins, CommandId::PageOrientation, CommandId::PageSize] },
+    RibbonGroup {
+        tab: RibbonTab::Layout,
+        label: "Page Setup",
+        commands: &[
+            CommandId::PageMargins,
+            CommandId::OrientationPortrait,
+            CommandId::OrientationLandscape,
+            CommandId::PageSizeA4,
+            CommandId::PageSizeLetter,
+            CommandId::PageSizeA5,
+            CommandId::PageSizeLegal,
+        ],
+    },
     RibbonGroup { tab: RibbonTab::References, label: "References", commands: &[CommandId::InsertToc, CommandId::InsertFootnote] },
     RibbonGroup {
         tab: RibbonTab::Review,
@@ -434,23 +537,41 @@ mod tests {
             CommandId::ToggleStylesPane,
             CommandId::PrintPreview,
             CommandId::InsertPagebreak,
+            CommandId::AlignRight,
+            CommandId::IndentIncrease,
+            CommandId::IndentDecrease,
+            CommandId::HangingIndent,
+            CommandId::ParagraphSpacingIncrease,
+            CommandId::ParagraphSpacingDecrease,
+            CommandId::SubScript,
+            CommandId::SuperScript,
+            CommandId::ClearFormatting,
+            CommandId::FormattingMarks,
+            CommandId::InsertTable,
+            CommandId::InsertPicture,
+            CommandId::OrientationLandscape,
+            CommandId::OrientationPortrait,
+            CommandId::PageSizeA4,
+            CommandId::PageSizeLetter,
+            CommandId::Ruler,
         ] {
             assert_eq!(command_availability(id, state), Availability::Enabled, "{id:?}");
         }
-        for id in [
-            CommandId::InsertTable,
-            CommandId::InsertPicture,
-            CommandId::InsertLink,
-            CommandId::PageMargins,
-            CommandId::PageOrientation,
-            CommandId::PageSize,
-            CommandId::InsertToc,
-            CommandId::ReviewComments,
-            CommandId::Ruler,
-            CommandId::TableDesign,
+        for (id, needle) in [
+            (CommandId::FontSize, "font size"),
+            (CommandId::FirstLineIndent, "indents"),
+            (CommandId::RightIndent, "indents"),
+            (CommandId::InsertLink, "Hyperlink"),
+            (CommandId::PageMargins, "margins"),
+            (CommandId::InsertCoverPage, "P4b2"),
+            (CommandId::InsertBlankPage, "P4b2"),
+            (CommandId::FormatPainter, "P4b2"),
+            (CommandId::InsertToc, "P4c"),
+            (CommandId::ReviewComments, "P4c"),
+            (CommandId::TableDesign, "P4c"),
         ] {
-            assert!(matches!(command_availability(id, state), Availability::Disabled(reason) if reason.contains("not wired")), "{id:?}");
-            assert!(command_tooltip(id, state).contains("not wired"), "{id:?}");
+            assert!(matches!(command_availability(id, state), Availability::Disabled(reason) if reason.contains(needle)), "{id:?}");
+            assert!(command_tooltip(id, state).contains(needle), "{id:?}: {}", command_tooltip(id, state));
         }
         assert!(matches!(command_availability(CommandId::DiscardDraft, state), Availability::Disabled(reason) if reason.contains("recovery")));
         let with_draft = CommandState { has_recovery_draft: true, ..state };

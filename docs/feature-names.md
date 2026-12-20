@@ -47,6 +47,12 @@ used by PHO Docs. It is a record of an engineering check, not legal advice.
   screenshots, icons, images, logos, fonts and strings are not copied into code, docs or assets.
   New command labels ("Blank document", "Navigation Pane", "Styles Pane", "Page Break", "Print
   preview", etc.) are original descriptive UI strings in English/Vietnamese catalogs.
+- **Updated 2026-12-21 (P4b1):** Insert Table/Picture, Layout Portrait/Landscape/A4/Letter/A5/
+  Legal, Ruler, Subscript/Superscript, Formatting marks, Clear formatting and related parity
+  labels are original descriptive UI strings in the English/Vietnamese catalogs; the structure
+  follows public word-processor behaviour, without copying vendor assets, icons, screenshots or
+  product names. Inserted pictures come only from a user-selected local file copied into the
+  private session; no online image/stock fetch is implemented.
 
 ## Format names
 

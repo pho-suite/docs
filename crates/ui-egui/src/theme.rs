@@ -21,6 +21,7 @@ pub(crate) mod size {
     pub const TAB_BAR: f32 = 32.0;
     pub const RIBBON: f32 = 172.0;
     pub const STATUS_BAR: f32 = 26.0;
+    pub const RULER: f32 = 22.0;
     pub const NAV: f32 = 220.0;
     pub const CONTROL: f32 = 28.0;
 }

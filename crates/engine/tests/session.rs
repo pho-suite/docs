@@ -286,6 +286,55 @@ fn blank_document_seed_is_private_and_new() {
 }
 
 #[test]
+fn import_image_copies_regular_bounded_files_and_rejects_unsafe_inputs() {
+    const PNG: &[u8] = &[
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68,
+        65, 84, 120, 218, 99, 252, 207, 192, 80, 15, 0, 5, 131, 2, 127, 149, 9, 252, 89, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+    ];
+    let dir = TestDir::new("image");
+    let doc = dir.user_doc("doc.odt", source_bytes());
+    let mut session = Session::open(dir.config(), "sess-image", &doc).unwrap_or_else(|error| panic!("open: {error}"));
+    let png = dir.user_doc("picture.png", PNG);
+    let imported = session.import_image(&png).unwrap_or_else(|error| panic!("import png: {error}"));
+    assert_eq!(imported.parent(), Some(session.session_dir()));
+    assert_eq!(imported.file_name().and_then(|name| name.to_str()), Some("image-0.png"));
+    assert_eq!(fs::read(&imported).unwrap_or_default(), PNG);
+    assert_eq!(fs::metadata(&imported).unwrap_or_else(|e| panic!("{e}")).permissions().mode() & 0o777, 0o600);
+    let second = session.import_image(&png).unwrap_or_else(|error| panic!("import second: {error}"));
+    assert_eq!(second.file_name().and_then(|name| name.to_str()), Some("image-1.png"));
+
+    let bad_ext = dir.user_doc("picture.svg", b"<svg/>");
+    assert!(matches!(session.import_image(&bad_ext), Err(EngineError::InvalidDocument(_))));
+    let empty = dir.user_doc("empty.png", b"");
+    assert!(matches!(session.import_image(&empty), Err(EngineError::InvalidDocument(_))));
+    let large = dir.user_doc("large.png", &vec![1u8; 10 * 1024 * 1024 + 1]);
+    assert!(matches!(session.import_image(&large), Err(EngineError::TooLarge(_))));
+    let link = dir.path().join("link.png");
+    symlink(&png, &link).unwrap_or_else(|error| panic!("{error}"));
+    assert!(matches!(session.import_image(&link), Err(EngineError::UnsafePath(_))));
+    let fifo = dir.path().join("pipe.png");
+    let status = std::process::Command::new("mkfifo").arg(&fifo).status().unwrap_or_else(|error| panic!("{error}"));
+    assert!(status.success());
+    assert!(matches!(session.import_image(&fifo), Err(EngineError::UnsafePath(_) | EngineError::Io(_))));
+    let dir_path = dir.path().join("folder.png");
+    fs::create_dir_all(&dir_path).unwrap_or_else(|error| panic!("{error}"));
+    assert!(matches!(session.import_image(&dir_path), Err(EngineError::UnsafePath(_))));
+    assert!(matches!(session.import_image(Path::new("relative.png")), Err(EngineError::UnsafePath(_))));
+    let seed_dir = dir.config().state_root.join("pho-docs-new");
+    fs::create_dir_all(&seed_dir).unwrap_or_else(|error| panic!("{error}"));
+    let protected = seed_dir.join("hidden.png");
+    fs::copy(&png, &protected).unwrap_or_else(|error| panic!("{error}"));
+    assert!(matches!(session.import_image(&protected), Err(EngineError::UnsafePath(_))));
+    let listing: Vec<_> = fs::read_dir(session.session_dir())
+        .unwrap_or_else(|error| panic!("{error}"))
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name.starts_with("image-"))
+        .collect();
+    assert_eq!(listing.len(), 2, "failed imports must not leave files: {listing:?}");
+}
+
+#[test]
 fn restore_draft_loads_draft_and_keeps_it_until_save_or_discard() {
     let dir = TestDir::new("restore");
     let destination = dir.user_doc("doc.odt", source_bytes());

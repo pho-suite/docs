@@ -2,7 +2,7 @@
 
 **English:** [PRODUCT.en.md](PRODUCT.en.md)
 
-**Cập nhật:** 2026-12-21. **Trạng thái:** kế hoạch/nguyên mẫu; đã có scaffold P1, P2 slice 1–3c và P3 slice a (ribbon Home, đồng bộ trạng thái, key tip, context menu, zoom/đếm từ thật) P3 slice b (chọn bàn phím modifier, AccessKit Text mode, menu Cửa sổ, nhiều đường dẫn CLI) và P3 slice c (Tìm/Thay thế, handoff chỉ Linux, bằng chứng gate P3) cùng P4 slice a (kế hoạch UI clean-room, command registry/placeholder disabled trung thực, tài liệu trống mới, pane Điều hướng/Kiểu, Ngắt trang, xem trước PDF); UX P4b/c còn dự kiến. Mô tả PHO Docs *là gì*,
+**Cập nhật:** 2026-12-21. **Trạng thái:** kế hoạch/nguyên mẫu; đã có scaffold P1, P2 slice 1–3c và P3 slice a (ribbon Home, đồng bộ trạng thái, key tip, context menu, zoom/đếm từ thật) P3 slice b (chọn bàn phím modifier, AccessKit Text mode, menu Cửa sổ, nhiều đường dẫn CLI) và P3 slice c (Tìm/Thay thế, handoff chỉ Linux, bằng chứng gate P3) và P4 slice a (kế hoạch UI clean-room, command registry/placeholder disabled trung thực, tài liệu trống mới, pane Điều hướng/Kiểu, Ngắt trang, xem trước PDF) và P4 slice b1 (Chèn bảng dialog + Chèn ảnh local đã validate, Orientation/Size đổi hình học thật, Ruler từ geometry trang LOK, Home căn phải/thụt lề/khoảng cách đoạn+dòng/sub-superscript/xoá định dạng/dấu định dạng) đã có; Link/Lề và P4b2/P4c vẫn disabled/dự kiến kèm blocker. Mô tả PHO Docs *là gì*,
 *người dùng sẽ làm được gì* và *những gì cố ý không làm*. Kế hoạch triển khai ở
 [BUILD-PLAN.vi.md](BUILD-PLAN.vi.md); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md);
 blueprint tương đương UI ở [UI-PLAN.vi.md](UI-PLAN.vi.md); quy trình ở
@@ -32,16 +32,20 @@ toàn bộ tab ribbon/contextual, pane, dialog, view, nhóm lệnh, hành vi UX,
 lộ trình P4a/b/c) ở [UI-PLAN.vi.md](UI-PLAN.vi.md); bề mặt cloud/account/add-in/macro/AI
 local-first được disabled kèm lý do hoặc thay bằng tương đương local, không mô phỏng.
 
-Nguyên mẫu hiện tại (P4a): shell clean-room tương đương Word desktop với command registry/trạng
-thái disabled trung thực, Backstage (File) làm điều hướng chính (Home/New/Open/Recent/Info/Save/
-Save As/Print/Export PDF/Options; Options disabled kèm lý do), Quick Access Toolbar, ribbon tab
-render từ registry, Navigation/Styles pane, tài liệu trống mới untitled (bắt buộc Save As), Tìm/
-Thay thế, Ngắt trang, PDF print preview (hộp thoại máy in OS để sau), một cửa sổ native mỗi tài
-liệu, tile canvas + relay văn bản/IME/phím/chuột, Lưu/Lưu thành/Xuất PDF, đóng dirty với Lưu/Không
-lưu/Huỷ, cảnh báo SourceChanged/recovery/lõi dừng, status bar và lưu/xuất TXT UTF-8; Copy/Cut/
-Paste text qua clipboard OS (chỉ text thuần, cap). Còn để sau: Table/Picture/Link, Layout lề/
-hướng/cỡ, References/Review sâu, ruler, view/pane/dialog bổ sung, lọc clipboard HTML/RTF,
-gọi engine bất đồng bộ, handoff ngoài Linux và smoke 3 OS.
+Nguyên mẫu hiện tại (P4b1): shell clean-room tương đương Word desktop với command registry và
+trạng thái disabled trung thực, Backstage (File) làm điều hướng chính (Home/New/Open/Recent/Info/
+Save/Save As/Print/Export PDF/Options; Options disabled kèm lý do), Quick Access Toolbar, ribbon
+render từ registry (Home, Insert, Layout, References, Review, View; Draw/Design/Mailings/Help vẫn
+dự kiến/disabled), Navigation/Styles pane, tài liệu trống mới untitled (bắt buộc Save As), Tìm/
+Thay thế, PDF print preview (hộp thoại máy in OS để sau), Ngắt trang/Chèn bảng/Chèn ảnh,
+Layout Orientation/Size, các lỗ hổng Home và Ruler từ callback cỡ trang thật. Blocker vẫn disabled
+kèm lý do: Hyperlink, lề trang, cỡ chữ tuyệt đối, thụt đầu dòng/phải, Cover/Blank Page. Một cửa
+sổ native mỗi tài liệu, tile canvas + relay văn bản/IME/phím/chuột, Lưu/Lưu thành/Xuất PDF, đóng
+dirty với Lưu/Không lưu/Huỷ, cảnh báo SourceChanged/recovery/lõi dừng, status bar, Copy/Cut/Paste
+text qua clipboard OS (chỉ text thuần, cap), recovery Restore/Discard/Keep, tự restart với breaker
+2 crash và lưu/xuất TXT UTF-8. Còn để sau: clipboard HTML/RTF giàu định dạng (`.uno:Paste` không
+dùng), gọi engine bất đồng bộ, native picker/Options (P4b2), References/Review/view sâu (P4c),
+handoff ngoài Linux và smoke 3 OS.
 
 1. **Backstage (File):** New, Open, Recent, Info, Save, Save As, Print, Export PDF, Options —
    lớp điều hướng File chính; New tạo tài liệu trống untitled, Open/Save/Save As/Export PDF/
@@ -57,12 +61,12 @@ gọi engine bất đồng bộ, handoff ngoài Linux và smoke 3 OS.
 |---|---|---|
 | Tài liệu | Mở/tạo/lưu ODT (định dạng gốc); nhập/xuất DOCX, RTF, TXT; recent; nhiều cửa sổ | Định dạng do LibreOffice hỗ trợ; roundtrip DOCX kiểm bằng tài liệu mẫu gốc |
 | Soạn thảo | Gõ tiếng Anh/Việt (IME), chọn/caret, undo/redo, clipboard, tìm/thay thế, zoom | Canvas render tile từ lõi LibreOffice |
-| Định dạng (Home) | Font, cỡ, B/I/U/gạch ngang, màu chữ, highlight, căn lề, list, styles gallery, line spacing; toggle đồng bộ trạng thái | Mọi lệnh qua command catalog → `.uno:*` |
-| Chèn | Bảng, ảnh, liên kết, page break, header/footer, ký hiệu | Ngắt trang chạy; Bảng/Ảnh/Liên kết disabled dự kiến P4b; ảnh không tự tải từ mạng |
-| Layout | Margins, orientation, page size, columns | — |
+| Định dạng (Home) | Font, cỡ, B/I/U/gạch ngang, màu chữ, highlight, căn lề, list, styles gallery, line spacing; toggle đồng bộ trạng thái | P4b1: căn phải, tăng/giảm thụt lề, thụt treo, tăng/giảm khoảng cách đoạn, line spacing Single/1.15/1.5/Double, Subscript/Superscript, Xoá định dạng, Dấu định dạng; cỡ tuyệt đối/thụt đầu dòng/phải disabled kèm blocker; mọi lệnh qua command catalog → `.uno:*` |
+| Chèn | Bảng, ảnh, liên kết, page break, header/footer, ký hiệu | P4b1: dialog Bảng (hàng×cột 1..20) và Chèn ảnh local đã validate (regular/không symlink/FIFO/≤10 MiB copy vào session) chạy; Ngắt trang chạy; Cover/Blank Page disabled P4b2; Link/Hyperlink blocked do LOK chỉ có dialog tương tác (disabled lý do); ảnh không tự tải từ mạng |
+| Layout | Margins, orientation, page size, columns | P4b1: Orientation Portrait/Landscape và cỡ A4/A5/Letter/Legal đổi hình học ODT/PDF thật; lề trang blocked (LOK dialog-only) disabled kèm lý do; cột/ngắt/hyphenation disabled P4c |
 | Tham chiếu | Mục lục (TOC), footnote/endnote | — |
 | Review | Kiểm chính tả, track changes, comments | Theo hỗ trợ của LOK; P0 xác nhận |
-| View | Ruler, Navigation pane, Styles pane, chế độ xem | Pane Điều hướng (dàn ý chữ giới hạn) và Kiểu chạy; thước/chế độ xem khác để P4b/c |
+| View | Ruler, Navigation pane, Styles pane, chế độ xem | Pane Điều hướng (dàn ý chữ giới hạn) và Kiểu chạy; P4b1 Ruler dùng geometry cỡ trang thật (không sửa lề); thước dọc/chế độ xem khác để P4b2/c |
 | In / PDF | Xem trước khi in, Export PDF | PDF tạo bởi lõi LibreOffice trong vùng state người dùng; hộp thoại máy in OS để sau |
 | Lưu & an toàn dữ liệu | Autosave (debounce, tắt được), recovery draft, ghi atomic, từ chối ghi đè khi file đĩa đổi (`SourceChanged`) | Không tự xoá dữ liệu |
 | Cài đặt | Theme, ngôn ngữ, autosave, font… lưu local | 0600, ghi atomic |

@@ -158,7 +158,6 @@
 	Templates are not available in this prototype yet.	Mẫu tài liệu chưa khả dụng trong bản nguyên mẫu này.
 	Text outline (bounded, read-only; heading jump is not available in this prototype).	Dàn ý chữ (có giới hạn, chỉ đọc; nhảy theo tiêu đề chưa khả dụng trong bản nguyên mẫu này).
 	The document core is stopped; close or reopen the document before using this command.	Lõi tài liệu đã dừng; hãy đóng hoặc mở lại tài liệu trước khi dùng lệnh này.
-	This command is not wired to the document backend yet (planned for P4b).	Lệnh này chưa được nối vào backend tài liệu (dự kiến P4b).
 	Paragraph	Đoạn văn
 	Editing	Sửa
 	History	Lịch sử
@@ -188,3 +187,47 @@
 	Table Design	Thiết kế bảng
 	Table Layout	Bố cục bảng
 	Picture Format	Định dạng ảnh
+	Absolute font size is disabled: pinned LibreOfficeKit's FontHeight command is a no-op (use Grow/Shrink).	Cỡ chữ tuyệt đối bị tắt: lệnh FontHeight của LibreOfficeKit ghim không có tác dụng (dùng Tăng/Giảm cỡ).
+	Absolute image path	Đường dẫn ảnh tuyệt đối
+	Columns (1-20)	Cột (1-20)
+	Double	Đôi
+	First-line and right indents are disabled: pinned LibreOfficeKit exposes no working non-interactive command.	Thụt đầu dòng và thụt phải bị tắt: LibreOfficeKit ghim không có lệnh phi tương tác hoạt động.
+	Hyperlink insertion is disabled: pinned LibreOfficeKit exposes only an interactive dialog, with no non-interactive insert schema.	Chèn siêu liên kết bị tắt: LibreOfficeKit ghim chỉ có hộp thoại tương tác, không có schema chèn phi tương tác.
+	Insert Picture	Chèn ảnh
+	Insert Table	Chèn bảng
+	Landscape orientation applied	Đã áp dụng hướng ngang
+	Local image path (PNG/JPEG/GIF/BMP, absolute, <=10 MiB)	Đường dẫn ảnh local (PNG/JPEG/GIF/BMP, tuyệt đối, <=10 MiB)
+	Page margins are disabled: pinned LibreOfficeKit exposes margin controls only through an interactive dialog.	Lề trang bị tắt: LibreOfficeKit ghim chỉ có điều khiển lề qua hộp thoại tương tác.
+	Page size set to {size}	Đã đặt cỡ trang {size}
+	Picture inserted	Đã chèn ảnh
+	Portrait orientation applied	Đã áp dụng hướng dọc
+	Rows (1-20)	Hàng (1-20)
+	Ruler (page size geometry from LibreOfficeKit; margin editing is unavailable)	Thước (hình học cỡ trang từ LibreOfficeKit; không sửa lề được)
+	Table inserted	Đã chèn bảng
+	The image is copied into the private session before insertion.	Ảnh được sao chép vào phiên riêng trước khi chèn.
+	This command is not implemented yet (planned for P4c or later).	Lệnh này chưa được làm (dự kiến P4c hoặc sau).
+	This command is planned for P4b2 and is not wired yet.	Lệnh này dự kiến cho P4b2 và chưa được nối.
+	Right	Phải
+	Increase Indent	Tăng thụt lề
+	Decrease Indent	Giảm thụt lề
+	Hanging Indent	Thụt treo
+	First line indent	Thụt đầu dòng
+	Right indent	Thụt phải
+	Increase paragraph spacing	Tăng khoảng cách đoạn
+	Decrease paragraph spacing	Giảm khoảng cách đoạn
+	Subscript	Chỉ số dưới
+	Superscript	Chỉ số trên
+	Clear formatting	Xoá định dạng
+	Formatting marks	Dấu định dạng
+	Font size	Cỡ chữ
+	Format Painter	Sao định dạng
+	Cover Page	Trang bìa
+	Blank Page	Trang trống
+	Portrait	Dọc
+	Landscape	Ngang
+	A4	A4
+	Letter	Letter
+	A5	A5
+	Legal	Legal
+	1.15	1.15
+	1.5	1.5

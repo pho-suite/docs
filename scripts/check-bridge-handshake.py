@@ -2,6 +2,7 @@
 """Smoke/integration tests for the C++ LOK bridge against the pinned cache."""
 import json
 import os
+import re
 import selectors
 import shutil
 import struct
@@ -124,7 +125,8 @@ class Bridge:
                 raise RuntimeError(f"unexpected shutdown reply: {reply}")
             break
         self.proc.stdin.close()
-        rc = self.proc.wait(timeout=10.0)
+        # CI's ASan LOK teardown can take longer than 10s after a large smoke session; still fail on a real hang.
+        rc = self.proc.wait(timeout=30.0)
         if rc != 0:
             raise RuntimeError(f"bridge exited {rc}: {b''.join(self.stderr_buf).decode(errors='replace')[:1000]}")
 
@@ -269,7 +271,6 @@ def run_document_and_negative_tests(bridge, session):
     expect_error(bridge, {"type": "command", "command": ".uno:DefaultBullet", "args": "{}"}, "invalid_args")
     expect_error(bridge, {"type": "command", "command": ".uno:RemoveBullets"}, "command_not_allowed")
     expect_error(bridge, {"type": "command", "command": ".uno:DefaultNumbering"}, "command_not_allowed")
-    expect_error(bridge, {"type": "command", "command": ".uno:SpacePara115"}, "command_not_allowed")
     expect_error(bridge, {"type": "command", "command": ".uno:Heading1ParaStyle"}, "command_not_allowed")
     expect_error(
         bridge,
@@ -308,8 +309,13 @@ def run_document_and_negative_tests(bridge, session):
         {"type": "command", "command": ".uno:CharBackColor", "args": '{"CharBackColor":{"type":"string","value":"yellow"}}'},
         "invalid_args",
     )
-    expect_error(bridge, {"type": "command", "command": ".uno:RightPara"}, "command_not_allowed")
+    for no_arg in (".uno:RightPara", ".uno:ControlCodes", ".uno:IncrementIndent", ".uno:DecrementIndent", ".uno:HangingIndent",
+                   ".uno:ParaspaceIncrease", ".uno:ParaspaceDecrease", ".uno:SpacePara2", ".uno:SpacePara115", ".uno:SubScript",
+                   ".uno:SuperScript", ".uno:ResetAttributes"):
+        expect_error(bridge, {"type": "command", "command": no_arg, "args": "{}"}, "invalid_args")
     expect_error(bridge, {"type": "command", "command": ".uno:FontHeight", "args": "{}"}, "command_not_allowed")
+    for blocked in (".uno:InsertHyperlink", ".uno:HyperlinkDialog", ".uno:PageMargin", ".uno:PageDialog", ".uno:InsertCoverPage"):
+        expect_error(bridge, {"type": "command", "command": blocked, "args": "{}"}, "command_not_allowed")
     expect_error(bridge, {"type": "command"}, "invalid_command")
 
     expect_error(bridge, {"type": "key", "event": "key_input", "char_code": 0, "key_code": 0x0405, "modifiers": 8}, "bad_key_event")
@@ -369,7 +375,43 @@ def run_document_and_negative_tests(bridge, session):
         )
     expect_error(bridge, {"type": "command", "command": ".uno:FindText", "args": "{}"}, "command_not_allowed")
     expect_error(bridge, {"type": "command", "command": ".uno:InsertPagebreak", "args": "{}"}, "invalid_args")
-    expect_error(bridge, {"type": "command", "command": ".uno:InsertTable", "args": "{}"}, "command_not_allowed")
+    for bad_table in ("{}", '{"Columns":{"type":"long","value":"0"},"Rows":{"type":"long","value":"2"}}',
+                      '{"Columns":{"type":"long","value":"3"},"Rows":{"type":"long","value":"21"}}',
+                      '{"Columns":{"type":"long","value":"-1"},"Rows":{"type":"long","value":"2"}}',
+                      '{"Rows":{"type":"long","value":"2"},"Columns":{"type":"long","value":"3"}}',
+                      '{"Columns":{"type":"long","value":"3"},"Rows":{"type":"long","value":"2"},"Width":{"type":"long","value":"1"}}'):
+        expect_error(bridge, {"type": "command", "command": ".uno:InsertTable", "args": bad_table}, "invalid_args")
+    for bad_size in ("{}", '{"PaperFormat":{"type":"long","value":"0"}}', '{"PaperFormat":{"type":"long","value":"99"}}',
+                     '{"PaperFormat":{"type":"string","value":"4"}}', '{"PaperFormat":{"type":"long","value":"4"},"Extra":{"type":"long","value":"1"}}'):
+        expect_error(bridge, {"type": "command", "command": ".uno:AttributePageSize", "args": bad_size}, "invalid_args")
+    for bad_page_style in ("Portrait", "Landscape", "Standard"):
+        expect_error(
+            bridge,
+            {"type": "command", "command": ".uno:StyleApply", "args": f'{{"Style":{{"type":"string","value":"{bad_page_style}"}},"FamilyName":{{"type":"string","value":"PageStyles"}}}}'},
+            "invalid_args",
+        )
+    for bad_orientation in ("{}", '{"isLandscape":{"type":"boolean","value":"maybe"}}', '{"isLandscape":{"type":"string","value":"true"}}',
+                            '{"IsLandscape":{"type":"boolean","value":"true"}}', '{"isLandscape":{"type":"boolean","value":"true"},"Extra":{"type":"long","value":"1"}}'):
+        expect_error(bridge, {"type": "command", "command": ".uno:Orientation", "args": bad_orientation}, "invalid_args")
+    expect_error(bridge, {"type": "command", "command": ".uno:Orientation"}, "invalid_args")
+    # Invalid graphic arguments: missing, outside session, symlink, wrong name/extension, empty/oversized.
+    (session / "image-bad.png").write_bytes(b"x")
+    (session / "image-abc.png").write_bytes(b"x")
+    (session / "image-9.png").write_bytes(b"x")
+    (session / "image-2.png").symlink_to(session / "source.odt")
+    with open(session / "image-4.png", "wb") as oversized:
+        oversized.truncate(10 * 1024 * 1024 + 1)
+    (session / "image-5.png").write_bytes(b"")
+    for bad_graphic in ("{}", f'{{"FileName":{{"type":"string","value":"{session / "image-1.png"}"}}}}',
+                        '{"FileName":{"type":"string","value":"relative.png"}}',
+                        f'{{"FileName":{{"type":"string","value":"{session / "source.odt"}"}}}}',
+                        f'{{"FileName":{{"type":"string","value":"{session / "image-bad.png"}"}}}}',
+                        f'{{"FileName":{{"type":"string","value":"{session / "image-abc.png"}"}}}}',
+                        f'{{"FileName":{{"type":"string","value":"{session / "image-2.png"}"}}}}',
+                        f'{{"FileName":{{"type":"string","value":"{session / "image-4.png"}"}}}}',
+                        f'{{"FileName":{{"type":"string","value":"{session / "image-5.png"}"}}}}',
+                        f'{{"FileName":{{"type":"string","value":"{session / "image-9.png"}"}},"Extra":{{"type":"string","value":"x"}}}}'):
+        expect_error(bridge, {"type": "command", "command": ".uno:InsertGraphic", "args": bad_graphic}, "invalid_args")
 
     # malformed JSON request frame is rejected without killing the bridge
     bad = b"{not-json}"
@@ -610,6 +652,147 @@ def run_blank_document_test(bridge_bin, lo_program, session, tmp):
         verify.close()
 
 
+P4B1_PNG = bytes([
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0,
+    13, 73, 68, 65, 84, 120, 218, 99, 252, 207, 192, 80, 15, 0, 5, 131, 2, 127, 149, 9, 252, 89, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66,
+    96, 130,
+])
+
+def run_p4b1_tests(bridge_bin, lo_program, session, tmp):
+    """Insert table/picture, Layout size/orientation, Home gaps and callbacks against cached LO."""
+    session = session.resolve()
+    (session / "image-1.png").write_bytes(P4B1_PNG)
+    bridge = Bridge(bridge_bin, lo_program, session, tmp / "profile-p4b1")
+    try:
+        reply, _, _ = bridge.request({"type": "hello", "protocol": 1, "client": "pho-docs-smoke/0.1.0"})
+        if reply.get("type") != "hello":
+            raise RuntimeError(f"p4b1 hello failed: {reply}")
+        reply, _, _ = bridge.request({"type": "open", "name": "source.odt"})
+        if reply.get("type") != "document_opened":
+            raise RuntimeError(f"p4b1 open failed: {reply}")
+
+        def cmd(command, args=None):
+            req = {"type": "command", "command": command}
+            if args is not None:
+                req["args"] = args
+            reply, events, _ = bridge.request(req)
+            if reply.get("type") != "accepted":
+                raise RuntimeError(f"p4b1 command {command} failed: {reply}")
+            return events
+
+        def save(name, fmt):
+            reply, _, _ = bridge.request({"type": "save", "name": name, "format": fmt})
+            if reply.get("type") != "saved" or reply.get("bytes", 0) <= 0:
+                raise RuntimeError(f"p4b1 save {name} failed: {reply}")
+            return (session / name).read_bytes()
+
+        def odt_text(name):
+            with zipfile.ZipFile(session / name) as odt:
+                return odt.read("content.xml").decode("utf-8", "replace") + odt.read("styles.xml").decode("utf-8", "replace")
+
+        def media_box(pdf_bytes):
+            m = re.search(rb"/MediaBox\s*\[0 0 ([0-9.]+) ([0-9.]+)\]", pdf_bytes)
+            if not m:
+                raise RuntimeError("PDF missing MediaBox")
+            return float(m.group(1)), float(m.group(2))
+
+        # Layout: paper size + strict .uno:Orientation isLandscape, preserving size across orientation.
+        def orientation(landscape):
+            cmd(".uno:Orientation", json.dumps({"isLandscape": {"type": "boolean", "value": "true" if landscape else "false"}}, separators=(",", ":")))
+
+        def set_size(code):
+            cmd(".uno:AttributePageSize", json.dumps({"PaperFormat": {"type": "long", "value": str(code)}}, separators=(",", ":")))
+
+        def expect_geometry(stem, landscape, width_in, height_in, pdf_w, pdf_h):
+            cmd_title = f"{stem}: "
+            save(stem + ".odt", "odt")
+            save(stem + ".pdf", "pdf")
+            xml = odt_text(stem + ".odt")
+            if f'fo:page-width="{width_in}"' not in xml or f'fo:page-height="{height_in}"' not in xml:
+                raise RuntimeError(cmd_title + f"ODT page size mismatch (want {width_in} x {height_in})")
+            wanted_orientation = 'style:print-orientation="landscape"' if landscape else 'style:print-orientation="portrait"'
+            # Both page layouts (if any) must agree with print-orientation entries; current layout uses requested orientation.
+            if wanted_orientation not in xml:
+                raise RuntimeError(cmd_title + f"ODT orientation mismatch: {wanted_orientation}")
+            w, h = media_box((session / (stem + ".pdf")).read_bytes())
+            if abs(w - pdf_w) > 1.5 or abs(h - pdf_h) > 1.5 or (w > h) != landscape:
+                raise RuntimeError(cmd_title + f"PDF MediaBox mismatch: got {w}x{h}, want {pdf_w}x{pdf_h} landscape={landscape}")
+
+        # A4 portrait -> A4 landscape -> change size while landscape -> A5/Legal -> back portrait.
+        set_size(4)
+        expect_geometry("p4b1-a4", False, "8.2681in", "11.6929in", 595.3, 841.9)
+        orientation(True)
+        expect_geometry("p4b1-a4-landscape", True, "11.6929in", "8.2681in", 841.9, 595.3)
+        set_size(8)
+        orientation(True)
+        expect_geometry("p4b1-letter-landscape", True, "11in", "8.5in", 792, 612)
+        set_size(5)
+        orientation(True)
+        expect_geometry("p4b1-a5-landscape", True, "8.2681in", "5.8272in", 595.3, 419.6)
+        set_size(9)
+        orientation(True)
+        expect_geometry("p4b1-legal-landscape", True, "14in", "8.5in", 1008, 612)
+        # Landscape -> portrait must keep Legal size; A5 size must persist across orientation toggles.
+        orientation(False)
+        expect_geometry("p4b1-legal-portrait", False, "8.5in", "14in", 612, 1008)
+        set_size(5)
+        orientation(False)
+        expect_geometry("p4b1-a5-portrait", False, "5.8272in", "8.2681in", 419.6, 595.3)
+        orientation(True)
+        expect_geometry("p4b1-a5-landscape-again", True, "8.2681in", "5.8272in", 595.3, 419.6)
+        orientation(False)
+        expect_geometry("p4b1-a5-portrait-again", False, "5.8272in", "8.2681in", 419.6, 595.3)
+
+        # Home gaps: right align, indent, paragraph spacing, subscript, Double spacing, clear formatting, marks.
+        cmd(".uno:SelectAll")
+        for c in (".uno:RightPara", ".uno:IncrementIndent", ".uno:ParaspaceIncrease", ".uno:SubScript"):
+            cmd(c)
+        save("p4b1-home.odt", "odt")
+        home = odt_text("p4b1-home.odt").lower()
+        for marker in ('fo:text-align="right"', 'fo:margin-left="0.7874in"', 'fo:margin-top="0.0398in"', 'fo:margin-bottom="0.0398in"', 'text-position="sub 58%"'):
+            if marker not in home:
+                raise RuntimeError(f"Home gap marker missing: {marker}")
+        cmd(".uno:SelectAll")
+        cmd(".uno:SpacePara2")
+        save("p4b1-double.odt", "odt")
+        if 'fo:line-height="200%"' not in odt_text("p4b1-double.odt").lower():
+            raise RuntimeError("Double line spacing was not applied")
+        cmd(".uno:SelectAll")
+        cmd(".uno:ResetAttributes")
+        save("p4b1-reset.odt", "odt")
+        reset = odt_text("p4b1-reset.odt").lower()
+        for marker in ('fo:text-align="right"', 'text-position="sub', 'fo:margin-top="0.0398in"'):
+            if marker in reset:
+                raise RuntimeError(f"Clear formatting left direct formatting: {marker}")
+        cmd(".uno:ControlCodes")
+        _, pump, _ = bridge.request({"type": "paint_tile", "width": 32, "height": 32, "x_twips": 0, "y_twips": 0})
+        if not any(ev.get("kind") == "LOK_CALLBACK_STATE_CHANGED" and ev.get("payload") == ".uno:ControlCodes=true" for ev in pump):
+            # callback may arrive on a later tile pump
+            _, pump2, _ = bridge.request({"type": "paint_tile", "width": 32, "height": 32, "x_twips": 0, "y_twips": 0})
+            if not any(ev.get("kind") == "LOK_CALLBACK_STATE_CHANGED" and ev.get("payload") == ".uno:ControlCodes=true" for ev in pump + pump2):
+                raise RuntimeError("ControlCodes state callback not observed")
+        # Insert table + picture on a fresh selection-free state.
+        cmd(".uno:SelectAll")
+        cmd(".uno:LeftPara")
+        cmd(".uno:IncrementIndent")
+        cmd(".uno:InsertTable", '{"Columns":{"type":"long","value":"3"},"Rows":{"type":"long","value":"2"}}')
+        save("p4b1-table.odt", "odt")
+        table_xml = odt_text("p4b1-table.odt")
+        if "<table:table" not in table_xml or 'table:number-columns-repeated="3"' not in table_xml or table_xml.count("<table:table-row") < 2:
+            raise RuntimeError("InsertTable did not create a 3x2 table")
+        cmd(".uno:InsertGraphic", json.dumps({"FileName": {"type": "string", "value": str(session / "image-1.png")}}, separators=(",", ":")))
+        save("p4b1-picture.odt", "odt")
+        picture_xml = odt_text("p4b1-picture.odt")
+        with zipfile.ZipFile(session / "p4b1-picture.odt") as odt:
+            if "<draw:image" not in picture_xml or not any(name.startswith("Pictures/") for name in odt.namelist()):
+                raise RuntimeError("InsertGraphic did not embed the image")
+        if save("p4b1-picture.pdf", "pdf")[:5] != b"%PDF-":
+            raise RuntimeError("picture PDF missing header")
+        bridge.shutdown()
+    finally:
+        bridge.close()
+
+
 def main():
     if len(sys.argv) != 3:
         sys.stderr.write("usage: check-bridge-handshake.py <bridge> <lo_program_dir>\n")
@@ -648,8 +831,9 @@ def main():
             finally:
                 verify.close()
             run_blank_document_test(bridge_bin, lo_program, session, tmp)
+            run_p4b1_tests(bridge_bin, lo_program, session, tmp)
             print(
-                f"BRIDGE LOK SMOKE PASS: opened/edited/saved/reopened {opened} formats + find/replace + blank seed/page break, tile/command/input/save-negative checks passed"
+                f"BRIDGE LOK SMOKE PASS: opened/edited/saved/reopened {opened} formats + find/replace + blank seed/page break + P4b1 table/picture/layout/home gaps, tile/command/input/save-negative checks passed"
             )
             return 0
         except Exception as error:

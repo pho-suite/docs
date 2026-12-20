@@ -25,6 +25,7 @@
 #include <unistd.h>
 #endif
 #include <map>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <system_error>
@@ -42,6 +43,7 @@ constexpr int kProtocolVersion = 1;
 constexpr std::uint32_t kMaxTileDimension = 1024;
 constexpr std::size_t kMaxTileBytes = static_cast<std::size_t>(4u) * 1024u * 1024u;
 constexpr std::size_t kMaxArgsBytes = 4096;
+constexpr std::uintmax_t kMaxImageBytes = std::uintmax_t{10} * 1024u * 1024u;
 constexpr std::size_t kMaxExtTextBytes = 4096;
 constexpr std::size_t kMaxFileNameBytes = 128;
 constexpr std::size_t kMaxEvents = 64;
@@ -404,9 +406,11 @@ struct CallbackEvent {
     std::string payload;
 };
 
+std::mutex g_events_mutex;
 std::vector<CallbackEvent> g_events;
 
 void bridge_callback(int type, const char *payload, void *) {
+    std::lock_guard<std::mutex> lock(g_events_mutex);
     if (g_events.size() >= kMaxEvents)
         return;
     const char *kind = lokCallbackTypeToString(type);
@@ -415,20 +419,27 @@ void bridge_callback(int type, const char *payload, void *) {
 }
 
 bool flush_events() {
-    for (const auto &event : g_events) {
+    std::vector<CallbackEvent> events;
+    {
+        std::lock_guard<std::mutex> lock(g_events_mutex);
+        events.swap(g_events);
+    }
+    for (const auto &event : events) {
         const std::string state =
             "{\"type\":\"callback\",\"kind\":\"" + escape_json(event.kind) + "\",\"payload\":\"" + escape_json(event.payload) + "\"}";
         if (!write_frame(state, kKindState))
             return false;
     }
-    g_events.clear();
     return true;
 }
 
 bool send_json(const std::string &payload) { return write_frame(payload, kKindJson); }
 
 bool send_error(const std::string &code, const std::string &message) {
-    g_events.clear();
+    {
+        std::lock_guard<std::mutex> lock(g_events_mutex);
+        g_events.clear();
+    }
     return send_json("{\"type\":\"error\",\"code\":\"" + escape_json(code) + "\",\"message\":\"" + escape_json(message) + "\"}");
 }
 
@@ -676,8 +687,32 @@ struct BridgeState {
 
 bool is_no_arg_command(const std::string &command) {
     static const char *const kNoArg[] = {
-        ".uno:SelectAll",   ".uno:Undo",          ".uno:Redo",       ".uno:Copy",        ".uno:Cut",  ".uno:LeftPara", ".uno:CenterPara",
-        ".uno:JustifyPara", ".uno:DefaultBullet", ".uno:SpacePara1", ".uno:SpacePara15", ".uno:Grow", ".uno:Shrink",   ".uno:InsertPagebreak",
+        ".uno:SelectAll",
+        ".uno:Undo",
+        ".uno:Redo",
+        ".uno:Copy",
+        ".uno:Cut",
+        ".uno:LeftPara",
+        ".uno:CenterPara",
+        ".uno:RightPara",
+        ".uno:JustifyPara",
+        ".uno:DefaultBullet",
+        ".uno:SpacePara1",
+        ".uno:SpacePara15",
+        ".uno:SpacePara115",
+        ".uno:SpacePara2",
+        ".uno:Grow",
+        ".uno:Shrink",
+        ".uno:InsertPagebreak",
+        ".uno:IncrementIndent",
+        ".uno:DecrementIndent",
+        ".uno:HangingIndent",
+        ".uno:ParaspaceIncrease",
+        ".uno:ParaspaceDecrease",
+        ".uno:SubScript",
+        ".uno:SuperScript",
+        ".uno:ResetAttributes",
+        ".uno:ControlCodes",
     };
     for (const char *name : kNoArg) {
         if (command == name)
@@ -691,7 +726,8 @@ bool known_command(const std::string &command) {
         return true;
     return command == ".uno:Bold" || command == ".uno:Italic" || command == ".uno:Underline" || command == ".uno:Strikeout" ||
            command == ".uno:CharFontName" || command == ".uno:FontColor" || command == ".uno:CharBackColor" || command == ".uno:StyleApply" ||
-           command == ".uno:ExecuteSearch";
+           command == ".uno:ExecuteSearch" || command == ".uno:InsertTable" || command == ".uno:InsertGraphic" ||
+           command == ".uno:AttributePageSize" || command == ".uno:Orientation";
 }
 
 struct ArgSchema {
@@ -790,7 +826,111 @@ bool parse_execute_search_args(const std::string &args) {
     return pos == args.size();
 }
 
-bool check_command_args(const std::string &command, const std::map<std::string, JsonScalar> &request, std::string &error) {
+std::optional<int> parse_long_value(const std::string &args, std::size_t &pos) {
+    const std::size_t start = pos;
+    int value = 0;
+    while (pos < args.size() && args[pos] >= '0' && args[pos] <= '9') {
+        if (pos - start >= 2)
+            return std::nullopt;
+        value = value * 10 + (args[pos] - '0');
+        ++pos;
+    }
+    if (pos == start)
+        return std::nullopt;
+    return value;
+}
+
+bool expect_text(const std::string &args, std::size_t &pos, const char *literal) {
+    const std::string wanted(literal);
+    if (args.compare(pos, wanted.size(), wanted) != 0)
+        return false;
+    pos += wanted.size();
+    return true;
+}
+
+bool parse_insert_table_args(const std::string &args) {
+    std::size_t pos = 0;
+    if (!expect_text(args, pos, "{\"Columns\":{\"type\":\"long\",\"value\":\""))
+        return false;
+    const auto columns = parse_long_value(args, pos);
+    if (!columns || !expect_text(args, pos, "\"},\"Rows\":{\"type\":\"long\",\"value\":\""))
+        return false;
+    const auto rows = parse_long_value(args, pos);
+    if (!rows || !expect_text(args, pos, "\"}}") || pos != args.size())
+        return false;
+    return *columns >= 1 && *columns <= 20 && *rows >= 1 && *rows <= 20;
+}
+
+bool parse_attribute_page_size_args(const std::string &args) {
+    std::size_t pos = 0;
+    if (!expect_text(args, pos, "{\"PaperFormat\":{\"type\":\"long\",\"value\":\""))
+        return false;
+    const auto format = parse_long_value(args, pos);
+    if (!format || !expect_text(args, pos, "\"}}") || pos != args.size())
+        return false;
+    return *format == 4 || *format == 5 || *format == 8 || *format == 9;
+}
+
+bool parse_insert_graphic_args(const std::string &args, std::string &value) {
+    const std::string prefix = "{\"FileName\":{\"type\":\"string\",\"value\":\"";
+    const std::string suffix = "\"}}";
+    if (args.size() <= prefix.size() + suffix.size() || args.compare(0, prefix.size(), prefix) != 0 ||
+        args.compare(args.size() - suffix.size(), suffix.size(), suffix) != 0)
+        return false;
+    value = args.substr(prefix.size(), args.size() - prefix.size() - suffix.size());
+    if (value.empty() || value.size() > 4096)
+        return false;
+    for (std::size_t i = 0; i < value.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(value[i]);
+        if (c < 0x20u || c == 0x7Fu || c == '"' || c == '\\')
+            return false;
+        if (c == 0xC2u && i + 1 < value.size()) {
+            const unsigned char next = static_cast<unsigned char>(value[i + 1]);
+            if (next >= 0x80u && next <= 0x9Fu)
+                return false;
+        }
+    }
+    return true;
+}
+
+bool valid_session_image(const std::string &raw, const fs::path &session_dir) {
+    std::error_code ec;
+    const fs::path path(raw);
+    if (!path.is_absolute() || path.filename().empty())
+        return false;
+    for (const auto &component : path) {
+        if (component == "." || component == "..")
+            return false;
+    }
+    const std::string name = path.filename().string();
+    const std::string prefix = "image-";
+    if (name.rfind(prefix, 0) != 0)
+        return false;
+    const std::size_t dot = name.rfind('.');
+    if (dot == std::string::npos || dot <= prefix.size())
+        return false;
+    for (std::size_t i = prefix.size(); i < dot; ++i) {
+        if (name[i] < '0' || name[i] > '9')
+            return false;
+    }
+    const std::string ext = name.substr(dot + 1);
+    if (ext != "png" && ext != "jpg" && ext != "jpeg" && ext != "gif" && ext != "bmp")
+        return false;
+    const fs::path parent = fs::weakly_canonical(path.parent_path(), ec);
+    if (ec)
+        return false;
+    const fs::path session = fs::weakly_canonical(session_dir, ec);
+    if (ec || parent != session)
+        return false;
+    const auto status = fs::symlink_status(path, ec);
+    if (ec || !fs::is_regular_file(status))
+        return false;
+    const std::uintmax_t size = fs::file_size(path, ec);
+    return !ec && size > 0 && size <= kMaxImageBytes;
+}
+
+bool check_command_args(const std::string &command, const std::map<std::string, JsonScalar> &request, const fs::path &session_dir,
+                        std::string &error) {
     if (!known_command(command)) {
         error = "command is not in the .uno allowlist";
         return false;
@@ -823,6 +963,36 @@ bool check_command_args(const std::string &command, const std::map<std::string, 
     if (command == ".uno:StyleApply") {
         if (!is_allowed_style_apply(args)) {
             error = "style arguments do not match the allowlist";
+            return false;
+        }
+        return true;
+    }
+    if (command == ".uno:InsertTable") {
+        if (!parse_insert_table_args(args)) {
+            error = "table arguments do not match the allowlist schema";
+            return false;
+        }
+        return true;
+    }
+    if (command == ".uno:AttributePageSize") {
+        if (!parse_attribute_page_size_args(args)) {
+            error = "page size arguments do not match the allowlist schema";
+            return false;
+        }
+        return true;
+    }
+    if (command == ".uno:Orientation") {
+        std::string value;
+        if (!typed_arg(args, ArgSchema{"isLandscape", "boolean"}, value) || (value != "true" && value != "false")) {
+            error = "orientation arguments do not match the allowlist schema";
+            return false;
+        }
+        return true;
+    }
+    if (command == ".uno:InsertGraphic") {
+        std::string file_name;
+        if (!parse_insert_graphic_args(args, file_name) || !valid_session_image(file_name, session_dir)) {
+            error = "graphic arguments are not a validated session image";
             return false;
         }
         return true;
@@ -1198,7 +1368,7 @@ int main(int argc, char **argv) {
                 continue;
             }
             std::string arg_error;
-            if (!check_command_args(command, request, arg_error)) {
+            if (!check_command_args(command, request, state.session_dir, arg_error)) {
                 (void)send_error("invalid_args", arg_error);
                 continue;
             }

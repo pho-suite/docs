@@ -20,8 +20,8 @@ use crate::commands::{
     contextual_tabs, ribbon_groups,
 };
 use crate::document::{
-    AUTOSAVE_DELAY, Alignment, BackstagePage, DocumentWindow, FONT_FAMILIES, HIGHLIGHTS, LineSpacing, Notice, ParagraphStyle, PathPanelKind,
-    RibbonTab, TEXT_COLORS, TWIPS_PER_PIXEL, key_edits, lok_key_code,
+    AUTOSAVE_DELAY, Alignment, BackstagePage, DocumentWindow, FONT_FAMILIES, HIGHLIGHTS, InsertPanel, LineSpacing, Notice, PageOrientation, PageSize,
+    ParagraphStyle, PathPanelKind, RibbonTab, TEXT_COLORS, TWIPS_PER_PIXEL, key_edits, lok_key_code,
 };
 use crate::i18n;
 use crate::theme;
@@ -568,6 +568,20 @@ enum ToolbarAction {
     ToggleStylesPane,
     NewBlank,
     PrintPreview,
+    SubScript,
+    SuperScript,
+    IndentIncrease,
+    IndentDecrease,
+    HangingIndent,
+    ParagraphSpacingIncrease,
+    ParagraphSpacingDecrease,
+    ClearFormatting,
+    FormattingMarks,
+    InsertTableDialog,
+    InsertPictureDialog,
+    Orientation(PageOrientation),
+    PageSize(PageSize),
+    ToggleRuler,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -802,6 +816,10 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         }
     });
 
+    if document.repaint_requested {
+        document.repaint_requested = false;
+        ui.ctx().request_repaint();
+    }
     run_autosave_if_due(document, ui);
     if let Some(action) = canvas_action {
         return Some(action);
@@ -1123,6 +1141,90 @@ fn run_autosave_if_due(document: &mut DocumentWindow, ui: &mut Ui) {
     }
 }
 
+fn show_insert_panel(document: &mut DocumentWindow, ui: &mut Ui) {
+    let Some(panel) = document.insert_panel.clone() else { return };
+    let mut open = true;
+    let mut submit = false;
+    let mut cancel = false;
+    let mut edited = panel.clone();
+    let title = match panel {
+        InsertPanel::Table { .. } => i18n::t("Insert Table"),
+        InsertPanel::Picture { .. } => i18n::t("Insert Picture"),
+    };
+    let _shown = Dialog::new(title).pad(Pad::Control).opened(Bind::bound(&mut open)).show(ui, |ui, _cx| {
+        let measuring = pho_ui::runtime::measure::active(ui.ctx());
+        let draw = |ui: &mut Ui, edited: &mut InsertPanel, submit: &mut bool, cancel: &mut bool| {
+            match edited {
+                InsertPanel::Table { rows, columns } => {
+                    ui.label(i18n::t("Rows (1-20)"));
+                    ui.add(egui::TextEdit::singleline(rows).desired_width(80.0));
+                    ui.label(i18n::t("Columns (1-20)"));
+                    ui.add(egui::TextEdit::singleline(columns).desired_width(80.0));
+                }
+                InsertPanel::Picture { path } => {
+                    ui.label(i18n::t("Local image path (PNG/JPEG/GIF/BMP, absolute, <=10 MiB)"));
+                    ui.add(egui::TextEdit::singleline(path).desired_width(480.0).hint_text(i18n::t("Absolute image path")));
+                    ui.label(
+                        RichText::new(i18n::t("The image is copied into the private session before insertion."))
+                            .color(theme::tokens(ui).text_secondary),
+                    );
+                }
+            }
+            ui.add_space(theme::spacing::MD);
+            ui.horizontal(|ui| {
+                if button(ui, i18n::t("Insert"), Variant::PRIMARY) {
+                    *submit = true;
+                }
+                if button(ui, i18n::t("Cancel"), Variant::GHOST) {
+                    *cancel = true;
+                }
+            });
+        };
+        if measuring {
+            ui.push_id("measuring", |ui| {
+                let mut ignored_submit = false;
+                let mut ignored_cancel = false;
+                draw(ui, &mut edited, &mut ignored_submit, &mut ignored_cancel);
+            });
+        } else {
+            draw(ui, &mut edited, &mut submit, &mut cancel);
+        }
+        let _ = ui.allocate_space(egui::vec2(1.0, theme::spacing::MD));
+    });
+    if cancel || (!open && !submit) {
+        document.close_insert_panel();
+        return;
+    }
+    if !submit {
+        document.insert_panel = Some(edited);
+        return;
+    }
+    let result = match &edited {
+        InsertPanel::Table { rows, columns } => match (rows.trim().parse::<u32>(), columns.trim().parse::<u32>()) {
+            (Ok(rows), Ok(columns)) => document.insert_table(columns, rows),
+            _ => Err(EngineError::InvalidDocument("table columns and rows must be whole numbers 1..=20".into())),
+        },
+        InsertPanel::Picture { path } => {
+            let trimmed = path.trim();
+            if trimmed.is_empty() {
+                Err(EngineError::InvalidDocument("image path is empty".into()))
+            } else {
+                document.insert_picture(Path::new(trimmed))
+            }
+        }
+    };
+    match result {
+        Ok(()) => {
+            document.close_insert_panel();
+            paint_if_needed(document);
+        }
+        Err(error) => {
+            document.insert_panel = Some(edited);
+            document.handle_error(error);
+        }
+    }
+}
+
 fn show_overlays(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction> {
     if document.recovery_dialog {
         match show_recovery_dialog(document, ui) {
@@ -1172,6 +1274,7 @@ fn show_overlays(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction
             CloseReply::Open => {}
         }
     }
+    show_insert_panel(document, ui);
     if let Some(notice) = document.dialog.clone() {
         let output = Alert::new(notice.title, notice.body).show(ui);
         if output.closed.is_some() {
@@ -1260,6 +1363,29 @@ fn apply_toolbar_action(document: &mut DocumentWindow, action: ToolbarAction, ct
             document.open_backstage(BackstagePage::Print);
             ctx.request_repaint();
         }
+        ToolbarAction::SubScript => after_format(document, |d| d.toggle_subscript()),
+        ToolbarAction::SuperScript => after_format(document, |d| d.toggle_superscript()),
+        ToolbarAction::IndentIncrease => after_format(document, |d| d.adjust_indent(true)),
+        ToolbarAction::IndentDecrease => after_format(document, |d| d.adjust_indent(false)),
+        ToolbarAction::HangingIndent => after_format(document, |d| d.hanging_indent()),
+        ToolbarAction::ParagraphSpacingIncrease => after_format(document, |d| d.adjust_paragraph_spacing(true)),
+        ToolbarAction::ParagraphSpacingDecrease => after_format(document, |d| d.adjust_paragraph_spacing(false)),
+        ToolbarAction::ClearFormatting => after_format(document, |d| d.clear_formatting()),
+        ToolbarAction::FormattingMarks => after_format(document, |d| d.toggle_formatting_marks()),
+        ToolbarAction::InsertTableDialog => {
+            document.open_insert_table();
+            ctx.request_repaint();
+        }
+        ToolbarAction::InsertPictureDialog => {
+            document.open_insert_picture();
+            ctx.request_repaint();
+        }
+        ToolbarAction::Orientation(orientation) => after_format(document, |d| d.set_page_orientation(orientation)),
+        ToolbarAction::PageSize(size) => after_format(document, |d| d.set_page_size(size)),
+        ToolbarAction::ToggleRuler => {
+            document.toggle_ruler();
+            ctx.request_repaint();
+        }
     }
     None
 }
@@ -1273,11 +1399,18 @@ fn run_command(document: &mut DocumentWindow, command: &str, args: Option<String
 }
 
 fn paint_if_needed(document: &mut DocumentWindow) {
-    if document.needs_paint
-        && !document.core_crashed
-        && let Err(error) = document.refresh_tiles()
-    {
-        document.handle_error(error);
+    if !document.needs_paint || document.core_crashed {
+        return;
+    }
+    for _ in 0..2 {
+        let before = (document.document_width_px, document.document_height_px);
+        if let Err(error) = document.refresh_tiles() {
+            document.handle_error(error);
+            return;
+        }
+        if (document.document_width_px, document.document_height_px) == before {
+            break;
+        }
     }
 }
 
@@ -1324,9 +1457,14 @@ fn command_active(document: &DocumentWindow, id: CommandId) -> bool {
         CommandId::Strikeout => document.format.strikeout,
         CommandId::AlignLeft => document.format.alignment == Alignment::Left,
         CommandId::AlignCenter => document.format.alignment == Alignment::Center,
+        CommandId::AlignRight => document.format.alignment == Alignment::Right,
         CommandId::AlignJustify => document.format.alignment == Alignment::Justify,
+        CommandId::SubScript => document.format.subscript,
+        CommandId::SuperScript => document.format.superscript,
+        CommandId::FormattingMarks => document.format.control_codes,
         CommandId::ToggleNavPane => document.nav_open,
         CommandId::ToggleStylesPane => document.styles_open,
+        CommandId::Ruler => document.ruler_open,
         _ => false,
     }
 }
@@ -1349,9 +1487,28 @@ fn toolbar_action_for_command(id: CommandId) -> Option<ToolbarAction> {
         CommandId::ShrinkFont => ToolbarAction::ShrinkFont,
         CommandId::AlignLeft => ToolbarAction::Align(Alignment::Left),
         CommandId::AlignCenter => ToolbarAction::Align(Alignment::Center),
+        CommandId::AlignRight => ToolbarAction::Align(Alignment::Right),
         CommandId::AlignJustify => ToolbarAction::Align(Alignment::Justify),
         CommandId::Bullet => ToolbarAction::Bullet,
         CommandId::Numbering => ToolbarAction::Numbering,
+        CommandId::IndentIncrease => ToolbarAction::IndentIncrease,
+        CommandId::IndentDecrease => ToolbarAction::IndentDecrease,
+        CommandId::HangingIndent => ToolbarAction::HangingIndent,
+        CommandId::ParagraphSpacingIncrease => ToolbarAction::ParagraphSpacingIncrease,
+        CommandId::ParagraphSpacingDecrease => ToolbarAction::ParagraphSpacingDecrease,
+        CommandId::SubScript => ToolbarAction::SubScript,
+        CommandId::SuperScript => ToolbarAction::SuperScript,
+        CommandId::ClearFormatting => ToolbarAction::ClearFormatting,
+        CommandId::FormattingMarks => ToolbarAction::FormattingMarks,
+        CommandId::InsertTable => ToolbarAction::InsertTableDialog,
+        CommandId::InsertPicture => ToolbarAction::InsertPictureDialog,
+        CommandId::OrientationLandscape => ToolbarAction::Orientation(PageOrientation::Landscape),
+        CommandId::OrientationPortrait => ToolbarAction::Orientation(PageOrientation::Portrait),
+        CommandId::PageSizeA4 => ToolbarAction::PageSize(PageSize::A4),
+        CommandId::PageSizeLetter => ToolbarAction::PageSize(PageSize::Letter),
+        CommandId::PageSizeA5 => ToolbarAction::PageSize(PageSize::A5),
+        CommandId::PageSizeLegal => ToolbarAction::PageSize(PageSize::Legal),
+        CommandId::Ruler => ToolbarAction::ToggleRuler,
         CommandId::ZoomOut => ToolbarAction::ZoomOut,
         CommandId::ZoomIn => ToolbarAction::ZoomIn,
         CommandId::ZoomReset => ToolbarAction::ZoomReset,
@@ -1647,16 +1804,54 @@ fn render_text_fallback(document: &mut DocumentWindow, ui: &mut Ui) {
     });
 }
 
+fn render_ruler(document: &DocumentWindow, ui: &mut Ui) {
+    let tokens = theme::tokens(ui);
+    let available = (ui.available_width() - theme::spacing::SM).max(1.0);
+    let page_width = (document.document_width_px as f32 * document.zoom).max(1.0);
+    let width = page_width.min(available);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, theme::size::RULER), egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), i18n::t("Ruler")));
+    response.on_hover_text(i18n::t("Ruler (page size geometry from LibreOfficeKit; margin editing is unavailable)"));
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 0.0, tokens.raised);
+    let baseline = rect.bottom() - 1.0;
+    painter.line_segment([egui::pos2(rect.left(), baseline), egui::pos2(rect.right(), baseline)], egui::Stroke::new(1.0, tokens.separator));
+    let inch = 96.0 * document.zoom;
+    if inch >= 8.0 {
+        let mut x = rect.left();
+        let mut inches = 0;
+        while x <= rect.right() + 0.5 {
+            let major = inches % 4 == 0;
+            let height = if major { theme::size::RULER * 0.55 } else { theme::size::RULER * 0.3 };
+            painter.line_segment([egui::pos2(x, baseline), egui::pos2(x, baseline - height)], egui::Stroke::new(1.0, tokens.separator));
+            x += inch;
+            inches += 1;
+        }
+    }
+    if let Some(metrics) = document.ruler_metrics
+        && metrics.page_width > 0.0
+    {
+        let width = rect.width();
+        for margin in [metrics.margin1, metrics.margin2] {
+            let x = rect.left() + (margin / metrics.page_width).clamp(0.0, 1.0) * width;
+            painter.line_segment([egui::pos2(x, rect.top()), egui::pos2(x, baseline)], egui::Stroke::new(1.0, tokens.accent));
+        }
+    }
+}
+
 fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction> {
     let ctx = ui.ctx().clone();
     let mut doc_action: Option<DocAction> = None;
+    if document.ruler_open {
+        render_ruler(document, ui);
+    }
     egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
         let (extent_width, extent_height) = document.rendered_extent_px();
         let size = egui::vec2(extent_width as f32 * document.zoom, extent_height as f32 * document.zoom).max(egui::vec2(1.0, 1.0));
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Document, ui.is_enabled(), i18n::t("Document canvas")));
 
-        let blocked = document.close_dialog || document.dialog.is_some() || document.action_panel.is_some();
+        let blocked = document.close_dialog || document.dialog.is_some() || document.action_panel.is_some() || document.insert_panel.is_some();
         if !blocked {
             doc_action = process_canvas_input(document, ui, rect);
         }
@@ -2716,6 +2911,128 @@ mod tests {
         assert!(fs::read(&preview).unwrap_or_default().starts_with(b"%PDF-"));
         drop(workspace);
         assert!(!preview.exists(), "owned preview PDF is cleaned on close");
+    }
+
+    #[test]
+    fn p4b1_insert_layout_home_gaps_and_ruler_geometry() {
+        const PNG: &[u8] = &[
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73,
+            68, 65, 84, 120, 218, 99, 252, 207, 192, 80, 15, 0, 5, 131, 2, 127, 149, 9, 252, 89, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+        ];
+        let dir = TestDir::new("p4b1");
+        let mut workspace = Workspace::new(None, Some(dir.config()));
+        let path = dir.user_doc("p4b1.odt", source_bytes());
+        let id = workspace.open_path(&path).unwrap_or_else(|error| panic!("open: {error}"));
+        let image = dir.user_doc("pic.png", PNG);
+        let bad_image = dir.user_doc("pic.svg", b"<svg/>");
+        let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        assert!(!document.format.bold);
+        let selected = document.selected_text().unwrap_or_else(|error| panic!("selection: {error}"));
+        assert_eq!(selected.as_deref(), Some("fake"));
+        assert!(document.format.bold, "selection State reply callbacks must be applied");
+        document.open_insert_table();
+        assert!(matches!(&document.insert_panel, Some(InsertPanel::Table { rows, columns }) if rows == "2" && columns == "3"));
+        document.close_insert_panel();
+        document.open_insert_picture();
+        assert!(matches!(&document.insert_panel, Some(InsertPanel::Picture { path }) if path.is_empty()));
+        document.close_insert_panel();
+        assert!(matches!(document.insert_table(0, 2), Err(EngineError::InvalidDocument(_))));
+        assert!(matches!(document.insert_table(3, 21), Err(EngineError::InvalidDocument(_))));
+        assert!(!document.is_dirty());
+        document.insert_table(3, 2).unwrap_or_else(|error| panic!("table: {error}"));
+        assert!(document.is_dirty());
+        document.insert_picture(&image).unwrap_or_else(|error| panic!("picture: {error}"));
+        let session_dir = dir.path().join("state/pho-docs/session").join(&document.session_id);
+        let imported = session_dir.join("image-0.png");
+        assert_eq!(fs::read(&imported).unwrap_or_default(), PNG);
+        assert!(matches!(document.insert_picture(&bad_image), Err(EngineError::InvalidDocument(_))));
+        document.send_command(".uno:TestFailInsertGraphic", None).unwrap_or_else(|error| panic!("fail flag: {error}"));
+        assert!(matches!(document.insert_picture(&image), Err(EngineError::Bridge { .. })));
+        let images: Vec<_> = fs::read_dir(&session_dir)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .filter_map(Result::ok)
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| name.starts_with("image-"))
+            .collect();
+        assert_eq!(images, vec!["image-0.png".to_owned()], "failed InsertGraphic cleans imported image");
+        document.set_page_size(PageSize::A4).unwrap_or_else(|error| panic!("size: {error}"));
+        assert_eq!(document.page_size, Some(PageSize::A4));
+        assert_eq!(document.status.as_deref(), Some("Page size set to A4"));
+        document.set_page_orientation(PageOrientation::Landscape).unwrap_or_else(|error| panic!("orientation: {error}"));
+        assert_eq!(document.page_orientation, PageOrientation::Landscape);
+        assert_eq!(document.status.as_deref(), Some("Landscape orientation applied"));
+        document.set_page_size(PageSize::Letter).unwrap_or_else(|error| panic!("size in landscape: {error}"));
+        assert_eq!(document.page_size, Some(PageSize::Letter));
+        assert_eq!(document.page_orientation, PageOrientation::Landscape);
+        document.set_page_orientation(PageOrientation::Portrait).unwrap_or_else(|error| panic!("portrait: {error}"));
+        assert_eq!(document.page_orientation, PageOrientation::Portrait);
+        assert_eq!(document.page_size, Some(PageSize::Letter));
+
+        document.set_alignment(Alignment::Right).unwrap_or_else(|error| panic!("align right: {error}"));
+        assert_eq!(document.format.alignment, Alignment::Right);
+        document.adjust_indent(true).unwrap_or_else(|error| panic!("indent: {error}"));
+        document.adjust_indent(false).unwrap_or_else(|error| panic!("outdent: {error}"));
+        document.hanging_indent().unwrap_or_else(|error| panic!("hanging: {error}"));
+        document.adjust_paragraph_spacing(true).unwrap_or_else(|error| panic!("spacing up: {error}"));
+        document.adjust_paragraph_spacing(false).unwrap_or_else(|error| panic!("spacing down: {error}"));
+        document.toggle_subscript().unwrap_or_else(|error| panic!("sub: {error}"));
+        assert!(document.format.subscript && !document.format.superscript);
+        document.toggle_superscript().unwrap_or_else(|error| panic!("super: {error}"));
+        assert!(document.format.superscript && !document.format.subscript);
+        document.apply_line_spacing(LineSpacing::Double).unwrap_or_else(|error| panic!("double: {error}"));
+        assert_eq!(document.format.line_spacing, LineSpacing::Double);
+        document.apply_paragraph_style(ParagraphStyle::Heading1).unwrap_or_else(|error| panic!("style: {error}"));
+        document.set_font_name("STIXGeneral").unwrap_or_else(|error| panic!("font: {error}"));
+        document.toggle_numbering().unwrap_or_else(|error| panic!("numbering: {error}"));
+        document.toggle_bullet().unwrap_or_else(|error| panic!("bullet: {error}"));
+        document.toggle_formatting_marks().unwrap_or_else(|error| panic!("marks: {error}"));
+        assert!(document.format.control_codes && document.format.bullet && !document.format.numbering);
+        document.clear_formatting().unwrap_or_else(|error| panic!("clear: {error}"));
+        assert!(!document.format.bold && document.format.alignment == Alignment::Left && document.format.line_spacing == LineSpacing::Single);
+        assert!(!document.format.subscript && !document.format.superscript);
+        assert_eq!(document.format.font_name, "Noto Sans");
+        assert!(!document.format.bullet && !document.format.numbering);
+        assert_eq!(document.format.style, ParagraphStyle::Heading1, "paragraph style is kept");
+        assert!(document.format.control_codes, "view toggle is kept");
+        document.toggle_formatting_marks().unwrap_or_else(|error| panic!("marks off: {error}"));
+        assert!(!document.format.control_codes);
+
+        assert!(!document.ruler_open);
+        document.toggle_ruler();
+        assert!(document.ruler_open);
+        document.send_command(".uno:TestDocumentSize", None).unwrap_or_else(|error| panic!("size callback: {error}"));
+        assert_eq!((document.document_width_px, document.document_height_px), (1094, 854));
+        document.repaint_requested = false;
+        document.send_command(".uno:TestRulerUpdate", None).unwrap_or_else(|error| panic!("ruler callback: {error}"));
+        let metrics = document.ruler_metrics.unwrap_or_else(|| panic!("ruler metrics"));
+        assert_eq!((metrics.margin1, metrics.margin2, metrics.page_width), (1440.0, 1440.0, 12240.0));
+        assert!(document.repaint_requested);
+        document.repaint_requested = false;
+        document.send_command(".uno:TestRulerUpdateZero", None).unwrap_or_else(|error| panic!("ruler zero: {error}"));
+        assert!(document.ruler_metrics.is_none(), "zero ruler metrics clear stale margins");
+        assert!(document.repaint_requested);
+        document.toggle_ruler();
+        assert!(!document.ruler_open);
+        drop(workspace);
+
+        let quoted = TestDir::new("image-path");
+        let mut quoted_config = quoted.config();
+        quoted_config.state_root = quoted.path().join("state\"quoted");
+        let mut quoted_workspace = Workspace::new(None, Some(quoted_config));
+        let quoted_doc = quoted.user_doc("quoted.odt", source_bytes());
+        let qid = quoted_workspace.open_path(&quoted_doc).unwrap_or_else(|error| panic!("open quoted: {error}"));
+        let qdoc = quoted_workspace.windows.get_mut(qid).unwrap_or_else(|| panic!("quoted window"));
+        let qpng = quoted.user_doc("pic.png", PNG);
+        assert!(matches!(qdoc.insert_picture(&qpng), Err(EngineError::InvalidDocument(_))));
+        let qsession = quoted.path().join("state\"quoted/pho-docs/session").join(&qdoc.session_id);
+        let images: Vec<_> = fs::read_dir(&qsession)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .filter_map(Result::ok)
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| name.starts_with("image-"))
+            .collect();
+        assert!(images.is_empty(), "destination path is validated before image import");
+        drop(quoted_workspace);
     }
 
     #[cfg(target_os = "linux")]
