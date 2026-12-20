@@ -109,8 +109,9 @@ Code rules and checks for the scaffold:
   `crates/ui-egui/i18n/vi/pho-docs.tsv`; missing rows fall back to English.
 - Assets and dependency provenance are recorded in `ATTRIBUTION.md`, `NOTICE`, `docs/LIBRARIES.*`
   and `Cargo.lock`; never add a dependency or change a pin in an ordinary code PR (R3, human only).
-- The slice 3b Office-style UI calls only `pho-docs-engine` (never the bridge directly, and no raw
-  OS clipboard into `.uno:Paste`). The P2 supervisor (slices 1–2) passes `SAL_NON_APPLICATION_FONT_USE=1` and
+- The slice 3b Office-style UI calls only `pho-docs-engine` (`Session::forward`; it builds
+  `pho-docs-protocol` request values directly as an internal workspace edge, never talks to the
+  bridge directly, and sends no raw OS clipboard into `.uno:Paste`). The P2 supervisor (slices 1–2) passes `SAL_NON_APPLICATION_FONT_USE=1` and
   `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf` (A6), pins `HOME`/`TMP*`/`XDG_*` to the
   session dir, passes the explicit `-env:UserInstallation=file://…` profile URL, writes the
   hardened profile config and keeps placement in memory until the hardened `Store` rev lands;

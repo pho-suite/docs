@@ -48,7 +48,7 @@
 	The bundled sample document could not be located.	Không tìm thấy tài liệu mẫu đi kèm.
 	The document core stopped unexpectedly. A recovery draft is kept when possible; restarting the core is not implemented yet. Close the window and reopen the document.	Lõi tài liệu dừng bất ngờ. Bản nháp khôi phục được giữ khi có thể; khởi động lại lõi chưa được làm. Hãy đóng cửa sổ và mở lại tài liệu.
 	The document could not be opened: {detail}	Không thể mở tài liệu: {detail}
-	The file on disk changed after it was opened. Overwriting is blocked to protect the external changes. Use Save As to keep your work in a new file; your recovery draft is kept.	Tệp trên đĩa đã thay đổi sau khi mở. Ghi đè bị chặn để bảo vệ thay đổi bên ngoài. Hãy dùng Lưu thành để giữ công việc trong tệp mới; bản nháp khôi phục của bạn được giữ.
+	The file on disk changed after it was opened, or the destination changed before writing. Overwriting is blocked to protect external changes. Use Save As to keep your work in a new file; your recovery draft is kept.	Tệp trên đĩa đã thay đổi sau khi mở, hoặc đích đã đổi trước khi ghi. Ghi đè bị chặn để bảo vệ thay đổi bên ngoài. Hãy dùng Lưu thành để giữ công việc trong tệp mới; bản nháp khôi phục của bạn được giữ.
 	The operation failed: {detail}	Thao tác thất bại: {detail}
 	The recovery draft could not be written: {detail}	Không ghi được bản nháp khôi phục: {detail}
 	Underline	Gạch chân

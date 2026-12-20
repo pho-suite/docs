@@ -161,10 +161,15 @@ pub(crate) struct DocumentWindow {
 impl DocumentWindow {
     /// Opens the file through the engine and paints the initial tile grid.
     pub(crate) fn open(config: EngineConfig, session_id: String, path: &Path) -> Result<Self, EngineError> {
-        let session = Session::open(config, session_id.clone(), path)?;
+        let mut session = Session::open(config, session_id.clone(), path)?;
         let info = session.document_info().clone();
-        let width_px = pixels_for_twips(info.width_twips)?;
-        let height_px = pixels_for_twips(info.height_twips)?;
+        let (width_px, height_px) = match (pixels_for_twips(info.width_twips), pixels_for_twips(info.height_twips)) {
+            (Ok(width), Ok(height)) => (width, height),
+            (width, height) => {
+                let _ = session.close();
+                return Err(width.err().or_else(|| height.err()).unwrap_or_else(|| EngineError::InvalidReply("invalid document size".into())));
+            }
+        };
         let name = session.destination().file_name().and_then(|name| name.to_str()).unwrap_or("Untitled").to_owned();
         let destination = session.destination().to_path_buf();
         let mut document = Self {
@@ -241,6 +246,7 @@ impl DocumentWindow {
         let rows = self.document_height_px.div_ceil(tile_size);
         let mut tiles = Vec::new();
         let mut truncated = false;
+        self.needs_paint = false;
         'grid: for row in 0..rows {
             for col in 0..cols {
                 if tiles.len() >= MAX_TILES {
@@ -270,7 +276,6 @@ impl DocumentWindow {
         }
         self.tiles = tiles;
         self.tile_truncated = truncated;
-        self.needs_paint = false;
         Ok(())
     }
 
@@ -297,9 +302,11 @@ impl DocumentWindow {
         }
         for chunk in utf8_chunks(text, MAX_EXT_TEXT_BYTES.min(4000)) {
             let reply = self.session.forward(BridgeRequest::ExtTextInput { event: ExtTextInputKind::Input, text: chunk.to_owned() })?;
-            expect_accepted(reply)?;
+            let events = expect_accepted(reply)?;
+            self.apply_events(events);
             let reply = self.session.forward(BridgeRequest::ExtTextInput { event: ExtTextInputKind::End, text: String::new() })?;
-            expect_accepted(reply)?;
+            let events = expect_accepted(reply)?;
+            self.apply_events(events);
         }
         self.mark_edited();
         Ok(())
@@ -308,7 +315,8 @@ impl DocumentWindow {
     /// Relays one non-text key (Backspace, Delete, arrows, Enter, ...) with a VCL key code.
     pub(crate) fn send_key(&mut self, event: KeyEventKind, key_code: u32, edits: bool) -> Result<(), EngineError> {
         let reply = self.session.forward(BridgeRequest::Key { event, char_code: 0, key_code })?;
-        expect_accepted(reply)?;
+        let events = expect_accepted(reply)?;
+        self.apply_events(events);
         if edits && event == KeyEventKind::KeyInput {
             self.mark_edited();
         } else {
@@ -319,7 +327,8 @@ impl DocumentWindow {
 
     pub(crate) fn send_mouse(&mut self, event: MouseEventKind, x: i32, y: i32, count: i32, button: i32, modifiers: i32) -> Result<(), EngineError> {
         let reply = self.session.forward(BridgeRequest::Mouse { event, x, y, count, button, modifiers })?;
-        expect_accepted(reply)?;
+        let events = expect_accepted(reply)?;
+        self.apply_events(events);
         self.needs_paint = true;
         Ok(())
     }
@@ -327,7 +336,8 @@ impl DocumentWindow {
     /// Relays one allowlisted `.uno:*` command (Copy/Cut/Undo/Redo/SelectAll/Bold/Italic/Underline).
     pub(crate) fn send_command(&mut self, command: &str, args: Option<String>) -> Result<(), EngineError> {
         let reply = self.session.forward(BridgeRequest::Command { command: command.to_owned(), args })?;
-        expect_accepted(reply)?;
+        let events = expect_accepted(reply)?;
+        self.apply_events(events);
         if is_mutating_command(command) {
             self.mark_edited();
         } else {
@@ -412,11 +422,20 @@ impl DocumentWindow {
         if now.saturating_duration_since(last) < AUTOSAVE_DELAY {
             return Ok(false);
         }
-        self.last_edit = None;
         if self.core_crashed {
+            self.last_edit = None;
             return Ok(false);
         }
-        self.session.autosave()
+        match self.session.autosave() {
+            Ok(saved) => {
+                self.last_edit = None;
+                Ok(saved)
+            }
+            Err(error) => {
+                self.last_edit = Some(Instant::now());
+                Err(error)
+            }
+        }
     }
 
     pub(crate) fn discard_draft(&mut self) -> Result<(), EngineError> {
@@ -431,11 +450,16 @@ impl DocumentWindow {
     pub(crate) fn handle_error(&mut self, error: EngineError) -> Notice {
         let notice = match &error {
             EngineError::SourceChanged => {
-                let _ = self.session.autosave();
+                if let Err(recovery_error) = self.session.autosave()
+                    && matches!(recovery_error, EngineError::Core(_) | EngineError::Protocol(_) | EngineError::InvalidReply(_))
+                {
+                    self.core_crashed = true;
+                    let _ = self.session.record_core_crash();
+                }
                 Notice {
                     title: i18n::t("Source file changed").to_owned(),
                     body: i18n::t(
-                        "The file on disk changed after it was opened. Overwriting is blocked to protect the external changes. Use Save As to keep your work in a new file; your recovery draft is kept.",
+                        "The file on disk changed after it was opened, or the destination changed before writing. Overwriting is blocked to protect external changes. Use Save As to keep your work in a new file; your recovery draft is kept.",
                     )
                     .to_owned(),
                 }
@@ -494,9 +518,9 @@ impl DocumentWindow {
     }
 }
 
-fn expect_accepted(reply: BridgeReply) -> Result<(), EngineError> {
+fn expect_accepted(reply: BridgeReply) -> Result<Vec<BridgeEvent>, EngineError> {
     if matches!(reply.response, BridgeResponse::Accepted { .. }) {
-        Ok(())
+        Ok(reply.events)
     } else {
         Err(EngineError::InvalidReply(format!("unexpected bridge reply: {:?}", reply.response)))
     }

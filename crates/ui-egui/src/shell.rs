@@ -323,7 +323,7 @@ impl Workspace {
                     Ok(_) => {}
                     Err(error) => {
                         if let Some(document) = self.windows.get_mut(id) {
-                            document.handle_error(error);
+                            show_open_error(document, error);
                         }
                     }
                 },
@@ -1119,6 +1119,13 @@ fn open_error_notice(error: EngineError) -> Notice {
     }
 }
 
+/// Errors opening another document belong to that open action, not to the current document's core.
+fn show_open_error(document: &mut DocumentWindow, error: EngineError) {
+    let notice = open_error_notice(error);
+    document.status = Some(notice.title.clone());
+    document.dialog = Some(notice);
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use std::fs;
@@ -1213,6 +1220,11 @@ mod tests {
             assert!(document.action_panel.is_none());
             document.leave_backstage();
             assert!(document.backstage.is_none());
+            show_open_error(document, EngineError::Protocol(ProtocolError::ZeroLength));
+            assert!(!document.core_crashed);
+            assert_eq!(document.dialog.as_ref().map(|notice| notice.title.as_str()), Some("Could not open document"));
+            document.insert_text("still editable").unwrap_or_else(|error| panic!("text after open failure: {error}"));
+            assert!(document.is_dirty());
         }
 
         let second = workspace.open_path(&second_path).unwrap_or_else(|error| panic!("open second: {error}"));
