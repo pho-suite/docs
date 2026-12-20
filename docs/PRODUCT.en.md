@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [PRODUCT.vi.md](PRODUCT.vi.md)
 
-**Updated:** 2026-12-21. **Status:** plan/prototype; P1 scaffold, P2 slices 1–3c and P3 slice a (Home editing ribbon/state sync/key tips/context menu/real zoom+word controls) and P3 slice b (keyboard selection modifiers, AccessKit Text mode fallback, Window menu, multi-path startup) exist; P3c+ UX pending. This file says what PHO Docs *is*,
+**Updated:** 2026-12-21. **Status:** plan/prototype; P1 scaffold, P2 slices 1–3c and P3 slice a (Home editing ribbon/state sync/key tips/context menu/real zoom+word controls) and P3 slice b (keyboard selection modifiers, AccessKit Text mode fallback, Window menu, multi-path startup) and P3 slice c (Find/Replace via `.uno:ExecuteSearch`, Linux-only handoff channel) exist; P4+ UX pending. This file says what PHO Docs *is*,
 *what users will be able to do* and *what it deliberately does not do*. The build plan is in
 [BUILD-PLAN.en.md](BUILD-PLAN.en.md); architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md);
 the process is in [SECURE-SDLC.en.md](SECURE-SDLC.en.md).
@@ -18,7 +18,7 @@ A **local-first, single-user** word processor for PHO Suite:
   Toolbar, key tips, shortcuts) as a clean-room implementation — no Microsoft assets or trademarks;
 - a document is a file on disk; no account, no upload; macros are always off.
 
-## 2. Interface and experience (planned, with P2 3b/3c + P3 slices a/b prototype path)
+## 2. Interface and experience (planned, with P2 3b/3c + P3 slices a/b/c prototype path)
 
 **Decision (2026-12-20):** the whole UI follows Microsoft Office desktop as a clean-room
 behavioural target — not Typeset. PHO Docs builds its own Backstage, Quick Access Toolbar, ribbon

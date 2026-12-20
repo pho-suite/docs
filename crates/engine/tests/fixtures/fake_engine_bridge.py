@@ -7,6 +7,7 @@ from pathlib import Path
 
 session_dir = None
 truncated_state = False
+selected_text = "fake"
 args = sys.argv[1:]
 i = 0
 while i < len(args):
@@ -92,6 +93,20 @@ while True:
         send({"type": "accepted", "operation": "mouse"})
     elif mtype == "command":
         command = message.get("command")
+        if command == ".uno:ExecuteSearch":
+            try:
+                parsed = json.loads(message.get("args", "{}"))
+            except Exception:
+                parsed = {}
+            query = parsed.get("SearchItem.SearchString", {}).get("value", "")
+            cmd = parsed.get("SearchItem.Command", {}).get("value", "")
+            truncated_state = False
+            if cmd in ("2", "3"):
+                selected_text = ""
+            else:
+                selected_text = "" if "missing" in query.lower() else query
+            send({"type": "accepted", "operation": "command"})
+            continue
         if command == ".uno:TestCrash":
             raise SystemExit(9)
         if command == ".uno:TestStateTruncated":
@@ -155,7 +170,7 @@ while True:
         send({"type": "accepted", "operation": "command"})
     elif mtype == "state":
         send({"type": "callback", "kind": "LOK_CALLBACK_STATE_CHANGED", "payload": ".uno:Bold=true"}, kind=2)
-        send({"type": "state", "selection": "fake", "truncated": truncated_state})
+        send({"type": "state", "selection": selected_text, "truncated": truncated_state})
     elif mtype == "shutdown":
         send({"type": "bye"})
         break

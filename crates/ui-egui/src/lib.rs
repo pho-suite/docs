@@ -9,12 +9,15 @@ use pho_window::policy::{self, Backend, Decision, TitleBarPref};
 use pho_window::restore::Store;
 
 mod document;
+mod handoff;
 mod i18n;
 mod shell;
 mod theme;
 
 /// Technical application id used by the window and the craft-ui runtime.
 pub const APP_ID: &str = "pho-docs";
+
+pub use handoff::{HandoffServer, PreparedHandoff, prepare_handoff};
 
 /// The craft-window prefix for the per-app title bar override (`PHO_DOCS_TITLEBAR`).
 pub fn decide_frame() -> Decision {
@@ -61,11 +64,13 @@ pub struct PhoDocsApp {
 
 impl PhoDocsApp {
     /// Creates the shell and installs theme, runtime and the system language.
-    pub fn new(cc: &eframe::CreationContext<'_>, decision: Decision, initial_paths: Vec<PathBuf>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, decision: Decision, initial_paths: Vec<PathBuf>, handoff: Option<HandoffServer>) -> Self {
         i18n::use_system_language();
         install_runtime(&cc.egui_ctx, decision, i18n::language());
         theme::install(&cc.egui_ctx);
-        Self { workspace: shell::Workspace::new_with_paths(initial_paths, None) }
+        let mut workspace = shell::Workspace::new_with_paths(initial_paths, None);
+        workspace.attach_handoff(handoff);
+        Self { workspace }
     }
 }
 

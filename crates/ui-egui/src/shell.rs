@@ -35,6 +35,8 @@ pub(crate) struct Workspace {
     root_dialog: Option<Notice>,
     root_status: Option<String>,
     backstage_page: BackstagePage,
+    #[cfg(target_os = "linux")]
+    handoff: Option<crate::handoff::HandoffServer>,
 }
 
 impl Workspace {
@@ -56,12 +58,58 @@ impl Workspace {
             root_dialog: None,
             root_status: None,
             backstage_page: BackstagePage::Home,
+            #[cfg(target_os = "linux")]
+            handoff: None,
         }
     }
+
+    pub(crate) fn attach_handoff(&mut self, server: Option<crate::handoff::HandoffServer>) {
+        #[cfg(target_os = "linux")]
+        {
+            self.handoff = server;
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = server;
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn poll_handoffs(&mut self) {
+        let events = match &mut self.handoff {
+            Some(server) => server.poll(),
+            None => return,
+        };
+        for event in events {
+            if let Some(error) = event.error {
+                self.root_dialog = Some(Notice {
+                    title: i18n::t("Document handoff failed").to_owned(),
+                    body: i18n::tf("The document handoff request was rejected: {detail}", &[("detail", &error)]),
+                });
+            }
+            for path in event.paths {
+                match self.open_path(&path) {
+                    Ok(id) => {
+                        self.windows.focus(id);
+                        self.root_status = Some(i18n::t("Opened a document from another launch").to_owned());
+                    }
+                    Err(error) => self.root_dialog = Some(open_error_notice(error)),
+                }
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn poll_handoffs(&mut self) {}
 
     /// Runs startup (CLI/sample open), draws the root Home window and shows each document viewport.
     pub(crate) fn show(&mut self, ui: &mut Ui) {
         self.startup();
+        self.poll_handoffs();
+        #[cfg(target_os = "linux")]
+        if self.handoff.is_some() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+        }
         let ctx = ui.ctx().clone();
         self.show_root(ui);
         self.show_documents(&ctx);
@@ -432,6 +480,15 @@ enum ToolbarAction {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FindAction {
+    Next,
+    Previous,
+    Replace,
+    ReplaceAll,
+    Close,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum UnsavedChoice {
     Save,
     Discard,
@@ -467,6 +524,13 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         run_autosave_if_due(document, ui);
         let close = show_overlays(document, ui);
         return close.or(action);
+    }
+
+    let open_find = ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::F));
+    let open_replace = ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::H));
+    if open_find || open_replace {
+        document.open_find(open_replace);
+        ui.ctx().request_repaint();
     }
 
     let mut toolbar: Option<ToolbarAction> = None;
@@ -538,6 +602,19 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         }
         ui.add_space(theme::spacing::XS);
     });
+
+    if document.find_open {
+        let mut find_action: Option<FindAction> = None;
+        render_find_bar(document, ui, &mut find_action);
+        if let Some(action) = find_action {
+            apply_find_action(document, action);
+            ui.ctx().request_repaint();
+        }
+        if document.find_open && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            document.close_find();
+            ui.ctx().request_repaint();
+        }
+    }
 
     if let Some(tab) = tab_request {
         document.active_tab = tab;
@@ -627,6 +704,79 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         return Some(DocAction::Focus(target));
     }
     show_overlays(document, ui)
+}
+
+fn render_find_bar(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Option<FindAction>) {
+    let tokens = theme::tokens(ui);
+    let mut focused = false;
+    egui::Panel::top(("pho-docs-find-bar", &document.session_id)).show_separator_line(true).show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(i18n::t("Find")).strong().color(tokens.text_primary));
+            let query = ui.add(egui::TextEdit::singleline(&mut document.find_query).desired_width(180.0).hint_text(i18n::t("Find text")));
+            if document.find_focus_query {
+                query.request_focus();
+                document.find_focus_query = false;
+            }
+            if query.has_focus() {
+                focused = true;
+            }
+            if button(ui, i18n::t("Previous"), Variant::GHOST) {
+                *action = Some(FindAction::Previous);
+            }
+            if button(ui, i18n::t("Next"), Variant::GHOST) {
+                *action = Some(FindAction::Next);
+            }
+            if document.find_replace {
+                ui.separator();
+                ui.label(RichText::new(i18n::t("Replace")).color(tokens.text_secondary));
+                let replacement =
+                    ui.add(egui::TextEdit::singleline(&mut document.find_replacement).desired_width(180.0).hint_text(i18n::t("Replace with")));
+                if replacement.has_focus() {
+                    focused = true;
+                }
+                if button(ui, i18n::t("Replace"), Variant::GHOST) {
+                    *action = Some(FindAction::Replace);
+                }
+                if button(ui, i18n::t("Replace All"), Variant::GHOST) {
+                    *action = Some(FindAction::ReplaceAll);
+                }
+            }
+            if button(ui, i18n::t("Close"), Variant::GHOST) {
+                *action = Some(FindAction::Close);
+            }
+            if focused {
+                if ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                    *action = Some(if ui.input(|input| input.modifiers.shift) { FindAction::Previous } else { FindAction::Next });
+                }
+                if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                    *action = Some(FindAction::Close);
+                }
+            }
+            if let Some(status) = &document.find_status {
+                ui.separator();
+                ui.label(RichText::new(status).color(tokens.text_secondary));
+            }
+        });
+    });
+    document.find_text_focused = focused;
+}
+
+fn apply_find_action(document: &mut DocumentWindow, action: FindAction) {
+    let result = match action {
+        FindAction::Next => document.find_next(false).map(|_| ()),
+        FindAction::Previous => document.find_next(true).map(|_| ()),
+        FindAction::Replace => document.replace_current().map(|_| ()),
+        FindAction::ReplaceAll => document.replace_all(),
+        FindAction::Close => {
+            document.close_find();
+            Ok(())
+        }
+    };
+    if let Err(error) = result {
+        document.handle_error(error);
+    } else if !matches!(action, FindAction::Close) {
+        paint_if_needed(document);
+    }
 }
 
 fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut Ui, menu: &WindowMenu) -> Option<DocAction> {
@@ -1306,6 +1456,9 @@ fn process_canvas_input(document: &mut DocumentWindow, ui: &mut Ui, rect: egui::
     }
 
     for event in events {
+        if find_owns_canvas_event(document, &event) {
+            continue;
+        }
         if let egui::Event::Key { key, pressed: true, modifiers, .. } = &event {
             if matches!(key, egui::Key::AltLeft | egui::Key::AltRight) {
                 document.toggle_key_tips();
@@ -1360,6 +1513,19 @@ fn process_canvas_input(document: &mut DocumentWindow, ui: &mut Ui, rect: egui::
         }
     }
     paint_if_needed(document);
+}
+
+/// While Find is open, canvas shortcuts/pointer keep working; only typed key/text/IME/paste
+/// input aimed at the focused find fields is withheld, and Escape is never forwarded to the canvas.
+fn find_owns_canvas_event(document: &DocumentWindow, event: &egui::Event) -> bool {
+    if !document.find_open {
+        return false;
+    }
+    match event {
+        egui::Event::Key { key: egui::Key::Escape, .. } => true,
+        egui::Event::Text(_) | egui::Event::Key { .. } | egui::Event::Ime(_) | egui::Event::Paste(_) => document.find_text_focused,
+        _ => false,
+    }
 }
 
 fn key_tip_action(document: &mut DocumentWindow, key: egui::Key) -> bool {
@@ -1549,7 +1715,7 @@ fn button(ui: &mut Ui, label: &str, variant: Variant) -> bool {
     Button::new(label.to_owned()).variant(variant).size(ControlSize::Sm).show(ui).clicked()
 }
 
-fn absolute_path(path: &Path) -> Result<PathBuf, EngineError> {
+pub(crate) fn absolute_path(path: &Path) -> Result<PathBuf, EngineError> {
     let joined = if path.is_absolute() { path.to_path_buf() } else { std::env::current_dir()?.join(path) };
     let mut clean = PathBuf::new();
     for component in joined.components() {
@@ -1565,7 +1731,7 @@ fn env_path(name: &str) -> Option<PathBuf> {
     std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from)
 }
 
-fn state_root() -> Result<PathBuf, EngineError> {
+pub(crate) fn state_root() -> Result<PathBuf, EngineError> {
     if let Some(path) = env_path("PHO_DOCS_STATE_DIR") {
         return Ok(path);
     }
@@ -2011,5 +2177,97 @@ mod tests {
         let notice = workspace.root_dialog.clone().unwrap_or_else(|| panic!("error notice"));
         assert_eq!(notice.title, "Could not open document");
         assert!(notice.body.contains("1 more document(s) could not be opened"), "{}", notice.body);
+    }
+    #[test]
+    fn find_replace_state_and_validation() {
+        let dir = TestDir::new("find");
+        let mut workspace = Workspace::new(None, Some(dir.config()));
+        let path = dir.user_doc("find.odt", source_bytes());
+        let id = workspace.open_path(&path).unwrap_or_else(|error| panic!("open: {error}"));
+        let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        document.open_find(false);
+        assert!(document.find_open && !document.find_replace);
+        document.find_query = "Hello".into();
+        assert!(document.find_next(false).unwrap_or_else(|error| panic!("find: {error}")));
+        assert_eq!(document.find_status.as_deref(), Some("Match found"));
+        document.find_query = "missing".into();
+        assert!(!document.find_next(false).unwrap_or_else(|error| panic!("find missing: {error}")));
+        assert_eq!(document.find_status.as_deref(), Some("No matches"));
+
+        assert!(!document.is_dirty());
+        document.open_find(true);
+        document.find_query = "xin chào".into();
+        document.find_replacement = "tạm biệt".into();
+        assert!(document.replace_current().unwrap_or_else(|error| panic!("replace: {error}")));
+        assert!(document.is_dirty());
+        assert_eq!(document.find_status.as_deref(), Some("Replaced 1 match"));
+        document.replace_all().unwrap_or_else(|error| panic!("replace all: {error}"));
+        assert_eq!(document.find_status.as_deref(), Some("Replaced all matches"));
+        document.find_query = "bad\"quote".into();
+        let error = document.find_next(false).err().unwrap_or_else(|| panic!("bad query must fail"));
+        assert!(matches!(error, EngineError::InvalidDocument(_)), "{error}");
+
+        // Replacement validation only gates replace; a bad replacement must not block Search.
+        document.find_query = "Hello".into();
+        document.find_replacement = "bad\"replace".into();
+        assert!(document.find_next(false).unwrap_or_else(|error| panic!("search with bad replacement: {error}")));
+        assert!(matches!(document.replace_current(), Err(EngineError::InvalidDocument(_))));
+        document.find_replacement = "Xin chào".into();
+
+        // A large selection (truncated at the clipboard-copy cap) still matches via direct selection_text.
+        document.send_command(".uno:TestStateTruncated", None).unwrap_or_else(|error| panic!("truncated setup: {error}"));
+        assert!(document.replace_current().unwrap_or_else(|error| panic!("large selection replace: {error}")));
+
+        // Escape closes the find bar and clears text-focus state.
+        document.find_text_focused = true;
+        document.close_find();
+        assert!(!document.find_open && !document.find_text_focused && !document.find_focus_query);
+    }
+    #[test]
+    fn find_event_gating_keeps_canvas_shortcuts_and_swallows_escape() {
+        let dir = TestDir::new("find-events");
+        let mut workspace = Workspace::new(None, Some(dir.config()));
+        let path = dir.user_doc("events.odt", source_bytes());
+        let id = workspace.open_path(&path).unwrap_or_else(|error| panic!("open: {error}"));
+        let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        let text = egui::Event::Text("a".into());
+        let key = egui::Event::Key { key: egui::Key::A, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        let escape = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        let paste = egui::Event::Paste("x".into());
+        let pointer = egui::Event::PointerMoved(egui::pos2(1.0, 1.0));
+        assert!(!find_owns_canvas_event(document, &text));
+        document.open_find(false);
+        assert!(!find_owns_canvas_event(document, &text), "unfocused find bar keeps canvas typing alive");
+        assert!(!find_owns_canvas_event(document, &key), "canvas shortcuts stay active while find is open");
+        assert!(!find_owns_canvas_event(document, &pointer));
+        assert!(find_owns_canvas_event(document, &escape), "Escape must never reach the canvas");
+        document.find_text_focused = true;
+        assert!(find_owns_canvas_event(document, &text));
+        assert!(find_owns_canvas_event(document, &key));
+        assert!(find_owns_canvas_event(document, &paste));
+        assert!(!find_owns_canvas_event(document, &pointer));
+        document.close_find();
+        assert!(!find_owns_canvas_event(document, &escape));
+        assert!(!find_owns_canvas_event(document, &text));
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn handoff_opens_document_in_running_workspace() {
+        let dir = TestDir::new("handoff-ui");
+        let state = dir.path().join("state");
+        let config = dir.config();
+        let server = pho_docs_engine::HandoffServer::bind(&state).unwrap_or_else(|error| panic!("bind: {error}"));
+        let socket = pho_docs_engine::socket_path(&state);
+        let mut workspace = Workspace::new_with_paths(Vec::new(), Some(config));
+        workspace.attach_handoff(Some(server));
+        let doc = dir.user_doc("handed.odt", source_bytes());
+        pho_docs_engine::send_handoff(&state, std::slice::from_ref(&doc)).unwrap_or_else(|error| panic!("send: {error}"));
+        workspace.poll_handoffs();
+        assert_eq!(workspace.windows.len(), 1, "handoff opens the path in the running workspace");
+        let (_, document) = workspace.windows.iter().next().unwrap_or_else(|| panic!("window"));
+        assert_eq!(document.name, "handed.odt");
+        assert_eq!(workspace.root_status.as_deref(), Some("Opened a document from another launch"));
+        drop(workspace);
+        assert!(!socket.exists(), "workspace drop removes handoff socket");
     }
 }

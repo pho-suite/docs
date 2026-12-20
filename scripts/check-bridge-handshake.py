@@ -218,6 +218,41 @@ def run_document_and_negative_tests(bridge, session):
     if reply.get("type") != "document_opened":
         raise RuntimeError(f"open source.odt failed: {reply}")
 
+    # Find/Replace via .uno:ExecuteSearch: exact Vietnamese + case-insensitive ASCII, missing, replace current/all.
+    def find(q, backward=False, replace=None, command=None):
+        args = {"SearchItem.SearchString": {"type": "string", "value": q}, "SearchItem.Backward": {"type": "boolean", "value": "true" if backward else "false"}}
+        if replace is not None:
+            args["SearchItem.ReplaceString"] = {"type": "string", "value": replace}
+            args["SearchItem.Command"] = {"type": "long", "value": str(command)}
+        reply, _, _ = bridge.request(
+            {"type": "command", "command": ".uno:ExecuteSearch", "args": json.dumps(args, separators=(",", ":"), ensure_ascii=False)}
+        )
+        if reply.get("type") != "accepted":
+            raise RuntimeError(f"find {q!r} failed: {reply}")
+        reply, _, _ = bridge.request({"type": "state"})
+        return reply.get("selection", "") if reply.get("type") == "state" else ""
+
+    if find("Hello") != "Hello":
+        raise RuntimeError("find ASCII Hello failed")
+    if find("tiếng Việt") != "tiếng Việt":
+        raise RuntimeError("find Vietnamese diacritics failed")
+    if find("xin chào").lower() != "xin chào":
+        raise RuntimeError("find case-insensitive Vietnamese failed")
+    if find("khong-co-chuoi-nay") != "":
+        raise RuntimeError("missing find should select nothing")
+    find("Hello")
+    find("Hello", replace="Hi", command=2)
+    find("paragraph", replace="section", command=3)
+    reply, _, _ = bridge.request({"type": "save", "name": "find.odt", "format": "odt"})
+    if reply.get("type") != "saved":
+        raise RuntimeError(f"save find.odt failed: {reply}")
+    with zipfile.ZipFile(session / "find.odt") as odt:
+        found_xml = odt.read("content.xml").decode("utf-8")
+    if "Hello" in found_xml or "Hi" not in found_xml:
+        raise RuntimeError("replace current Hello -> Hi was not saved")
+    if "Second section" not in found_xml:
+        raise RuntimeError("replace all paragraph -> section was not saved")
+
     expect_error(bridge, {"type": "paint_tile", "width": 2048, "height": 128, "x_twips": 0, "y_twips": 0}, "tile_too_large")
     expect_error(bridge, {"type": "paint_tile", "width": 0, "height": 128, "x_twips": 0, "y_twips": 0}, "tile_too_large")
     expect_error(bridge, {"type": "paint_tile", "width": 64, "height": 64, "x_twips": -1, "y_twips": 0}, "bad_tile_request")
@@ -280,6 +315,59 @@ def run_document_and_negative_tests(bridge, session):
     expect_error(bridge, {"type": "key", "event": "key_input", "char_code": 0, "key_code": 0x0405, "modifiers": 8}, "bad_key_event")
     expect_error(bridge, {"type": "key", "event": "key_input", "char_code": 0, "key_code": 0x1000, "modifiers": 0}, "bad_key_event")
     expect_error(bridge, {"type": "key", "event": "key_input", "char_code": 0, "key_code": 0x0405, "modifiers": "shift"}, "bad_key_event")
+    expect_error(bridge, {"type": "command", "command": ".uno:ExecuteSearch"}, "invalid_args")
+    expect_error(
+        bridge,
+        {"type": "command", "command": ".uno:ExecuteSearch", "args": '{"SearchItem.SearchString":{"type":"string","value":"x"}}'},
+        "invalid_args",
+    )
+    expect_error(
+        bridge,
+        {
+            "type": "command",
+            "command": ".uno:ExecuteSearch",
+            "args": '{"SearchItem.SearchString":{"type":"string","value":"x"},"SearchItem.Backward":{"type":"boolean","value":"maybe"}}',
+        },
+        "invalid_args",
+    )
+    expect_error(
+        bridge,
+        {
+            "type": "command",
+            "command": ".uno:ExecuteSearch",
+            "args": '{"SearchItem.SearchString":{"type":"string","value":"x\"y"},"SearchItem.Backward":{"type":"boolean","value":"false"}}',
+        },
+        "invalid_args",
+    )
+    expect_error(
+        bridge,
+        {
+            "type": "command",
+            "command": ".uno:ExecuteSearch",
+            "args": '{"SearchItem.SearchString":{"type":"string","value":"x"},"SearchItem.Backward":{"type":"boolean","value":"false"},"SearchItem.ReplaceString":{"type":"string","value":"y"},"SearchItem.Command":{"type":"long","value":"9"}}',
+        },
+        "invalid_args",
+    )
+    expect_error(
+        bridge,
+        {
+            "type": "command",
+            "command": ".uno:ExecuteSearch",
+            "args": '{"SearchItem.SearchString":{"type":"string","value":"x"},"SearchItem.Backward":{"type":"boolean","value":"atrue"}}',
+        },
+        "invalid_args",
+    )
+    for control in ("\x7f", "\u0080", "\u009f", "\t", "\n", "\\"):
+        expect_error(
+            bridge,
+            {
+                "type": "command",
+                "command": ".uno:ExecuteSearch",
+                "args": f'{{"SearchItem.SearchString":{{"type":"string","value":"x{control}y"}},"SearchItem.Backward":{{"type":"boolean","value":"false"}}}}',
+            },
+            "invalid_args",
+        )
+    expect_error(bridge, {"type": "command", "command": ".uno:FindText", "args": "{}"}, "command_not_allowed")
 
     # malformed JSON request frame is rejected without killing the bridge
     bad = b"{not-json}"
@@ -483,7 +571,23 @@ def main():
                 run_document_and_negative_tests(other, session)
             finally:
                 other.close()
-            print(f"BRIDGE LOK SMOKE PASS: opened/edited/saved/reopened {opened} formats, tile/command/input/save-negative checks passed")
+            verify = Bridge(bridge_bin, lo_program, session, tmp / "profile-find-reopen")
+            try:
+                reply, _, _ = verify.request({"type": "hello", "protocol": 1, "client": "pho-docs-smoke/0.1.0"})
+                if reply.get("type") != "hello":
+                    raise RuntimeError(f"find reopen hello failed: {reply}")
+                reply, _, _ = verify.request({"type": "open", "name": "find.odt"})
+                if reply.get("type") != "document_opened":
+                    raise RuntimeError(f"find reopen failed: {reply}")
+                verify.request({"type": "command", "command": ".uno:SelectAll"})
+                reply, _, _ = verify.request({"type": "state"})
+                reopened_text = reply.get("selection", "") if reply.get("type") == "state" else ""
+                if "Hi" not in reopened_text or "section" not in reopened_text or "Hello" in reopened_text:
+                    raise RuntimeError(f"find/replace content not reopened: {reply}")
+                verify.shutdown()
+            finally:
+                verify.close()
+            print(f"BRIDGE LOK SMOKE PASS: opened/edited/saved/reopened {opened} formats + find/replace, tile/command/input/save-negative checks passed")
             return 0
         except Exception as error:
             sys.stderr.write(f"BRIDGE LOK SMOKE FAIL: {error}\n")

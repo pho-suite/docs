@@ -4,11 +4,15 @@
 
 mod commands;
 mod fs_safe;
+#[cfg(target_os = "linux")]
+mod handoff;
 mod hash;
 mod recovery;
 mod session;
 
 pub use commands::{Command, CommandResult};
 pub use fs_safe::{Baseline, FileIdentity, baseline_for_path, open_nofollow, verify_baseline};
+#[cfg(target_os = "linux")]
+pub use handoff::{HandoffError, HandoffEvent, HandoffServer, send_handoff, socket_path};
 pub use recovery::{CrashBreaker, RecoveryError, RecoveryLimits, RecoveryStore};
 pub use session::{BridgeReply, DocumentInfo, EngineConfig, EngineError, Session, TileData};
