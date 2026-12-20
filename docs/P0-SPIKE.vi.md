@@ -361,14 +361,24 @@ pass 45/45. Từ đó duyệt font/config 2B ở trên.
   `out-stix-test/`) pass `glyphs.odt` cả text + visual 82/82, và đặt base font = Noto Sans
   Symbols/Symbols 2 cũng pass; cả hai không phải mặc định sản phẩm chấp nhận được (A6 yêu cầu
   fallback font hệ thống và typography kiểu Office).
+- **Phương án đã thử (chưa bật; cần quyết định A6):** với `SAL_NON_APPLICATION_FONT_USE=1`
+  (LibreOffice chỉ dùng font application/bundle) + cùng `pho-fonts.conf`, cả `glyphs.odt`
+  (82/82) và `glyphs-focused.odt` (45/45) PASS `check_glyphs.py` và kiểm visual
+  (`out-apponly-*/`, `apponly-*.log`); PDF chỉ nhúng STIXGeneral/Noto. Đánh đổi: tắt font hệ
+  thống (không còn fallback font hệ thống, trái A6 hiện tại; tài liệu dùng Liberation/font
+  người dùng sẽ rơi về font bundle). Chưa bật.
 - **Blocker:** fallback LibreOffice 26.8.3.1 khi font hệ thống cạnh tranh (FreeSerif/DejaVu/
   Webdings/Baekmuk…) làm rơi/đảo glyph trong đoạn trộn symbol; không có một font OFL/Apache
   chính thức nguyên bản nào phủ đủ 82 glyph fixture (Noto/STIX tách nhóm; FreeSerif 84 và
-  DejaVu 83 là GPL-exception/Bitstream-Vera, không thuộc A6). **Cần quyết định/sửa** (A6 không
-  đổi): fix fallback upstream/rev LibreOffice mới (R3) hoặc cấu hình sản phẩm xử lý fallback
-  mà không bỏ fallback font hệ thống; 2B vẫn là blocker P0.
-- Bằng chứng: `audit-stripped/glyph-check-2b.log`, `out-final-font-test/` (full fail),
-  `out-2b-glyphs-focused/` (focused visual fail), `out-stix-test/` (isolated pass), cùng
+  DejaVu 83 là GPL-exception/Bitstream-Vera, không thuộc A6). **Cần quyết định (A6 không đổi):**
+  (a) duyệt sửa A6 cho phép app config loại trừ font hệ thống / chế độ chỉ application font
+  (cả hai fixture pass; mất fallback font hệ thống); (b) fix fallback LibreOffice upstream/rev
+  ghim mới (R3); (c) ngoại lệ A6 cho font phủ đủ (DejaVu/FreeSerif không OFL/Apache; không
+  khuyến nghị) hoặc font OFL merged; ngoại lệ OpenSymbol một mình không giải quyết (cây gốc
+  cũng thiếu glyph). 2B vẫn là blocker P0 tới khi quyết định.
+- Bằng chứng: `audit-stripped/glyph-check-2b.log`, `glyph-check-apponly.log`,
+  `out-final-font-test/` (full fail), `out-2b-glyphs-focused/` (focused visual fail),
+  `out-stix-test/` (isolated pass), `out-apponly-*/` (pass option), cùng
   `out-glyphs2/`, `out-2b-*` trước đó. Metadata font/license ở `audit-stripped/FONTS-2B.md`;
   cache `fonts/` giữ zip/extract/license chính thức và `SHA256SUMS.{zip,fonts}`.
 

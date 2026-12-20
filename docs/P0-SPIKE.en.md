@@ -380,14 +380,24 @@ shorter `glyphs-focused.odt` passed 45/45. That led to the approved 2B fonts/con
   `out-stix-test/`) passes `glyphs.odt` text+visual 82/82, and setting the base font to Noto Sans
   Symbols/Symbols 2 also passes; neither is an acceptable product default (A6 requires
   system-font fallback and Office-style typography).
+- **Tested alternative (not enabled; needs A6 decision):** with `SAL_NON_APPLICATION_FONT_USE=1`
+  (LibreOffice uses application/bundled fonts only) + same `pho-fonts.conf`, both `glyphs.odt`
+  (82/82) and `glyphs-focused.odt` (45/45) PASS `check_glyphs.py` and visual inspection
+  (`out-apponly-*/`, `apponly-*.log`); PDF embeds only STIXGeneral/Noto fonts. Trade-off: system
+  fonts are disabled (no system-font fallback, contrary to current A6; documents using Liberation/
+  user fonts fall back to bundled fonts). Not enabled.
 - **Blocker:** LibreOffice 26.8.3.1 fallback with competing system fonts (FreeSerif/DejaVu/
   Webdings/Baekmuk etc.) drops/reorders glyphs in mixed-symbol paragraphs; no single unmodified
   official OFL/Apache font found covers all 82 fixture glyphs (Noto/STIX split; FreeSerif 84 and
-  DejaVu 83 are GPL-exception/Bitstream-Vera, not A6-allowed). **Decision/fix needed** (A6 not
-  changed): upstream LibreOffice fallback fix/new pinned rev (R3) or product config that resolves
-  the fallback without dropping system-font fallback; 2B remains a P0 blocker.
-- Evidence: `audit-stripped/glyph-check-2b.log`, `out-final-font-test/` (full fail),
-  `out-2b-glyphs-focused/` (focused visual fail), `out-stix-test/` (isolated pass), plus earlier
+  DejaVu 83 are GPL-exception/Bitstream-Vera, not A6-allowed). **Decision needed (A6 unchanged):**
+  (a) approve A6 change allowing app config to exclude system fonts / application-font-only mode
+  (both fixtures pass; loses system-font fallback); (b) upstream LibreOffice fallback fix/new
+  pinned rev (R3); (c) A6 exception for a full-coverage font (DejaVu/FreeSerif not OFL/Apache; not
+  recommended) or an OFL merged derivative; OpenSymbol exception alone would not help (original
+  also missed glyphs). 2B remains a P0 blocker until decision.
+- Evidence: `audit-stripped/glyph-check-2b.log`, `glyph-check-apponly.log`, `out-final-font-test/`
+  (full fail), `out-2b-glyphs-focused/` (focused visual fail), `out-stix-test/` (isolated pass),
+  `out-apponly-*/` (pass option), plus earlier
   `out-glyphs2/`, `out-2b-*`. Font/licence metadata in `audit-stripped/FONTS-2B.md`; cache
   `fonts/` holds official release zips/extracts/licences and `SHA256SUMS.{zip,fonts}`.
 
