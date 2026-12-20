@@ -677,7 +677,7 @@ struct BridgeState {
 bool is_no_arg_command(const std::string &command) {
     static const char *const kNoArg[] = {
         ".uno:SelectAll",   ".uno:Undo",          ".uno:Redo",       ".uno:Copy",        ".uno:Cut",  ".uno:LeftPara", ".uno:CenterPara",
-        ".uno:JustifyPara", ".uno:DefaultBullet", ".uno:SpacePara1", ".uno:SpacePara15", ".uno:Grow", ".uno:Shrink",
+        ".uno:JustifyPara", ".uno:DefaultBullet", ".uno:SpacePara1", ".uno:SpacePara15", ".uno:Grow", ".uno:Shrink",   ".uno:InsertPagebreak",
     };
     for (const char *name : kNoArg) {
         if (command == name)

@@ -2,7 +2,8 @@
 //!
 //! Security: socket lives in a 0700 dir, mode 0600, owner must match the current euid, symlinks
 //! and non-sockets are refused, frames are bounded before allocation, paths are absolute/UTF-8/
-//! regular with no symlink ancestor and never inside `<state>/pho-docs`. No network, no shell,
+//! regular with no symlink ancestor and never inside `<state>/pho-docs` or
+//! `<state>/pho-docs-new`. No network, no shell,
 //! no unsafe; unsupported platforms compile without this module.
 
 use std::fs;
@@ -144,8 +145,7 @@ fn validate_document_path(path: &Path, state_root: &Path) -> Result<PathBuf, Han
             Component::CurDir | Component::ParentDir => return Err(HandoffError::UnsafePath("path contains ./..".into())),
         }
     }
-    let state = state_root.join("pho-docs");
-    if clean.starts_with(&state) {
+    if ["pho-docs", "pho-docs-new"].iter().any(|name| clean.starts_with(state_root.join(name))) {
         return Err(HandoffError::UnsafePath("path is inside the state directory".into()));
     }
     if clean.to_str().is_none() {

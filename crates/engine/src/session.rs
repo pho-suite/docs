@@ -17,6 +17,72 @@ use crate::recovery::{CrashBreaker, RecoveryError, RecoveryLimits, RecoveryStore
 
 pub const DEFAULT_MAX_DOCUMENT_BYTES: u64 = 512 * 1024 * 1024;
 
+/// Resolves a state root to an absolute path without `.`/`..` components. Relative config/env
+/// values resolve against the current directory; parent traversal is rejected for safety.
+pub fn resolve_state_root(path: &Path) -> Result<PathBuf, EngineError> {
+    use std::path::Component;
+    if path.as_os_str().is_empty() {
+        return Err(EngineError::UnsafePath("state root is empty".into()));
+    }
+    let joined = if path.is_absolute() { path.to_path_buf() } else { std::env::current_dir()?.join(path) };
+    let mut clean = PathBuf::new();
+    for component in joined.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => return Err(EngineError::UnsafePath("state root contains ./..".into())),
+            other => clean.push(other.as_os_str()),
+        }
+    }
+    Ok(clean)
+}
+
+fn protected_state_dir(path: &Path, state_root: &Path) -> bool {
+    ["pho-docs", "pho-docs-new"].iter().any(|name| path.starts_with(state_root.join(name)))
+}
+
+/// Lexical + canonical-parent check so symlink aliases cannot target engine state directories.
+fn is_protected_state_path(path: &Path, state_root: &Path) -> bool {
+    if protected_state_dir(path, state_root) {
+        return true;
+    }
+    let (Ok(parent), Ok(state)) = (fs::canonicalize(path.parent().unwrap_or(path)), fs::canonicalize(state_root)) else {
+        return false;
+    };
+    ["pho-docs", "pho-docs-new"].iter().any(|name| parent.starts_with(state.join(name)))
+}
+
+/// Minimal RTF seed for **New blank document**. It is written into a private state directory
+/// (`<state>/pho-docs-new/Untitled-N.rtf`, create-new 0600) so the engine can open/copy it like
+/// any user document; the UI treats it as untitled and requires Save As before publishing.
+pub fn create_blank_document(state_root: &Path, serial: u64) -> Result<PathBuf, EngineError> {
+    let state_root = resolve_state_root(state_root)?;
+    match fs::symlink_metadata(&state_root) {
+        Ok(metadata) if metadata.file_type().is_dir() && !metadata.file_type().is_symlink() => {}
+        Ok(_) => return Err(EngineError::UnsafePath("state root is not a plain directory".into())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            fs::create_dir_all(&state_root).map_err(EngineError::Io)?;
+        }
+        Err(error) => return Err(EngineError::Io(error)),
+    }
+    let dir = state_root.join("pho-docs-new");
+    ensure_private_dir(&dir)?;
+    let path = dir.join(format!("Untitled-{serial}.rtf"));
+    let seed = b"{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Noto Sans;}}\\f0\\fs24 }";
+    let mut file = create_private_file(&path)?;
+    let write_result = (|| -> io::Result<()> {
+        file.write_all(seed)?;
+        sync_file(&file)?;
+        sync_parent_dir(&dir)?;
+        Ok(())
+    })();
+    if let Err(error) = write_result {
+        drop(file);
+        let _ = fs::remove_file(&path);
+        return Err(EngineError::Io(error));
+    }
+    Ok(path)
+}
+
 #[derive(Clone, Debug)]
 pub struct EngineConfig {
     pub state_root: PathBuf,
@@ -156,10 +222,22 @@ impl Session {
     pub fn open(mut config: EngineConfig, session_id: impl Into<String>, path: &Path) -> Result<Self, EngineError> {
         let session_id = session_id.into();
         validate_session_id(&session_id)?;
-        config.state_root = absolutize_config(&config.state_root)?;
-        config.bridge = absolutize_config(&config.bridge)?;
-        config.lo_program = absolutize_config(&config.lo_program)?;
+        normalize_config(&mut config)?;
         let destination = validate_user_path(path, &config.state_root)?;
+        Self::open_resolved(config, session_id, destination)
+    }
+
+    /// Opens an engine-created New blank seed (internal untitled flow); user Save As/export/open
+    /// paths remain blocked from `<state>/pho-docs-new`.
+    pub fn open_seed(mut config: EngineConfig, session_id: impl Into<String>, seed: &Path) -> Result<Self, EngineError> {
+        let session_id = session_id.into();
+        validate_session_id(&session_id)?;
+        normalize_config(&mut config)?;
+        let destination = validate_seed_path(seed, &config.state_root)?;
+        Self::open_resolved(config, session_id, destination)
+    }
+
+    fn open_resolved(config: EngineConfig, session_id: String, destination: PathBuf) -> Result<Self, EngineError> {
         let extension = allowed_open_extension(&destination)?;
         let mut source = open_nofollow(&destination).map_err(|error| EngineError::UnsafePath(format!("{}: {error}", destination.display())))?;
         let metadata = source.metadata()?;
@@ -381,6 +459,10 @@ impl Session {
         format!("pho-docs-export-{serial}.{format}")
     }
 
+    pub fn state_root(&self) -> &Path {
+        &self.config.state_root
+    }
+
     /// Returns the current visible text selection and whether the bridge truncated it.
     pub fn selection_text(&mut self) -> Result<(String, bool), EngineError> {
         let reply = self.bridge_request(BridgeRequest::State)?;
@@ -497,6 +579,9 @@ impl Session {
     }
 
     pub fn save(&mut self) -> Result<PathBuf, EngineError> {
+        if is_protected_state_path(&self.destination, &self.config.state_root) {
+            return Err(EngineError::UnsafePath("refusing to overwrite an engine state or new-document seed".into()));
+        }
         let format = self.derive_format()?;
         let bytes = self.bridge_export(format)?;
         Self::validate_export_bytes(format, &bytes)?;
@@ -676,7 +761,14 @@ fn absolutize_config(path: &Path) -> Result<PathBuf, EngineError> {
     if path.is_absolute() { Ok(path.to_path_buf()) } else { Ok(std::env::current_dir()?.join(path)) }
 }
 
-fn validate_user_path(path: &Path, state_root: &Path) -> Result<PathBuf, EngineError> {
+fn normalize_config(config: &mut EngineConfig) -> Result<(), EngineError> {
+    config.state_root = resolve_state_root(&config.state_root)?;
+    config.bridge = absolutize_config(&config.bridge)?;
+    config.lo_program = absolutize_config(&config.lo_program)?;
+    Ok(())
+}
+
+fn clean_absolute_path(path: &Path) -> Result<PathBuf, EngineError> {
     use std::path::Component;
     if !path.is_absolute() {
         return Err(EngineError::UnsafePath("path must be absolute".into()));
@@ -688,8 +780,25 @@ fn validate_user_path(path: &Path, state_root: &Path) -> Result<PathBuf, EngineE
             Component::CurDir | Component::ParentDir => return Err(EngineError::UnsafePath("path contains ./.. components".into())),
         }
     }
-    if clean.starts_with(state_root.join("pho-docs")) {
+    Ok(clean)
+}
+
+fn validate_user_path(path: &Path, state_root: &Path) -> Result<PathBuf, EngineError> {
+    let clean = clean_absolute_path(path)?;
+    if is_protected_state_path(&clean, state_root) {
         return Err(EngineError::UnsafePath("path is inside the engine state directory".into()));
+    }
+    Ok(clean)
+}
+
+fn validate_seed_path(path: &Path, state_root: &Path) -> Result<PathBuf, EngineError> {
+    let clean = clean_absolute_path(path)?;
+    let seed_dir = state_root.join("pho-docs-new");
+    if !clean.starts_with(&seed_dir) {
+        return Err(EngineError::UnsafePath("seed is not inside the new-document state directory".into()));
+    }
+    if allowed_open_extension(&clean)? != "rtf" {
+        return Err(EngineError::UnsafePath("new-document seed must be an RTF file".into()));
     }
     Ok(clean)
 }

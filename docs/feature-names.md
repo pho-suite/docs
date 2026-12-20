@@ -1,6 +1,6 @@
 # Feature and product names
 
-**Updated:** 2026-12-20. This file records the naming and clean-room check for names and assets
+**Updated:** 2026-12-21. This file records the naming and clean-room check for names and assets
 used by PHO Docs. It is a record of an engineering check, not legal advice.
 
 ## PHO Docs (display name)
@@ -40,8 +40,13 @@ used by PHO Docs. It is a record of an engineering check, not legal advice.
   future Office-compatible additions such as Selawik/Carlito/Liberation/Caladea after audit);
   never Microsoft proprietary or GPL/LGPL/AGPL fonts. The five P0 baseline fonts are cached, not
   shipped in this repository; P5 packages them with their licence texts and notices.
-- The current P1 shell uses egui panels/labels plus `craft-ui` `Button` controls, `craft-theme`
+- The current UI uses egui panels/labels plus `craft-ui` `Button`/`Dialog` controls, `craft-theme`
   tokens and original text labels; it has no copied assets.
+- **Updated 2026-12-21 (P4a):** the internal Word for Windows research pack (kept untracked outside
+  the repo) is used only as a behavioural benchmark (Backstage/Ribbon/panes/dialogs/views); its
+  screenshots, icons, images, logos, fonts and strings are not copied into code, docs or assets.
+  New command labels ("Blank document", "Navigation Pane", "Styles Pane", "Page Break", "Print
+  preview", etc.) are original descriptive UI strings in English/Vietnamese catalogs.
 
 ## Format names
 

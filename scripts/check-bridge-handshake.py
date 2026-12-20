@@ -368,6 +368,8 @@ def run_document_and_negative_tests(bridge, session):
             "invalid_args",
         )
     expect_error(bridge, {"type": "command", "command": ".uno:FindText", "args": "{}"}, "command_not_allowed")
+    expect_error(bridge, {"type": "command", "command": ".uno:InsertPagebreak", "args": "{}"}, "invalid_args")
+    expect_error(bridge, {"type": "command", "command": ".uno:InsertTable", "args": "{}"}, "command_not_allowed")
 
     # malformed JSON request frame is rejected without killing the bridge
     bad = b"{not-json}"
@@ -547,7 +549,65 @@ def run_document_and_negative_tests(bridge, session):
     selected_down = reply.get("selection", "") if reply.get("type") == "state" else ""
     if not selected_down.strip() or "xin chào" not in selected_down.lower() or "second paragraph" in selected_down.lower():
         raise RuntimeError(f"Shift+Down did not extend forward from Ctrl+Home: {reply}")
+
+    # Insert Page Break must add a real fo:break-before="page" property vs baseline.
+    cmd(".uno:SelectAll")
+    key("right", 0x0403)
+    cmd(".uno:InsertPagebreak")
+    reply, _, _ = bridge.request({"type": "save", "name": "pagebreak.odt", "format": "odt"})
+    if reply.get("type") != "saved":
+        raise RuntimeError(f"save pagebreak.odt failed: {reply}")
+    with zipfile.ZipFile(session / "source.odt") as odt:
+        baseline_break = (odt.read("content.xml") + odt.read("styles.xml")).decode("utf-8").lower().count('break-before="page"')
+    with zipfile.ZipFile(session / "pagebreak.odt") as odt:
+        added_break = (odt.read("content.xml") + odt.read("styles.xml")).decode("utf-8").lower().count('break-before="page"')
+    if added_break <= baseline_break:
+        raise RuntimeError(f"InsertPagebreak did not add a page break: baseline={baseline_break} after={added_break}")
     bridge.shutdown()
+
+
+def run_blank_document_test(bridge_bin, lo_program, session, tmp):
+    """New blank seed (minimal RTF) opens, edits, saves ODT/PDF and reopens."""
+    seed = "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Noto Sans;}}\\f0\\fs24 }".encode("utf-8")
+    (session / "blank.rtf").write_bytes(seed)
+    bridge = Bridge(bridge_bin, lo_program, session, tmp / "profile-blank")
+    try:
+        reply, _, _ = bridge.request({"type": "hello", "protocol": 1, "client": "pho-docs-smoke/0.1.0"})
+        if reply.get("type") != "hello":
+            raise RuntimeError(f"blank hello failed: {reply}")
+        reply, _, _ = bridge.request({"type": "open", "name": "blank.rtf"})
+        if reply.get("type") != "document_opened" or reply.get("width_twips", 0) <= 0:
+            raise RuntimeError(f"open blank.rtf failed: {reply}")
+        for kind, text in (("input", "Blank page text"), ("end", "")):
+            reply, _, _ = bridge.request({"type": "ext_text_input", "event": kind, "text": text})
+            if reply.get("type") != "accepted":
+                raise RuntimeError(f"blank edit failed: {reply}")
+        for name, fmt in (("blank.odt", "odt"), ("blank.pdf", "pdf")):
+            reply, _, _ = bridge.request({"type": "save", "name": name, "format": fmt})
+            if reply.get("type") != "saved" or reply.get("bytes", 0) <= 0:
+                raise RuntimeError(f"blank save {name} failed: {reply}")
+            if not (session / name).is_file():
+                raise RuntimeError(f"blank save {name} missing")
+        if (session / "blank.pdf").read_bytes()[:5] != b"%PDF-":
+            raise RuntimeError("blank PDF has no %PDF- header")
+        bridge.shutdown()
+    finally:
+        bridge.close()
+    verify = Bridge(bridge_bin, lo_program, session, tmp / "profile-blank-verify")
+    try:
+        reply, _, _ = verify.request({"type": "hello", "protocol": 1, "client": "pho-docs-smoke/0.1.0"})
+        if reply.get("type") != "hello":
+            raise RuntimeError(f"blank verify hello failed: {reply}")
+        reply, _, _ = verify.request({"type": "open", "name": "blank.odt"})
+        if reply.get("type") != "document_opened":
+            raise RuntimeError(f"reopen blank.odt failed: {reply}")
+        verify.request({"type": "command", "command": ".uno:SelectAll"})
+        reply, _, _ = verify.request({"type": "state"})
+        if reply.get("type") != "state" or "blank page text" not in reply.get("selection", "").lower():
+            raise RuntimeError(f"blank document lost edited text: {reply}")
+        verify.shutdown()
+    finally:
+        verify.close()
 
 
 def main():
@@ -587,7 +647,10 @@ def main():
                 verify.shutdown()
             finally:
                 verify.close()
-            print(f"BRIDGE LOK SMOKE PASS: opened/edited/saved/reopened {opened} formats + find/replace, tile/command/input/save-negative checks passed")
+            run_blank_document_test(bridge_bin, lo_program, session, tmp)
+            print(
+                f"BRIDGE LOK SMOKE PASS: opened/edited/saved/reopened {opened} formats + find/replace + blank seed/page break, tile/command/input/save-negative checks passed"
+            )
             return 0
         except Exception as error:
             sys.stderr.write(f"BRIDGE LOK SMOKE FAIL: {error}\n")

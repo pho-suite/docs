@@ -1,0 +1,508 @@
+//! Clean-room command registry: tab -> group -> command metadata, truthful availability
+//! (implemented vs planned disabled commands), shortcuts and contextual tab hooks.
+
+use egui::{Key, Modifiers};
+
+use crate::i18n;
+
+use crate::document::{DocumentWindow, RibbonTab};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CommandId {
+    Save,
+    SaveAs,
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+    Bold,
+    Italic,
+    Underline,
+    Strikeout,
+    GrowFont,
+    ShrinkFont,
+    FontFamily,
+    FontColor,
+    Highlight,
+    AlignLeft,
+    AlignCenter,
+    AlignJustify,
+    Bullet,
+    Numbering,
+    ParagraphStyle,
+    LineSpacing,
+    ZoomOut,
+    ZoomIn,
+    ZoomReset,
+    DiscardDraft,
+    Find,
+    Replace,
+    NewBlank,
+    PrintPreview,
+    ToggleNavPane,
+    ToggleStylesPane,
+    InsertPagebreak,
+    // Planned commands: surfaced disabled with a truthful reason (never fake working state).
+    InsertTable,
+    InsertPicture,
+    InsertLink,
+    PageMargins,
+    PageOrientation,
+    PageSize,
+    InsertToc,
+    InsertFootnote,
+    ReviewComments,
+    ReviewTrackChanges,
+    Spelling,
+    Ruler,
+    TableDesign,
+    TableLayout,
+    PictureFormat,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Shortcut {
+    pub(crate) key: Key,
+    pub(crate) ctrl: bool,
+    pub(crate) shift: bool,
+}
+
+impl Shortcut {
+    fn modifiers(self) -> Modifiers {
+        let mut modifiers = Modifiers::NONE;
+        if self.ctrl {
+            modifiers |= Modifiers::COMMAND;
+        }
+        if self.shift {
+            modifiers |= Modifiers::SHIFT;
+        }
+        modifiers
+    }
+
+    #[cfg(test)]
+    fn matches(self, key: Key, modifiers: Modifiers) -> bool {
+        self.key == key && self.ctrl == (modifiers.command || modifiers.ctrl) && self.shift == modifiers.shift && !modifiers.alt
+    }
+
+    pub(crate) fn label(self) -> String {
+        let mut label = String::new();
+        if self.ctrl {
+            label.push_str("Ctrl+");
+        }
+        if self.shift {
+            label.push_str("Shift+");
+        }
+        label.push_str(match self.key {
+            Key::S => "S",
+            Key::C => "C",
+            Key::X => "X",
+            Key::A => "A",
+            Key::Z => "Z",
+            Key::Y => "Y",
+            Key::B => "B",
+            Key::I => "I",
+            Key::U => "U",
+            Key::F => "F",
+            Key::H => "H",
+            Key::N => "N",
+            Key::P => "P",
+            _ => "",
+        });
+        label
+    }
+}
+
+const CTRL_S: Shortcut = Shortcut { key: Key::S, ctrl: true, shift: false };
+const CTRL_SHIFT_S: Shortcut = Shortcut { key: Key::S, ctrl: true, shift: true };
+const CTRL_C: Shortcut = Shortcut { key: Key::C, ctrl: true, shift: false };
+const CTRL_X: Shortcut = Shortcut { key: Key::X, ctrl: true, shift: false };
+const CTRL_A: Shortcut = Shortcut { key: Key::A, ctrl: true, shift: false };
+const CTRL_Z: Shortcut = Shortcut { key: Key::Z, ctrl: true, shift: false };
+const CTRL_SHIFT_Z: Shortcut = Shortcut { key: Key::Z, ctrl: true, shift: true };
+const CTRL_Y: Shortcut = Shortcut { key: Key::Y, ctrl: true, shift: false };
+const CTRL_B: Shortcut = Shortcut { key: Key::B, ctrl: true, shift: false };
+const CTRL_I: Shortcut = Shortcut { key: Key::I, ctrl: true, shift: false };
+const CTRL_U: Shortcut = Shortcut { key: Key::U, ctrl: true, shift: false };
+const CTRL_F: Shortcut = Shortcut { key: Key::F, ctrl: true, shift: false };
+const CTRL_H: Shortcut = Shortcut { key: Key::H, ctrl: true, shift: false };
+const CTRL_N: Shortcut = Shortcut { key: Key::N, ctrl: true, shift: false };
+const CTRL_P: Shortcut = Shortcut { key: Key::P, ctrl: true, shift: false };
+
+const NO_SHORTCUTS: &[Shortcut] = &[];
+const SAVE_SHORTCUTS: &[Shortcut] = &[CTRL_S];
+const SAVE_AS_SHORTCUTS: &[Shortcut] = &[CTRL_SHIFT_S];
+const REDO_SHORTCUTS: &[Shortcut] = &[CTRL_Y, CTRL_SHIFT_Z];
+
+pub(crate) struct CommandSpec {
+    pub(crate) id: CommandId,
+    pub(crate) label: &'static str,
+    pub(crate) shortcuts: &'static [Shortcut],
+    pub(crate) implemented: bool,
+    pub(crate) requires_core: bool,
+}
+
+pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
+    CommandSpec { id: CommandId::Save, label: "Save", shortcuts: SAVE_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::SaveAs, label: "Save As", shortcuts: SAVE_AS_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::Undo, label: "Undo", shortcuts: &[CTRL_Z], implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::Redo, label: "Redo", shortcuts: REDO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::Cut, label: "Cut", shortcuts: &[CTRL_X], implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::Copy, label: "Copy", shortcuts: &[CTRL_C], implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::Paste, label: "Paste", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::SelectAll, label: "Select All", shortcuts: &[CTRL_A], implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::Bold, label: "Bold", shortcuts: &[CTRL_B], implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::Italic, label: "Italic", shortcuts: &[CTRL_I], implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::Underline, label: "Underline", shortcuts: &[CTRL_U], implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::Strikeout, label: "Strikethrough", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::GrowFont, label: "Increase font size", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::ShrinkFont, label: "Decrease font size", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::FontFamily, label: "Font", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::FontColor, label: "Text colour", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::Highlight, label: "Highlight", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::AlignLeft, label: "Left", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::AlignCenter, label: "Center", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::AlignJustify, label: "Justify", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::Bullet, label: "Bullets", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::Numbering, label: "Numbering", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::ParagraphStyle, label: "Styles", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::LineSpacing, label: "Line spacing", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::ZoomOut, label: "Zoom out", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
+    CommandSpec { id: CommandId::ZoomIn, label: "Zoom in", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
+    CommandSpec { id: CommandId::ZoomReset, label: "Reset zoom", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
+    CommandSpec { id: CommandId::DiscardDraft, label: "Discard recovery draft", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::Find, label: "Find", shortcuts: &[CTRL_F], implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::Replace, label: "Replace", shortcuts: &[CTRL_H], implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::NewBlank, label: "Blank document", shortcuts: &[CTRL_N], implemented: true, requires_core: false },
+    CommandSpec { id: CommandId::PrintPreview, label: "Print preview", shortcuts: &[CTRL_P], implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::ToggleNavPane, label: "Navigation Pane", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::ToggleStylesPane, label: "Styles Pane", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
+    CommandSpec { id: CommandId::InsertPagebreak, label: "Page Break", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::InsertTable, label: "Table", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+    CommandSpec { id: CommandId::InsertPicture, label: "Picture", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+    CommandSpec { id: CommandId::InsertLink, label: "Link", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+    CommandSpec { id: CommandId::PageMargins, label: "Margins", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+    CommandSpec { id: CommandId::PageOrientation, label: "Orientation", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+    CommandSpec { id: CommandId::PageSize, label: "Size", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+    CommandSpec { id: CommandId::InsertToc, label: "Table of Contents", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+    CommandSpec { id: CommandId::InsertFootnote, label: "Footnote", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+    CommandSpec { id: CommandId::ReviewComments, label: "Comments", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+    CommandSpec { id: CommandId::ReviewTrackChanges, label: "Track Changes", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+    CommandSpec { id: CommandId::Spelling, label: "Spelling", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+    CommandSpec { id: CommandId::Ruler, label: "Ruler", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+    CommandSpec { id: CommandId::TableDesign, label: "Table Design", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+    CommandSpec { id: CommandId::TableLayout, label: "Table Layout", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+    CommandSpec { id: CommandId::PictureFormat, label: "Picture Format", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+];
+
+pub(crate) fn command_spec(id: CommandId) -> &'static CommandSpec {
+    COMMAND_SPECS.iter().find(|spec| spec.id == id).unwrap_or_else(|| panic!("missing command spec for {id:?}"))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CommandState {
+    pub(crate) core_crashed: bool,
+    pub(crate) untitled: bool,
+    pub(crate) has_recovery_draft: bool,
+    pub(crate) selection_context: SelectionContext,
+}
+
+impl CommandState {
+    pub(crate) fn for_document(document: &DocumentWindow) -> Self {
+        Self {
+            core_crashed: document.core_crashed,
+            untitled: document.untitled_seed.is_some(),
+            has_recovery_draft: document.recovery_draft_exists(),
+            selection_context: document.selection_context,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Availability {
+    Enabled,
+    Disabled(&'static str),
+}
+
+pub(crate) fn command_availability(id: CommandId, state: CommandState) -> Availability {
+    let spec = command_spec(id);
+    if !spec.implemented {
+        return Availability::Disabled(i18n::t("This command is not wired to the document backend yet (planned for P4b)."));
+    }
+    if spec.requires_core && state.core_crashed {
+        return Availability::Disabled(i18n::t("The document core is stopped; close or reopen the document before using this command."));
+    }
+    if id == CommandId::DiscardDraft && !state.has_recovery_draft {
+        return Availability::Disabled(i18n::t("No recovery draft to discard."));
+    }
+    let _ = state.untitled;
+    Availability::Enabled
+}
+
+pub(crate) fn backstage_availability(page: crate::document::BackstagePage, state: CommandState) -> Availability {
+    use crate::document::BackstagePage;
+    match page {
+        BackstagePage::Options => Availability::Disabled(i18n::t("Options are not available in this prototype yet.")),
+        BackstagePage::Save | BackstagePage::SaveAs | BackstagePage::Print | BackstagePage::ExportPdf if state.core_crashed => {
+            Availability::Disabled(i18n::t("The document core is stopped; close or reopen the document before using this command."))
+        }
+        _ => Availability::Enabled,
+    }
+}
+
+pub(crate) fn command_tooltip(id: CommandId, state: CommandState) -> String {
+    match command_availability(id, state) {
+        Availability::Disabled(reason) => reason.to_owned(),
+        Availability::Enabled => {
+            let spec = command_spec(id);
+            match spec.shortcuts.first() {
+                Some(shortcut) => format!("{} ({})", i18n::t(spec.label), shortcut.label()),
+                None => i18n::t(spec.label).to_owned(),
+            }
+        }
+    }
+}
+
+pub(crate) const SHORTCUT_COMMANDS: &[CommandId] = &[
+    CommandId::SaveAs,
+    CommandId::Save,
+    CommandId::Copy,
+    CommandId::Cut,
+    CommandId::SelectAll,
+    CommandId::Undo,
+    CommandId::Redo,
+    CommandId::Bold,
+    CommandId::Italic,
+    CommandId::Underline,
+    CommandId::NewBlank,
+    CommandId::Find,
+    CommandId::Replace,
+    CommandId::PrintPreview,
+];
+
+#[cfg(test)]
+pub(crate) fn command_for_shortcut(key: Key, modifiers: Modifiers) -> Option<CommandId> {
+    SHORTCUT_COMMANDS.iter().copied().find(|id| command_spec(*id).shortcuts.iter().any(|shortcut| shortcut.matches(key, modifiers)))
+}
+
+pub(crate) fn consume_shortcut(input: &mut egui::InputState, id: CommandId) -> bool {
+    command_spec(id).shortcuts.iter().any(|shortcut| input.consume_key(shortcut.modifiers(), shortcut.key))
+}
+
+#[cfg(test)]
+pub(crate) fn shortcut_for(id: CommandId) -> Option<Shortcut> {
+    command_spec(id).shortcuts.first().copied()
+}
+
+pub(crate) struct RibbonGroup {
+    pub(crate) tab: RibbonTab,
+    pub(crate) label: &'static str,
+    pub(crate) commands: &'static [CommandId],
+}
+
+pub(crate) const RIBBON_GROUPS: &[RibbonGroup] = &[
+    RibbonGroup { tab: RibbonTab::Home, label: "Clipboard", commands: &[CommandId::Paste, CommandId::Cut, CommandId::Copy] },
+    RibbonGroup {
+        tab: RibbonTab::Home,
+        label: "Font",
+        commands: &[
+            CommandId::FontFamily,
+            CommandId::GrowFont,
+            CommandId::ShrinkFont,
+            CommandId::Bold,
+            CommandId::Italic,
+            CommandId::Underline,
+            CommandId::Strikeout,
+            CommandId::FontColor,
+            CommandId::Highlight,
+        ],
+    },
+    RibbonGroup {
+        tab: RibbonTab::Home,
+        label: "Paragraph",
+        commands: &[
+            CommandId::AlignLeft,
+            CommandId::AlignCenter,
+            CommandId::AlignJustify,
+            CommandId::Bullet,
+            CommandId::Numbering,
+            CommandId::LineSpacing,
+        ],
+    },
+    RibbonGroup { tab: RibbonTab::Home, label: "Styles", commands: &[CommandId::ParagraphStyle, CommandId::ToggleStylesPane] },
+    RibbonGroup { tab: RibbonTab::Home, label: "Editing", commands: &[CommandId::Find, CommandId::Replace, CommandId::SelectAll] },
+    RibbonGroup { tab: RibbonTab::Home, label: "History", commands: &[CommandId::Undo, CommandId::Redo] },
+    RibbonGroup {
+        tab: RibbonTab::Home,
+        label: "Zoom",
+        commands: &[CommandId::ZoomOut, CommandId::ZoomIn, CommandId::ZoomReset, CommandId::DiscardDraft],
+    },
+    RibbonGroup { tab: RibbonTab::Insert, label: "Pages", commands: &[CommandId::InsertPagebreak] },
+    RibbonGroup { tab: RibbonTab::Insert, label: "Tables", commands: &[CommandId::InsertTable] },
+    RibbonGroup { tab: RibbonTab::Insert, label: "Illustrations", commands: &[CommandId::InsertPicture] },
+    RibbonGroup { tab: RibbonTab::Insert, label: "Links", commands: &[CommandId::InsertLink] },
+    RibbonGroup { tab: RibbonTab::Layout, label: "Page Setup", commands: &[CommandId::PageMargins, CommandId::PageOrientation, CommandId::PageSize] },
+    RibbonGroup { tab: RibbonTab::References, label: "References", commands: &[CommandId::InsertToc, CommandId::InsertFootnote] },
+    RibbonGroup {
+        tab: RibbonTab::Review,
+        label: "Review",
+        commands: &[CommandId::ReviewComments, CommandId::ReviewTrackChanges, CommandId::Spelling],
+    },
+    RibbonGroup { tab: RibbonTab::View, label: "Show", commands: &[CommandId::ToggleNavPane, CommandId::ToggleStylesPane, CommandId::Ruler] },
+    RibbonGroup { tab: RibbonTab::View, label: "Zoom", commands: &[CommandId::ZoomOut, CommandId::ZoomIn, CommandId::ZoomReset] },
+];
+
+pub(crate) fn ribbon_groups(tab: RibbonTab) -> impl Iterator<Item = &'static RibbonGroup> {
+    RIBBON_GROUPS.iter().filter(move |group| group.tab == tab)
+}
+
+pub(crate) const QAT_COMMANDS: &[CommandId] = &[CommandId::Save, CommandId::Undo, CommandId::Redo];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SelectionContext {
+    pub(crate) table: bool,
+    pub(crate) picture: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ContextualTab {
+    pub(crate) id: &'static str,
+    pub(crate) label: &'static str,
+    pub(crate) commands: &'static [CommandId],
+}
+
+const TABLE_TABS: &[ContextualTab] = &[
+    ContextualTab { id: "table-design", label: "Table Design", commands: &[CommandId::TableDesign] },
+    ContextualTab { id: "table-layout", label: "Table Layout", commands: &[CommandId::TableLayout] },
+];
+const PICTURE_TABS: &[ContextualTab] = &[ContextualTab { id: "picture-format", label: "Picture Format", commands: &[CommandId::PictureFormat] }];
+
+/// Contextual extension hook: object selection state decides which contextual tabs are offered.
+/// The pinned LOK bridge does not yet report table/picture selection, so these stay inactive (and
+/// their planned commands are disabled) until the backend exposes that state in P4b.
+pub(crate) fn contextual_tabs(context: SelectionContext) -> Vec<ContextualTab> {
+    let mut tabs = Vec::new();
+    if context.table {
+        tabs.extend_from_slice(TABLE_TABS);
+    }
+    if context.picture {
+        tabs.extend_from_slice(PICTURE_TABS);
+    }
+    tabs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state() -> CommandState {
+        CommandState { core_crashed: false, untitled: false, has_recovery_draft: false, selection_context: SelectionContext::default() }
+    }
+
+    #[test]
+    fn registry_is_unique_and_groups_resolve() {
+        let mut ids: Vec<_> = COMMAND_SPECS.iter().map(|spec| spec.id).collect();
+        ids.sort_by_key(|id| format!("{id:?}"));
+        ids.dedup();
+        assert_eq!(ids.len(), COMMAND_SPECS.len(), "duplicate command specs");
+        for group in RIBBON_GROUPS {
+            assert!(!group.commands.is_empty(), "empty group {}", group.label);
+            for command in group.commands {
+                let _ = command_spec(*command);
+            }
+        }
+        for command in QAT_COMMANDS {
+            let _ = command_spec(*command);
+        }
+        for tab in RibbonTab::ALL {
+            assert!(ribbon_groups(tab).next().is_some(), "tab {tab:?} has no registry groups");
+        }
+    }
+
+    #[test]
+    fn implemented_commands_enable_and_planned_commands_disable_with_reason() {
+        let state = state();
+        for id in [
+            CommandId::Save,
+            CommandId::SaveAs,
+            CommandId::Undo,
+            CommandId::Bold,
+            CommandId::Find,
+            CommandId::NewBlank,
+            CommandId::ToggleNavPane,
+            CommandId::ToggleStylesPane,
+            CommandId::PrintPreview,
+            CommandId::InsertPagebreak,
+        ] {
+            assert_eq!(command_availability(id, state), Availability::Enabled, "{id:?}");
+        }
+        for id in [
+            CommandId::InsertTable,
+            CommandId::InsertPicture,
+            CommandId::InsertLink,
+            CommandId::PageMargins,
+            CommandId::PageOrientation,
+            CommandId::PageSize,
+            CommandId::InsertToc,
+            CommandId::ReviewComments,
+            CommandId::Ruler,
+            CommandId::TableDesign,
+        ] {
+            assert!(matches!(command_availability(id, state), Availability::Disabled(reason) if reason.contains("not wired")), "{id:?}");
+            assert!(command_tooltip(id, state).contains("not wired"), "{id:?}");
+        }
+        assert!(matches!(command_availability(CommandId::DiscardDraft, state), Availability::Disabled(reason) if reason.contains("recovery")));
+        let with_draft = CommandState { has_recovery_draft: true, ..state };
+        assert_eq!(command_availability(CommandId::DiscardDraft, with_draft), Availability::Enabled);
+        assert!(matches!(
+            backstage_availability(crate::document::BackstagePage::Options, state),
+            Availability::Disabled(reason) if reason.contains("Options")
+        ));
+        assert_eq!(backstage_availability(crate::document::BackstagePage::New, state), Availability::Enabled);
+        assert_eq!(backstage_availability(crate::document::BackstagePage::Print, state), Availability::Enabled);
+
+        let crashed = CommandState { core_crashed: true, ..state };
+        assert!(matches!(command_availability(CommandId::Bold, crashed), Availability::Disabled(reason) if reason.contains("core")));
+        assert_eq!(command_availability(CommandId::NewBlank, crashed), Availability::Enabled);
+        assert_eq!(command_availability(CommandId::ZoomIn, crashed), Availability::Enabled);
+        assert!(matches!(backstage_availability(crate::document::BackstagePage::ExportPdf, crashed), Availability::Disabled(_)));
+    }
+
+    #[test]
+    fn shortcuts_map_and_metadata_agree() {
+        assert_eq!(command_for_shortcut(Key::S, Modifiers::COMMAND), Some(CommandId::Save));
+        assert_eq!(command_for_shortcut(Key::S, Modifiers::COMMAND | Modifiers::SHIFT), Some(CommandId::SaveAs));
+        assert_eq!(command_for_shortcut(Key::C, Modifiers::COMMAND), Some(CommandId::Copy));
+        assert_eq!(command_for_shortcut(Key::Z, Modifiers::COMMAND), Some(CommandId::Undo));
+        assert_eq!(command_for_shortcut(Key::Y, Modifiers::COMMAND), Some(CommandId::Redo));
+        assert_eq!(command_for_shortcut(Key::Z, Modifiers::COMMAND | Modifiers::SHIFT), Some(CommandId::Redo));
+        assert_eq!(command_for_shortcut(Key::F, Modifiers::COMMAND), Some(CommandId::Find));
+        assert_eq!(command_for_shortcut(Key::H, Modifiers::COMMAND), Some(CommandId::Replace));
+        assert_eq!(command_for_shortcut(Key::B, Modifiers::COMMAND), Some(CommandId::Bold));
+        assert_eq!(command_for_shortcut(Key::I, Modifiers::COMMAND), Some(CommandId::Italic));
+        assert_eq!(command_for_shortcut(Key::U, Modifiers::COMMAND), Some(CommandId::Underline));
+        assert_eq!(command_for_shortcut(Key::N, Modifiers::COMMAND), Some(CommandId::NewBlank));
+        assert_eq!(command_for_shortcut(Key::P, Modifiers::COMMAND), Some(CommandId::PrintPreview));
+        assert_eq!(command_for_shortcut(Key::S, Modifiers::NONE), None);
+        assert_eq!(command_for_shortcut(Key::F, Modifiers::COMMAND | Modifiers::SHIFT), None);
+        for id in SHORTCUT_COMMANDS {
+            let shortcut = shortcut_for(*id).unwrap_or_else(|| panic!("{id:?} has no shortcut"));
+            assert_eq!(command_for_shortcut(shortcut.key, shortcut.modifiers()), Some(*id));
+            assert!(!shortcut.label().is_empty());
+        }
+        assert!(command_tooltip(CommandId::Save, state()).contains("Ctrl+S"));
+    }
+
+    #[test]
+    fn contextual_hook_returns_disabled_tabs_for_object_selection() {
+        assert!(contextual_tabs(SelectionContext::default()).is_empty());
+        let table = contextual_tabs(SelectionContext { table: true, picture: false });
+        assert_eq!(table.len(), 2);
+        assert!(table.iter().all(|tab| command_availability(tab.commands[0], state()) != Availability::Enabled));
+        let picture = contextual_tabs(SelectionContext { picture: true, ..SelectionContext::default() });
+        assert_eq!(picture.len(), 1);
+        assert_eq!(picture[0].label, "Picture Format");
+        assert_eq!(contextual_tabs(SelectionContext { table: true, picture: true }).len(), 3);
+    }
+}

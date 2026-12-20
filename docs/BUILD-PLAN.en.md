@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [BUILD-PLAN.vi.md](BUILD-PLAN.vi.md)
 
-**Updated:** 2026-12-21. **Status:** plan; P1 scaffold, P2 slices 1–3c and P3 slices a/b/c (Home editing ribbon/state sync/key tips/context menu/real word+zoom; keyboard selection modifiers, AccessKit Text mode fallback, Window menu/multi-path; Find/Replace and Linux-only handoff) exist; P2 gate accepted with documented debt; P3 gate evidence recorded with remaining debt.
+**Updated:** 2026-12-21. **Status:** plan; P1 scaffold, P2 slices 1–3c and P3 slices a/b/c (Home editing ribbon/state sync/key tips/context menu/real word+zoom; keyboard selection modifiers, AccessKit Text mode fallback, Window menu/multi-path; Find/Replace and Linux-only handoff) and P4 slice a (UI-PLAN, command registry/truthful UI, New blank document, Navigation/Styles panes, Page Break, PDF print preview) exist; P2 gate accepted with documented debt; P3 gate evidence recorded; P4b/c planned.
 **P1 note (2026-12-20):** P1 scaffold work started while P0 is deferred with open final-review
 blockers (TDF SBOM/component manifest + human legal sign-off; see P0-SPIKE §7.1). P0 Go is not
 claimed. **P2 note (2026-12-20):** slices 1–2 (protocol, supervisor, bridge profile hardening,
@@ -109,6 +109,33 @@ and the 4-question threat check are in [SECURE-SDLC.en.md](SECURE-SDLC.en.md).
 - P0 audits LibreOffice + bundled component licences; exclude GPL components from the bundled
   runtime; handle LGPL (dynamic link + notice + source) and the MPL/CPL/CC-BY-SA/BSD/ICU/Apache/OpenLDAP notices per P0-SPIKE §7 (A5). Font bundle A6 (revised 2026-12-20): only audited bundled OFL 1.1/Apache-2.0 fonts with licence texts, copyright notices, reserved-name compliance and pinned release + checksum; LibreOffice runs application-font-only via `SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf` (system fonts neither used nor rejected; opt-in later is a separate decision); never Microsoft proprietary or GPL/LGPL/AGPL fonts.
 
+**P4 slice a note (2026-12-21):** Clean-room parity blueprint (`docs/UI-PLAN.en.md`/`.vi.md`)
+covers the full reference screen/state map (Start/Home ST-01..08, Backstage BK-01..13 + Options
+subpages, Editor ED-01..16, all ribbon/contextual tabs, panes PN-01..14, §9 dialogs/menus, views
+VW-01..09, review/permission states, §12 state/a11y matrix), complete command-group parity matrix,
+Word-like UX behaviours (Backstage full-window, ribbon groups/dialog launchers, QAT, Alt key tips,
+command search, context menu/mini toolbar/Paste options, formatting marks, ruler, pane dock,
+title/AutoSave/Start), truthful disabled/local-first equivalents for cloud/account/add-ins/macros/
+AI/network and the re-sliced P4a/b/c + Phase A/B/C roadmap. The research pack is behavioural-only;
+no screenshot/asset/label/trademark copied. `crates/ui-egui/src/commands.rs` models tab→group→command metadata,
+availability + reason tooltips, shortcut metadata/dispatch and a contextual selection hook;
+QAT/ribbon/Backstage nav render from it. Options and planned commands (Insert table/picture/link,
+Layout margins/orientation/size, References/Review entries, Ruler, contextual tabs) are disabled
+with reasons, never fake. New blank document uses a private RTF seed (`<state>/pho-docs-new/`,
+0700/0600, no symlink) with untitled state, Save As required, seed cleanup. Navigation Pane reads
+bounded text ≤256 KiB as a read-only outline (no LOK heading jump), Styles Pane applies allowlisted
+styles, Insert Page Break sends `.uno:InsertPagebreak` (strict no-arg allowlist; smoke verifies
+`fo:break-before="page"`), Print preview exports a real PDF to state and cleans it on close (OS
+printer dialog deferred). Tests: registry availability/shortcut/contextual, blank seed perms/Save
+As/cleanup, pane bounds/refresh, preview cleanup, page break mutation, bridge smoke blank RTF +
+page break + negative args/disallowed command. Debt/blockers: OS print, Insert table/picture/link,
+Layout basics, Ruler, richer panes/views P4b/c.
+
+P4 roadmap follows UI-PLAN §6: P4a foundations+Phase A gaps; P4b Home/Insert/Layout/Design/Print
+basics; P4c References/Review/Options/Help/contextual/panes/dialogs/views with state-matrix and
+parity acceptance criteria; P5 hardening/packaging; P6 release. Cloud/collab real, add-ins, macros/
+VBA, network translation and AI remain disabled/local-equivalent (separate scope decision needed).
+
 **P3 slice c note (2026-12-21):** Find/Replace uses LOK `.uno:ExecuteSearch` with strict
 SearchString/Backward/ReplaceString/Command schemas (command 2 replace current, 3 replace all;
 two-way state via callback only for non-search; selected match moves caret). Ctrl+F/H opens find
@@ -161,7 +188,7 @@ placement restore (R3 memory store), handoff outside Linux, full other ribbon ta
 | **P1** Scaffold & gates | Rust workspace following Typeset (storytold egui fork + pinned craft-libs rev, `cargo-deny`); `scripts/ui-check.sh`, `scripts/security-check.sh`; CI; `.github/pull_request_template.md`, CODEOWNERS; update `CLAUDE.md`, docs map; `docs/feature-names.md` for clean-room names/assets; launcher passes `SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf` (A6 application-font-only); UI shell: eframe shell with `craft-window` (A7 frame policy); placement persistence and its negative tests behind the hardened `pho_window::restore::Store` from a new craft-libs rev (R3 prerequisite; `Store::in_memory()` until then; tests: symlink/FIFO/reparse, owner/mode, read/write size cap, stale-temp cleanup, opaque keys, DACL), Backstage, ribbon frame, status bar, theme, i18n. | R2/R3 in separate PRs, gates green; app opens to the shell; hardened Store integrated and `window.json` negative tests green |
 | **P2** Document core | IPC framing + protocol; supervisor/find LibreOffice (integrity-check a system copy) + per-instance profile `<state>/pho-docs/lo-profile/<id>/`; `.uno:*` allowlist + arg schema inside the bridge; spawn with the env allowlist (ARCHITECTURE §5) + `TMPDIR`/`TEMP`/`TMP`/`HOME`/`XDG_*` pinned to the session dir, passing `SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf` (A6 application-font-only; system fonts not used/rejected); C++ build + clang-tidy/clang-format + ASan/UBSan gate in `security-check.sh`/CI; open/save ODT/DOCX/RTF/TXT per [ARCHITECTURE.en.md](ARCHITECTURE.en.md) §3.1/§3.3 (open-first, session copy, temp `O_EXCL` 0600 + `fsync`, conditional publish, `SourceChanged`); A4 approved 2026-12-20: one core process per document; one native window per document via eframe/winit viewports, tracked in `craft-window` `WindowList` (A7); tiles from `getTileMode()`; keys/mouse + `postWindowExtTextInputEvent`; undo/redo, clipboard (per SECURITY §4), dirty; autosave + recovery per ARCHITECTURE §3.3/§4 (crash-loop breaker, total cap; autosave off only stops new drafts; drafts removed only after successful save/explicit discard; over cap refuses new draft + warning, never evicts); positive/negative tests: malformed/oversized IPC, pipe deadlock, crash mid-save, core hang, HTML/RTF clipboard, zip/XML bombs, `SourceChanged` TOCTOU, destination swapped after the check/while temp is written, pre-created/symlinked temp file, env allowlist, session/recovery quotas. | Open–edit–save roundtrip loses no data; document opens in its own native window; negative tests green; macros/Java-Python scripting/`file://`/DDE/OLE/hyperlinks never run automatically; C++ gate green |
 | **P3** Office-style editing UX (slices a/b/c done; P3 gate evidence green with debt) | Working Home ribbon (font, size, B/I/U/S, colour, highlight, alignment, lists, styles gallery, line spacing, two-way toggle sync); selection/caret; Vietnamese IME; find/replace; zoom, page/word count; shortcuts + key tips; context menu; multi-window session polish (one window per document via eframe/winit viewports, `craft-window` `WindowList`/`WindowMenu`/restore (A7), hand off file paths to the running UI process) + handoff channel tests (socket/DACL permissions, oversized frames, traversal/symlink paths); text fallback for the canvas (AccessKit text + keyboard navigation). | Keyboard/AccessKit/contrast checklist passes; headless UI tests; multi-window smoke test (second window, Window menu, restore); text-writing demo |
-| **P4** Full ribbon | Insert (table, image, link, page break, header/footer, symbols), Layout (margins, orientation, size, columns), References (TOC, footnote/endnote), Review (spelling, track changes, comments), View (rulers, navigation, views); contextual tabs; print through PDF + OS/Rust print flow, PDF export. | Each tab has tests + behaviour check; PDF export correct |
+| **P4** Full ribbon (slice a foundations done: UI-PLAN, command registry/truthful UI, New blank, Navigation/Styles panes, Page Break, PDF print preview; P4b/c pending) | Insert (table, image, link, page break, header/footer, symbols), Layout (margins, orientation, size, columns), References (TOC, footnote/endnote), Review (spelling, track changes, comments), View (rulers, navigation, views); contextual tabs; print through PDF + OS/Rust print flow, PDF export. | Each tab has tests + behaviour check; PDF preview/export correct; OS print blocker documented |
 | **P5** Hardening & packaging | Per-OS sandbox for the core process (Linux Landlock/seccomp + network denial; macOS seatbelt `deny network`; Windows Job Object + AppContainer/Restricted Token), resource caps/timeout/kill; crash recovery UX; bundle audited fonts under OFL 1.1/Apache-2.0 + application-font-only config (`SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`; A6 revised 2026-12-20, system fonts neither used nor rejected, no Microsoft proprietary or GPL/LGPL/AGPL fonts, pinned release + checksum + licence texts/copyright/reserved names); set the performance budget; a11y audit; 3-OS packaging with licence/attribution/`THIRD-PARTY-LICENSES.txt`/SHA-256 (exclude GPL components, LGPL/MPL-2.0 notices). | Security review + full negative tests; manual smoke on 3 OSes |
 | **P6** Preview release | Release workflow (separate R3), tag `v0.1.0-preview.1`, release notes; advisory operations ≤ 72 hours, preview fix ≤ 30 days. | Release smoke passes; human tags/publishes |
 

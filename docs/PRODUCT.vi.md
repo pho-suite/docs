@@ -2,10 +2,11 @@
 
 **English:** [PRODUCT.en.md](PRODUCT.en.md)
 
-**Cập nhật:** 2026-12-21. **Trạng thái:** kế hoạch/nguyên mẫu; đã có scaffold P1, P2 slice 1–3c và P3 slice a (ribbon Home, đồng bộ trạng thái, key tip, context menu, zoom/đếm từ thật) P3 slice b (chọn bàn phím modifier, AccessKit Text mode, menu Cửa sổ, nhiều đường dẫn CLI) và P3 slice c (Tìm/Thay thế, handoff chỉ Linux, bằng chứng gate P3); UX P4+ còn dự kiến. Mô tả PHO Docs *là gì*,
+**Cập nhật:** 2026-12-21. **Trạng thái:** kế hoạch/nguyên mẫu; đã có scaffold P1, P2 slice 1–3c và P3 slice a (ribbon Home, đồng bộ trạng thái, key tip, context menu, zoom/đếm từ thật) P3 slice b (chọn bàn phím modifier, AccessKit Text mode, menu Cửa sổ, nhiều đường dẫn CLI) và P3 slice c (Tìm/Thay thế, handoff chỉ Linux, bằng chứng gate P3) cùng P4 slice a (kế hoạch UI clean-room, command registry/placeholder disabled trung thực, tài liệu trống mới, pane Điều hướng/Kiểu, Ngắt trang, xem trước PDF); UX P4b/c còn dự kiến. Mô tả PHO Docs *là gì*,
 *người dùng sẽ làm được gì* và *những gì cố ý không làm*. Kế hoạch triển khai ở
-[BUILD-PLAN.vi.md](BUILD-PLAN.vi.md); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md); quy
-trình ở [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md).
+[BUILD-PLAN.vi.md](BUILD-PLAN.vi.md); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md);
+blueprint tương đương UI ở [UI-PLAN.vi.md](UI-PLAN.vi.md); quy trình ở
+[SECURE-SDLC.vi.md](SECURE-SDLC.vi.md).
 
 ## 1. Định vị
 
@@ -18,7 +19,7 @@ trình ở [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md).
   phím tắt) theo hướng clean-room — không dùng tài sản/nhãn hiệu Microsoft;
 - tài liệu là file trên đĩa; không tài khoản, không upload; macro luôn tắt.
 
-## 2. Giao diện và trải nghiệm (dự kiến, có đường nguyên mẫu P2 3b/3c + P3 slice a/b/c)
+## 2. Giao diện và trải nghiệm (dự kiến, có đường nguyên mẫu P2 3b/3c + P3 a/b/c + P4a)
 
 **Quyết định (2026-12-20):** toàn bộ UI lấy Microsoft Office desktop làm chuẩn hành vi clean-room
 — không theo Typeset. PHO Docs tự dựng Backstage, Quick Access Toolbar, ribbon tab, status bar,
@@ -26,24 +27,29 @@ tile canvas và dialog trong `crates/ui-egui` từ primitive `craft-ui`/`craft-t
 `theme.rs`, có i18n Anh/Việt và AccessKit name. Không dùng asset, icon, logo, font hay nhãn hiệu
 Microsoft; không copy thành phần Typeset, không fork craft-ui.
 
-Nguyên mẫu hiện tại (P2 slice 3b/3c): shell Office-style với Backstage (File) làm điều hướng chính
-(Home/New/Open/Recent/Info/Save/Save As/Print/Export PDF/Options), Quick Access Toolbar, ribbon
-tab (Home nối Bold/Italic/Underline/Cut/Copy/Select All/Undo/Redo/zoom; Insert/Layout/References/
-Review/View là khung P3/P4), một cửa sổ native mỗi tài liệu, tile canvas + relay văn bản/IME/
-phím/chuột, Lưu/Lưu thành/Xuất PDF, đóng dirty với Lưu/Không lưu/Huỷ, cảnh báo SourceChanged/
-recovery/lõi dừng và status bar (trạng thái/trang/từ tạm/zoom/ngôn ngữ/dirty). Còn để sau: lệnh
-ribbon đầy đủ, đếm trang/từ thật và navigation pane, lọc clipboard HTML/RTF và `.uno:Paste` (chỉ
-dán text thuần), gọi engine bất đồng bộ và smoke 3 OS. Slice 3c đã có
-Copy/Cut/Paste text qua clipboard OS, dialog khôi phục/bỏ/giữ draft recovery, tự restart core với
-breaker 2 lần, và lưu/xuất TXT UTF-8; copy từ chối vùng chọn ≥ 256 KiB.
+Blueprint tương đương clean-room đầy đủ (màn hình/trạng thái, trang Backstage, giải phẫu editor,
+toàn bộ tab ribbon/contextual, pane, dialog, view, nhóm lệnh, hành vi UX, ma trận trạng thái và
+lộ trình P4a/b/c) ở [UI-PLAN.vi.md](UI-PLAN.vi.md); bề mặt cloud/account/add-in/macro/AI
+local-first được disabled kèm lý do hoặc thay bằng tương đương local, không mô phỏng.
+
+Nguyên mẫu hiện tại (P4a): shell clean-room tương đương Word desktop với command registry/trạng
+thái disabled trung thực, Backstage (File) làm điều hướng chính (Home/New/Open/Recent/Info/Save/
+Save As/Print/Export PDF/Options; Options disabled kèm lý do), Quick Access Toolbar, ribbon tab
+render từ registry, Navigation/Styles pane, tài liệu trống mới untitled (bắt buộc Save As), Tìm/
+Thay thế, Ngắt trang, PDF print preview (hộp thoại máy in OS để sau), một cửa sổ native mỗi tài
+liệu, tile canvas + relay văn bản/IME/phím/chuột, Lưu/Lưu thành/Xuất PDF, đóng dirty với Lưu/Không
+lưu/Huỷ, cảnh báo SourceChanged/recovery/lõi dừng, status bar và lưu/xuất TXT UTF-8; Copy/Cut/
+Paste text qua clipboard OS (chỉ text thuần, cap). Còn để sau: Table/Picture/Link, Layout lề/
+hướng/cỡ, References/Review sâu, ruler, view/pane/dialog bổ sung, lọc clipboard HTML/RTF,
+gọi engine bất đồng bộ, handoff ngoài Linux và smoke 3 OS.
 
 1. **Backstage (File):** New, Open, Recent, Info, Save, Save As, Print, Export PDF, Options —
-   lớp điều hướng File chính (slice 3b làm thành trang; Open/Save/Save As/Export PDF chạy được,
-   còn lại placeholder).
+   lớp điều hướng File chính; New tạo tài liệu trống untitled, Open/Save/Save As/Export PDF/
+   Print preview chạy thật, Options disabled kèm lý do tới khi có cài đặt local.
 2. **Cửa sổ tài liệu** (mỗi tài liệu một cửa sổ kiểu Office): Quick Access Toolbar, ribbon tab
-   Home, Insert, Layout, References, Mailings (sau), Review, View; contextual tab (Table, Picture);
-   thanh trạng thái (trang, đếm từ, ngôn ngữ, zoom, dirty); Navigation pane, Comments/Track changes
-   pane; context menu; light/dark; tiếng Anh + tiếng Việt.
+   Home, Insert, Draw/Design/Layout/References/Mailings/Review/View/Help/Developer theo blueprint;
+   contextual tab (Table/Picture/Shape/Chart/Header/Equation); thanh trạng thái; Navigation/Styles
+   pane và pane khác theo P4c; context menu; light/dark; tiếng Anh + tiếng Việt.
 
 ## 3. Tính năng dự kiến (P2 slice 3b/3c có đường nguyên mẫu; còn lại dự kiến)
 
@@ -52,12 +58,12 @@ breaker 2 lần, và lưu/xuất TXT UTF-8; copy từ chối vùng chọn ≥ 25
 | Tài liệu | Mở/tạo/lưu ODT (định dạng gốc); nhập/xuất DOCX, RTF, TXT; recent; nhiều cửa sổ | Định dạng do LibreOffice hỗ trợ; roundtrip DOCX kiểm bằng tài liệu mẫu gốc |
 | Soạn thảo | Gõ tiếng Anh/Việt (IME), chọn/caret, undo/redo, clipboard, tìm/thay thế, zoom | Canvas render tile từ lõi LibreOffice |
 | Định dạng (Home) | Font, cỡ, B/I/U/gạch ngang, màu chữ, highlight, căn lề, list, styles gallery, line spacing; toggle đồng bộ trạng thái | Mọi lệnh qua command catalog → `.uno:*` |
-| Chèn | Bảng, ảnh, liên kết, page break, header/footer, ký hiệu | Ảnh không tự tải từ mạng |
+| Chèn | Bảng, ảnh, liên kết, page break, header/footer, ký hiệu | Ngắt trang chạy; Bảng/Ảnh/Liên kết disabled dự kiến P4b; ảnh không tự tải từ mạng |
 | Layout | Margins, orientation, page size, columns | — |
 | Tham chiếu | Mục lục (TOC), footnote/endnote | — |
 | Review | Kiểm chính tả, track changes, comments | Theo hỗ trợ của LOK; P0 xác nhận |
-| View | Ruler, Navigation pane, chế độ xem | — |
-| In / PDF | In, Export PDF | PDF tạo bởi lõi LibreOffice |
+| View | Ruler, Navigation pane, Styles pane, chế độ xem | Pane Điều hướng (dàn ý chữ giới hạn) và Kiểu chạy; thước/chế độ xem khác để P4b/c |
+| In / PDF | Xem trước khi in, Export PDF | PDF tạo bởi lõi LibreOffice trong vùng state người dùng; hộp thoại máy in OS để sau |
 | Lưu & an toàn dữ liệu | Autosave (debounce, tắt được), recovery draft, ghi atomic, từ chối ghi đè khi file đĩa đổi (`SourceChanged`) | Không tự xoá dữ liệu |
 | Cài đặt | Theme, ngôn ngữ, autosave, font… lưu local | 0600, ghi atomic |
 | An toàn | Macro tắt vĩnh viễn, external link không tự tải, không mạng ngầm, lõi tách tiến trình | Giới hạn sandbox ghi rõ theo OS |

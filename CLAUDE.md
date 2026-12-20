@@ -38,9 +38,15 @@ without it): `<state>/pho-docs` 0700 dir, socket 0600, owner+mode checks, fail-c
 connections and 300 ms deadline, stale cleanup, absolute UTF-8 regular paths with no symlink
 ancestor/inside-state paths/unsupported extensions, second launch sends paths and exits.
 `SO_PEERCRED` needs libc/unsafe so is not used; same-user access relies on dir/socket permissions.
-Remaining debt: placement restore (`Store::in_memory`, upstream R3), other ribbon tabs/navigation
-P4, rich HTML/RTF clipboard (R3 backend), style/list callbacks not emitted by pinned LOK, list
-removal, non-Linux handoff, and 3-OS smoke. P0's final SBOM/legal review is deferred with its two
+P4 slice a adds the clean-room UI plan (`docs/UI-PLAN.*`), a tab→group→command registry with
+truthful disabled placeholders/tooltips and contextual selection hook, New blank local document
+(private RTF seed in `<state>/pho-docs-new/`, untitled until Save As, seed cleaned), Navigation
+Pane bounded text outline (≤256 KiB, refresh-only, no fake heading jump), Styles Pane, Insert Page
+Break (`.uno:InsertPagebreak` no-arg allowlist) and PDF print preview in the per-user state area
+(OS printer dialog deferred). Remaining debt: placement restore (`Store::in_memory`, upstream R3),
+Layout/References/Review ribbon commands, Insert table/picture/link, ruler, richer panes/views
+P4b/c, rich HTML/RTF clipboard (R3 backend), style/list callbacks not emitted by pinned LOK,
+list removal, non-Linux handoff, and 3-OS smoke. P0's final SBOM/legal review is deferred with its two
 blockers open (TDF SBOM/component manifest + human legal sign-off; see
 [`docs/P0-SPIKE.en.md`](docs/P0-SPIKE.en.md) §7.1); P0 Go is not claimed. The documentation map is
 [`docs/README.md`](docs/README.md); the quality and security process is
@@ -56,10 +62,12 @@ Layout:
   (not Typeset layout/components): `document.rs` owns one engine `Session` per document window
   (A4) with tile grid/BGRA→RGBA conversion, text/IME/key/mouse relay and allowlisted commands;
   `shell.rs` provides the Office-style shell — Backstage (File) as main navigation (Home/New/Open/
-  Recent/Info/Save/Save As/Print/Export PDF/Options), Quick Access Toolbar, ribbon tabs
-  (Home/Insert/Layout/References/Review/View) with Home wired to Bold/Italic/Underline/Strikeout/
-  font/colour/highlight/alignment/lists/styles/spacing/Cut/Copy/Select All/Undo/Redo/zoom, Find
-  bar (Ctrl+F/H, focus-aware canvas gating, Escape closes/consumes), AccessKit Text mode fallback,
+  Recent/Info/Save/Save As/Print/Export PDF/Options; Options disabled truthfully), command registry
+  in `commands.rs` for QAT/ribbon/Backstage metadata, shortcuts, availability/reasons and
+  contextual hook, ribbon tabs (Home/Insert/Layout/References/Review/View; Home formatting plus
+  Insert Page Break, View panes/zoom, planned commands disabled with reasons), Navigation Pane
+  bounded outline, Styles Pane, Find bar (Ctrl+F/H, focus-aware canvas gating, Escape
+  closes/consumes), AccessKit Text mode fallback,
   one eframe viewport per document tracked in `pho_window::WindowList`/`WindowMenu` (A7), tile
   canvas, status bar (status/page/words/zoom/language/dirty), dirty close confirmation, craft-ui
   `Alert`/`Dialog` notices; `craft-theme` tokens and `craft-i18n` en/vi; `Store::in_memory()`
@@ -67,24 +75,29 @@ Layout:
   until then). Copy/Cut use engine selection + craft-ui OS clipboard offer, Paste uses
   RequestPaste/plain-text Event::Paste with 1 MiB cap/NUL rejection, recovery draft
   Restore/Discard/Keep dialog, automatic core restart (2-consecutive-crash breaker) and TXT UTF-8
-  export/save exist. No Microsoft assets/fonts/trademarks and no copied Typeset components. Known
+  export/save, New blank document (untitled seed + Save As), print preview PDF and Page Break
+  exist. No Microsoft assets/fonts/trademarks and no copied Typeset components; the internal Word
+  for Windows research pack is behavioural-only and its screenshots/assets are never copied. Known
   limitations: capped tile grid (12 tiles), synchronous engine calls, rich HTML/RTF clipboard is
   not read/accepted (plain text only; `.uno:Paste` remains disallowed, so no HTML/RTF enters the
   document; a sanitized rich path needs an R3 clipboard backend and negative tests); selection copy
   refuses ≥256 KiB selections rather than truncating; RightPara/SpacePara2/RemoveBullets/
   SpacePara115/DefaultNumbering/absolute FontHeight are not exposed (LOK crash/no effect in
-  smoke); other ribbon tabs/navigation and non-Linux handoff remain deferred.
+  smoke); Layout/References/Review commands, table/picture/link insert, ruler, OS printer dialog,
+  richer panes/views and non-Linux handoff remain deferred (see `docs/UI-PLAN.en.md`).
 - `crates/protocol` — R2 length-prefixed IPC framing (`json`/`state`/`bytes`), caps and bounded
   queues, tile/msg validation; `crates/core` — R2 supervisor for the C++ bridge (argv no shell,
   env allowlist, per-session dirs/profile URL, per-instance `registrymodifications.xcu` profile
   hardening, handshake, process-group kill/timeout/restart).
 - `crates/engine` — R2 document engine: no-follow open-first session copy, baseline identity+hash,
   `SourceChanged` refusal, temp-file publish, bounded recovery drafts/crash-loop breaker, bridge
-  relay and the Linux-only handoff socket server/client (`handoff.rs`); called by
-  `crates/ui-egui` (internal workspace edge only, no new external deps).
+  relay, private New blank seed helper (`<state>/pho-docs-new/`) and the Linux-only handoff socket
+  server/client (`handoff.rs`); called by `crates/ui-egui` (internal workspace edge only, no new
+  external deps).
 - `core/` — C++20 `pho-docs-core` LibreOfficeKit bridge (`core/src/main.cpp`): opens only session
   files, forwards bounded tiles/state/callbacks, input and `postWindowExtTextInputEvent`,
-  validates the `.uno:*` allowlist + arg schema, and saves/exports under the session dir; built
+  validates the `.uno:*` allowlist + arg schema (including no-arg `InsertPagebreak`), and
+  saves/exports under the session dir; built
   against cached LOK headers via `PHO_DOCS_LOK_HEADERS`/`PHO_DOCS_LO_PROGRAM` and CMake
   `-DLOK_HEADERS=...`.
 - `scripts/` — `ui-check.sh` (raw-colour guard, i18n catalog checks, fmt, clippy, tests),
@@ -92,8 +105,8 @@ Layout:
   smoke with negative cases), `security-check.sh` (`ui-check.sh` + `cpp-check.sh` + MSRV check +
   `cargo deny check`), `check-i18n.py`, `check-msrv.py`, `check-bridge-handshake.py`.
 - `spike/p0-lok/` and `sample/p0/` — P0 LOK probes, glyph fixtures and original sample documents.
-- `docs/` — product, architecture, security, libraries, build plan, Secure SDLC, P0 spike, SBOM
-  request and feature names.
+- `docs/` — product, UI plan, architecture, security, libraries, build plan, Secure SDLC, P0
+  spike, SBOM request and feature names.
 
 Decisions A1–A8 (approved 2026-12-17/18/20; A6 revised 2026-12-20: PHO Docs uses only audited bundled fonts under OFL 1.1/Apache-2.0, never Microsoft proprietary or GPL/LGPL/AGPL fonts; LibreOffice runs application-font-only via `SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`, no system-font use or reject, and opting into system fonts is a separate decision; A7 uses `craft-window` (frame policy, window bookkeeping/menu, placement restore) alongside eframe/winit viewports for one window per document) are in [`docs/ARCHITECTURE.vi.md`](docs/ARCHITECTURE.vi.md)
 ([English](docs/ARCHITECTURE.en.md)) §7: LibreOfficeKit through a C++ bridge process, bundled pinned

@@ -8,6 +8,7 @@ use pho_window::Prefix;
 use pho_window::policy::{self, Backend, Decision, TitleBarPref};
 use pho_window::restore::Store;
 
+mod commands;
 mod document;
 mod handoff;
 mod i18n;
