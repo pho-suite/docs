@@ -13,7 +13,7 @@ processing core, initial performance numbers, and findings that feed the plan/ar
 (ODT/DOCX/RTF/TXT), tile rendering, text editing (including Vietnamese via `ExtTextInput`),
 selection/copy/paste, ODT save and PDF export, and multiple documents in one process. **Not a
 full Go yet:** P0 gates remain open — final SBOM/legal review (blocked; §7.1–§7.2: no supplier
-SBOM/legal sign-off, help/numbertext notices remain, 2A glyph fallback fails; MariaDB connector
+SBOM/legal sign-off, help/numbertext notices remain, 2A/2B glyph fallback still fails after adding OFL fonts; MariaDB connector
 and OpenSymbol removed in the stripped baseline) for the provisional 6-package Linux set (§7;
 font policy A6 decided: bundle audited open-source Office-compatible fonts under
 OFL 1.1/Apache-2.0, never Microsoft proprietary or GPL/LGPL/AGPL fonts), product core
@@ -129,7 +129,7 @@ run is in §7.
 
 ## 5. Next steps
 
-- **Still open in P0:** final SBOM/legal review (including A6 font audit; blocked, §7.1–§7.2)
+- **Still open in P0:** final SBOM/legal review (including A6/2B font audit; blocked, §7.1–§7.2)
   for the provisional 6-package Linux set (§7; use the stripped baseline in §7.2), product core
   bridge kill/restart (spike worker verified
   in §8), and 3-OS survey (macOS/Windows not run).
@@ -242,9 +242,10 @@ Checked the official 42-package tarball and tried a minimal Writer + LOK set:
   notices and reserved-name compliance; never bundle Microsoft proprietary fonts or
   GPL/LGPL/AGPL fonts (`libobasis26.8-ooofonts` includes GPL Culmus/Libertine fonts, so that
   package stays excluded); system fonts remain the fallback.
-- Remaining (blocked, §7.1–§7.2): use the stripped baseline (§7.2), lock the package list + the
-  selected audited A6 font files, build the SBOM/`THIRD-PARTY-LICENSES.txt` from the actual set
-  (excluding removed MariaDB Connector/C and OpenSymbol), legal review as the P0 exit gate. This
+- Remaining (blocked, §7.1–§7.2): use the stripped baseline (§7.2), resolve the 2B glyph-fallback
+  blocker (OFL fonts bundled, tests blocked), lock the package list + font files, build the
+  SBOM/`THIRD-PARTY-LICENSES.txt` from the actual set (excluding removed MariaDB Connector/C
+  and OpenSymbol; including the five 2B fonts + OFL licences), legal review as the P0 exit gate. This
   6-package set is the Linux baseline (provisional); P5 repeats the component/licence audit for
   the macOS/Windows packages after the 3-OS survey, and re-audits the repackaged Linux bundle
   (MariaDB connector removed by 1A, bundled or declared host libraries, selected A6/2B fonts);
@@ -286,9 +287,11 @@ these items remain:
   It has no `LICENSE` font entry and no licence field in the TTF name table; the upstream SFD has
   no licence header, and Debian copyright (libreoffice `4:26.8.3.1-3`) records `OpenSymbol.sfd`
   as MPL-2.0 (some Apache-2.0 material). A6 permits bundled fonts only under OFL 1.1 or
-  Apache-2.0; decision 2A removes the font (exclude OpenSymbol from notices/source) and uses
-  system fonts, but the fallback glyph test fails (§7.2) → **2B decision needed**; no audited
-  OFL 1.1/Apache-2.0 Office-compatible font is bundled yet.
+  Apache-2.0; decision 2A removes the font (exclude OpenSymbol from notices/source); decision 2B
+  adds five unmodified OFL 1.1 fonts (Noto Sans Symbols 2/Symbols/Math, Noto Sans, STIXGeneral)
+  with licences/reserved names and a fallback config (§7.2), but the glyph-fallback test is
+  **still blocked** (system-font fallback bug) → 2B blocker remains; no OFL/Apache single font
+  found covering all glyphs.
 - **Help third-party assets lack notices.** `help/flexsearch.compact.debug.js` (FlexSearch
   0.8.200, Apache-2.0), `help/prism.js` and `help/prism.css` (PrismJS 1.28.0, MIT),
   `help/normalize.css` (normalize.css 8.0.0, MIT), `help/paginathing.js` (Paginathing, MIT),
@@ -304,13 +307,18 @@ these items remain:
   families in §7 (MPL, MPL-1.1, CPL, CC-BY-SA 3.0, BSD, ICU, MIT-style, OpenLDAP, Apache-2.0
   NOTICE, LGPL source offer), source notices/offers for MPL/LGPL/CPL, Apache-2.0 `NOTICE`
   (trim absent Lucene only), and human/legal sign-off; exclude the removed MariaDB Connector/C
-  and OpenSymbol from the notice/source scope. Missing data must come from TDF/legal, not be
+  and OpenSymbol from the notice/source scope, and include the five 2B OFL fonts with their
+  licence/copyright/reserved-name notices. Missing data must come from TDF/legal, not be
   guessed.
 
-### 7.2. Approved fixes 1A/2A and stripped baseline (2026-12-20)
+### 7.2. Approved fixes 1A/2A/2B and stripped baseline (2026-12-20)
 
 Decisions approved 2026-12-20: **1A** remove `libmysqlclo.so` (MariaDB Connector/C) from the
-curated bundle; **2A** remove `opens___.ttf` (OpenSymbol) and fall back to system fonts.
+curated bundle; **2A** remove `opens___.ttf` (OpenSymbol) and fall back to system fonts; **2B**
+(after 2A's glyph test failed) bundle audited OFL 1.1 symbol fallback fonts and configure the
+fallback: Noto Sans Symbols 2 v2.008, Noto Sans Symbols v2.003, Noto Sans Math v3.000, Noto Sans
+v2.015 (official notofonts releases) and STIXGeneral-Regular v1.1.0 (STIX archive). All are
+unmodified OFL 1.1 fonts with licence texts, copyright notices and reserved names kept.
 
 Curated tree: `../.cache/pho-docs/libreoffice-26.8.3/minimal-root-stripped/` (original
 `minimal-root/` kept for comparison). Changes:
@@ -319,10 +327,28 @@ Curated tree: `../.cache/pho-docs/libreoffice-26.8.3/minimal-root-stripped/` (or
 - removed the `libmysqlclo.so`/`MysqlCDriver` component from `program/services/services.rdb` and
   the `sdbc:mysql:mysqlc:*` MySQL SDBC driver node from `share/registry/main.xcd` (XML valid;
   JDBC/ODBC entries untouched);
-- audit/SBOM/notice scope now excludes MariaDB Connector/C and OpenSymbol; licences/NOTICE text
-  still not regenerated.
+- added the five fonts under `share/fonts/truetype/pho/` with their OFL/licence files under
+  `licenses/`, and `share/fonts/pho-fonts.conf` (`<dir prefix="relative">truetype</dir>`,
+  includes system `/etc/fonts/fonts.conf`, rejects Noto Color Emoji, maps `OpenSymbol` ->
+  `Noto Sans Symbols 2`, prefers STIXGeneral/Noto for missing symbols). Tests set
+  `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`; wiring that env into the product
+  launcher is P1/P2 work.
+- audit/SBOM/notice scope now excludes MariaDB Connector/C and OpenSymbol and includes the five
+  OFL fonts + licence files; third-party licence text still not regenerated.
 
-Stripped audit (`audit-stripped/`): 8,687 files / 378,974,592 bytes; 153 ELF (143 shared objects,
+| Font | Release / pin | SHA-256 |
+|---|---|---|
+| NotoSansSymbols2-Regular.ttf | notofonts/symbols v2.008 (zip `346c930b…688f`) | `3ce38effdb615dd929c8b0f52768dfa2cd21f206e3824bc7df61e4074b41ae52` |
+| NotoSansSymbols-Regular.ttf | notofonts/symbols v2.003 (zip `0c113cdc…07f3`) | `0088617baec0e8ac47e022cc1f38695f772301c9ef6d1f24a785abbef1e05d79` |
+| NotoSansMath-Regular.ttf | notofonts/math v3.000 (zip `ac351837…8356`) | `7283c396e9b22699bb542d9631030dc804a7e5b954f193d8f8f5b5f1162fbc61` |
+| NotoSans-Regular.ttf | notofonts/latin-greek-cyrillic v2.015 (zip `0c34df07…58f5`) | `f5f552c8c5edb61fe6efb824baf4d4de47b1a8689ab4925ff43f7bd6a4ebece5` |
+| STIXGeneral-Regular.otf | stipub/stixfonts archive/STIXv1.1.0, commit `ad8621d…9273` | `5add3f3f2bd7fd897d2fa5ccbe468607c52111dc44cdfaaf2d851a574f5357a7` |
+
+Full release-zip and licence hashes, sources, reserved names (`STIX Fonts`, `TM Math`; Noto
+none declared) are in cache `fonts/SHA256SUMS.zip`, `fonts/SHA256SUMS.fonts` and
+`audit-stripped/FONTS-2B.md`.
+
+Stripped audit (`audit-stripped/`): 8,698 files / 383,087,714 bytes; 153 ELF (143 shared objects,
 10 executables); 117 unique `NEEDED` sonames (62 in-tree, 55 host). No `libmysqlclo.so` file,
 `NEEDED` entry, service or registry reference; `readelf`/`ldd`/grep log in
 `audit-stripped/stripped-checks.log`. Generic LO binaries still contain `sdbc:mysql:mysqlc`
@@ -338,30 +364,32 @@ component registration).
   `postWindowExtTextInputEvent` "xin chào" and `.uno:Bold` spans in saved ODT,
   `STATE_CHANGED` callbacks and a11y focused paragraph. (`probe2` async input is timing-sensitive:
   one unpumped run missed the IME/Bold saves; a fresh run produced both.)
-- Artifacts: `audit-stripped/{inventory.json,elf.json,needed-resolution.txt,license-scan-all.json,stripped-checks.log}`.
+- Re-ran `lok_spike`/`probe2`/`probe3` with the 2B fonts + `pho-fonts.conf`: all exit 0 and the
+  saved outputs have the expected text/bold/paste token (`audit-stripped/2b-*.log`, `out-2b-*`).
 
-**2A validation — FAIL (blocker), propose 2B:**
-- Test: `spike/p0-lok/probe_glyphs.cpp` + `glyphs.odt` (bullets, numbering, arrows, symbols,
-  enclosed list markers ①–⑩, an OpenSymbol-styled span, bullet/numbered lists), render tile +
-  PDF export. `spike/p0-lok/check_glyphs.py <source.odt> <glyphs.pdf>` compares every non-ASCII
-  source character with the PDF text layer: **exit 1**, missing ① (U+2460), ② (U+2461), ③
-  (U+2462).
-- Result: bullets, numbering, arrows, common symbols and bullet/numbered lists render/export;
-  the mixed "Symbols C" line drops ① ② ③ (absent from `pdftotext`, blank in tile/PDF) and
-  repositions trailing glyphs; some symbols fall back to colored emoji
-  (NotoColorEmoji)/Webdings/Baekmuk-Dotum rather than monochrome text faces. The shorter
-  per-line `glyphs-focused.odt` (its own 45 non-ASCII characters only, without all Symbols B/C
-  or list items) passes the checker (`audit-stripped/out-glyphs-focused/`,
-  `probe_glyphs_focused.log`), so this is a fallback/layout failure triggered by the mixed line;
-  the original tree also missed ①–③ (plus ☐☒✗✘), so removal is not the sole cause, but 2A's
-  "system fonts fallback without missing glyphs" guarantee is not met here.
-- **Decision needed (not changed here): propose 2B** — bundle audited OFL 1.1/Apache-2.0 font(s)
-  with broad symbol coverage (e.g. Noto Sans + Noto Sans Symbols 2, pinned release + checksum,
-  licence texts/copyright/reserved-name compliance) and map OpenSymbol fallback to them, or an
-  explicit A6 exception for OpenSymbol; re-run glyph test. 2A glyph fallback stays a P0 blocker
-  until decided.
-- Evidence: `audit-stripped/out-glyphs2/{glyphs.pdf,glyphs-tile.ppm,glyphs-copy.odt}` and
-  `probe_glyphs2.log`, `glyph-check.log`; baseline `audit/out-glyphs-orig/`.
+**2A validation — failed (historical, 2026-12-20):** default system-font fallback on
+`glyphs.odt` missed ① ② ③, reordered Symbols C and used colored emoji/Webdings/Baekmuk; the
+shorter `glyphs-focused.odt` passed 45/45. That led to the approved 2B fonts/config above.
+
+**2B validation — BLOCKED (not pass):**
+- With the final system-included `pho-fonts.conf`, `glyphs-focused.odt` passes the text checker
+  (45/45) but its PDF visually overlaps/collapses the Symbols row (`out-2b-glyphs-focused/`);
+  `glyphs.odt` fails `check_glyphs.py`: **missing ⎋ (U+238B), ⑩ (U+2469)**, and Symbols C drops/
+  reorders enclosed digits (earlier configs missed ①② or ①②③; no config misses ①②③).
+- An isolated config with only Liberation plus the bundled/STIX fonts (no other system font dirs,
+  `out-stix-test/`) passes `glyphs.odt` text+visual 82/82, and setting the base font to Noto Sans
+  Symbols/Symbols 2 also passes; neither is an acceptable product default (A6 requires
+  system-font fallback and Office-style typography).
+- **Blocker:** LibreOffice 26.8.3.1 fallback with competing system fonts (FreeSerif/DejaVu/
+  Webdings/Baekmuk etc.) drops/reorders glyphs in mixed-symbol paragraphs; no single unmodified
+  official OFL/Apache font found covers all 82 fixture glyphs (Noto/STIX split; FreeSerif 84 and
+  DejaVu 83 are GPL-exception/Bitstream-Vera, not A6-allowed). **Decision/fix needed** (A6 not
+  changed): upstream LibreOffice fallback fix/new pinned rev (R3) or product config that resolves
+  the fallback without dropping system-font fallback; 2B remains a P0 blocker.
+- Evidence: `audit-stripped/glyph-check-2b.log`, `out-final-font-test/` (full fail),
+  `out-2b-glyphs-focused/` (focused visual fail), `out-stix-test/` (isolated pass), plus earlier
+  `out-glyphs2/`, `out-2b-*`. Font/licence metadata in `audit-stripped/FONTS-2B.md`; cache
+  `fonts/` holds official release zips/extracts/licences and `SHA256SUMS.{zip,fonts}`.
 
 ## 8. Kill/restart and supervisor spike (2026-12-18)
 

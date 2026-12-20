@@ -13,7 +13,7 @@ lý của PHO Docs không, đo hiệu năng ban đầu và các phát hiện c�
 tile, sửa văn bản (kể cả chữ Việt qua `ExtTextInput`), chọn/copy/paste, lưu ODT và xuất PDF, nhiều
 tài liệu trong một tiến trình. **Chưa phải Go đầy đủ:** các gate P0 còn mở — SBOM/legal review
 cuối (bị chặn; mục 7.1–7.2: chưa có SBOM/ký duyệt legal, còn notice help/numbertext, fallback
-glyph 2A fail; MariaDB connector và OpenSymbol đã bỏ ở baseline stripped) cho tập 6 gói Linux tạm
+glyph 2A/2B vẫn fail sau khi thêm font OFL; MariaDB connector và OpenSymbol đã bỏ ở baseline stripped) cho tập 6 gói Linux tạm
 thời (mục 7; font policy A6 đã quyết: bundle font mã nguồn mở tương thích Office đã audit dưới
 OFL 1.1/Apache-2.0, không bao giờ bundle font Microsoft proprietary hay GPL/LGPL/AGPL),
 kill/restart cầu nối core sản phẩm
@@ -123,7 +123,7 @@ Số dưới đây đo trên bản giải nén đầy đủ 42 gói (baseline); 
 
 ## 5. Việc tiếp theo
 
-- **P0 còn mở:** SBOM/legal review cuối (gồm audit font A6; bị chặn, mục 7.1–7.2) cho tập 6 gói
+- **P0 còn mở:** SBOM/legal review cuối (gồm audit font A6/2B; bị chặn, mục 7.1–7.2) cho tập 6 gói
   Linux tạm thời (mục 7; dùng baseline stripped ở mục 7.2), kill/restart cầu nối core sản phẩm (worker spike đã kiểm ở mục 8), khảo sát 3 OS
   (macOS/Windows chưa chạy). Seccomp mạng Linux đã kiểm (§10); tích hợp Landlock/filesystem
   và sandbox macOS/Windows thuộc P5.
@@ -227,9 +227,10 @@ bộ tác phẩm kết hợp (AGPL-3.0 chỉ đặt ra nếu sau này có dịch
   name; không bao giờ bundle font Microsoft proprietary hay font GPL/LGPL/AGPL
   (`libobasis26.8-ooofonts` có font Culmus/Libertine GPL nên gói đó vẫn bị loại); font hệ thống
   vẫn là fallback.
-- Còn lại (bị chặn, mục 7.1–7.2): dùng baseline stripped (mục 7.2), chốt danh sách gói + các
-  file font A6 đã audit được chọn, tạo SBOM/`THIRD-PARTY-LICENSES.txt` từ tập thật (bỏ MariaDB
-  Connector/C và OpenSymbol đã gỡ), legal review là gate đóng P0. Tập 6 gói này là baseline
+- Còn lại (bị chặn, mục 7.1–7.2): dùng baseline stripped (mục 7.2), xử lý blocker glyph-fallback
+  2B (đã bundle font OFL, test bị chặn), chốt danh sách gói + font, tạo
+  SBOM/`THIRD-PARTY-LICENSES.txt` từ tập thật (bỏ MariaDB Connector/C và OpenSymbol đã gỡ; gồm
+  5 font 2B + license OFL), legal review là gate đóng P0. Tập 6 gói này là baseline
   Linux (tạm thời); P5 lặp lại audit thành phần/license cho gói macOS/Windows sau khảo sát 3 OS,
   và audit lại bundle Linux sau repackage (MariaDB connector đã bỏ, thư viện host đã bundle/khai
   báo, font A6/2B đã chọn); audit lại mỗi khi đổi tập gói.
@@ -269,9 +270,10 @@ pháp lý; các mục còn lại:
   `LICENSE` và không có trường license trong name table TTF; SFD upstream không có header
   license, và copyright Debian (libreoffice `4:26.8.3.1-3`) ghi `OpenSymbol.sfd` là MPL-2.0
   (một phần tài liệu Apache-2.0). A6 chỉ cho bundle font dưới OFL 1.1 hoặc Apache-2.0; quyết
-  định 2A bỏ font (loại OpenSymbol khỏi notice/source) và dùng font hệ thống, nhưng test glyph
-  fallback fail (mục 7.2) → **cần quyết định 2B**; chưa bundle font tương thích Office
-  OFL 1.1/Apache-2.0 đã audit nào.
+  định 2A bỏ font (loại OpenSymbol khỏi notice/source); quyết định 2B thêm 5 font OFL 1.1
+  nguyên bản (Noto Sans Symbols 2/Symbols/Math, Noto Sans, STIXGeneral) kèm license/reserved
+  name và config fallback (mục 7.2), nhưng test glyph-fallback **vẫn bị chặn** (lỗi fallback với
+  font hệ thống) → blocker 2B còn; chưa tìm được một font OFL/Apache phủ hết glyph.
 - **Asset bên thứ ba trong help thiếu notice.** `help/flexsearch.compact.debug.js`
   (FlexSearch 0.8.200, Apache-2.0), `help/prism.js` và `help/prism.css` (PrismJS 1.28.0, MIT),
   `help/normalize.css` (normalize.css 8.0.0, MIT), `help/paginathing.js` (Paginathing, MIT),
@@ -287,13 +289,17 @@ pháp lý; các mục còn lại:
   gồm mọi nhóm notice ở mục 7 (MPL, MPL-1.1, CPL, CC-BY-SA 3.0, BSD, ICU, MIT-style, OpenLDAP,
   Apache-2.0 NOTICE, source offer LGPL), source notice/offer cho MPL/LGPL/CPL, Apache-2.0 `NOTICE`
   (chỉ bỏ Lucene không có trong tập), và ký duyệt pháp lý của con người; loại MariaDB Connector/C
-  và OpenSymbol đã gỡ khỏi phạm vi notice/source. Dữ liệu thiếu phải do TDF/legal cung cấp,
-  không đoán.
+  và OpenSymbol đã gỡ khỏi phạm vi notice/source; gồm 5 font OFL 2B cùng notice
+  license/copyright/reserved name. Dữ liệu thiếu phải do TDF/legal cung cấp, không đoán.
 
-### 7.2. Quyết định 1A/2A đã duyệt và baseline stripped (2026-12-20)
+### 7.2. Quyết định 1A/2A/2B đã duyệt và baseline stripped (2026-12-20)
 
 Quyết định đã duyệt 2026-12-20: **1A** bỏ `libmysqlclo.so` (MariaDB Connector/C) khỏi bundle
-đã chọn; **2A** bỏ `opens___.ttf` (OpenSymbol) và fallback font hệ thống.
+đã chọn; **2A** bỏ `opens___.ttf` (OpenSymbol) và fallback font hệ thống; **2B** (sau khi test
+glyph 2A fail) bundle font symbol OFL 1.1 đã audit và cấu hình fallback: Noto Sans Symbols 2
+v2.008, Noto Sans Symbols v2.003, Noto Sans Math v3.000, Noto Sans v2.015 (bản phát hành chính
+thức notofonts) và STIXGeneral-Regular v1.1.0 (archive STIX). Tất cả là font OFL 1.1 nguyên
+bản, giữ license text, copyright notice và reserved name.
 
 Cây đã chọn: `../.cache/pho-docs/libreoffice-26.8.3/minimal-root-stripped/` (giữ nguyên
 `minimal-root/` gốc để đối chiếu). Thay đổi:
@@ -302,10 +308,28 @@ Cây đã chọn: `../.cache/pho-docs/libreoffice-26.8.3/minimal-root-stripped/`
 - bỏ component `libmysqlclo.so`/`MysqlCDriver` khỏi `program/services/services.rdb` và node
   driver MySQL SDBC `sdbc:mysql:mysqlc:*` khỏi `share/registry/main.xcd` (XML hợp lệ; giữ nguyên
   entry JDBC/ODBC);
-- phạm vi audit/SBOM/notice giờ loại MariaDB Connector/C và OpenSymbol; text licence/NOTICE
-  vẫn chưa tạo lại.
+- thêm 5 font vào `share/fonts/truetype/pho/` cùng file OFL/license trong `licenses/`, và
+  `share/fonts/pho-fonts.conf` (`<dir prefix="relative">truetype</dir>`, include
+  `/etc/fonts/fonts.conf`, loại Noto Color Emoji, map `OpenSymbol` -> `Noto Sans Symbols 2`,
+  ưu tiên STIXGeneral/Noto cho glyph thiếu). Test đặt
+  `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`; việc nối env này vào launcher sản
+  phẩm thuộc P1/P2.
+- phạm vi audit/SBOM/notice giờ loại MariaDB Connector/C và OpenSymbol, gồm 5 font OFL + file
+  license; text third-party vẫn chưa tạo lại.
 
-Audit bản stripped (`audit-stripped/`): 8.687 file / 378.974.592 byte; 153 ELF (143 shared
+| Font | Phát hành / pin | SHA-256 |
+|---|---|---|
+| NotoSansSymbols2-Regular.ttf | notofonts/symbols v2.008 (zip `346c930b…688f`) | `3ce38effdb615dd929c8b0f52768dfa2cd21f206e3824bc7df61e4074b41ae52` |
+| NotoSansSymbols-Regular.ttf | notofonts/symbols v2.003 (zip `0c113cdc…07f3`) | `0088617baec0e8ac47e022cc1f38695f772301c9ef6d1f24a785abbef1e05d79` |
+| NotoSansMath-Regular.ttf | notofonts/math v3.000 (zip `ac351837…8356`) | `7283c396e9b22699bb542d9631030dc804a7e5b954f193d8f8f5b5f1162fbc61` |
+| NotoSans-Regular.ttf | notofonts/latin-greek-cyrillic v2.015 (zip `0c34df07…58f5`) | `f5f552c8c5edb61fe6efb824baf4d4de47b1a8689ab4925ff43f7bd6a4ebece5` |
+| STIXGeneral-Regular.otf | stipub/stixfonts archive/STIXv1.1.0, commit `ad8621d…9273` | `5add3f3f2bd7fd897d2fa5ccbe468607c52111dc44cdfaaf2d851a574f5357a7` |
+
+Hash đầy đủ của zip phát hành/giấy phép, nguồn, reserved name (`STIX Fonts`, `TM Math`; Noto
+không khai báo) ở cache `fonts/SHA256SUMS.zip`, `fonts/SHA256SUMS.fonts`,
+`audit-stripped/FONTS-2B.md`.
+
+Audit bản stripped (`audit-stripped/`): 8.698 file / 383.087.714 byte; 153 ELF (143 shared
 object, 10 executable); 117 soname `NEEDED` duy nhất (62 trong cây, 55 host). Không còn file
 `libmysqlclo.so`, entry `NEEDED`, service hay registry reference; log `readelf`/`ldd`/grep ở
 `audit-stripped/stripped-checks.log`. Binary LO chung vẫn còn chuỗi ID driver
@@ -321,28 +345,32 @@ nạp được).
   `postWindowExtTextInputEvent` "xin chào" và span `.uno:Bold` trong ODT đã lưu, callback
   `STATE_CHANGED` và a11y focused paragraph. (Input async của `probe2` phụ thuộc timing: một lần
   chạy không pump bỏ sót lưu IME/Bold; lần chạy mới có cả hai.)
-- Artifact: `audit-stripped/{inventory.json,elf.json,needed-resolution.txt,license-scan-all.json,stripped-checks.log}`.
+- Chạy lại `lok_spike`/`probe2`/`probe3` với font 2B + `pho-fonts.conf`: đều exit 0 và output
+  đã lưu có text/bold/paste token như mong đợi (`audit-stripped/2b-*.log`, `out-2b-*`).
 
-**Kiểm chứng 2A — FAIL (blocker), đề xuất 2B:**
-- Test: `spike/p0-lok/probe_glyphs.cpp` + `glyphs.odt` (bullet, numbering, arrow, symbol, list
-  marker ①–⑩, span kiểu OpenSymbol, list bullet/numbered), render tile + xuất PDF.
-  `spike/p0-lok/check_glyphs.py <source.odt> <glyphs.pdf>` so mọi ký tự non-ASCII của nguồn với
-  text layer PDF: **exit 1**, thiếu ① (U+2460), ② (U+2461), ③ (U+2462).
-- Kết quả: bullet, numbering, arrow, symbol thường và list bullet/numbered render/xuất được;
-  dòng trộn "Symbols C" mất ① ② ③ (không có trong `pdftotext`, trống trong tile/PDF) và đẩy
-  lệch glyph phía sau; một số symbol rơi sang emoji màu (NotoColorEmoji)/Webdings/Baekmuk-Dotum
-  thay vì font chữ đơn sắc. `glyphs-focused.odt` ngắn hơn (chỉ 45 ký tự non-ASCII của chính nó,
-  không có đủ Symbol B/C hay list item) pass checker (`audit-stripped/out-glyphs-focused/`,
-  `probe_glyphs_focused.log`), nên đây là lỗi fallback/layout khi trộn dòng; cây gốc cũng thiếu
-  ①–③ (thêm ☐☒✗✘), nên việc bỏ font không phải nguyên nhân duy nhất, nhưng bảo đảm "font hệ
-  thống fallback không mất glyph" của 2A không đạt trên host này.
-- **Cần quyết định (không tự đổi): đề xuất 2B** — bundle font OFL 1.1/Apache-2.0 đã audit có
-  phủ symbol rộng (vd Noto Sans + Noto Sans Symbols 2, ghim release + checksum, license
-  text/copyright/tuân thủ reserved name) và map fallback OpenSymbol sang chúng, hoặc ngoại lệ A6
-  tường minh cho OpenSymbol; chạy lại test glyph. Fallback glyph 2A vẫn là blocker P0 tới khi
-  quyết định.
-- Bằng chứng: `audit-stripped/out-glyphs2/{glyphs.pdf,glyphs-tile.ppm,glyphs-copy.odt}` và
-  `probe_glyphs2.log`, `glyph-check.log`; baseline `audit/out-glyphs-orig/`.
+**Kiểm chứng 2A — fail (lịch sử, 2026-12-20):** fallback font hệ thống trên `glyphs.odt`
+mất ① ② ③, đảo Symbols C và dùng emoji màu/Webdings/Baekmuk; `glyphs-focused.odt` ngắn hơn
+pass 45/45. Từ đó duyệt font/config 2B ở trên.
+
+**Kiểm chứng 2B — BỊ CHẶN (chưa pass):**
+- Với `pho-fonts.conf` cuối (gồm font hệ thống), `glyphs-focused.odt` pass checker text (45/45)
+  nhưng PDF nhìn thấy chồng/nén glyph ở hàng Symbols (`out-2b-glyphs-focused/`); `glyphs.odt`
+  fail `check_glyphs.py`: **thiếu ⎋ (U+238B), ⑩ (U+2469)**, dòng Symbols C mất/đảo chữ số
+  vòng tròn (các config trước mất ①② hoặc ①②③; không config mất ①②③).
+- Config cô lập chỉ gồm Liberation + font bundle/STIX (không có thư mục font hệ thống khác,
+  `out-stix-test/`) pass `glyphs.odt` cả text + visual 82/82, và đặt base font = Noto Sans
+  Symbols/Symbols 2 cũng pass; cả hai không phải mặc định sản phẩm chấp nhận được (A6 yêu cầu
+  fallback font hệ thống và typography kiểu Office).
+- **Blocker:** fallback LibreOffice 26.8.3.1 khi font hệ thống cạnh tranh (FreeSerif/DejaVu/
+  Webdings/Baekmuk…) làm rơi/đảo glyph trong đoạn trộn symbol; không có một font OFL/Apache
+  chính thức nguyên bản nào phủ đủ 82 glyph fixture (Noto/STIX tách nhóm; FreeSerif 84 và
+  DejaVu 83 là GPL-exception/Bitstream-Vera, không thuộc A6). **Cần quyết định/sửa** (A6 không
+  đổi): fix fallback upstream/rev LibreOffice mới (R3) hoặc cấu hình sản phẩm xử lý fallback
+  mà không bỏ fallback font hệ thống; 2B vẫn là blocker P0.
+- Bằng chứng: `audit-stripped/glyph-check-2b.log`, `out-final-font-test/` (full fail),
+  `out-2b-glyphs-focused/` (focused visual fail), `out-stix-test/` (isolated pass), cùng
+  `out-glyphs2/`, `out-2b-*` trước đó. Metadata font/license ở `audit-stripped/FONTS-2B.md`;
+  cache `fonts/` giữ zip/extract/license chính thức và `SHA256SUMS.{zip,fonts}`.
 
 ## 8. Kill/restart và supervisor spike (2026-12-18)
 
