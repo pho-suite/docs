@@ -1,0 +1,235 @@
+#![cfg(target_os = "linux")]
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::SystemTime;
+
+use pho_docs_engine::{Command, CommandResult, EngineConfig, EngineError, RecoveryLimits, Session};
+use pho_docs_protocol::{BridgeRequest, BridgeResponse};
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+struct TestDir(PathBuf);
+
+impl TestDir {
+    fn new(name: &str) -> Self {
+        let serial = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let path = std::env::temp_dir().join(format!("pho-docs-engine-{name}-{}-{nanos}-{serial}", std::process::id()));
+        fs::create_dir_all(&path).unwrap_or_else(|e| panic!("test dir: {e}"));
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap_or_else(|e| panic!("chmod: {e}"));
+        Self(path)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn config(&self) -> EngineConfig {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_engine_bridge.py");
+        let bridge = self.0.join("fake_bridge.py");
+        fs::copy(fixture, &bridge).unwrap_or_else(|e| panic!("copy fixture: {e}"));
+        fs::set_permissions(&bridge, fs::Permissions::from_mode(0o700)).unwrap_or_else(|e| panic!("chmod fixture: {e}"));
+        let lo = self.0.join("lo");
+        fs::create_dir_all(lo.join("program")).unwrap_or_else(|e| panic!("lo program: {e}"));
+        fs::create_dir_all(lo.join("share/fonts")).unwrap_or_else(|e| panic!("lo fonts: {e}"));
+        fs::write(lo.join("share/fonts/pho-fonts.conf"), b"<fontconfig/>\n").unwrap_or_else(|e| panic!("fontconfig: {e}"));
+        let state = self.0.join("state");
+        let _ = fs::create_dir_all(&state);
+        EngineConfig::new(state, bridge, lo.join("program"))
+    }
+
+    fn user_doc(&self, name: &str, bytes: &[u8]) -> PathBuf {
+        let path = self.0.join(name);
+        fs::write(&path, bytes).unwrap_or_else(|e| panic!("write doc: {e}"));
+        path
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn source_bytes() -> &'static [u8] {
+    b"PK\x03\x04fake-odt-payload"
+}
+
+#[test]
+fn open_save_save_as_export_pdf_and_tile_relay() {
+    let dir = TestDir::new("lifecycle");
+    let config = dir.config();
+    let destination = dir.user_doc("report.odt", source_bytes());
+    let mut session = Session::open(config, "sess-1", &destination).unwrap_or_else(|error| panic!("open: {error}"));
+    assert_eq!(fs::read(session.session_dir().join("source.odt")).unwrap_or_default(), source_bytes());
+    assert_eq!(session.document_info().tile_mode, 1);
+    assert!(!session.is_dirty());
+
+    // tile relay returns raw bytes
+    let reply =
+        session.forward(BridgeRequest::PaintTile { width: 8, height: 8, x_twips: 0, y_twips: 0 }).unwrap_or_else(|error| panic!("tile: {error}"));
+    assert!(matches!(reply.response, BridgeResponse::Tile { byte_len: 256, .. }));
+    assert_eq!(reply.tile.map(|tile| tile.pixels.len()), Some(256));
+
+    // state relay forwards callback event frames
+    let reply = session.forward(BridgeRequest::State).unwrap_or_else(|error| panic!("state: {error}"));
+    assert_eq!(reply.events.len(), 1);
+    assert!(matches!(reply.response, BridgeResponse::State { .. }));
+
+    session.mark_dirty();
+    assert!(session.is_dirty());
+    let saved = session.execute(Command::Save).unwrap_or_else(|error| panic!("save: {error}"));
+    assert_eq!(saved, CommandResult::Saved(destination.clone()));
+    assert!(!session.is_dirty());
+    assert_eq!(fs::read(&destination).unwrap_or_default(), source_bytes());
+
+    session.mark_dirty();
+    let new_doc = dir.path().join("renamed.docx");
+    let saved = session.execute(Command::SaveAs(new_doc.clone())).unwrap_or_else(|error| panic!("save-as: {error}"));
+    assert_eq!(saved, CommandResult::Saved(new_doc.clone()));
+    assert_eq!(session.destination(), new_doc.as_path());
+    assert!(new_doc.is_file());
+    assert!(!session.is_dirty());
+
+    let pdf = dir.path().join("out.pdf");
+    let exported = session.execute(Command::ExportPdf(pdf.clone())).unwrap_or_else(|error| panic!("pdf: {error}"));
+    assert_eq!(exported, CommandResult::Exported(pdf.clone()));
+    assert_eq!(fs::read(&pdf).unwrap_or_default(), b"%PDF-1.4\nfake\n");
+
+    // existing PDF overwrite requires its own fresh baseline and succeeds when unchanged
+    fs::write(&pdf, b"%PDF-old").unwrap_or_else(|e| panic!("write old pdf: {e}"));
+    session.execute(Command::ExportPdf(pdf.clone())).unwrap_or_else(|error| panic!("pdf overwrite: {error}"));
+    assert_eq!(fs::read(&pdf).unwrap_or_default(), b"%PDF-1.4\nfake\n");
+
+    let session_dir = session.session_dir().to_path_buf();
+    session.execute(Command::Close).unwrap_or_else(|error| panic!("close: {error}"));
+    assert!(!session_dir.exists());
+    let error =
+        session.forward(BridgeRequest::Save { name: "x.odt".into(), format: "odt".into() }).err().unwrap_or_else(|| panic!("forward save must fail"));
+    assert!(matches!(error, EngineError::InvalidReply(_)), "{error}");
+}
+
+#[test]
+fn source_changed_blocks_overwrite_and_recovery_draft_survives() {
+    let dir = TestDir::new("source-changed");
+    let mut config = dir.config();
+    config.recovery_limits = RecoveryLimits { per_draft: 1024, total: 4096 };
+    let destination = dir.user_doc("doc.odt", source_bytes());
+    let mut session = Session::open(config, "sess-2", &destination).unwrap_or_else(|error| panic!("open: {error}"));
+    session.mark_dirty();
+    assert!(session.autosave().unwrap_or_else(|error| panic!("autosave: {error}")));
+    assert!(session.recovery_draft_exists());
+    let draft_path = session.recovery().draft_path(session.recovery_key()).unwrap_or_else(|| panic!("draft path"));
+    assert!(draft_path.is_file());
+    let mode = fs::metadata(&draft_path).unwrap_or_else(|e| panic!("draft meta: {e}")).permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+
+    // second autosave with autosave off does nothing and preserves existing draft
+    session.set_autosave(false);
+    assert!(!session.autosave().unwrap_or_else(|error| panic!("autosave off: {error}")));
+    assert!(draft_path.is_file());
+    session.set_autosave(true);
+
+    // destination changes behind our back: save must refuse and leave destination/draft untouched
+    fs::write(&destination, b"changed-externally").unwrap_or_else(|e| panic!("external edit: {e}"));
+    let error = session.save().err().unwrap_or_else(|| panic!("save must fail"));
+    assert!(matches!(error, EngineError::SourceChanged), "{error}");
+    assert_eq!(fs::read(&destination).unwrap_or_default(), b"changed-externally");
+    assert!(draft_path.is_file());
+    let leftovers: Vec<_> = fs::read_dir(dir.path())
+        .unwrap_or_else(|e| panic!("read dir: {e}"))
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with(".pho-docs-"))
+        .collect();
+    assert!(leftovers.is_empty(), "temp files left behind: {leftovers:?}");
+
+    // explicit discard removes the draft; a later save would still be refused until reopened
+    session.discard_draft().unwrap_or_else(|error| panic!("discard: {error}"));
+    assert!(!session.recovery_draft_exists());
+}
+
+#[test]
+fn recovery_success_clears_draft_and_crash_breaker_stops_after_two() {
+    let dir = TestDir::new("recovery");
+    let config = dir.config();
+    let destination = dir.user_doc("doc.odt", source_bytes());
+    let mut session = Session::open(config, "sess-3", &destination).unwrap_or_else(|error| panic!("open: {error}"));
+    session.mark_dirty();
+    assert!(session.autosave().unwrap_or_else(|error| panic!("autosave: {error}")));
+    assert!(session.recovery_draft_exists());
+    session.save().unwrap_or_else(|error| panic!("save: {error}"));
+    assert!(!session.recovery_draft_exists());
+
+    assert!(session.record_core_crash());
+    assert!(session.crash_breaker().auto_reopen_allowed());
+    assert!(!session.record_core_crash());
+    assert!(!session.crash_breaker().auto_reopen_allowed());
+    session.reset_crash_streak();
+    assert!(session.crash_breaker().auto_reopen_allowed());
+}
+
+#[test]
+fn rejects_symlink_fifo_oversize_and_symlink_destination() {
+    let dir = TestDir::new("unsafe");
+    let mut config = dir.config();
+    config.max_document_bytes = 64;
+
+    let real = dir.user_doc("real.odt", source_bytes());
+    let link = dir.path().join("link.odt");
+    std::os::unix::fs::symlink(&real, &link).unwrap_or_else(|e| panic!("symlink: {e}"));
+    let error = Session::open(config.clone(), "s1", &link).err().unwrap_or_else(|| panic!("symlink open must fail"));
+    assert!(matches!(error, EngineError::UnsafePath(_)), "{error}");
+
+    let fifo = dir.path().join("pipe.odt");
+    let status = std::process::Command::new("mkfifo").arg(&fifo).status().unwrap_or_else(|e| panic!("mkfifo: {e}"));
+    assert!(status.success());
+    let error = Session::open(config.clone(), "s2", &fifo).err().unwrap_or_else(|| panic!("fifo open must fail"));
+    assert!(matches!(error, EngineError::UnsafePath(_)), "{error}");
+
+    let big = dir.user_doc("big.odt", &[b'x'; 65]);
+    let error = Session::open(config.clone(), "s3", &big).err().unwrap_or_else(|| panic!("big open must fail"));
+    assert!(matches!(error, EngineError::TooLarge(_)), "{error}");
+
+    let doc = dir.user_doc("doc.odt", source_bytes());
+    let mut session = Session::open(config, "s4", &doc).unwrap_or_else(|error| panic!("open: {error}"));
+    let target = dir.user_doc("target.txt", b"do-not-touch");
+    let dest_link = dir.path().join("dest-link.pdf");
+    std::os::unix::fs::symlink(&target, &dest_link).unwrap_or_else(|e| panic!("dest symlink: {e}"));
+    let relative = Path::new("relative.odt");
+    let error = session.save_as(relative).err().unwrap_or_else(|| panic!("relative path must fail"));
+    assert!(matches!(error, EngineError::UnsafePath(_)), "{error}");
+    let dotdot = dir.path().join("sub/../escape.odt");
+    let _ = fs::create_dir_all(dir.path().join("sub"));
+    let error = session.save_as(&dotdot).err().unwrap_or_else(|| panic!("dotdot path must fail"));
+    assert!(matches!(error, EngineError::UnsafePath(_)), "{error}");
+    let state_path = session.recovery().root().join("inside.odt");
+    let error = session.save_as(&state_path).err().unwrap_or_else(|| panic!("state path must fail"));
+    assert!(matches!(error, EngineError::UnsafePath(_)), "{error}");
+    let error = session.forward(BridgeRequest::Shutdown).err().unwrap_or_else(|| panic!("shutdown forward must fail"));
+    assert!(matches!(error, EngineError::InvalidReply(_)), "{error}");
+    let error = session.export_pdf(&dest_link).err().unwrap_or_else(|| panic!("symlink dest must fail"));
+    assert!(matches!(error, EngineError::UnsafePath(_)), "{error}");
+    assert_eq!(fs::read(&target).unwrap_or_default(), b"do-not-touch");
+}
+
+#[test]
+fn txt_save_refused_and_permissions_preserved_on_overwrite() {
+    let dir = TestDir::new("perm");
+    let config = dir.config();
+    let destination = dir.user_doc("doc.odt", source_bytes());
+    fs::set_permissions(&destination, fs::Permissions::from_mode(0o640)).unwrap_or_else(|e| panic!("chmod doc: {e}"));
+    let mut session = Session::open(config, "sess-5", &destination).unwrap_or_else(|error| panic!("open: {error}"));
+    session.mark_dirty();
+    session.save().unwrap_or_else(|error| panic!("save: {error}"));
+    let mode = fs::metadata(&destination).unwrap_or_else(|e| panic!("meta: {e}")).permissions().mode() & 0o777;
+    assert_eq!(mode, 0o640);
+
+    let txt = dir.path().join("out.txt");
+    let error = session.save_as(&txt).err().unwrap_or_else(|| panic!("txt save must fail"));
+    assert!(matches!(error, EngineError::InvalidDocument(_)), "{error}");
+    assert!(!txt.exists());
+}

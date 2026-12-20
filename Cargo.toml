@@ -15,6 +15,7 @@ repository = "https://github.com/pho-suite/docs"
 pho-docs-ui-egui = { path = "crates/ui-egui" }
 pho-docs-protocol = { path = "crates/protocol" }
 pho-docs-core = { path = "crates/core" }
+pho-docs-engine = { path = "crates/engine" }
 
 
 # IPC JSON protocol (already present transitively in Cargo.lock; direct workspace pin for P2).

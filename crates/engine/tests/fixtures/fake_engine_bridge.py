@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+import json
+import shutil
+import struct
+import sys
+from pathlib import Path
+
+session_dir = None
+args = sys.argv[1:]
+i = 0
+while i < len(args):
+    if args[i] == "--session-dir" and i + 1 < len(args):
+        session_dir = Path(args[i + 1])
+        i += 2
+    else:
+        i += 1
+if session_dir is None:
+    raise SystemExit(2)
+
+
+def read_frame():
+    header = sys.stdin.buffer.read(4)
+    if not header:
+        return None
+    if len(header) != 4:
+        raise SystemExit(3)
+    length = struct.unpack(">I", header)[0]
+    body = b""
+    while len(body) < length:
+        chunk = sys.stdin.buffer.read(length - len(body))
+        if not chunk:
+            raise SystemExit(4)
+        body += chunk
+    return body[0], body[1:]
+
+
+def send(obj, kind=1):
+    payload = json.dumps(obj, separators=(",", ":")).encode()
+    sys.stdout.buffer.write(struct.pack(">I", len(payload) + 1) + bytes([kind]) + payload)
+    sys.stdout.buffer.flush()
+
+
+while True:
+    frame = read_frame()
+    if frame is None:
+        break
+    kind, payload = frame
+    if kind != 1:
+        break
+    message = json.loads(payload)
+    mtype = message.get("type")
+    if mtype == "hello":
+        send({"type": "hello", "protocol": 1, "product": "PHO Docs Core", "version": "0.1.0", "build_id": "fake-engine", "lok_ready": False})
+    elif mtype == "open":
+        name = message.get("name", "")
+        if not (session_dir / name).is_file():
+            send({"type": "error", "code": "load_failed", "message": "missing source"})
+        else:
+            send({"type": "document_opened", "width_twips": 12808, "height_twips": 16408, "tile_mode": 1})
+    elif mtype == "save":
+        name = message.get("name", "")
+        fmt = message.get("format", "")
+        source = session_dir / "source.odt"
+        if not source.is_file():
+            source = session_dir / "source.docx"
+        if fmt == "pdf":
+            (session_dir / name).write_bytes(b"%PDF-1.4\nfake\n")
+        else:
+            shutil.copyfile(source, session_dir / name)
+        send({"type": "saved", "name": name, "format": fmt, "bytes": (session_dir / name).stat().st_size})
+    elif mtype == "paint_tile":
+        width = int(message.get("width", 0))
+        height = int(message.get("height", 0))
+        send({"type": "tile", "width": width, "height": height, "tile_mode": 1, "byte_len": width * height * 4})
+        sys.stdout.buffer.write(struct.pack(">I", width * height * 4 + 1) + b"\x03" + bytes([7]) * (width * height * 4))
+        sys.stdout.buffer.flush()
+    elif mtype == "state":
+        send({"type": "callback", "kind": "LOK_CALLBACK_STATE_CHANGED", "payload": ".uno:Bold=true"}, kind=2)
+        send({"type": "state", "selection": "fake"})
+    elif mtype == "shutdown":
+        send({"type": "bye"})
+        break
+    else:
+        send({"type": "error", "code": "unexpected", "message": mtype or "none"})

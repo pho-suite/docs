@@ -17,9 +17,9 @@ you depart from a SHOULD, say so and why in the PR.
 
 **PHO Docs** is a word processor prototype for PHO Suite: **LibreOffice** is the processing core,
 the UI/UX is written in **Rust**, and the layout and behaviour follow **Microsoft Office**
-(clean-room). P0 spike results, the P1 Rust scaffold and the P2 bridge slices 1–2 (protocol, supervisor, C++
-profile/allowlist, LOK open/tile/input/save) exist; the Rust document engine and UI integration
-are not connected yet. P0's final SBOM/legal review is deferred with its two blockers open (TDF SBOM/component
+(clean-room). P0 spike results, the P1 Rust scaffold and P2 slices 1–3a (protocol, supervisor, C++ profile/
+allowlist, LOK open/tile/input/save, Rust engine safe open/save/recovery) exist; UI multi-window
+integration is slice 3b and not connected yet. P0's final SBOM/legal review is deferred with its two blockers open (TDF SBOM/component
 manifest + human legal sign-off; see [`docs/P0-SPIKE.en.md`](docs/P0-SPIKE.en.md) §7.1); P0 Go is
 not claimed. The documentation map is [`docs/README.md`](docs/README.md); the quality and security
 process is [`docs/SECURE-SDLC.vi.md`](docs/SECURE-SDLC.vi.md)
@@ -38,6 +38,9 @@ Layout:
   queues, tile/msg validation; `crates/core` — R2 supervisor for the C++ bridge (argv no shell,
   env allowlist, per-session dirs/profile URL, per-instance `registrymodifications.xcu` profile
   hardening, handshake, process-group kill/timeout/restart).
+- `crates/engine` — R2 document engine: no-follow open-first session copy, baseline identity+hash,
+  `SourceChanged` refusal, temp-file publish, bounded recovery drafts/crash-loop breaker and
+  bridge relay.
 - `core/` — C++20 `pho-docs-core` LibreOfficeKit bridge (`core/src/main.cpp`): opens only session
   files, forwards bounded tiles/state/callbacks, input and `postWindowExtTextInputEvent`,
   validates the `.uno:*` allowlist + arg schema, and saves/exports under the session dir; built

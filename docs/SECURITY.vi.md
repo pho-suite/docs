@@ -2,7 +2,7 @@
 
 **English:** [SECURITY.en.md](SECURITY.en.md)
 
-**Cập nhật:** 2026-12-20. **Trạng thái:** mô hình dự kiến; đã có scaffold UI P1 và P2 slice 1–2 (protocol/supervisor/bridge profile config, allowlist, LOK open/tile/input/save); chưa tích hợp Rust document engine/recovery/UI. Threat model của PHO
+**Cập nhật:** 2026-12-20. **Trạng thái:** mô hình dự kiến; đã có scaffold UI P1 và P2 slice 1–3a (protocol, supervisor, bridge, Rust engine safe open/save/recovery); tích hợp UI đa cửa sổ còn ở 3b. Threat model của PHO
 Docs, các bất biến phải giữ và nhóm abuse case để test. Quy trình làm việc ở
 [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md); báo lỗi bảo mật ở [`SECURITY.md`](../SECURITY.md) (tiếng
 Anh); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).
@@ -141,8 +141,10 @@ Anh); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).
 
 ## 5. Việc cần cải thiện đã biết
 
-Đã có scaffold UI P1 và P2 bridge slice 1–2. Profile config của bridge tắt macro, Python runtime,
+Đã có scaffold UI P1 và P2 slice 1–3a. Profile config của bridge tắt macro, Python runtime,
 active content (OLE/DDE), OLE automation và file locking; lệnh `.uno:*` phải qua allowlist và
-arg schema; file bị giới hạn trong session dir và cap tile/arg/frame được thực thi. Rust
-open/save/atomic publish/`SourceChanged`/recovery và tích hợp UI đầy đủ vẫn chưa làm; cập nhật mục
-này sau mỗi đợt review và ở rà soát hàng quý.
+arg schema; file bị giới hạn trong session dir và cap tile/arg/frame được thực thi. `crates/engine`
+thực thi open-first copy không follow symlink, baseline identity+hash, từ chối `SourceChanged`,
+publish qua temp file và recovery draft có cap/crash-loop breaker. Còn lại: tích hợp UI đa cửa sổ
+(3b), filter UTF-8 cho TXT export, và OS exchange/backup file bị thay (hiện overwrite dùng
+verify+rename fallback). Cập nhật mục này sau mỗi đợt review và ở rà soát hàng quý.
