@@ -2,7 +2,7 @@
 
 **English:** [BUILD-PLAN.en.md](BUILD-PLAN.en.md)
 
-**Cập nhật:** 2026-12-20. **Trạng thái:** kế hoạch; đã có scaffold P1, P2 slice 1–3c và P3 slice a (ribbon Home, đồng bộ trạng thái, key tip, context menu, đếm từ+zoom thật); gate P2 được chấp nhận kèm nợ đã ghi; P3b+ còn chờ.
+**Cập nhật:** 2026-12-20. **Trạng thái:** kế hoạch; đã có scaffold P1, P2 slice 1–3c và P3 slice a/b (ribbon Home/đồng bộ/key tip/context menu/đếm từ+zoom; chọn bàn phím modifier, fallback AccessKit Text mode, menu Cửa sổ/nhiều đường dẫn CLI); gate P2 được chấp nhận kèm nợ đã ghi; P3c+ còn chờ.
 **Ghi chú P1 (2026-12-20):** công việc scaffold P1 bắt đầu khi P0 tạm gác với các blocker review
 cuối còn mở (SBOM/component manifest TDF + ký duyệt pháp lý của người; xem P0-SPIKE §7.1). Không
 tuyên bố P0 Go. **Ghi chú P2 (2026-12-20):** slice 1–2 (protocol, supervisor, bridge profile hardening,
@@ -103,6 +103,15 @@ threat-check ở [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md).
 - Thay đổi **R3**: pin dependency/rev/LOK manifest, CI/release (chỉ human, PR riêng).
 - Audit license LibreOffice + thành phần đi kèm ở P0; loại thành phần GPL khỏi runtime đóng gói;
   quản lý LGPL (link động + notice + nguồn) và notice/source notice MPL/CPL/CC-BY-SA/BSD/ICU/Apache/OpenLDAP theo P0-SPIKE §7 (A5). Font bundle A6 (sửa 2026-12-20): chỉ font bundle OFL 1.1/Apache-2.0 đã audit kèm license text, copyright notice, tuân thủ reserved name, ghim release + checksum; LibreOffice chạy application-font-only qua `SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf` (không dùng cũng không reject font hệ thống; opt-in sau này là quyết định riêng); không bao giờ font Microsoft proprietary hay GPL/LGPL/AGPL.
+
+**Ghi chú P3 slice b (2026-12-21):** protocol `Key` thêm cờ Shift/Ctrl/Alt validate 0..=7 và
+key_code gốc 0..=0x0FFF; bridge map modifier sang bit VCL KeyCode, smoke kiểm Shift+End và từ
+chối modifier/key sai. Canvas có fallback AccessKit Text mode (nhãn dòng chỉ đọc +
+Lên/Xuống/Page/Home/End/Escape; SelectAll ≤256 KiB; test cây AccessKit headless). Mỗi cửa sổ có
+menu Cửa sổ (WindowMenu/focus), CLI nhận nhiều đường dẫn, test Workspace đóng một cửa sổ không
+ảnh hưởng cửa kia. Checklist: bàn phím/key tip/context menu/Text mode; AccessKit name control
+mới/dòng; contrast chỉ qua theme token (raw-colour guard); không thêm dependency. Handoff P3c;
+placement restore vẫn in-memory.
 
 **Ghi chú P3 slice a (2026-12-20):** ribbon Home nối lệnh qua schema `.uno:*` chặt trong cầu
 nối C++ (lệnh không args, toggle boolean, tên font an toàn, màu số, Grow/Shrink), parse state

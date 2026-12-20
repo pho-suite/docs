@@ -277,6 +277,10 @@ def run_document_and_negative_tests(bridge, session):
     expect_error(bridge, {"type": "command", "command": ".uno:FontHeight", "args": "{}"}, "command_not_allowed")
     expect_error(bridge, {"type": "command"}, "invalid_command")
 
+    expect_error(bridge, {"type": "key", "event": "key_input", "char_code": 0, "key_code": 0x0405, "modifiers": 8}, "bad_key_event")
+    expect_error(bridge, {"type": "key", "event": "key_input", "char_code": 0, "key_code": 0x1000, "modifiers": 0}, "bad_key_event")
+    expect_error(bridge, {"type": "key", "event": "key_input", "char_code": 0, "key_code": 0x0405, "modifiers": "shift"}, "bad_key_event")
+
     # malformed JSON request frame is rejected without killing the bridge
     bad = b"{not-json}"
     bridge.proc.stdin.write(struct.pack(">I", len(bad) + 1) + b"\x01" + bad)
@@ -426,6 +430,24 @@ def run_document_and_negative_tests(bridge, session):
         numbered_styles = odt.read("styles.xml").decode("utf-8")
     if "<text:list" not in numbered or "Numbering_20_123" not in (numbered + numbered_styles):
         raise RuntimeError("Numbering 123 style did not create a numbered text:list")
+
+    # Modifier flags map to VCL KeyCode: collapse a SelectAll then Shift+End extends a real selection.
+    def key(name, code, mods=0):
+        for event in ("key_input", "key_up"):
+            reply, _, _ = bridge.request({"type": "key", "event": event, "char_code": 0, "key_code": code, "modifiers": mods})
+            if reply.get("type") != "accepted":
+                raise RuntimeError(f"key {name}/{event} failed: {reply}")
+
+    cmd(".uno:SelectAll")
+    key("left", 0x0402)
+    key("home", 0x0404)
+    reply, _, _ = bridge.request({"type": "paint_tile", "width": 64, "height": 64, "x_twips": 0, "y_twips": 0})
+    key("shift-end", 0x0405, 1)
+    reply, _, _ = bridge.request({"type": "paint_tile", "width": 64, "height": 64, "x_twips": 0, "y_twips": 0})
+    reply, _, _ = bridge.request({"type": "state"})
+    selected = reply.get("selection", "") if reply.get("type") == "state" else ""
+    if not selected.strip() or len(selected) > 200 or "Second paragraph" in selected:
+        raise RuntimeError(f"Shift+End did not extend a line-sized selection: {reply}")
     bridge.shutdown()
 
 

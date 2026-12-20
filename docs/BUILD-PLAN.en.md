@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [BUILD-PLAN.vi.md](BUILD-PLAN.vi.md)
 
-**Updated:** 2026-12-20. **Status:** plan; P1 scaffold, P2 slices 1–3c and P3 slice a (Home editing ribbon/state sync/key tips/context menu/real word+zoom status) exist; P2 gate accepted with documented debt; P3b+ pending.
+**Updated:** 2026-12-20. **Status:** plan; P1 scaffold, P2 slices 1–3c and P3 slices a/b (Home editing ribbon/state sync/key tips/context menu/real word+zoom status; keyboard selection modifiers, AccessKit Text mode fallback, Window menu/multi-path startup) exist; P2 gate accepted with documented debt; P3c+ pending.
 **P1 note (2026-12-20):** P1 scaffold work started while P0 is deferred with open final-review
 blockers (TDF SBOM/component manifest + human legal sign-off; see P0-SPIKE §7.1). P0 Go is not
 claimed. **P2 note (2026-12-20):** slices 1–2 (protocol, supervisor, bridge profile hardening,
@@ -108,6 +108,16 @@ and the 4-question threat check are in [SECURE-SDLC.en.md](SECURE-SDLC.en.md).
 - **R3** changes: dependency/rev/LOK manifest pins, CI/release (human only, separate PR).
 - P0 audits LibreOffice + bundled component licences; exclude GPL components from the bundled
   runtime; handle LGPL (dynamic link + notice + source) and the MPL/CPL/CC-BY-SA/BSD/ICU/Apache/OpenLDAP notices per P0-SPIKE §7 (A5). Font bundle A6 (revised 2026-12-20): only audited bundled OFL 1.1/Apache-2.0 fonts with licence texts, copyright notices, reserved-name compliance and pinned release + checksum; LibreOffice runs application-font-only via `SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf` (system fonts neither used nor rejected; opt-in later is a separate decision); never Microsoft proprietary or GPL/LGPL/AGPL fonts.
+
+**P3 slice b note (2026-12-21):** protocol `Key` adds validated Shift/Ctrl/Alt flags (0..=7) and
+base key_code 0..=0x0FFF; bridge maps modifiers to VCL KeyCode bits, smoke verifies Shift+End
+selection and rejects bad modifiers/keys. Canvas gains AccessKit Text mode fallback (read-only
+line labels + Up/Down/Page/Home/End/Escape; bounded SelectAll read ≤256 KiB; headless AccessKit
+tree test). Each document window has a Window menu (WindowMenu entries/focus), CLI accepts
+multiple paths, Workspace test closes one window without affecting the other. Checklist: keyboard
+shortcuts/key tips/context menu/Text mode; AccessKit labels on new controls/lines; contrast via
+theme tokens only (raw-colour guard); no new dependency. Handoff P3c; placement restore stays
+in-memory; width/page limits unchanged.
 
 **P3 slice a note (2026-12-20):** Home ribbon editing controls are wired through strict typed
 `.uno:*` schemas in the C++ bridge (no-arg commands, boolean toggles, safe font-name string,

@@ -236,6 +236,15 @@ pub fn write_frame<W: Write>(writer: &mut W, frame: &Frame) -> Result<(), Protoc
     Ok(())
 }
 
+/// Modifier flags for [`BridgeRequest::Key`] (bitmask; Shift = 1, Ctrl = 2, Alt = 4).
+pub const KEY_MODIFIER_SHIFT: u32 = 1;
+pub const KEY_MODIFIER_CTRL: u32 = 2;
+pub const KEY_MODIFIER_ALT: u32 = 4;
+/// Maximum accepted modifier mask for a key request.
+pub const MAX_KEY_MODIFIERS: u32 = KEY_MODIFIER_SHIFT | KEY_MODIFIER_CTRL | KEY_MODIFIER_ALT;
+/// Maximum base key code accepted by the bridge (VCL modifier bits are added by the bridge).
+pub const MAX_BASE_KEY_CODE: u32 = 0x0FFF;
+
 /// Key event direction for [`BridgeRequest::Key`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -282,6 +291,8 @@ pub enum BridgeRequest {
         event: KeyEventKind,
         char_code: u32,
         key_code: u32,
+        #[serde(default)]
+        modifiers: u32,
     },
     Mouse {
         event: MouseEventKind,
@@ -498,7 +509,7 @@ mod tests {
         let requests = [
             BridgeRequest::Open { name: "source.odt".into() },
             BridgeRequest::PaintTile { width: 256, height: 256, x_twips: 0, y_twips: 0 },
-            BridgeRequest::Key { event: KeyEventKind::KeyInput, char_code: 88, key_code: 0 },
+            BridgeRequest::Key { event: KeyEventKind::KeyInput, char_code: 88, key_code: 0, modifiers: KEY_MODIFIER_SHIFT },
             BridgeRequest::Mouse { event: MouseEventKind::Move, x: 10, y: 20, count: 1, button: 1, modifiers: 0 },
             BridgeRequest::ExtTextInput { event: ExtTextInputKind::Input, text: "xin chào".into() },
             BridgeRequest::Command { command: ".uno:Bold".into(), args: Some("{\"Bold\":{\"type\":\"boolean\",\"value\":\"true\"}}".into()) },

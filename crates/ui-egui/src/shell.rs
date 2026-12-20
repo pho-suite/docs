@@ -28,7 +28,7 @@ pub(crate) struct Workspace {
     next_session: u64,
     config_override: Option<EngineConfig>,
     path_input: String,
-    initial_path: Option<PathBuf>,
+    initial_paths: Vec<PathBuf>,
     started: bool,
     exit_requested: bool,
     exit_focus_sent: bool,
@@ -38,13 +38,18 @@ pub(crate) struct Workspace {
 }
 
 impl Workspace {
+    #[cfg(test)]
     pub(crate) fn new(initial_path: Option<PathBuf>, config_override: Option<EngineConfig>) -> Self {
+        Self::new_with_paths(initial_path.into_iter().collect(), config_override)
+    }
+
+    pub(crate) fn new_with_paths(initial_paths: Vec<PathBuf>, config_override: Option<EngineConfig>) -> Self {
         Self {
             windows: WindowList::new(),
             next_session: 0,
             config_override,
             path_input: String::new(),
-            initial_path,
+            initial_paths,
             started: false,
             exit_requested: false,
             exit_focus_sent: false,
@@ -67,10 +72,11 @@ impl Workspace {
             return;
         }
         self.started = true;
-        if let Some(path) = self.initial_path.take()
-            && let Err(error) = self.open_path(&path)
-        {
-            self.root_dialog = Some(open_error_notice(error));
+        let paths = std::mem::take(&mut self.initial_paths);
+        for path in paths {
+            if let Err(error) = self.open_path(&path) {
+                self.root_dialog = Some(open_error_notice(error));
+            }
         }
     }
 
@@ -447,6 +453,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     }
 
     let mut toolbar: Option<ToolbarAction> = None;
+    let mut window_focus: Option<WindowId> = None;
     let mut tab_request: Option<RibbonTab> = None;
     let mut backstage_request: Option<BackstagePage> = None;
     let active_tab = document.active_tab;
@@ -468,6 +475,14 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
             if document.is_dirty() {
                 ui.label(RichText::new(i18n::t("Modified")).color(tokens.text_secondary));
             }
+            ui.menu_button(i18n::t("Window"), |ui| {
+                for entry in menu.entries() {
+                    let label = if entry.dirty { format!("{} *", entry.title) } else { entry.title.clone() };
+                    if ui.selectable_label(entry.active, label).clicked() {
+                        window_focus = Some(entry.id);
+                    }
+                }
+            });
         });
     });
 
@@ -548,6 +563,16 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                 document.zoom = 1.0;
                 ui.ctx().request_repaint();
             }
+            let fallback_label = if document.text_fallback { i18n::t("Leave text mode") } else { i18n::t("Text mode") };
+            let fallback_variant = if document.text_fallback { Variant::PRIMARY } else { Variant::GHOST };
+            if button(ui, fallback_label, fallback_variant) {
+                if document.text_fallback {
+                    document.leave_text_fallback();
+                } else if let Err(error) = document.load_text_fallback() {
+                    document.handle_error(error);
+                }
+                ui.ctx().request_repaint();
+            }
             ui.separator();
             let language = i18n::language();
             let next_language = if language == "vi" { "en" } else { "vi" };
@@ -573,10 +598,17 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     });
 
     egui::CentralPanel::default().frame(egui::Frame::new().fill(tokens.surface)).show(ui, |ui| {
-        render_canvas(document, ui);
+        if document.text_fallback {
+            render_text_fallback(document, ui);
+        } else {
+            render_canvas(document, ui);
+        }
     });
 
     run_autosave_if_due(document, ui);
+    if let Some(target) = window_focus {
+        return Some(DocAction::Focus(target));
+    }
     show_overlays(document, ui)
 }
 
@@ -1049,6 +1081,58 @@ fn home_ribbon(document: &mut DocumentWindow, ui: &mut Ui, toolbar: &mut Option<
     });
 }
 
+fn render_fallback_lines(ui: &mut Ui, lines: &[String], current: usize) {
+    let tokens = theme::tokens(ui);
+    if lines.is_empty() {
+        ui.label(RichText::new(i18n::t("The document has no text.")).color(tokens.text_secondary));
+        return;
+    }
+    for (index, line) in lines.iter().enumerate() {
+        let selected = index == current;
+        let marker = if selected { "› " } else { "  " };
+        let text = format!("{marker}{}: {line}", index + 1);
+        let rich = if selected { RichText::new(text).strong().color(tokens.accent) } else { RichText::new(text).color(tokens.text_primary) };
+        let response = ui.label(rich);
+        if selected {
+            response.scroll_to_me(Some(Align::Center));
+        }
+    }
+}
+
+fn render_text_fallback(document: &mut DocumentWindow, ui: &mut Ui) {
+    let tokens = theme::tokens(ui);
+    let events = ui.input(|input| input.events.clone());
+    for event in events {
+        if let egui::Event::Key { key, pressed: true, .. } = event {
+            match key {
+                egui::Key::Escape => {
+                    document.leave_text_fallback();
+                    ui.ctx().request_repaint();
+                    return;
+                }
+                egui::Key::ArrowUp => document.move_fallback(false, -1),
+                egui::Key::ArrowDown => document.move_fallback(false, 1),
+                egui::Key::PageUp => document.move_fallback(true, -1),
+                egui::Key::PageDown => document.move_fallback(true, 1),
+                egui::Key::Home => document.fallback_index = 0,
+                egui::Key::End => document.fallback_index = document.fallback_lines.len().saturating_sub(1),
+                _ => {}
+            }
+        }
+    }
+    ui.vertical(|ui| {
+        ui.label(RichText::new(i18n::t("Text mode")).strong().color(tokens.text_primary));
+        ui.label(
+            RichText::new(i18n::t("Use Up, Down, Page Up, Page Down, Home and End to read lines; Escape leaves Text mode."))
+                .color(tokens.text_secondary),
+        );
+        ui.separator();
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            render_fallback_lines(ui, &document.fallback_lines, document.fallback_index);
+        });
+    });
+}
+
 fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) {
     let ctx = ui.ctx().clone();
     egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
@@ -1154,10 +1238,10 @@ fn process_canvas_input(document: &mut DocumentWindow, ui: &mut Ui, rect: egui::
             egui::Event::Text(text) if !text.is_empty() => document.insert_text(&text),
             egui::Event::Ime(egui::ImeEvent::Commit(text)) => document.insert_text(&text),
             egui::Event::Paste(text) => document.paste_clipboard_text(&text),
-            egui::Event::Key { key, pressed, modifiers, .. } if !modifiers.command => {
+            egui::Event::Key { key, pressed, modifiers, .. } => {
                 if let Some(key_code) = lok_key_code(key) {
                     let event = if pressed { KeyEventKind::KeyInput } else { KeyEventKind::KeyUp };
-                    document.send_key(event, key_code, pressed && key_edits(key))
+                    document.send_key(event, key_code, pressed && key_edits(key), key_modifiers(modifiers))
                 } else {
                     Ok(())
                 }
@@ -1218,6 +1302,20 @@ fn mouse_button(button: egui::PointerButton) -> i32 {
         egui::PointerButton::Secondary => 2,
         _ => 0,
     }
+}
+
+fn key_modifiers(modifiers: egui::Modifiers) -> u32 {
+    let mut flags = 0;
+    if modifiers.shift {
+        flags |= pho_docs_protocol::KEY_MODIFIER_SHIFT;
+    }
+    if modifiers.ctrl || modifiers.command {
+        flags |= pho_docs_protocol::KEY_MODIFIER_CTRL;
+    }
+    if modifiers.alt {
+        flags |= pho_docs_protocol::KEY_MODIFIER_ALT;
+    }
+    flags
 }
 
 fn mouse_modifiers(modifiers: egui::Modifiers) -> i32 {
@@ -1552,7 +1650,7 @@ mod tests {
             let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
             document.insert_text("xin chào").unwrap_or_else(|error| panic!("text: {error}"));
             document.send_command(".uno:Bold", Some(bool_args("Bold", true))).unwrap_or_else(|error| panic!("bold: {error}"));
-            document.send_key(KeyEventKind::KeyInput, 0x0400, true).unwrap_or_else(|error| panic!("backspace: {error}"));
+            document.send_key(KeyEventKind::KeyInput, 0x0503, true, 0).unwrap_or_else(|error| panic!("backspace: {error}"));
             document.send_mouse(MouseEventKind::Move, 10, 20, 1, 0, 0).unwrap_or_else(|error| panic!("mouse: {error}"));
             assert!(document.is_dirty());
             assert_eq!(document.window_title(), "report.odt * — PHO Docs");
@@ -1730,5 +1828,64 @@ mod tests {
         assert_eq!(tab_key(RibbonTab::References), 'R');
         assert!(key_tip_action(document, egui::Key::I));
         assert_eq!(document.active_tab, RibbonTab::Insert);
+    }
+    #[test]
+    fn key_modifiers_and_text_fallback_accesskit() {
+        use egui::Modifiers;
+        assert_eq!(key_modifiers(Modifiers::NONE), 0);
+        assert_eq!(key_modifiers(Modifiers { shift: true, ..Modifiers::NONE }), pho_docs_protocol::KEY_MODIFIER_SHIFT);
+        assert_eq!(key_modifiers(Modifiers { ctrl: true, ..Modifiers::NONE }), pho_docs_protocol::KEY_MODIFIER_CTRL);
+        assert_eq!(key_modifiers(Modifiers { command: true, ..Modifiers::NONE }), pho_docs_protocol::KEY_MODIFIER_CTRL);
+        assert_eq!(key_modifiers(Modifiers { alt: true, ..Modifiers::NONE }), pho_docs_protocol::KEY_MODIFIER_ALT);
+
+        let dir = TestDir::new("fallback");
+        let mut workspace = Workspace::new(None, Some(dir.config()));
+        let path = dir.user_doc("fallback.odt", source_bytes());
+        let id = workspace.open_path(&path).unwrap_or_else(|error| panic!("open: {error}"));
+        let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        document.load_text_fallback().unwrap_or_else(|error| panic!("load fallback: {error}"));
+        assert!(document.text_fallback);
+        assert!(!document.fallback_lines.is_empty());
+        document.fallback_lines = vec!["xin chào".into(), "second paragraph".into(), "third".into()];
+        document.fallback_index = 0;
+        document.move_fallback(false, 1);
+        assert_eq!(document.fallback_index, 1);
+        assert_eq!(document.fallback_index, 1);
+        document.leave_text_fallback();
+        assert!(!document.text_fallback);
+        assert!(document.fallback_lines.is_empty());
+
+        let ctx = egui::Context::default();
+        ctx.set_fonts(egui::FontDefinitions::empty());
+        ctx.enable_accesskit();
+        let lines = vec!["xin chào".to_owned(), "second paragraph".to_owned()];
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            render_fallback_lines(ui, &lines, 1);
+        });
+        output.textures_delta.clear();
+        let update = output.platform_output.accesskit_update.unwrap_or_else(|| panic!("accesskit tree"));
+        let labels: Vec<String> = update.nodes.iter().filter_map(|(_, node)| node.label().or_else(|| node.value()).map(ToOwned::to_owned)).collect();
+        assert!(labels.iter().any(|label| label.contains("xin chào")), "labels: {labels:?}");
+        assert!(labels.iter().any(|label| label.contains("second paragraph")), "labels: {labels:?}");
+    }
+
+    #[test]
+    fn workspace_opens_multiple_paths_and_closing_one_keeps_the_other() {
+        let dir = TestDir::new("multi");
+        let first_path = dir.user_doc("first.odt", source_bytes());
+        let second_path = dir.user_doc("second.odt", source_bytes());
+        let mut workspace = Workspace::new_with_paths(vec![first_path.clone(), second_path.clone()], Some(dir.config()));
+        workspace.startup();
+        assert_eq!(workspace.windows.len(), 2);
+        let ids: Vec<_> = workspace.windows.ids().collect();
+        let ctx = egui::Context::default();
+        workspace.close_window(&ctx, ids[0]);
+        assert_eq!(workspace.windows.len(), 1);
+        let remaining = workspace.windows.get(ids[1]).unwrap_or_else(|| panic!("second window must stay open"));
+        assert_eq!(remaining.name, "second.odt");
+        assert!(!remaining.tiles.is_empty());
+        let remaining = workspace.windows.get_mut(ids[1]).unwrap_or_else(|| panic!("second window"));
+        remaining.insert_text("still here").unwrap_or_else(|error| panic!("second window edit: {error}"));
+        assert!(remaining.is_dirty());
     }
 }

@@ -1024,18 +1024,29 @@ int main(int argc, char **argv) {
             std::string event_name;
             std::uint32_t char_code = 0;
             std::uint32_t key_code = 0;
+            std::uint32_t modifiers = 0;
+            const auto modifiers_it = request.find("modifiers");
+            const bool modifiers_ok = modifiers_it == request.end() || json_u32(request, "modifiers", modifiers);
             if (!json_string(request, "event", event_name) || !json_u32(request, "char_code", char_code) ||
-                !json_u32(request, "key_code", key_code) || char_code > 0x10FFFFu || key_code > 0xFFFFu ||
+                !json_u32(request, "key_code", key_code) || !modifiers_ok || char_code > 0x10FFFFu || key_code > 0x0FFFu || modifiers > 7u ||
                 (event_name != "key_input" && event_name != "key_up")) {
                 (void)send_error("bad_key_event", "invalid key event fields");
                 continue;
             }
+            // Map protocol modifier flags to VCL KeyCode modifier bits (SHIFT=0x1000, MOD1/Ctrl=0x2000, MOD2/Alt=0x4000).
+            std::uint32_t combined_key = key_code;
+            if ((modifiers & 1u) != 0u)
+                combined_key |= 0x1000u;
+            if ((modifiers & 2u) != 0u)
+                combined_key |= 0x2000u;
+            if ((modifiers & 4u) != 0u)
+                combined_key |= 0x4000u;
             if (state.doc->pClass->postKeyEvent == nullptr) {
                 (void)send_error("unsupported", "postKeyEvent is unavailable");
                 continue;
             }
             const int event = event_name == "key_input" ? LOK_KEYEVENT_KEYINPUT : LOK_KEYEVENT_KEYUP;
-            state.doc->pClass->postKeyEvent(state.doc, event, static_cast<int>(char_code), static_cast<int>(key_code));
+            state.doc->pClass->postKeyEvent(state.doc, event, static_cast<int>(char_code), static_cast<int>(combined_key));
             if (!flush_events() || !send_json("{\"type\":\"accepted\",\"operation\":\"key\"}"))
                 exit_code = 1;
             if (exit_code != 0)
