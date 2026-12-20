@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [LIBRARIES.vi.md](LIBRARIES.vi.md)
 
-**Updated:** 2026-12-18. **Status:** planned, not pinned yet. What is used from
+**Updated:** 2026-12-20. **Status:** planned, not pinned yet. What is used from
 `storytold/craft-libs`, the egui fork, LibreOffice and other Rust libraries; what may be used later
 and under what conditions.
 
@@ -71,11 +71,15 @@ for this file.
 - Raising the craft-libs rev or LibreOffice version re-runs all gates + sample-document tests +
   smoke.
 
-## 5. Fonts (A6)
+## 5. Fonts (A6, revised 2026-12-20)
 
-Bundle only audited open-source Office-compatible fonts under OFL 1.1 or Apache-2.0 — e.g.
-Selawik (OFL 1.1), Carlito (OFL 1.1), Liberation 2.x (OFL 1.1), Caladea (pin exact release +
-checksum and record its matching licence: OFL 1.1 current; LO 26.8.3.1 LICENSE lists Apache-2.0)
-— with licence texts/copyright notices and reserved-name compliance; never bundle Microsoft
-proprietary fonts or GPL/LGPL/AGPL fonts
-(`libobasis26.8-ooofonts` stays excluded as a package). System fonts remain the fallback.
+PHO Docs uses **only audited bundled fonts under OFL 1.1 or Apache-2.0**; LibreOffice runs
+application-font-only with `SAL_NON_APPLICATION_FONT_USE=1` + `pho-fonts.conf` (system fonts are
+neither used nor rejected; opting into system fonts later is a separate decision). Bundled now:
+Noto Sans Symbols 2 v2.008, Noto Sans Symbols v2.003, Noto Sans Math v3.000, Noto Sans v2.015
+(official notofonts releases) and STIXGeneral v1.1.0 (STIX archive) — OFL 1.1, unmodified,
+with licence texts, copyright notices, reserved-name compliance, pinned release + checksum.
+Future Office-compatible additions (Selawik OFL 1.1, Carlito OFL 1.1, Liberation 2.x OFL 1.1,
+Caladea with pinned release matching licence — OFL 1.1 current, Apache-2.0 in LO 26.8.3.1)
+must be audited OFL 1.1/Apache-2.0; never Microsoft proprietary or GPL/LGPL/AGPL fonts
+(`libobasis26.8-ooofonts` stays excluded).

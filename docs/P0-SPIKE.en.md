@@ -13,10 +13,12 @@ processing core, initial performance numbers, and findings that feed the plan/ar
 (ODT/DOCX/RTF/TXT), tile rendering, text editing (including Vietnamese via `ExtTextInput`),
 selection/copy/paste, ODT save and PDF export, and multiple documents in one process. **Not a
 full Go yet:** P0 gates remain open — final SBOM/legal review (blocked; §7.1–§7.2: no supplier
-SBOM/legal sign-off, help/numbertext notices remain, 2A/2B glyph fallback still fails after adding OFL fonts; MariaDB connector
-and OpenSymbol removed in the stripped baseline) for the provisional 6-package Linux set (§7;
-font policy A6 decided: bundle audited open-source Office-compatible fonts under
-OFL 1.1/Apache-2.0, never Microsoft proprietary or GPL/LGPL/AGPL fonts), product core
+SBOM/legal sign-off, help/numbertext notices remain; 2B glyph blocker resolved by revised A6
+2026-12-20: bundled fonts only, application-font-only via `SAL_NON_APPLICATION_FONT_USE=1` +
+`pho-fonts.conf`, no system fonts used or rejected; MariaDB connector and OpenSymbol removed
+in the stripped baseline) for the provisional 6-package Linux set (§7; A6 revised 2026-12-20:
+only audited bundled OFL 1.1/Apache-2.0 fonts, never Microsoft proprietary or GPL/LGPL/AGPL
+fonts), product core
 bridge kill/restart (standalone LOK worker verified in
 §8), full Telex/VNI composition in the UI (`postKeyEvent` Unicode mapping is verified in §9),
 and the 3-OS survey has not run. A7 is decided (`craft-window` for frame policy/bookkeeping/
@@ -119,9 +121,10 @@ run is in §7.
   scripts and libraries recorded in §7 — LGPL dynamic-link + notice + source (decision 1A removes
   the statically linked MariaDB connector, §7.2; no relink planned), MPL/MPL-1.1/CPL/CC-BY-SA
   3.0/MIT-style/OpenLDAP/BSD/ICU notices and MPL/CPL source notices, Apache-2.0 NOTICE — and complete the final SBOM/legal
-  review for the provisional Linux 6-package set as the P0 exit gate. Font policy A6 allows
-  bundling audited open-source Office-compatible fonts (Selawik/Carlito/Caladea/Liberation-class
-  OFL 1.1/Apache-2.0) but never Microsoft proprietary or GPL/LGPL/AGPL fonts.
+  review for the provisional Linux 6-package set as the P0 exit gate. Font policy A6 (revised
+  2026-12-20) uses only audited bundled OFL 1.1/Apache-2.0 fonts (bundled Noto/STIX symbols;
+  future Office-compatible additions Selawik/Carlito/Caladea/Liberation-class) with LibreOffice
+  application-font-only — never Microsoft proprietary or GPL/LGPL/AGPL fonts.
 - **Sandbox:** unprivileged seccomp network denial works on this Linux host and LOK still loads,
   paints and exports PDF with the filter active (§10); `unshare -n` is not permitted here
   (`Operation not permitted`). Landlock/filesystem confinement and macOS/Windows sandboxes remain
@@ -129,8 +132,9 @@ run is in §7.
 
 ## 5. Next steps
 
-- **Still open in P0:** final SBOM/legal review (including A6/2B font audit; blocked, §7.1–§7.2)
-  for the provisional 6-package Linux set (§7; use the stripped baseline in §7.2), product core
+- **Still open in P0:** final SBOM/legal review (including A6/2B font audit; blocked, §7.1–§7.2;
+  2B glyph blocker resolved by revised A6 2026-12-20) for the provisional 6-package Linux set
+  (§7; use the stripped baseline in §7.2), product core
   bridge kill/restart (spike worker verified
   in §8), and 3-OS survey (macOS/Windows not run).
   Linux network seccomp is verified (§10); Landlock/filesystem and macOS/Windows sandbox
@@ -151,8 +155,9 @@ trialled provisionally in §7 (selection locked only after the §7 SBOM/legal re
 repackaging) and the P0 exit gate requires its final SBOM/legal review with the obligations
 recorded there (LGPL dynamic-link + notice + source; decision 1A removes the static MariaDB
 connector, §7.2 — no relink; MPL/MPL-1.1/CPL/CC-BY-SA/Apache/BSD/ICU notices and source notices). Font policy A6
-allows bundling audited open-source Office-compatible fonts (Selawik/Carlito/Caladea/Liberation
-OFL 1.1/Apache-2.0) and never Microsoft proprietary or GPL/LGPL/AGPL fonts. Revisit
+revised 2026-12-20 uses only audited bundled OFL 1.1/Apache-2.0 fonts (Selawik/Carlito/Caladea/
+Liberation or bundled Noto/STIX) with LibreOffice application-font-only and never Microsoft
+proprietary or GPL/LGPL/AGPL fonts. Revisit
 the licence decision only if the audit shows core/writer cannot work without a GPL/AGPL
 component; then consider GPL-3.0 for the whole combined work (AGPL-3.0 only if a network service
 is planned later).
@@ -183,15 +188,16 @@ Checked the official 42-package tarball and tried a minimal Writer + LOK set:
   unmet dependencies, while `apt install` resolves both and pulls the excluded `ooofonts`
   (GPLv2 Culmus fonts) and `images` (~50 MiB) back in. `ldd libmergedlo.so` also resolves about
   67 host libraries not in the tree (NSS/NSPR, cairo, glib/dbus, X11, cups, fontconfig/
-  freetype, krb5, …). P5 must repackage a curated runtime; under A6 bundle only audited
-  open-source Office-compatible font files (never the GPL-bearing `ooofonts` package as-is or
-  Microsoft proprietary or GPL/LGPL/AGPL fonts), bundle or declare the system libraries and audit the dependency-closed set;
+  freetype, krb5, …). P5 must repackage a curated runtime; under revised A6 bundle only audited
+  OFL 1.1/Apache-2.0 font files and run application-font-only (never the GPL-bearing `ooofonts`
+  package as-is or Microsoft proprietary or GPL/LGPL/AGPL fonts), bundle or declare the system libraries and audit the dependency-closed set;
   this is a provisional Linux baseline, not the final bundle. The P0 gate applies only to this
   hand-extracted tree; the distributed `.deb`/apt set does not meet it until dependency-closed
   repackaging passes the same audit (P5).
 - Re-ran `lok_spike` with the 6 packages (fresh session/profile): exit 0; ODT/DOCX/RTF/TXT load,
   `paintTile` (tile mode BGRA; non-empty tiles, channel/glyph correctness not compared — §3), ODT save keeping content, PDF export, clipboard and multi-document all passed. `lok_init` 1068 ms; load 7–247 ms; paint 3–22 ms; ODT save 155–171 ms; PDF 4–6 ms.
-  Without `ooofonts`, rendering used system fonts (still produced non-empty tiles). Also ran
+  Without `ooofonts`, rendering used system fonts in this 2026-12-18 preliminary run (still
+  produced non-empty tiles; superseded by revised A6 2026-12-20 bundled-font mode). Also ran
   `probe2` and `probe3` on the same 6-package set: selection (`getTextSelection` after
   SelectAll: 123 bytes UTF-8), paste token, `ExtTextInput` "xin chào", `.uno:Bold` bold spans,
   `STATE_CHANGED` callbacks and accessibility focused paragraph all passed; key-only
@@ -234,18 +240,20 @@ Checked the official 42-package tarball and tried a minimal Writer + LOK set:
     group — A6 confirms this package stays excluded; no further font re-check). The excluded Python core also carries vendored files with
     GPL/LGPL notices, and extensions carry their own mixed licences, so audit them if ever
     included.
-- **Font policy A6 (2026-12-18):** allow bundling audited open-source Office-compatible fonts
-  under **OFL 1.1 or Apache-2.0 only** — Selawik (OFL 1.1, Segoe UI-like), Carlito (OFL 1.1,
-  Calibri-like), Liberation 2.x (OFL 1.1, Arial/Times/Courier-like), Caladea (OFL 1.1 in the
-  current release; LO 26.8.3.1 `LICENSE` lists Apache-2.0 for its bundled copy — pin each font
-  release + checksum and record its matching licence/notice) — with licence texts/copyright
-  notices and reserved-name compliance; never bundle Microsoft proprietary fonts or
-  GPL/LGPL/AGPL fonts (`libobasis26.8-ooofonts` includes GPL Culmus/Libertine fonts, so that
-  package stays excluded); system fonts remain the fallback.
-- Remaining (blocked, §7.1–§7.2): use the stripped baseline (§7.2), resolve the 2B glyph-fallback
-  blocker (OFL fonts bundled, tests blocked), lock the package list + font files, build the
+- **Font policy A6 (revised 2026-12-20):** PHO Docs uses **only audited bundled fonts under
+  OFL 1.1 or Apache-2.0**; LibreOffice runs application-font-only with
+  `SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`,
+  so system fonts are neither used nor rejected; opting into system fonts later is a separate
+  decision. Bundled: Noto Sans Symbols 2 v2.008, Noto Sans Symbols v2.003, Noto Sans Math
+  v3.000, Noto Sans v2.015 and STIXGeneral v1.1.0 (OFL 1.1). Future Office-compatible
+  additions (Selawik OFL 1.1, Carlito OFL 1.1, Liberation 2.x OFL 1.1, Caladea with pinned
+  release matching licence) need licence texts/copyright notices/reserved-name compliance and
+  release + checksum. Never Microsoft proprietary or GPL/LGPL/AGPL fonts
+  (`libobasis26.8-ooofonts` stays excluded). 2B glyph tests PASS under this policy (§7.2).
+- Remaining (blocked, §7.1–§7.2): use the stripped baseline (§7.2) with revised A6
+  application-font-only env/config, lock the package list + font files, build the
   SBOM/`THIRD-PARTY-LICENSES.txt` from the actual set (excluding removed MariaDB Connector/C
-  and OpenSymbol; including the five 2B fonts + OFL licences), legal review as the P0 exit gate. This
+  and OpenSymbol; including the five bundled fonts + OFL licences), legal review as the P0 exit gate. This
   6-package set is the Linux baseline (provisional); P5 repeats the component/licence audit for
   the macOS/Windows packages after the 3-OS survey, and re-audits the repackaged Linux bundle
   (MariaDB connector removed by 1A, bundled or declared host libraries, selected A6/2B fonts);
@@ -281,7 +289,7 @@ these items remain:
   LGPL markers, and a static OpenSSL 3.5.9. Decision 1A removes the connector and its MySQL
   SDBC registration from the curated tree; exclude Connector/C from third-party notices/source
   offers; the final package must use the stripped tree (dynamic relink no longer planned).
-- **Font A6 (2A removed OpenSymbol; glyph test fails, §7.2).** The original six packages contain
+- **Font A6 (revised 2026-12-20; 2A removed OpenSymbol; 2B fonts, glyph test resolved §7.2).** The original six packages contain
   exactly one font file, `program/resource/common/fonts/opens___.ttf` (OpenSymbol 102.12,
   207,992 bytes, SHA-256 `f543e6e2d7275557a839a164941c0a86e5f2c3f2a0042bfc434c88c6dde9e140`).
   It has no `LICENSE` font entry and no licence field in the TTF name table; the upstream SFD has
@@ -289,9 +297,9 @@ these items remain:
   as MPL-2.0 (some Apache-2.0 material). A6 permits bundled fonts only under OFL 1.1 or
   Apache-2.0; decision 2A removes the font (exclude OpenSymbol from notices/source); decision 2B
   adds five unmodified OFL 1.1 fonts (Noto Sans Symbols 2/Symbols/Math, Noto Sans, STIXGeneral)
-  with licences/reserved names and a fallback config (§7.2), but the glyph-fallback test is
-  **still blocked** (system-font fallback bug) → 2B blocker remains; no OFL/Apache single font
-  found covering all glyphs.
+  with licences/reserved names + `pho-fonts.conf`; revised A6 (2026-12-20) runs LibreOffice
+  application-font-only via `SAL_NON_APPLICATION_FONT_USE=1` — glyph tests PASS (§7.2). Include
+  the five fonts/OFL notices; exclude OpenSymbol.
 - **Help third-party assets lack notices.** `help/flexsearch.compact.debug.js` (FlexSearch
   0.8.200, Apache-2.0), `help/prism.js` and `help/prism.css` (PrismJS 1.28.0, MIT),
   `help/normalize.css` (normalize.css 8.0.0, MIT), `help/paginathing.js` (Paginathing, MIT),
@@ -314,11 +322,12 @@ these items remain:
 ### 7.2. Approved fixes 1A/2A/2B and stripped baseline (2026-12-20)
 
 Decisions approved 2026-12-20: **1A** remove `libmysqlclo.so` (MariaDB Connector/C) from the
-curated bundle; **2A** remove `opens___.ttf` (OpenSymbol) and fall back to system fonts; **2B**
-(after 2A's glyph test failed) bundle audited OFL 1.1 symbol fallback fonts and configure the
-fallback: Noto Sans Symbols 2 v2.008, Noto Sans Symbols v2.003, Noto Sans Math v3.000, Noto Sans
-v2.015 (official notofonts releases) and STIXGeneral-Regular v1.1.0 (STIX archive). All are
-unmodified OFL 1.1 fonts with licence texts, copyright notices and reserved names kept.
+curated bundle; **2A** remove `opens___.ttf` (OpenSymbol); **2B** bundle audited OFL 1.1 symbol
+fonts; **A6 revised 2026-12-20** — PHO Docs uses **only audited bundled fonts under OFL 1.1 or
+Apache-2.0**; LibreOffice runs application-font-only via `SAL_NON_APPLICATION_FONT_USE=1` +
+`FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`, so system fonts are neither used nor
+rejected; opting into system fonts later is a separate decision. Bundle licence requirements
+are unchanged (no Microsoft proprietary or GPL/LGPL/AGPL fonts).
 
 Curated tree: `../.cache/pho-docs/libreoffice-26.8.3/minimal-root-stripped/` (original
 `minimal-root/` kept for comparison). Changes:
@@ -327,13 +336,13 @@ Curated tree: `../.cache/pho-docs/libreoffice-26.8.3/minimal-root-stripped/` (or
 - removed the `libmysqlclo.so`/`MysqlCDriver` component from `program/services/services.rdb` and
   the `sdbc:mysql:mysqlc:*` MySQL SDBC driver node from `share/registry/main.xcd` (XML valid;
   JDBC/ODBC entries untouched);
-- added the five fonts under `share/fonts/truetype/pho/` with their OFL/licence files under
-  `licenses/`, and `share/fonts/pho-fonts.conf` (`<dir prefix="relative">truetype</dir>`,
-  includes system `/etc/fonts/fonts.conf`, rejects Noto Color Emoji, maps `OpenSymbol` ->
-  `Noto Sans Symbols 2`, prefers STIXGeneral/Noto for missing symbols). Tests set
-  `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`; wiring that env into the product
-  launcher is P1/P2 work.
-- audit/SBOM/notice scope now excludes MariaDB Connector/C and OpenSymbol and includes the five
+- added five OFL 1.1 fonts under `share/fonts/truetype/pho/` with licences under `licenses/`,
+  and `share/fonts/pho-fonts.conf` (`<dir prefix="relative">truetype</dir>`, includes system
+  `/etc/fonts/fonts.conf`, maps `OpenSymbol` -> `Noto Sans Symbols 2`, prefers STIXGeneral/Noto;
+  no `rejectfont`; SHA-256 `36006c3e4fb77725316c50ec37199fa2ee580351ebd26aba26608a617f96ccab`);
+- P1/P2 launcher/supervisor must pass `SAL_NON_APPLICATION_FONT_USE=1` +
+  `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf` (BUILD-PLAN P1/P2);
+- audit/SBOM/notice scope excludes MariaDB Connector/C and OpenSymbol and includes the five
   OFL fonts + licence files; third-party licence text still not regenerated.
 
 | Font | Release / pin | SHA-256 |
@@ -364,42 +373,26 @@ component registration).
   `postWindowExtTextInputEvent` "xin chào" and `.uno:Bold` spans in saved ODT,
   `STATE_CHANGED` callbacks and a11y focused paragraph. (`probe2` async input is timing-sensitive:
   one unpumped run missed the IME/Bold saves; a fresh run produced both.)
-- Re-ran `lok_spike`/`probe2`/`probe3` with the 2B fonts + `pho-fonts.conf`: all exit 0 and the
-  saved outputs have the expected text/bold/paste token (`audit-stripped/2b-*.log`, `out-2b-*`).
+- Re-ran `lok_spike`/`probe2`/`probe3` with the final A6 env/config
+  (`SAL_NON_APPLICATION_FONT_USE=1` + `pho-fonts.conf`): all exit 0, saved outputs verified
+  (`audit-stripped/apponly2-*.log`, `out-apponly2-*`).
 
-**2A validation — failed (historical, 2026-12-20):** default system-font fallback on
-`glyphs.odt` missed ① ② ③, reordered Symbols C and used colored emoji/Webdings/Baekmuk; the
-shorter `glyphs-focused.odt` passed 45/45. That led to the approved 2B fonts/config above.
+**2A validation — historical failure (2026-12-20):** system-font fallback on `glyphs.odt` missed
+① ② ③, reordered Symbols C and used colored emoji/Webdings/Baekmuk; `glyphs-focused.odt` passed
+45/45. That led to 2B fonts/config and the revised A6 application-font-only rule.
 
-**2B validation — BLOCKED (not pass):**
-- With the final system-included `pho-fonts.conf`, `glyphs-focused.odt` passes the text checker
-  (45/45) but its PDF visually overlaps/collapses the Symbols row (`out-2b-glyphs-focused/`);
-  `glyphs.odt` fails `check_glyphs.py`: **missing ⎋ (U+238B), ⑩ (U+2469)**, and Symbols C drops/
-  reorders enclosed digits (earlier configs missed ①② or ①②③; no config misses ①②③).
-- An isolated config with only Liberation plus the bundled/STIX fonts (no other system font dirs,
-  `out-stix-test/`) passes `glyphs.odt` text+visual 82/82, and setting the base font to Noto Sans
-  Symbols/Symbols 2 also passes; neither is an acceptable product default (A6 requires
-  system-font fallback and Office-style typography).
-- **Tested alternative (not enabled; needs A6 decision):** with `SAL_NON_APPLICATION_FONT_USE=1`
-  (LibreOffice uses application/bundled fonts only) + same `pho-fonts.conf`, both `glyphs.odt`
-  (82/82) and `glyphs-focused.odt` (45/45) PASS `check_glyphs.py` and visual inspection
-  (`out-apponly-*/`, `apponly-*.log`); PDF embeds only STIXGeneral/Noto fonts. Trade-off: system
-  fonts are disabled (no system-font fallback, contrary to current A6; documents using Liberation/
-  user fonts fall back to bundled fonts). Not enabled.
-- **Blocker:** LibreOffice 26.8.3.1 fallback with competing system fonts (FreeSerif/DejaVu/
-  Webdings/Baekmuk etc.) drops/reorders glyphs in mixed-symbol paragraphs; no single unmodified
-  official OFL/Apache font found covers all 82 fixture glyphs (Noto/STIX split; FreeSerif 84 and
-  DejaVu 83 are GPL-exception/Bitstream-Vera, not A6-allowed). **Decision needed (A6 unchanged):**
-  (a) approve A6 change allowing app config to exclude system fonts / application-font-only mode
-  (both fixtures pass; loses system-font fallback); (b) upstream LibreOffice fallback fix/new
-  pinned rev (R3); (c) A6 exception for a full-coverage font (DejaVu/FreeSerif not OFL/Apache; not
-  recommended) or an OFL merged derivative; OpenSymbol exception alone would not help (original
-  also missed glyphs). 2B remains a P0 blocker until decision.
-- Evidence: `audit-stripped/glyph-check-2b.log`, `glyph-check-apponly.log`, `out-final-font-test/`
-  (full fail), `out-2b-glyphs-focused/` (focused visual fail), `out-stix-test/` (isolated pass),
-  `out-apponly-*/` (pass option), plus earlier
-  `out-glyphs2/`, `out-2b-*`. Font/licence metadata in `audit-stripped/FONTS-2B.md`; cache
-  `fonts/` holds official release zips/extracts/licences and `SHA256SUMS.{zip,fonts}`.
+**2B validation — PASS under revised A6 (2026-12-20):**
+- Final config `pho-fonts.conf` + `SAL_NON_APPLICATION_FONT_USE=1`: LibreOffice uses only
+  application/bundled fonts; system fonts are not used or rejected (`FONTCONFIG_FILE` still
+  includes `/etc/fonts/fonts.conf`; config has no `rejectfont`). PDF embeds only STIXGeneral/Noto.
+- `glyphs.odt`: `check_glyphs.py` PASS all 82 non-ASCII characters, 7 paragraph sequences
+  ordered, 2 bullet markers; visual tile/PDF clean (`out-final2-glyphs/`, `final2-glyphs.log`).
+- `glyphs-focused.odt`: PASS all 45 non-ASCII, 6 paragraph sequences ordered; visual clean
+  (`out-final2-glyphs-focused/`, `final2-glyphs-focused.log`).
+- Evidence: `audit-stripped/glyph-check-apponly.log`; prior system-font failure artifacts
+  (`out-final-font-test/`, `out-2b-glyphs-focused/`, `out-stix-test/`) retained for comparison.
+  No Liberation bundle was added; body text uses bundled STIX/Noto (future body-font additions
+  must be audited OFL 1.1/Apache-2.0).
 
 ## 8. Kill/restart and supervisor spike (2026-12-18)
 

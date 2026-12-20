@@ -2,7 +2,7 @@
 
 **English:** [LIBRARIES.en.md](LIBRARIES.en.md)
 
-**Cập nhật:** 2026-12-18. **Trạng thái:** dự kiến, chưa ghim. Thư viện dùng gì từ
+**Cập nhật:** 2026-12-20. **Trạng thái:** dự kiến, chưa ghim. Thư viện dùng gì từ
 `storytold/craft-libs`, egui fork, LibreOffice và các thư viện Rust khác; dùng về sau trong điều
 kiện nào.
 
@@ -69,11 +69,15 @@ handle và ghi temp+rename no-follow, kiểm kích thước/mode/chủ sở hữ
 - Nâng rev craft-libs hoặc phiên bản LibreOffice phải chạy lại toàn bộ gate + test tài liệu mẫu +
   smoke.
 
-## 5. Font (A6)
+## 5. Font (A6, sửa 2026-12-20)
 
-Chỉ bundle font mã nguồn mở tương thích Office đã audit dưới OFL 1.1 hoặc Apache-2.0 — vd
-Selawik (OFL 1.1), Carlito (OFL 1.1), Liberation 2.x (OFL 1.1), Caladea (ghim release + checksum
-chính xác và ghi license tương ứng: bản hiện tại OFL 1.1; `LICENSE` LO 26.8.3.1 ghi Apache-2.0)
-— kèm license/copyright notice và tuân thủ reserved name; không bao giờ bundle font Microsoft
-proprietary hay font GPL/LGPL/AGPL (gói `libobasis26.8-ooofonts`
-vẫn bị loại). Font hệ thống vẫn là fallback.
+PHO Docs dùng **chỉ font bundle đã audit dưới OFL 1.1 hoặc Apache-2.0**; LibreOffice chạy
+application-font-only với `SAL_NON_APPLICATION_FONT_USE=1` + `pho-fonts.conf` (không dùng cũng
+không reject font hệ thống; opt-in font hệ thống sau này là quyết định riêng). Đã bundle: Noto
+Sans Symbols 2 v2.008, Noto Sans Symbols v2.003, Noto Sans Math v3.000, Noto Sans v2.015 (bản
+chính thức notofonts) và STIXGeneral v1.1.0 (archive STIX) — OFL 1.1, nguyên bản, kèm license
+text, copyright notice, tuân thủ reserved name, ghim release + checksum. Font tương thích
+Office thêm sau (Selawik OFL 1.1, Carlito OFL 1.1, Liberation 2.x OFL 1.1, Caladea ghim
+release và license khớp — OFL 1.1 bản hiện tại, Apache-2.0 trong LO 26.8.3.1) phải OFL
+1.1/Apache-2.0 đã audit; không bao giờ font Microsoft proprietary hay GPL/LGPL/AGPL
+(`libobasis26.8-ooofonts` vẫn bị loại).
