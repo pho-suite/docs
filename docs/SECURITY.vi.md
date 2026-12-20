@@ -2,7 +2,7 @@
 
 **English:** [SECURITY.en.md](SECURITY.en.md)
 
-**Cập nhật:** 2026-12-20. **Trạng thái:** mô hình dự kiến; đã có scaffold UI P1 và P2 slice 1 protocol/supervisor/bridge handshake; chưa có đầy đủ lõi tài liệu. Threat model của PHO
+**Cập nhật:** 2026-12-20. **Trạng thái:** mô hình dự kiến; đã có scaffold UI P1 và P2 slice 1–2 (protocol/supervisor/bridge profile config, allowlist, LOK open/tile/input/save); chưa tích hợp Rust document engine/recovery/UI. Threat model của PHO
 Docs, các bất biến phải giữ và nhóm abuse case để test. Quy trình làm việc ở
 [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md); báo lỗi bảo mật ở [`SECURITY.md`](../SECURITY.md) (tiếng
 Anh); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).
@@ -76,9 +76,9 @@ Anh); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).
    (không bao giờ tự đuổi draft cũ; vượt trần thì từ chối draft mới + cảnh báo), recent ≤ 2 MiB,
    settings ≤ 1 MiB, session/temp ≤ 512 MiB mỗi session và ≤ 1 GiB tổng, bộ nhớ lõi ≤ 2 GiB khởi
    điểm trên RSS thực (Linux cgroup `memory.max`/theo dõi RSS, Windows Job Object; `RLIMIT_AS` chỉ là fallback rộng), trần ghi mỗi file (`RLIMIT_FSIZE`), kèm theo dõi
-   hạn mức session **lúc chạy** — vượt thì kill lõi + dọn. Trần file, IPC, tile và hàng đợi IPC
-   có giới hạn/backpressure chốt ở P2. Dự kiến với store vị trí đã vá (P1): `window.json`
-   ≤ 64 KiB.
+   hạn mức session **lúc chạy** — vượt thì kill lõi + dọn. P2 slice 1–2 đã thực thi cap
+   frame/queue IPC, cap tile/arg, file chỉ trong session dir và profile bridge đã cứng hóa; quota
+   session lúc chạy vẫn dự kiến. Dự kiến với store vị trí đã vá (P1): `window.json` ≤ 64 KiB.
 9. License: mã PHO Docs (Rust, C++, docs) là `MIT OR Apache-2.0` và không link GPL/LGPL/AGPL;
    kiểm kê license LibreOffice + thành phần đi kèm ở P0 — loại thành phần GPL khỏi runtime đóng
    gói, quản lý LGPL (link động + notice + nguồn), notice/source notice MPL/CPL/CC-BY-SA/BSD/ICU/Apache/OpenLDAP theo P0-SPIKE §7 cho binary đã phân
@@ -141,4 +141,8 @@ Anh); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).
 
 ## 5. Việc cần cải thiện đã biết
 
-Đã có scaffold UI P1; chưa có lõi tài liệu. Cập nhật mục này sau mỗi đợt review và ở rà soát hàng quý.
+Đã có scaffold UI P1 và P2 bridge slice 1–2. Profile config của bridge tắt macro, Python runtime,
+active content (OLE/DDE), OLE automation và file locking; lệnh `.uno:*` phải qua allowlist và
+arg schema; file bị giới hạn trong session dir và cap tile/arg/frame được thực thi. Rust
+open/save/atomic publish/`SourceChanged`/recovery và tích hợp UI đầy đủ vẫn chưa làm; cập nhật mục
+này sau mỗi đợt review và ở rà soát hàng quý.

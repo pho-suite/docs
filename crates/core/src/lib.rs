@@ -4,8 +4,8 @@
 //! The supervisor owns the child process group, builds a scrubbed allowlist environment,
 //! creates per-instance session/profile directories, starts the bridge with an explicit
 //! `-env:UserInstallation` URL and performs the length-framed JSON handshake. It never invokes a
-//! shell: argv is fixed (`--lo-program`, `--profile-url`) and the bridge path must be a regular
-//! executable file.
+//! shell: argv is fixed (`--lo-program`, `--session-dir`, `-env:UserInstallation=...`) and the
+//! bridge path must be a regular executable file.
 
 use std::ffi::OsString;
 use std::fmt;
@@ -160,6 +160,8 @@ impl CoreSession {
             .arg("--lo-program")
             .arg(&paths.lo_program)
             .arg(profile_arg)
+            .arg("--session-dir")
+            .arg(&paths.session_dir)
             .env_clear()
             .env(SAL_FONT_ENV, "1")
             .env("FONTCONFIG_FILE", &fontconfig)
@@ -429,6 +431,7 @@ impl PreparedPaths {
         create_private_dir(&base)?;
         create_private_dir(&session_dir)?;
         create_private_dir(&profile_dir)?;
+        write_profile_config(&profile_dir)?;
         for sub in ["xdg-cache", "xdg-config", "xdg-data"] {
             create_private_dir(&session_dir.join(sub))?;
         }
@@ -476,6 +479,60 @@ fn validate_bridge(bridge: &Path) -> Result<(), CoreError> {
 
 fn absolute(path: &Path) -> Result<PathBuf, CoreError> {
     if path.is_absolute() { Ok(path.to_path_buf()) } else { Ok(std::env::current_dir()?.join(path)) }
+}
+
+/// Per-instance profile configuration written before LOK starts. These settings disable macro
+/// execution, Java/Basic/Python scripting via macro/active-content controls, OLE/DDE active
+/// content, OLE automation and document locking, and set link updates to Never.
+pub const PROFILE_CONFIG_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+ <item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop></item>
+ <item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="DisableMacrosExecution" oor:op="fuse"><value>true</value></prop></item>
+ <item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="DisableActiveContent" oor:op="fuse"><value>true</value></prop></item>
+ <item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="DisablePythonRuntime" oor:op="fuse"><value>true</value></prop></item>
+ <item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="DisableOLEAutomation" oor:op="fuse"><value>true</value></prop></item>
+ <item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="CheckDocumentEvents" oor:op="fuse"><value>false</value></prop></item>
+ <item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="BlockUntrustedRefererLinks" oor:op="fuse"><value>true</value></prop></item>
+ <item oor:path="/org.openoffice.Office.Common/Misc"><prop oor:name="UseLocking" oor:op="fuse"><value>false</value></prop></item>
+ <item oor:path="/org.openoffice.Office.Common/Misc"><prop oor:name="UseDocumentOOoLockFile" oor:op="fuse"><value>false</value></prop></item>
+ <item oor:path="/org.openoffice.Office.Common/Misc"><prop oor:name="UseDocumentSystemFileLocking" oor:op="fuse"><value>false</value></prop></item>
+ <item oor:path="/org.openoffice.Office.Common/Misc"><prop oor:name="UseWebDAVFileLocking" oor:op="fuse"><value>false</value></prop></item>
+ <item oor:path="/org.openoffice.Office.Common/Load"><prop oor:name="DetectWebDAVRedirection" oor:op="fuse"><value>false</value></prop></item>
+ <item oor:path="/org.openoffice.Office.Writer/Content/Update"><prop oor:name="Link" oor:op="fuse"><value>2</value></prop></item>
+ <item oor:path="/org.openoffice.Office.Calc/Content/Update"><prop oor:name="Link" oor:op="fuse"><value>2</value></prop></item>
+ <item oor:path="/org.openoffice.Office.Common/Filter/Microsoft/Import"><prop oor:name="CreateMSOLockFiles" oor:op="fuse"><value>false</value></prop></item>
+</oor:items>
+"#;
+
+fn write_profile_config(profile_dir: &Path) -> Result<(), CoreError> {
+    let user = profile_dir.join("user");
+    create_private_dir(&user)?;
+    let path = user.join("registrymodifications.xcu");
+    let tmp = user.join(format!("registrymodifications.xcu.tmp.{}", std::process::id()));
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&tmp)?;
+    if let Err(error) = file.write_all(PROFILE_CONFIG_XML.as_bytes()).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(&tmp);
+        return Err(CoreError::Io(error));
+    }
+    drop(file);
+    if let Err(error) = fs::rename(&tmp, &path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(CoreError::Io(error));
+    }
+    if let Ok(metadata) = fs::symlink_metadata(&path)
+        && !metadata.is_file()
+    {
+        return Err(CoreError::Config(format!("{} is not a regular profile config file", path.display())));
+    }
+    Ok(())
 }
 
 fn create_private_dir(path: &Path) -> Result<(), CoreError> {
@@ -553,6 +610,24 @@ pub fn user_installation_arg(state_root: &Path, session_id: &str) -> Result<OsSt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profile_config_disables_unsafe_features() {
+        for needle in [
+            "DisableMacrosExecution",
+            "DisableActiveContent",
+            "DisablePythonRuntime",
+            "DisableOLEAutomation",
+            "UseLocking",
+            "UseDocumentOOoLockFile",
+            "Link",
+            "CreateMSOLockFiles",
+        ] {
+            assert!(PROFILE_CONFIG_XML.contains(needle), "missing {needle}");
+        }
+        assert!(PROFILE_CONFIG_XML.contains("<value>3</value>"));
+        assert!(PROFILE_CONFIG_XML.contains("<value>false</value>"));
+    }
 
     #[test]
     fn session_id_validation_rejects_traversal_and_separators() {

@@ -1,6 +1,6 @@
 #!/bin/sh
 # C++ bridge gate: CMake build with warnings-as-errors, clang-format, clang-tidy and an ASan/UBSan
-# handshake smoke against the pinned cached LibreOffice runtime.
+# LOK smoke (handshake, open/tile/input/save/PDF + negative cases) against the pinned cache.
 set -eu
 cd "$(dirname "$0")/.."
 root=$(pwd)

@@ -2,10 +2,12 @@
 
 **Updated:** 2026-12-20.
 
-Word processor prototype for PHO Suite (LibreOffice core planned, Rust UI). The P1 Rust scaffold
-exists: the shell opens with Backstage, ribbon frame, status bar, theme and English/Vietnamese UI.
-The document core is not connected yet, and the P0 final SBOM/legal review is deferred with its
-blockers open (see `docs/P0-SPIKE.en.md` §7.1); P0 Go is not claimed.
+Word processor prototype for PHO Suite (LibreOffice core, Rust UI). The P1 Rust shell opens with
+Backstage, ribbon frame, status bar, theme and English/Vietnamese UI; P2 bridge slices add the
+protocol, supervisor, hardened C++ LOK bridge (profile config, `.uno:*` allowlist, open/tile/
+input/save/PDF in the session dir). The Rust document engine/UI integration is not connected yet,
+and the P0 final SBOM/legal review is deferred with its blockers open (see
+`docs/P0-SPIKE.en.md` §7.1); P0 Go is not claimed.
 
 Run (Linux, Rust 1.98+): `cargo run -p pho-docs`. Gates: `./scripts/security-check.sh` runs UI
 guards, MSRV check, fmt, clippy, tests and `cargo deny check`.

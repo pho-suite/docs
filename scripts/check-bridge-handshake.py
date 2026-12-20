@@ -1,23 +1,25 @@
 #!/usr/bin/env python3
-"""Smoke-test the C++ bridge skeleton handshake against a local LibreOffice program dir."""
+"""Smoke/integration tests for the C++ LOK bridge against the pinned cache."""
 import json
 import os
 import selectors
+import shutil
 import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import zipfile
 from pathlib import Path
 
-DEADLINE_SECONDS = 20.0
-
-
-def send(proc, obj):
-    payload = json.dumps(obj, separators=(",", ":")).encode("utf-8")
-    proc.stdin.write(struct.pack(">I", len(payload) + 1) + b"\x01" + payload)
-    proc.stdin.flush()
+DEADLINE_SECONDS = 25.0
+SAMPLE_FILES = {
+    "source.odt": "hello.odt",
+    "source.docx": "hello.docx",
+    "source.rtf": "hello.rtf",
+    "source.txt": "hello.txt",
+}
 
 
 def read_exact(fd, count, deadline):
@@ -37,28 +39,9 @@ def read_exact(fd, count, deadline):
     return data
 
 
-def recv(proc, stderr_buf, deadline):
-    header = read_exact(proc.stdout.fileno(), 4, deadline)
-    length = struct.unpack(">I", header)[0]
-    if length == 0 or length > 16 * 1024 * 1024:
-        raise RuntimeError(f"invalid frame length {length}")
-    body = read_exact(proc.stdout.fileno(), length, deadline)
-    if body[0] != 1:
-        raise RuntimeError("invalid frame kind")
-    return json.loads(body[1:]), b"".join(stderr_buf)
-
-
-def main():
-    if len(sys.argv) != 3:
-        sys.stderr.write("usage: check-bridge-handshake.py <bridge> <lo_program_dir>\n")
-        return 2
-    bridge, lo_program = Path(sys.argv[1]), Path(sys.argv[2])
-    prefix = lo_program.parent
-    with tempfile.TemporaryDirectory(prefix="pho-docs-bridge-smoke-") as tmp:
-        tmp = Path(tmp)
-        profile, session = tmp / "profile", tmp / "session"
-        profile.mkdir()
-        session.mkdir()
+class Bridge:
+    def __init__(self, bridge, lo_program, session, profile):
+        prefix = lo_program.parent
         env = {
             "PATH": os.environ.get("PATH", ""),
             # LibreOffice's own teardown allocates after destroy; this smoke checks our protocol,
@@ -69,38 +52,233 @@ def main():
             "FONTCONFIG_FILE": str(prefix / "share/fonts/pho-fonts.conf"),
             "ASAN_OPTIONS": "detect_leaks=0",
         }
-        proc = subprocess.Popen(
-            [str(bridge), "--lo-program", str(lo_program), f"-env:UserInstallation=file://{profile}"],
+        profile.mkdir(parents=True, exist_ok=True)
+        self.bridge = bridge
+        self.lo_program = lo_program
+        self.profile = profile
+        self.proc = subprocess.Popen(
+            [str(bridge), "--lo-program", str(lo_program), "--session-dir", str(session), f"-env:UserInstallation={profile.resolve().as_uri()}"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env=env,
         )
-        stderr_buf = []
-        drain = threading.Thread(target=lambda: stderr_buf.append(proc.stderr.read()), daemon=True)
-        drain.start()
+        self.stderr_buf = []
+        threading.Thread(target=lambda: self.stderr_buf.append(self.proc.stderr.read()), daemon=True).start()
+
+    def send(self, message):
+        payload = json.dumps(message, separators=(",", ":")).encode("utf-8")
+        self.proc.stdin.write(struct.pack(">I", len(payload) + 1) + b"\x01" + payload)
+        self.proc.stdin.flush()
+
+    def read_frame(self):
         deadline = time.monotonic() + DEADLINE_SECONDS
+        header = read_exact(self.proc.stdout.fileno(), 4, deadline)
+        length = struct.unpack(">I", header)[0]
+        if length == 0 or length > 16 * 1024 * 1024:
+            raise RuntimeError(f"invalid frame length {length}")
+        body = read_exact(self.proc.stdout.fileno(), length, deadline)
+        return body[0], body[1:]
+
+    def request(self, message):
+        self.send(message)
+        events = []
+        while True:
+            kind, body = self.read_frame()
+            if kind == 2:
+                events.append(json.loads(body))
+                continue
+            if kind != 1:
+                raise RuntimeError(f"unexpected frame kind {kind}")
+            reply = json.loads(body)
+            if reply.get("type") == "tile":
+                kind, pixels = self.read_frame()
+                if kind != 3:
+                    raise RuntimeError("tile bytes frame missing")
+                return reply, events, pixels
+            return reply, events, None
+
+    def close(self):
         try:
-            send(proc, {"type": "hello", "protocol": 1, "client": "pho-docs-smoke/0.1.0"})
-            reply, stderr = recv(proc, stderr_buf, deadline)
+            if self.proc.poll() is None:
+                self.proc.kill()
+            self.proc.wait(timeout=5)
+        except Exception:
+            pass
+
+    def shutdown(self):
+        self.send({"type": "shutdown"})
+        events = []
+        while True:
+            kind, body = self.read_frame()
+            if kind == 2:
+                events.append(json.loads(body))
+                continue
+            reply = json.loads(body)
+            if reply.get("type") != "bye":
+                raise RuntimeError(f"unexpected shutdown reply: {reply}")
+            break
+        self.proc.stdin.close()
+        rc = self.proc.wait(timeout=10.0)
+        if rc != 0:
+            raise RuntimeError(f"bridge exited {rc}: {b''.join(self.stderr_buf).decode(errors='replace')[:1000]}")
+
+
+def expect_error(bridge, request, expected_code):
+    reply, events, _ = bridge.request(request)
+    if reply.get("type") != "error" or reply.get("code") != expected_code:
+        raise RuntimeError(f"expected error {expected_code}, got {reply}")
+    return events
+
+
+def run_handshake_and_open(bridge_bin, lo_program, session, tmp):
+    opened = 0
+    for index, session_name in enumerate(SAMPLE_FILES):
+        if not (session / session_name).is_file():
+            raise RuntimeError(f"missing sample file {session_name}")
+        bridge = Bridge(bridge_bin, lo_program, session, tmp / f"profile-open-{index}")
+        try:
+            reply, _, _ = bridge.request({"type": "hello", "protocol": 1, "client": "pho-docs-smoke/0.1.0"})
             if reply.get("type") != "hello" or reply.get("protocol") != 1 or reply.get("lok_ready") is not True:
-                raise RuntimeError(f"unexpected hello: {reply} stderr={stderr.decode(errors='replace')[:500]}")
+                raise RuntimeError(f"unexpected hello: {reply}")
             if not reply.get("build_id") or not reply.get("product"):
                 raise RuntimeError(f"missing identity fields: {reply}")
-            send(proc, {"type": "shutdown"})
-            bye, stderr = recv(proc, stderr_buf, deadline)
-            if bye.get("type") != "bye":
-                raise RuntimeError(f"unexpected bye: {bye}")
-            proc.stdin.close()
-            rc = proc.wait(timeout=max(1.0, deadline - time.monotonic()))
-            if rc != 0:
-                raise RuntimeError(f"bridge exited {rc}: {stderr.decode(errors='replace')[:1000]}")
-            print(f"BRIDGE HANDSHAKE PASS: {reply['product']} {reply['version']} build={reply['build_id'][:12]}…")
+            reply, _, _ = bridge.request({"type": "open", "name": session_name})
+            if reply.get("type") != "document_opened" or reply.get("width_twips", 0) <= 0 or reply.get("height_twips", 0) <= 0:
+                raise RuntimeError(f"open failed for {session_name}: {reply}")
+            if reply.get("tile_mode") not in (0, 1):
+                raise RuntimeError(f"unexpected tile mode: {reply}")
+            tile, _, pixels = bridge.request({"type": "paint_tile", "width": 128, "height": 128, "x_twips": 0, "y_twips": 0})
+            if tile.get("type") != "tile" or len(pixels or b"") != tile.get("byte_len", -1) or not any(pixels or b""):
+                raise RuntimeError(f"tile failed for {session_name}: {tile}")
+            bridge.shutdown()
+            opened += 1
+        finally:
+            bridge.close()
+    return opened
+
+
+def run_document_and_negative_tests(bridge, session):
+    reply, _, _ = bridge.request({"type": "hello", "protocol": 1, "client": "pho-docs-smoke/0.1.0"})
+    if reply.get("type") != "hello":
+        raise RuntimeError(f"hello failed: {reply}")
+
+    expect_error(bridge, {"type": "open", "name": "../source.odt"}, "invalid_name")
+    expect_error(bridge, {"type": "open", "name": "missing.odt"}, "file_not_regular")
+    if (session / "link.odt").exists() or (session / "link.odt").is_symlink():
+        (session / "link.odt").unlink()
+    (session / "link.odt").symlink_to(session / "source.odt")
+    expect_error(bridge, {"type": "open", "name": "link.odt"}, "file_not_regular")
+    fifo = session / "fifo.odt"
+    if fifo.exists() or fifo.is_symlink():
+        fifo.unlink()
+    os.mkfifo(fifo)
+    expect_error(bridge, {"type": "open", "name": "fifo.odt"}, "file_not_regular")
+    (session / "bad.odt").write_text("not a zip document", encoding="utf-8")
+    expect_error(bridge, {"type": "open", "name": "bad.odt"}, "malformed_document")
+
+    reply, _, _ = bridge.request({"type": "open", "name": "source.odt"})
+    if reply.get("type") != "document_opened":
+        raise RuntimeError(f"open source.odt failed: {reply}")
+
+    expect_error(bridge, {"type": "paint_tile", "width": 2048, "height": 128, "x_twips": 0, "y_twips": 0}, "tile_too_large")
+    expect_error(bridge, {"type": "paint_tile", "width": 0, "height": 128, "x_twips": 0, "y_twips": 0}, "tile_too_large")
+    expect_error(bridge, {"type": "paint_tile", "width": 64, "height": 64, "x_twips": -1, "y_twips": 0}, "bad_tile_request")
+    expect_error(bridge, {"type": "save", "name": "report.odt", "format": "pdf"}, "bad_save_request")
+    expect_error(bridge, {"type": "save", "name": "out.txt", "format": "txt"}, "bad_save_request")
+    expect_error(bridge, {"type": "command", "command": ".uno:Evil"}, "command_not_allowed")
+    expect_error(
+        bridge,
+        {"type": "command", "command": ".uno:Bold", "args": '{"Bold":{"type":"boolean","value":1}}'},
+        "invalid_args",
+    )
+    expect_error(bridge, {"type": "command", "command": ".uno:Bold", "args": "x" * 5000}, "invalid_args")
+    expect_error(bridge, {"type": "command", "command": ".uno:SelectAll", "args": "{}"}, "invalid_args")
+    expect_error(bridge, {"type": "command"}, "invalid_command")
+
+    # malformed JSON request frame is rejected without killing the bridge
+    bad = b"{not-json}"
+    bridge.proc.stdin.write(struct.pack(">I", len(bad) + 1) + b"\x01" + bad)
+    bridge.proc.stdin.flush()
+    kind, body = bridge.read_frame()
+    if kind != 1 or json.loads(body).get("code") != "bad_json":
+        raise RuntimeError("malformed JSON was not rejected")
+
+    reply, events, _ = bridge.request({"type": "command", "command": ".uno:SelectAll"})
+    if reply.get("type") != "accepted":
+        raise RuntimeError(f"SelectAll failed: {reply}")
+    reply, events, _ = bridge.request(
+        {"type": "command", "command": ".uno:Bold", "args": '{"Bold":{"type":"boolean","value":"true"}}'}
+    )
+    if reply.get("type") != "accepted":
+        raise RuntimeError(f"Bold failed: {reply}")
+    callback_kinds = {event.get("kind") for event in events if event.get("type") == "callback"}
+    if "LOK_CALLBACK_STATE_CHANGED" not in callback_kinds:
+        raise RuntimeError(f"expected state callback, got {callback_kinds}")
+
+    reply, events, _ = bridge.request({"type": "key", "event": "key_input", "char_code": 88, "key_code": 0})
+    if reply.get("type") != "accepted":
+        raise RuntimeError(f"key failed: {reply}")
+    reply, events, _ = bridge.request({"type": "ext_text_input", "event": "input", "text": "xin chào"})
+    if reply.get("type") != "accepted":
+        raise RuntimeError(f"ext text input failed: {reply}")
+    reply, events, _ = bridge.request({"type": "ext_text_input", "event": "end", "text": ""})
+    if reply.get("type") != "accepted":
+        raise RuntimeError(f"ext text input end failed: {reply}")
+    reply, events, _ = bridge.request({"type": "mouse", "event": "move", "x": 10, "y": 10, "count": 1, "button": 0, "modifiers": 0})
+    if reply.get("type") != "accepted":
+        raise RuntimeError(f"mouse failed: {reply}")
+    seen = {event.get("kind") for event in events if event.get("type") == "callback"}
+    if not any(kind in seen for kind in ("LOK_CALLBACK_INVALIDATE_VISIBLE_CURSOR", "LOK_CALLBACK_TEXT_SELECTION", "LOK_CALLBACK_TEXT_SELECTION_START", "LOK_CALLBACK_TEXT_SELECTION_END")):
+        _, pump_events, _ = bridge.request({"type": "paint_tile", "width": 64, "height": 64, "x_twips": 0, "y_twips": 0})
+        events.extend(pump_events)
+        seen |= {event.get("kind") for event in pump_events if event.get("type") == "callback"}
+    if not any(kind in seen for kind in ("LOK_CALLBACK_INVALIDATE_VISIBLE_CURSOR", "LOK_CALLBACK_TEXT_SELECTION", "LOK_CALLBACK_TEXT_SELECTION_START", "LOK_CALLBACK_TEXT_SELECTION_END")):
+        raise RuntimeError(f"expected caret/selection callback, got {seen}")
+    reply, _, _ = bridge.request({"type": "state"})
+    if reply.get("type") != "state":
+        raise RuntimeError(f"state failed: {reply}")
+
+    reply, _, _ = bridge.request({"type": "save", "name": "edited.odt", "format": "odt"})
+    if reply.get("type") != "saved" or reply.get("bytes", 0) <= 0:
+        raise RuntimeError(f"save odt failed: {reply}")
+    reply, _, _ = bridge.request({"type": "save", "name": "edited.pdf", "format": "pdf"})
+    if reply.get("type") != "saved" or reply.get("bytes", 0) <= 0:
+        raise RuntimeError(f"save pdf failed: {reply}")
+    with zipfile.ZipFile(session / "edited.odt") as odt:
+        content = odt.read("content.xml").decode("utf-8")
+    if "xin chào" not in content:
+        raise RuntimeError("saved ODT does not contain the IME text")
+    if (session / "edited.pdf").read_bytes()[:5] != b"%PDF-":
+        raise RuntimeError("saved PDF has no %PDF- header")
+    bridge.shutdown()
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.stderr.write("usage: check-bridge-handshake.py <bridge> <lo_program_dir>\n")
+        return 2
+    bridge_bin, lo_program = Path(sys.argv[1]), Path(sys.argv[2])
+    samples = Path(__file__).resolve().parent.parent / "sample" / "p0"
+    with tempfile.TemporaryDirectory(prefix="pho-docs-bridge-smoke-") as tmp:
+        tmp = Path(tmp)
+        session = tmp / "session"
+        profile = tmp / "profile"
+        session.mkdir()
+        profile.mkdir()
+        for target, source in SAMPLE_FILES.items():
+            shutil.copy(samples / source, session / target)
+        try:
+            opened = run_handshake_and_open(bridge_bin, lo_program, session, tmp)
+            other = Bridge(bridge_bin, lo_program, session, tmp / "profile-edit")
+            try:
+                run_document_and_negative_tests(other, session)
+            finally:
+                other.close()
+            print(f"BRIDGE LOK SMOKE PASS: opened {opened} formats, tile/command/input/save-negative checks passed")
             return 0
         except Exception as error:
-            proc.kill()
-            proc.wait()
-            sys.stderr.write(f"BRIDGE HANDSHAKE FAIL: {error}\n")
+            sys.stderr.write(f"BRIDGE LOK SMOKE FAIL: {error}\n")
             return 1
 
 
