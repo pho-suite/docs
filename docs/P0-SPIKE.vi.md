@@ -273,7 +273,8 @@ bằng strip và deliverable nháp (bước tiếp theo mục 7.2), nhưng hai t
   nhận: trong `libmergedlo.so` có libjpeg-turbo 3.1.0, libpng, libtiff, expat, libeot, Zstd,
   Hyphen, MyThes, Numbertext; OpenSSL 3.5.9 trong `libcurl.so.4`/`libldapbe2lo.so`
   (`libmysqlclo.so` đã bỏ ở mục 7.2); libcmis trong `libucpcmis1lo.so`). Cần source
-  tag/build manifest của TDF hoặc SBOM thành phần.
+  tag/build manifest của TDF hoặc SBOM thành phần. Bản nháp yêu cầu đã soạn (chưa gửi):
+  [SBOM-REQUEST.vi.md](SBOM-REQUEST.vi.md).
 - **Chưa có ký duyệt pháp lý của người.** Deliverable nháp
   `THIRD-PARTY-LICENSES.draft.txt`, `NOTICE.draft.txt`, `SOURCE-OFFERS.draft.md` và license
   font nằm trong `../.cache/pho-docs/libreoffice-26.8.3/audit-stripped/deliverables/` (đường dẫn/SHA-256 ở bước tiếp theo mục 7.2).
@@ -402,7 +403,8 @@ duyệt font/config 2B và A6 sửa application-font-only.
   Lucene/BeanShell/OpenSymbol/MariaDB và font/dictionary/extension bản đầy đủ không có mặt;
   CC-BY-SA 3.0 không còn sau khi strip `.sor`.
 - Blocker còn lại chỉ là SBOM/component manifest TDF + ký duyệt pháp lý của người (§7.1);
-  text/URL source offer cuối và phạm vi notice phải được xác nhận với manifest đó.
+  text/URL source offer cuối và phạm vi notice phải được xác nhận với manifest đó. Bản nháp
+  yêu cầu TDF (chưa gửi): [SBOM-REQUEST.vi.md](SBOM-REQUEST.vi.md).
 
 ## 8. Kill/restart và supervisor spike (2026-12-18)
 

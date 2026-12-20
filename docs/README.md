@@ -1,6 +1,6 @@
 # PHO Docs documentation
 
-**Updated:** 2026-12-18. Docs are in Vietnamese and English: each topic below has a `.vi.md` and
+**Updated:** 2026-12-20. Docs are in Vietnamese and English: each topic below has a `.vi.md` and
 `.en.md` pair.
 
 | Document | Tiếng Việt | English | Read it for |
@@ -12,6 +12,7 @@
 | Build plan | [BUILD-PLAN.vi.md](BUILD-PLAN.vi.md) | [BUILD-PLAN.en.md](BUILD-PLAN.en.md) | Options compared, roadmap P0–P6, gates, risks, MVP |
 | Secure SDLC | [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md) | [SECURE-SDLC.en.md](SECURE-SDLC.en.md) | Risk classes, SSDLC phases and the AgentDLC 8-step (0–7) lifecycle |
 | P0 spike | [P0-SPIKE.vi.md](P0-SPIKE.vi.md) | [P0-SPIKE.en.md](P0-SPIKE.en.md) | LibreOfficeKit 26.8.3.1 spike results, measurements, findings, open items |
+| SBOM request | [SBOM-REQUEST.vi.md](SBOM-REQUEST.vi.md) | [SBOM-REQUEST.en.md](SBOM-REQUEST.en.md) | Draft request to TDF for component manifest, licence/NOTICE and source-offer information (not sent) |
 
 Security reporting policy: [`SECURITY.md`](../SECURITY.md) (English).
 

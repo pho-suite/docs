@@ -288,6 +288,7 @@ stripping and draft deliverables (§7.2 follow-up), but these two cannot be self
   3.1.0, libpng, libtiff, expat, libeot, Zstd, Hyphen, MyThes, Numbertext; OpenSSL 3.5.9 in
   `libcurl.so.4`/`libldapbe2lo.so` (MariaDB `libmysqlclo.so` removed in §7.2); libcmis inside
   `libucpcmis1lo.so`). Need the TDF source tag/build manifest or a supplier component SBOM.
+  Draft request prepared (not sent): [SBOM-REQUEST.en.md](SBOM-REQUEST.en.md).
 - **No human legal sign-off.** Draft `THIRD-PARTY-LICENSES.draft.txt`, `NOTICE.draft.txt`,
   `SOURCE-OFFERS.draft.md` and font licences are in
   `../.cache/pho-docs/libreoffice-26.8.3/audit-stripped/deliverables/` (paths/SHA-256 in §7.2 follow-up). `THIRD-PARTY-LICENSES.draft.txt`/`NOTICE.draft.txt` are filtered verbatim
@@ -416,6 +417,7 @@ component registration).
   dictionaries/extensions; CC-BY-SA 3.0 is no longer present after `.sor` stripping.
 - Remaining blockers are only TDF SBOM/component manifest + human legal sign-off (§7.1);
   final source-offer text/URLs and notice filtering must be confirmed against that manifest.
+  Draft TDF request (not sent): [SBOM-REQUEST.en.md](SBOM-REQUEST.en.md).
 
 ## 8. Kill/restart and supervisor spike (2026-12-18)
 
