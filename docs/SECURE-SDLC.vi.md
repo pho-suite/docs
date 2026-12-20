@@ -2,9 +2,10 @@
 
 **English:** [SECURE-SDLC.en.md](SECURE-SDLC.en.md)
 
-**Cập nhật:** 2026-12-18. **Trạng thái:** quy trình đang áp dụng; repo chưa có mã nguồn nên chưa
-có gate máy móc — các gate sẽ được thêm cùng scaffold và ghi vào đây. Cách PHO Docs đảm bảo chất
-lượng và bảo mật cho mọi thay đổi, dù do người hay agent viết.
+**Cập nhật:** 2026-12-20. **Trạng thái:** quy trình đang áp dụng; scaffold Rust P1 và các gate máy
+móc (`scripts/ui-check.sh`, `scripts/security-check.sh`, `cargo deny check`) đã có; gate cầu nối
+C++ và lõi tài liệu được thêm ở P2. Cách PHO Docs đảm bảo chất lượng và bảo mật cho mọi thay đổi,
+dù do người hay agent viết.
 
 ## 1. Nguyên tắc
 

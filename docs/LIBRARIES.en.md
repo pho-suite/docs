@@ -2,24 +2,24 @@
 
 **Tiếng Việt:** [LIBRARIES.vi.md](LIBRARIES.vi.md)
 
-**Updated:** 2026-12-20. **Status:** planned, not pinned yet. What is used from
-`storytold/craft-libs`, the egui fork, LibreOffice and other Rust libraries; what may be used later
-and under what conditions.
+**Updated:** 2026-12-20. **Status:** P1 scaffold pinned in `Cargo.toml`/`Cargo.lock`; document
+core not built yet. What is used from `storytold/craft-libs`, the egui fork, LibreOffice and other
+Rust libraries; what may be used later and under what conditions.
 
-## 1. Planned (pinned in `Cargo.toml` at scaffold)
+## 1. Pinned in `Cargo.toml` (P1 scaffold)
 
 | Component (alias) | Rev / version | Used for |
 |---|---|---|
-| `egui`/`eframe` (storytold fork) | same rev as PHO Typeset at scaffold | UI foundation; do **not** add egui/eframe from crates.io |
-| `winit` (storytold fork) | same rev as PHO Typeset | Native windows |
-| `pho-ui` (package `craft-ui`) | craft-libs same rev | Runtime, buttons, badges, `IconButton`, `DialogHost`, `paint_icon`, original icon set |
-| `pho-theme` (package `craft-theme`) | craft-libs same rev | Colour tokens (theme.rs reads the suite theme defaults) |
-| `pho-i18n`, `pho-i18n-build` (package `craft-i18n`, `craft-i18n-build`) | craft-libs same rev | English/Vietnamese catalogs |
-| `pho-behavior` (package `craft-behavior`) | craft-libs same rev | `IconId` and shared UI behaviour |
-| `pho-host` (package `craft-host`), `pho-svg` (package `craft-svg`) | craft-libs same rev | Host, SVG icon; `pho-svg` uses `default-features = false`, feature `draw` |
-| `pho-window` (package `craft-window`; feature `ui`; `appkit` on macOS) | craft-libs same rev | A7: titlebar/frame policy (`ui`), `WindowList`/`WindowMenu` bookkeeping, placement restore, macOS AppKit services with `appkit` (system pointer/buttons/modifiers, discard marked text, traffic-light measure, movable flag, native menu; no-op elsewhere); creates no windows (eframe/winit viewports do); its `restore::Store` is not used for `window.json` until upstream-hardened (R3) |
-| `pho-pdf` (package `craft-pdf`) | craft-libs same rev | PDF preview/print preview (hayro); `default-features = false`, features `read`, `interpret`, `raster` |
-| `serde`, `serde_json` | pinned at scaffold | IPC protocol |
+| `egui`/`eframe` (storytold fork) | `b9770908e0f304896f9658d239a7b29cf8af1564` (0.37.0) | UI foundation; do **not** add egui/eframe from crates.io |
+| `winit` (storytold fork) | `a517b3846ee8457d84ee4975110bfda6797c44dc` (0.30.13; patched in `[patch.crates-io]`) | Native windows |
+| `pho-ui` (package `craft-ui`) | craft-libs `39c7c75c52aca67716e5b4bb46dd1196ae1943cc` | Runtime install, `Button`, AccessKit-aware controls |
+| `pho-theme` (package `craft-theme`) | craft-libs `39c7c75...` | Colour tokens (theme.rs resolves the suite theme defaults) |
+| `pho-i18n`, `pho-i18n-build` (package `craft-i18n`, `craft-i18n-build`) | craft-libs `39c7c75...` | English/Vietnamese catalogs |
+| `pho-host` (package `craft-host`) | craft-libs `39c7c75...` | `ShellInfo` for the craft-ui runtime |
+| `pho-window` (package `craft-window`; feature `ui`) | craft-libs `39c7c75...` | A7: `policy::apply` frame policy and placement `Store::in_memory()` (runtime placement currently writes nothing); `WindowList`/`WindowMenu` and macOS `appkit` services are planned for later P1–P3, not enabled on Linux P1; hardened `restore::Store` waits for a new craft-libs rev (R3) |
+| `pho-behavior` (package `craft-behavior`) | transitive via `pho-ui`/`pho-window` | `IconId` and shared UI behaviour; direct declaration only when icons arrive |
+| `pho-svg` (package `craft-svg`), `pho-pdf` (package `craft-pdf`) | planned; not direct P1 dependencies | UI icon asset, PDF preview/print later (same craft-libs rev when added) |
+| `serde`, `serde_json` | resolved transitively; direct pin when IPC exists (P2) | IPC protocol |
 | LibreOffice/LOK | one pinned version (A3), MPL-2.0 | Processing core; bundled runtime by default (A2) |
 
 `pho-window` pulls the craft-libs crates `craft-atomic`, `craft-behavior`, `craft-host`,
@@ -31,11 +31,15 @@ craft-libs crates listed in this table are MIT OR Apache-2.0 (workspace default)
 crate in the suite shares that (e.g. `craft-http-url` is Apache-2.0 only) — check each crate in
 the SBOM.
 
-In `Cargo.toml`, upstream `craft-*` crates are aliased `pho-*` like PHO Typeset; the original
-package names remain in `Cargo.lock`, `NOTICE` and `ATTRIBUTION.md` (planned at scaffold). `[patch.crates-io]` pins
-`hayro`, `hayro-interpret`, `hayro-syntax`, `hayro-jbig2`, `hayro-cmap`, `hayro-postscript`,
-`vello_common` and `vello_cpu` to the same craft-libs rev (as PHO Typeset does). Sources:
-craft-libs <https://github.com/storytold/craft-libs>, storytold egui fork
+`Cargo.lock` (generated 2026-12-20) records 571 package entries (569 external + two workspace
+packages); `cargo deny check` (advisories, bans,
+licences, sources) passes with the scaffold `deny.toml` and no new licence exception. The
+workspace `[patch.crates-io]` mirrors the egui/winit fork revs; craft-libs crates used by P1 are
+pinned to the craft-libs rev above. Upstream `craft-*` crates are aliased `pho-*` in
+`Cargo.toml`; the original package names remain in `Cargo.lock`, `NOTICE` and
+[`../ATTRIBUTION.md`](../ATTRIBUTION.md). `hayro`/`vello`/`pho-svg` are not direct P1
+dependencies yet; add their patches with the same craft-libs rev when PDF/SVG work starts.
+Sources: craft-libs <https://github.com/storytold/craft-libs>, storytold egui fork
 <https://github.com/storytold/egui> (fork of <https://github.com/emilk/egui>), storytold winit
 fork <https://github.com/storytold/winit>; PHO Docs code is `MIT OR Apache-2.0`.
 

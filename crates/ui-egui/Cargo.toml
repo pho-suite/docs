@@ -1,0 +1,23 @@
+[package]
+name = "pho-docs-ui-egui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+pho-ui.workspace = true
+pho-theme.workspace = true
+pho-i18n.workspace = true
+pho-host.workspace = true
+pho-window.workspace = true
+egui.workspace = true
+eframe.workspace = true
+
+[build-dependencies]
+pho-i18n-build.workspace = true
+
+[lints]
+workspace = true

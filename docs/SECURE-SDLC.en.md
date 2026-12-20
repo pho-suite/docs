@@ -2,8 +2,9 @@
 
 **Tiếng Việt:** [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md)
 
-**Updated:** 2026-12-18. **Status:** process in effect; this repo has no source code yet, so there
-are no mechanical gates — gates are added with the scaffold and recorded here. How PHO Docs ensures
+**Updated:** 2026-12-20. **Status:** process in effect; P1 Rust scaffold and its mechanical gates
+(`scripts/ui-check.sh`, `scripts/security-check.sh`, `cargo deny check`) exist; the C++ bridge and
+document core gates are added with P2. How PHO Docs ensures
 quality and security for every change, whether written by a human or an agent.
 
 ## 1. Principles

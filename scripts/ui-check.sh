@@ -1,0 +1,31 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+src=crates/ui-egui/src
+
+# Colours must live in the token file, not in UI modules.
+matches=$(grep -rnE 'Color32::from_[a-z_]+\(' "$src" "$PWD/apps" --include='*.rs' | grep -v "^$src/theme.rs:" || true)
+if [ -n "$matches" ]; then
+  printf '%s\n' "$matches"
+  echo 'raw colour outside crates/ui-egui/src/theme.rs' >&2
+  exit 1
+fi
+
+# Translations nobody asks for: every key of the Vietnamese catalogue must appear in the source
+# (as written, or with its backslashes and quotes escaped in a Rust string).
+catalogue=crates/ui-egui/i18n/vi/pho-docs.tsv
+unused=$(grep -v '^@' "$catalogue" | cut -f2 | while IFS= read -r key; do
+  [ -z "$key" ] && continue
+  escaped=$(printf '%s' "$key" | sed 's/\\/\\\\/g; s/"/\\"/g')
+  grep -rqF -- "$key" crates/*/src apps/*/src || grep -rqF -- "$escaped" crates/*/src apps/*/src || printf '  %s\n' "$key"
+done)
+if [ -n "$unused" ]; then
+  printf 'unused translation rows in %s:\n%s\n' "$catalogue" "$unused" >&2
+  exit 1
+fi
+
+python3 -I scripts/check-i18n.py
+
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace

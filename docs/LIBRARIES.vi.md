@@ -2,24 +2,24 @@
 
 **English:** [LIBRARIES.en.md](LIBRARIES.en.md)
 
-**Cập nhật:** 2026-12-20. **Trạng thái:** dự kiến, chưa ghim. Thư viện dùng gì từ
-`storytold/craft-libs`, egui fork, LibreOffice và các thư viện Rust khác; dùng về sau trong điều
-kiện nào.
+**Cập nhật:** 2026-12-20. **Trạng thái:** scaffold P1 đã ghim trong `Cargo.toml`/`Cargo.lock`;
+chưa có lõi tài liệu. Thư viện dùng gì từ `storytold/craft-libs`, egui fork, LibreOffice và các
+thư viện Rust khác; dùng về sau trong điều kiện nào.
 
-## 1. Dự kiến dùng (ghim trong `Cargo.toml` khi scaffold)
+## 1. Ghim trong `Cargo.toml` (scaffold P1)
 
 | Thành phần (alias) | Rev / phiên bản | Dùng cho |
 |---|---|---|
-| `egui`/`eframe` (storytold fork) | cùng rev với PHO Typeset khi scaffold | Nền UI; **không** thêm egui/eframe từ crates.io |
-| `winit` (storytold fork) | cùng rev với PHO Typeset | Cửa sổ native |
-| `pho-ui` (package `craft-ui`) | craft-libs cùng rev | Runtime, button, badge, `IconButton`, `DialogHost`, `paint_icon`, bộ icon gốc |
-| `pho-theme` (package `craft-theme`) | craft-libs cùng rev | Token màu (theme.rs đọc mặc định suite theme) |
-| `pho-i18n`, `pho-i18n-build` (package `craft-i18n`, `craft-i18n-build`) | craft-libs cùng rev | Catalog tiếng Anh/tiếng Việt |
-| `pho-behavior` (package `craft-behavior`) | craft-libs cùng rev | `IconId` và hành vi UI dùng chung |
-| `pho-host` (package `craft-host`), `pho-svg` (package `craft-svg`) | craft-libs cùng rev | Host, icon SVG; `pho-svg` dùng `default-features = false`, feature `draw` |
-| `pho-window` (package `craft-window`; feature `ui`; `appkit` trên macOS) | craft-libs cùng rev | A7: chính sách titlebar/khung (`ui`), bookkeeping `WindowList`/`WindowMenu`, khôi phục vị trí, dịch vụ AppKit macOS với `appkit` (con trỏ/chuột/modifier hệ thống, bỏ marked text, đo traffic light, cờ movable, menu native; no-op nơi khác); không tạo cửa sổ (viewport eframe/winit tạo); `restore::Store` của nó không dùng cho `window.json` tới khi upstream được vá (R3) |
-| `pho-pdf` (package `craft-pdf`) | craft-libs cùng rev | Xem trước PDF/print preview (hayro); `default-features = false`, features `read`, `interpret`, `raster` |
-| `serde`, `serde_json` | phiên bản ghim khi scaffold | Giao thức IPC |
+| `egui`/`eframe` (storytold fork) | `b9770908e0f304896f9658d239a7b29cf8af1564` (0.37.0) | Nền UI; **không** thêm egui/eframe từ crates.io |
+| `winit` (storytold fork) | `a517b3846ee8457d84ee4975110bfda6797c44dc` (0.30.13; patch trong `[patch.crates-io]`) | Cửa sổ native |
+| `pho-ui` (package `craft-ui`) | craft-libs `39c7c75c52aca67716e5b4bb46dd1196ae1943cc` | Cài runtime, `Button`, control có AccessKit |
+| `pho-theme` (package `craft-theme`) | craft-libs `39c7c75...` | Token màu (theme.rs phân giải mặc định suite theme) |
+| `pho-i18n`, `pho-i18n-build` (package `craft-i18n`, `craft-i18n-build`) | craft-libs `39c7c75...` | Catalog tiếng Anh/tiếng Việt |
+| `pho-host` (package `craft-host`) | craft-libs `39c7c75...` | `ShellInfo` cho runtime craft-ui |
+| `pho-window` (package `craft-window`; feature `ui`) | craft-libs `39c7c75...` | A7: chính sách khung `policy::apply` và `Store::in_memory()` cho vị trí (runtime hiện không ghi gì); `WindowList`/`WindowMenu` và `appkit` macOS dự kiến P1–P3 sau, chưa bật ở P1 Linux; `restore::Store` đã vá chờ rev craft-libs mới (R3) |
+| `pho-behavior` (package `craft-behavior`) | transit qua `pho-ui`/`pho-window` | `IconId` và hành vi UI dùng chung; khai báo trực tiếp khi có icon |
+| `pho-svg` (package `craft-svg`), `pho-pdf` (package `craft-pdf`) | dự kiến; chưa phải dependency trực tiếp P1 | Icon UI, xem trước PDF/in sau (cùng rev craft-libs khi thêm) |
+| `serde`, `serde_json` | phân giải transit; ghim trực tiếp khi có IPC (P2) | Giao thức IPC |
 | LibreOffice/LOK | một phiên bản ghim (A3), MPL-2.0 | Lõi xử lý; đóng gói runtime mặc định (A2) |
 
 `pho-window` kéo theo các crate craft-libs `craft-atomic`, `craft-behavior`, `craft-host`,
@@ -30,10 +30,12 @@ bên thứ ba trực tiếp `serde`, `serde_json`, Linux/BSD `wayland-client`/`x
 craft-libs trong bảng này là MIT OR Apache-2.0 (mặc định workspace); không phải mọi crate trong
 suite đều vậy (vd `craft-http-url` chỉ Apache-2.0) — kiểm từng crate trong SBOM.
 
-Trong `Cargo.toml`, crate upstream `craft-*` được alias `pho-*` như PHO Typeset; tên package gốc
-giữ trong `Cargo.lock`, `NOTICE` và `ATTRIBUTION.md` (dự kiến tạo ở scaffold). `[patch.crates-io]` ghim `hayro`,
-`hayro-interpret`, `hayro-syntax`, `hayro-jbig2`, `hayro-cmap`, `hayro-postscript`,
-`vello_common`, `vello_cpu` vào cùng rev craft-libs (như PHO Typeset). Nguồn: craft-libs
+`Cargo.lock` (tạo 2026-12-20) ghi 571 entry package (569 bên ngoài + hai package workspace); `cargo deny check` (advisory, ban, license, source)
+đạt với `deny.toml` của scaffold và không thêm ngoại lệ license. `[patch.crates-io]` của workspace
+phản chiếu rev egui/winit fork; crate craft-libs dùng ở P1 ghim đúng rev trên. Crate upstream
+`craft-*` được alias `pho-*` trong `Cargo.toml`; tên package gốc giữ trong `Cargo.lock`, `NOTICE`
+và [`../ATTRIBUTION.md`](../ATTRIBUTION.md). `hayro`/`vello`/`pho-svg` chưa phải dependency trực
+tiếp P1; thêm patch cùng rev craft-libs khi bắt đầu PDF/SVG. Nguồn: craft-libs
 <https://github.com/storytold/craft-libs>, egui fork storytold <https://github.com/storytold/egui>
 (fork của <https://github.com/emilk/egui>), winit fork storytold
 <https://github.com/storytold/winit>; mã PHO Docs là `MIT OR Apache-2.0`.

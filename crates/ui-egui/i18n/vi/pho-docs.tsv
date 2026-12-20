@@ -1,0 +1,28 @@
+@id	language.name	Tiếng Việt
+	File	Tệp
+	Back	Quay lại
+	Backstage	Backstage
+	New	Mới
+	Open	Mở
+	Info	Thông tin
+	Save	Lưu
+	Save As	Lưu thành
+	Print	In
+	Export PDF	Xuất PDF
+	Options	Tuỳ chọn
+	Recent	Gần đây
+	Home	Trang đầu
+	Insert	Chèn
+	Layout	Bố cục
+	References	Tham chiếu
+	Review	Xem lại
+	View	Xem
+	This ribbon is a P1 placeholder; {tab} commands arrive in P3/P4.	Ribbon này là placeholder P1; lệnh {tab} sẽ có ở P3/P4.
+	P1 shell only: no document is open.	Chỉ là shell P1: chưa có tài liệu nào được mở.
+	Document canvas will sit here after P2 connects the LibreOffice core.	Vùng tài liệu sẽ ở đây sau khi P2 kết nối lõi LibreOffice.
+	Ready	Sẵn sàng
+	Page {page} of {count}	Trang {page}/{count}
+	Language	Ngôn ngữ
+	English	Tiếng Anh
+	Tiếng Việt	Tiếng Việt
+	Backstage is the File view: New, Open, Info, Save, Save As, Print, Export PDF, Options and Recent arrive with the document core.	Backstage là màn File: Mới, Mở, Thông tin, Lưu, Lưu thành, In, Xuất PDF, Tuỳ chọn và Gần đây sẽ có khi lõi tài liệu xuất hiện.
