@@ -16,7 +16,10 @@ pub const APP_ID: &str = "pho-docs";
 
 /// The craft-window prefix for the per-app title bar override (`PHO_DOCS_TITLEBAR`).
 pub fn decide_frame() -> Decision {
-    policy::decide_for(Prefix::new("PHO_DOCS"), Backend::from_env(), TitleBarPref::Integrated)
+    // Keep OS decorations in P1: the shell does not yet draw craft-ui caption buttons/drag regions,
+    // so an integrated frame would leave the window unmovable/unclosable. PHO_DOCS_TITLEBAR can
+    // explicitly force `app`/`system`; drawing captions is follow-up P1/P3 work.
+    policy::decide_for(Prefix::new("PHO_DOCS"), Backend::from_env(), TitleBarPref::System)
 }
 
 /// Applies the A7 frame policy to the root viewport builder.
@@ -29,17 +32,24 @@ pub fn viewport(decision: &Decision) -> egui::ViewportBuilder {
     policy::apply(builder, &decision.frame)
 }
 
-fn install_runtime(ctx: &egui::Context, decision: Decision) {
+fn install_runtime(ctx: &egui::Context, decision: Decision, language: &str) {
     // P1 placement store is deliberately in-memory: the hardened no-follow/bounded Store is an
     // upstream craft-libs R3 prerequisite, so no window.json is read or written in this scaffold.
     let placement = Arc::new(Mutex::new(Store::in_memory()));
-    let spec = pho_ui::runtime::InstallSpec::new(pho_host::target::ShellInfo::default(), Arc::new(pho_window::system::SystemWindows))
+    let shell_info = pho_host::target::ShellInfo::default().backend(pho_host::target::Backend::from_env());
+    let spec = pho_ui::runtime::InstallSpec::new(shell_info, Arc::new(pho_window::system::SystemWindows))
         .app_id(APP_ID)
         .frame(decision)
         .placement(placement);
-    if let Err(error) = pho_ui::install(ctx, spec) {
+    let fonts = pho_ui::fonts::UiFonts::new(&pho_ui::fonts::I18nScripts).ui_language(language);
+    if let Err(error) = pho_ui::shell::embed::install(ctx, spec, &fonts) {
         eprintln!("craft-ui runtime was not installed: {error}");
     }
+}
+
+pub(crate) fn install_ui_fonts(ctx: &egui::Context, language: &str) {
+    let fonts = pho_ui::fonts::UiFonts::new(&pho_ui::fonts::I18nScripts).ui_language(language);
+    let _ = fonts.install(ctx);
 }
 
 /// The PHO Docs desktop shell.
@@ -50,8 +60,8 @@ pub struct PhoDocsApp {
 impl PhoDocsApp {
     /// Creates the shell and installs theme, runtime and the system language.
     pub fn new(cc: &eframe::CreationContext<'_>, decision: Decision) -> Self {
-        install_runtime(&cc.egui_ctx, decision);
         i18n::use_system_language();
+        install_runtime(&cc.egui_ctx, decision, i18n::language());
         theme::install(&cc.egui_ctx);
         Self { shell: shell::Shell::new() }
     }
@@ -63,6 +73,10 @@ impl eframe::App for PhoDocsApp {
             let mode = if ctx.global_style().visuals.dark_mode { pho_theme::Mode::Dark } else { pho_theme::Mode::Light };
             pho_ui::runtime::frame::FrameInput::new(theme::root_env(mode))
         });
+    }
+
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        pho_ui::shell::embed::logic(ctx, || pho_ui::shell::embed::CloseDecision::Close);
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {

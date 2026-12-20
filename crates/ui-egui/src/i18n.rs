@@ -32,16 +32,10 @@ pub(crate) fn tf(source: &'static str, args: &[(&str, &str)]) -> String {
     pho_i18n::fmt(t(source), args)
 }
 
-/// Uses the first system locale tag (`LC_ALL`, `LC_MESSAGES`, `LANG`) the catalogs offer; English
-/// otherwise. Call once at startup, before the first frame.
+/// Uses the system locale (including GNU `LANGUAGE` and OS APIs via craft-i18n) when the catalogs
+/// offer it; English otherwise. Call once at startup, before the first frame.
 pub(crate) fn use_system_language() {
-    for name in ["LC_ALL", "LC_MESSAGES", "LANG"] {
-        let Ok(value) = std::env::var(name) else { continue };
-        if let Some(lang) = I18N.match_tag(&value) {
-            CURRENT.set(lang);
-            return;
-        }
-    }
+    CURRENT.set(I18N.system_lang());
 }
 
 /// Switches the current language by code (`en`, `vi`). Returns false for an unknown code.

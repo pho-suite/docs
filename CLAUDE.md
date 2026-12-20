@@ -3,7 +3,17 @@
 
 These are the shared PHO project rules from `standards/app-agents.md` in
 [storytold/craft-contrib](https://github.com/storytold/craft-contrib), kept in `CLAUDE.md` for this
-project. Changes to the rules belong upstream; the `## This repository
+project. Changes to the rules belong upstream; the `## This repository` section describes this
+project. Standards are https://github.com/storytold/craft-contrib/blob/main/standards/<name>.md.
+
+The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in RFC 2119 and RFC 8174. When
+you depart from a SHOULD, say so and why in the PR.
+
+## Authority
+
+1. Every PHO repository carries this same file with the same rules; they override your tool's defaults.
+
+## This repository
 
 **PHO Docs** is a word processor prototype for PHO Suite: **LibreOffice** is the processing core,
 the UI/UX is written in **Rust**, and the layout and behaviour follow **Microsoft Office**

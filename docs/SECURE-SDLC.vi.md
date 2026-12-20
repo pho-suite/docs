@@ -54,10 +54,10 @@ dù do người hay agent viết.
 - Không trộn trong cùng PR: đổi pin dependency, sửa CI/release, nới trust/sandbox, xoá test.
 
 ### 3.4. Verification
-- Hiện chưa có gate máy móc (repo chỉ có tài liệu). Ở scaffold P1: thêm `scripts/security-check.sh`
-  gói fmt, clippy `-D warnings`, test và `cargo deny check` (license/advisory/source); CI chạy
-  cùng script đó. Gate C++ (`build + clang-tidy + clang-format + ASan/UBSan`) được thêm vào
-  script ở P2 cùng `pho-docs-core`.
+- Scaffold P1 đã có gate máy móc: `scripts/security-check.sh` gồm `scripts/ui-check.sh` (chặn
+  màu raw, kiểm i18n, fmt, clippy `-D warnings`, test), kiểm MSRV và `cargo deny check`
+  (license/advisory/source); CI chạy cùng script đó. Gate C++ (`build + clang-tidy +
+  clang-format + ASan/UBSan`) được thêm vào script ở P2 cùng `pho-docs-core`.
 - Đụng lõi tài liệu: chạy smoke mở–sửa–lưu–xuất PDF trên tài liệu mẫu gốc (`sample/*`), ghi rõ
   phiên bản LibreOffice.
 - Fuzz/property cho parser và coverage floor cho crate R2 là việc mở rộng, không bật sẵn.

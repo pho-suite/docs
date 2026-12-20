@@ -236,4 +236,5 @@ most once per second; the app adds a final flush on quit.
 
 ## 8. Technical debt
 
-No source code yet. Record known debt and limits from P0 onward.
+P1 UI scaffold exists; the document core is not built yet. Record known debt and limits from P0
+onward.

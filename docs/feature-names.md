@@ -40,8 +40,8 @@ used by PHO Docs. It is a record of an engineering check, not legal advice.
   future Office-compatible additions such as Selawik/Carlito/Liberation/Caladea after audit);
   never Microsoft proprietary or GPL/LGPL/AGPL fonts. The five P0 baseline fonts are cached, not
   shipped in this repository; P5 packages them with their licence texts and notices.
-- The current P1 shell uses only `craft-ui`/`craft-theme` components and original text labels;
-  it has no copied assets.
+- The current P1 shell uses egui panels/labels plus `craft-ui` `Button` controls, `craft-theme`
+  tokens and original text labels; it has no copied assets.
 
 ## Format names
 

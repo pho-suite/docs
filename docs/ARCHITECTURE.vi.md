@@ -224,4 +224,4 @@ thoát.
 
 ## 8. Nợ kỹ thuật
 
-Chưa có mã nguồn. Ghi nợ kỹ thuật và giới hạn đã biết từ P0 trở đi.
+Đã có scaffold UI P1; chưa có lõi tài liệu. Ghi nợ kỹ thuật và giới hạn đã biết từ P0 trở đi.

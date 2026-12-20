@@ -114,7 +114,7 @@ impl Shell {
         });
         if open_backstage {
             self.backstage = true;
-            self.show_backstage(ui);
+            ui.ctx().request_repaint();
             return;
         }
 
@@ -140,6 +140,8 @@ impl Shell {
             });
         });
 
+        self.show_status_bar(ui);
+
         egui::CentralPanel::default().frame(egui::Frame::new().fill(tokens.surface)).show(ui, |ui| {
             ui.centered_and_justified(|ui| {
                 ui.vertical_centered(|ui| {
@@ -149,8 +151,6 @@ impl Shell {
                 });
             });
         });
-
-        self.show_status_bar(ui);
     }
 
     fn show_backstage(&mut self, ui: &mut Ui) {
@@ -168,7 +168,7 @@ impl Shell {
         });
         if close {
             self.backstage = false;
-            self.show_shell(ui);
+            ui.ctx().request_repaint();
             return;
         }
 
@@ -208,8 +208,8 @@ impl Shell {
                     let output = Button::new(label).variant(Variant::GHOST).size(ControlSize::Sm).show(ui);
                     let clicked = output.clicked();
                     output.response.on_hover_text(tip);
-                    if clicked {
-                        let _ = i18n::set_language(next);
+                    if clicked && i18n::set_language(next) {
+                        crate::install_ui_fonts(ui.ctx(), next);
                         ui.ctx().request_repaint();
                     }
                 });
