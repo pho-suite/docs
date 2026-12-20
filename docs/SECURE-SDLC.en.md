@@ -25,7 +25,7 @@ quality and security for every change, whether written by a human or an agent.
 | **R2** | trust boundary: reading/writing files and documents, spawning external processes, download/unpack/install, packaging/licence bundle, network/AI, MCP, store/settings, `scripts/`, `.github/` (except `workflows/`) | approved plan, 4-question threat-check, negative/abuse test, independent review, human CODEOWNERS |
 | **R3** | dependency/rev/SHA-256 manifest, `.github/workflows/` (CI/release workflows), signing/release, network/hyperlink confirmation permissions or runtime trust | human only; separate PR; never mixed with normal changes |
 
-Exact R2 crate paths are filled into this table at scaffold time (following PHO Typeset's pattern).
+R2 paths in this repo: `crates/protocol/`, `crates/core/`, `core/` (C++ bridge), `scripts/`, `.github/` except `workflows/`, and trust-boundary files listed in `.github/CODEOWNERS` (following PHO Typeset's pattern).
 
 ## 3. Secure SDLC — phases
 
@@ -57,11 +57,12 @@ Exact R2 crate paths are filled into this table at scaffold time (following PHO 
   tests.
 
 ### 3.4. Verification
-- P1 scaffold has mechanical gates: `scripts/security-check.sh` bundles `scripts/ui-check.sh`
-  (raw-colour guard, i18n checks, fmt, clippy `-D warnings`, tests), the MSRV check and
-  `cargo deny check` (licence/advisory/source); CI runs the same script. The C++ gate
-  (`build + clang-tidy + clang-format + ASan/UBSan`) is added to the script in P2 with
-  `pho-docs-core`.
+- Mechanical gates: `scripts/security-check.sh` bundles `scripts/ui-check.sh` (raw-colour guard,
+  i18n checks, fmt, clippy `-D warnings`, tests), `scripts/cpp-check.sh` (CMake C++ build with
+  ASan/UBSan, clang-format, clang-tidy and bridge handshake smoke), the MSRV check and
+  `cargo deny check` (licence/advisory/source). CI runs the same script; provisioning
+  `clang-tidy`/`clang-format`, LOK headers and the cached LibreOffice runtime in the CI workflow is
+  a separate R3 change.
 - Touching the document core: also run open–edit–save–export PDF smoke on the original sample
   documents (`sample/*`), recording the LibreOffice version.
 - Fuzzing/property tests for parsers and a coverage floor for R2 crates are future work, off by

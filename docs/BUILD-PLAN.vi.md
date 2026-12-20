@@ -5,7 +5,8 @@
 **Cập nhật:** 2026-12-20. **Trạng thái:** kế hoạch; đã có scaffold Rust P1, chưa có lõi tài liệu.
 **Ghi chú P1 (2026-12-20):** công việc scaffold P1 bắt đầu khi P0 tạm gác với các blocker review
 cuối còn mở (SBOM/component manifest TDF + ký duyệt pháp lý của người; xem P0-SPIKE §7.1). Không
-tuyên bố P0 Go. PHO Docs là ứng dụng văn phòng xử lý văn bản cho PHO Suite: lõi xử lý là **LibreOffice**, giao diện (UI/UX) viết bằng
+tuyên bố P0 Go. **Ghi chú P2 (2026-12-20):** slice 1 (IPC protocol, supervisor, C++ bridge
+handshake) đang làm; các slice open/save/recovery/UI vẫn dự kiến. PHO Docs là ứng dụng văn phòng xử lý văn bản cho PHO Suite: lõi xử lý là **LibreOffice**, giao diện (UI/UX) viết bằng
 **Rust**, bố cục và hành vi theo **Microsoft Office** (clean-room). Quy trình làm việc ở
 [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md); kiến trúc và luồng dữ liệu ở
 [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md); threat model và bất biến ở

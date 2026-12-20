@@ -19,7 +19,7 @@ thư viện Rust khác; dùng về sau trong điều kiện nào.
 | `pho-window` (package `craft-window`; feature `ui`) | craft-libs `39c7c75...` | A7: chính sách khung `policy::apply` và `Store::in_memory()` cho vị trí (runtime hiện không ghi gì); `WindowList`/`WindowMenu` và `appkit` macOS dự kiến P1–P3 sau, chưa bật ở P1 Linux; `restore::Store` đã vá chờ rev craft-libs mới (R3) |
 | `pho-behavior` (package `craft-behavior`) | transit qua `pho-ui`/`pho-window` | `IconId` và hành vi UI dùng chung; khai báo trực tiếp khi có icon |
 | `pho-svg` (package `craft-svg`), `pho-pdf` (package `craft-pdf`) | dự kiến; chưa phải dependency trực tiếp P1 | Icon UI, xem trước PDF/in sau (cùng rev craft-libs khi thêm) |
-| `serde`, `serde_json` | phân giải transit; ghim trực tiếp khi có IPC (P2) | Giao thức IPC |
+| `serde`, `serde_json` | `serde` 1 (derive), `serde_json` 1 (trực tiếp ở P2 `crates/protocol`) | Framing/message JSON IPC |
 | LibreOffice/LOK | một phiên bản ghim (A3), MPL-2.0 | Lõi xử lý; đóng gói runtime mặc định (A2) |
 
 `pho-window` kéo theo các crate craft-libs `craft-atomic`, `craft-behavior`, `craft-host`,
@@ -30,7 +30,8 @@ bên thứ ba trực tiếp `serde`, `serde_json`, Linux/BSD `wayland-client`/`x
 craft-libs trong bảng này là MIT OR Apache-2.0 (mặc định workspace); không phải mọi crate trong
 suite đều vậy (vd `craft-http-url` chỉ Apache-2.0) — kiểm từng crate trong SBOM.
 
-`Cargo.lock` (tạo 2026-12-20) ghi 571 entry package (569 bên ngoài + hai package workspace); `cargo deny check` (advisory, ban, license, source)
+`Cargo.lock` (cập nhật 2026-12-20 cho P2 slice 1) ghi 573 entry package (569 bên ngoài + bốn
+package workspace); `cargo deny check` (advisory, ban, license, source)
 đạt với `deny.toml` của scaffold và không thêm ngoại lệ license. `[patch.crates-io]` của workspace
 phản chiếu rev egui/winit fork; crate craft-libs dùng ở P1 ghim đúng rev trên. Crate upstream
 `craft-*` được alias `pho-*` trong `Cargo.toml`; tên package gốc giữ trong `Cargo.lock`, `NOTICE`

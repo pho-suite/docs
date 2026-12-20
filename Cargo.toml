@@ -13,6 +13,9 @@ repository = "https://github.com/pho-suite/docs"
 [workspace.dependencies]
 # internal
 pho-docs-ui-egui = { path = "crates/ui-egui" }
+pho-docs-protocol = { path = "crates/protocol" }
+pho-docs-core = { path = "crates/core" }
+
 
 # IPC JSON protocol (already present transitively in Cargo.lock; direct workspace pin for P2).
 serde = { version = "1", features = ["derive"] }

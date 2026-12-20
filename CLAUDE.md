@@ -17,8 +17,8 @@ you depart from a SHOULD, say so and why in the PR.
 
 **PHO Docs** is a word processor prototype for PHO Suite: **LibreOffice** is the processing core,
 the UI/UX is written in **Rust**, and the layout and behaviour follow **Microsoft Office**
-(clean-room). P0 spike results and the P1 Rust scaffold exist; the LibreOffice core is not connected
-yet. P0's final SBOM/legal review is deferred with its two blockers open (TDF SBOM/component
+(clean-room). P0 spike results, the P1 Rust scaffold and the P2 slice 1 protocol/supervisor/C++ bridge
+handshake exist; the full LibreOffice document core is not connected yet. P0's final SBOM/legal review is deferred with its two blockers open (TDF SBOM/component
 manifest + human legal sign-off; see [`docs/P0-SPIKE.en.md`](docs/P0-SPIKE.en.md) §7.1); P0 Go is
 not claimed. The documentation map is [`docs/README.md`](docs/README.md); the quality and security
 process is [`docs/SECURE-SDLC.vi.md`](docs/SECURE-SDLC.vi.md)
@@ -29,13 +29,20 @@ Layout:
 
 - `apps/pho-docs` — eframe desktop shell (window via eframe/winit, `craft-window` frame policy
   `policy::apply`); no document core yet.
-- `crates/ui-egui` — P1 shell only: Backstage, ribbon frame, document placeholder, status bar,
+- `crates/ui-egui` — P1 shell: Backstage, ribbon frame, document placeholder, status bar,
   `craft-theme` tokens and `craft-i18n` English/Vietnamese catalogs; `Store::in_memory()` only
   (hardened placement `Store` is an upstream craft-libs R3 prerequisite; never call `Store::at`
   until then).
+- `crates/protocol` — R2 length-prefixed IPC framing (`json`/`state`/`bytes`), caps and bounded
+  queues; `crates/core` — R2 supervisor for the C++ bridge (argv no shell, env allowlist,
+  per-session dirs/profile URL, handshake, process-group kill/timeout/restart).
+- `core/` — C++20 `pho-docs-core` LibreOfficeKit bridge skeleton (`core/src/main.cpp`); builds
+  against cached LOK headers via `PHO_DOCS_LOK_HEADERS`/`PHO_DOCS_LO_PROGRAM` and the CMake flag
+  `-DLOK_HEADERS=...`.
 - `scripts/` — `ui-check.sh` (raw-colour guard, i18n catalog checks, fmt, clippy, tests),
-  `security-check.sh` (`ui-check.sh` + MSRV check + `cargo deny check`), `check-i18n.py`,
-  `check-msrv.py`.
+  `cpp-check.sh` (C++ ASan/UBSan build, clang-format, clang-tidy, bridge handshake smoke),
+  `security-check.sh` (`ui-check.sh` + `cpp-check.sh` + MSRV check + `cargo deny check`),
+  `check-i18n.py`, `check-msrv.py`, `check-bridge-handshake.py`.
 - `spike/p0-lok/` and `sample/p0/` — P0 LOK probes, glyph fixtures and original sample documents.
 - `docs/` — product, architecture, security, libraries, build plan, Secure SDLC, P0 spike, SBOM
   request and feature names.
@@ -69,14 +76,20 @@ Code rules and checks for the scaffold:
 - `#![forbid(unsafe_code)]` at every crate root and `unsafe_code = "forbid"` in workspace lints;
   clippy `unwrap_used`/`expect_used` are denied (`clippy.toml` allows them in tests only).
 - Run `./scripts/security-check.sh` for every code change; paste real output in the PR/evidence.
-  The gate runs `scripts/ui-check.sh`, `scripts/check-msrv.py` (declared MSRV 1.98) and
-  `cargo deny check` (licences, advisories, bans, sources). CI runs the same checks.
+  The gate runs `scripts/ui-check.sh`, `scripts/cpp-check.sh` (needs `clang-format`, `clang-tidy`,
+  LOK headers and a cached LibreOffice program dir), `scripts/check-msrv.py` (declared MSRV 1.98)
+  and `cargo deny check` (licences, advisories, bans, sources). CI workflow updates are R3
+  (separate); locally set `PHO_DOCS_LOK_HEADERS`/`PHO_DOCS_LO_PROGRAM` if the cache defaults are
+  not present.
 - Raw `Color32::from_*` colours are allowed only in `crates/ui-egui/src/theme.rs`; screens use
   `theme::tokens`. User-facing strings go through `i18n::t`/`i18n::tf` with a Vietnamese row in
   `crates/ui-egui/i18n/vi/pho-docs.tsv`; missing rows fall back to English.
 - Assets and dependency provenance are recorded in `ATTRIBUTION.md`, `NOTICE`, `docs/LIBRARIES.*`
   and `Cargo.lock`; never add a dependency or change a pin in an ordinary code PR (R3, human only).
-- P1 shell has no document core and no LibreOfficeKit integration. When the core/launcher is added
-  it must pass `SAL_NON_APPLICATION_FONT_USE=1` and
-  `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf` (A6), keep placement in memory until the
-  hardened `Store` rev lands, and follow the file/process invariants in `docs/SECURITY.*`.
+- P1 shell has no document core and no LibreOfficeKit integration. The P2 slice 1 supervisor
+  passes `SAL_NON_APPLICATION_FONT_USE=1` and
+  `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf` (A6), pins `HOME`/`TMP*`/`XDG_*` to the
+  session dir, passes the explicit `-env:UserInstallation=file://…` profile URL and keeps
+  placement in memory until the hardened `Store` rev lands; follow the file/process invariants in
+  `docs/SECURITY.*`. The C++ bridge must validate the `.uno:*` allowlist and arg schema inside the
+  bridge before any command reaches LOK.

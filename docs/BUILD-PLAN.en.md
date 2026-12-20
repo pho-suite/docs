@@ -5,7 +5,8 @@
 **Updated:** 2026-12-20. **Status:** plan; P1 Rust scaffold exists, document core not built yet.
 **P1 note (2026-12-20):** P1 scaffold work started while P0 is deferred with open final-review
 blockers (TDF SBOM/component manifest + human legal sign-off; see P0-SPIKE §7.1). P0 Go is not
-claimed. PHO Docs is the word processor app
+claimed. **P2 note (2026-12-20):** slice 1 (IPC protocol, supervisor, C++ bridge handshake) is
+being built; open/save/recovery/UI slices remain planned. PHO Docs is the word processor app
 for PHO Suite: **LibreOffice** is the processing core, the UI/UX is written in **Rust**, and the
 layout and behaviour follow **Microsoft Office** (clean-room). The working process is in
 [SECURE-SDLC.en.md](SECURE-SDLC.en.md); architecture and data flows are in

@@ -3706,6 +3706,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "pho-docs-core"
+version = "0.1.0"
+dependencies = [
+ "pho-docs-protocol",
+ "serde_json",
+]
+
+[[package]]
+name = "pho-docs-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pho-docs-ui-egui"
 version = "0.1.0"
 dependencies = [

@@ -2,6 +2,11 @@
 * @NCQH
 
 /apps/pho-docs/ @NCQH
+/crates/protocol/ @NCQH
+/crates/core/ @NCQH
+/core/ @NCQH
+/.clang-format @NCQH
+/.clang-tidy @NCQH
 /crates/ui-egui/src/theme.rs @NCQH
 /.github/ @NCQH
 /scripts/ @NCQH

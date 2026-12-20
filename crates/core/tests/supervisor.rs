@@ -1,0 +1,252 @@
+#![cfg(unix)]
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use pho_docs_core::{ALLOWLIST_ENV, BridgeInfo, CoreConfig, CoreError, PINNED_DIR_ENV, SAL_FONT_ENV, Supervisor, profile_dir, session_dir};
+use pho_docs_protocol::PROTOCOL_VERSION;
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+struct TestDir(PathBuf);
+
+impl TestDir {
+    fn new(name: &str) -> Self {
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let path = std::env::temp_dir().join(format!("pho-docs-core-test-{name}-{}-{nanos}-{n}", std::process::id()));
+        fs::create_dir_all(&path).unwrap_or_else(|error| panic!("{}: {error}", "create test dir"));
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap_or_else(|error| panic!("{}: {error}", "chmod test dir"));
+        Self(path)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn bridge(&self, fixture: &str) -> PathBuf {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(fixture);
+        let target = self.0.join("bridge.py");
+        fs::copy(source, &target).unwrap_or_else(|error| panic!("{}: {error}", "copy fake bridge"));
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o700)).unwrap_or_else(|error| panic!("{}: {error}", "chmod fake bridge"));
+        target
+    }
+
+    fn config(&self, fixture: &str) -> CoreConfig {
+        let lo_program = self.0.join("lo/program");
+        fs::create_dir_all(&lo_program).unwrap_or_else(|error| panic!("{}: {error}", "lo program dir"));
+        let mut config = CoreConfig::new(self.bridge(fixture), lo_program, self.0.join("state"), "session-1");
+        config.timeout = Duration::from_secs(2);
+        config
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn process_alive(pid: u32) -> bool {
+    let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else { return false };
+    let state = stat.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().next());
+    !matches!(state, Some("Z") | Some("X"))
+}
+
+fn wait_dead(pid: u32) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        if !process_alive(pid) {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    !process_alive(pid)
+}
+
+fn read_pids(path: &Path) -> (u32, u32) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        if let Ok(text) = fs::read_to_string(path) {
+            let mut parts = text.split_whitespace();
+            if let (Some(pid), Some(child)) = (parts.next(), parts.next())
+                && let (Ok(pid), Ok(child)) = (pid.parse(), child.parse())
+            {
+                return (pid, child);
+            }
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    panic!("pids file not written: {}", path.display());
+}
+
+#[test]
+fn handshake_env_allowlist_and_profile_contract() {
+    let dir = TestDir::new("env");
+    let mut config = dir.config("fake_bridge_ok.py");
+    config.timeout = Duration::from_secs(2);
+    let expected_session = session_dir(&config.state_root, &config.session_id);
+    let expected_profile = profile_dir(&config.state_root, &config.session_id);
+    let expected_font = config.lo_program.parent().map(|p| p.join("share/fonts/pho-fonts.conf")).unwrap_or_else(|| panic!("lo prefix"));
+
+    let mut supervisor = Supervisor::new(config.clone());
+    let info: BridgeInfo = supervisor.ensure_running().unwrap_or_else(|error| panic!("{}: {error}", "handshake")).clone();
+    assert_eq!(info.protocol, PROTOCOL_VERSION);
+    assert_eq!(info.product, "PHO Docs Core");
+    assert_eq!(info.build_id, "fake-build");
+
+    let env_json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(dir.path().join("env.json")).unwrap_or_else(|error| panic!("{}: {error}", "env dump")))
+            .unwrap_or_else(|error| panic!("{}: {error}", "env json"));
+    let env = env_json["env"].as_object().unwrap_or_else(|| panic!("{}", "env object"));
+    let allowed: Vec<String> = ALLOWLIST_ENV
+        .iter()
+        .map(|s| (*s).to_owned())
+        .chain(PINNED_DIR_ENV.iter().map(|s| (*s).to_owned()))
+        .chain([SAL_FONT_ENV.to_owned(), "FONTCONFIG_FILE".to_owned()])
+        .collect();
+    for key in env.keys() {
+        assert!(allowed.contains(key), "unexpected env key leaked: {key}");
+    }
+    assert_eq!(env[SAL_FONT_ENV], "1");
+    assert_eq!(env["FONTCONFIG_FILE"], expected_font.to_string_lossy().as_ref());
+    assert_eq!(env["HOME"], expected_session.to_string_lossy().as_ref());
+    assert_eq!(env["TMPDIR"], expected_session.to_string_lossy().as_ref());
+    assert_eq!(env["TEMP"], expected_session.to_string_lossy().as_ref());
+    assert_eq!(env["TMP"], expected_session.to_string_lossy().as_ref());
+
+    let argv = env_json["argv"].as_array().unwrap_or_else(|| panic!("{}", "argv"));
+    assert_eq!(argv[0], "--lo-program");
+    assert_eq!(argv[1], config.lo_program.to_string_lossy().as_ref());
+    let profile_arg = argv[2].as_str().unwrap_or_else(|| panic!("{}", "profile argument"));
+    assert!(profile_arg.starts_with("-env:UserInstallation=file://"), "{profile_arg}");
+    assert!(profile_arg.ends_with("/pho-docs/lo-profile/session-1"), "{profile_arg}");
+
+    let mode = fs::metadata(&expected_session).unwrap_or_else(|error| panic!("{}: {error}", "session meta")).permissions().mode() & 0o777;
+    assert_eq!(mode, 0o700);
+    let profile_mode = fs::metadata(&expected_profile).unwrap_or_else(|error| panic!("{}: {error}", "profile meta")).permissions().mode() & 0o777;
+    assert_eq!(profile_mode, 0o700);
+
+    supervisor.stop().unwrap_or_else(|error| panic!("{}: {error}", "shutdown"));
+}
+
+#[test]
+fn handshake_timeout_kills_hanging_bridge() {
+    let dir = TestDir::new("hang");
+    let mut config = dir.config("fake_bridge_hang.py");
+    config.timeout = Duration::from_millis(250);
+    let error = pho_docs_core::CoreSession::start(&config).err().unwrap_or_else(|| panic!("{}", "should time out"));
+    assert!(matches!(error, CoreError::HandshakeTimeout), "{error}");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let pid_file = dir.path().join("pid.txt");
+    while !pid_file.exists() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
+    let pid: u32 = fs::read_to_string(&pid_file)
+        .unwrap_or_else(|error| panic!("{}: {error}", "pid file"))
+        .trim()
+        .parse()
+        .unwrap_or_else(|error| panic!("{}: {error}", "pid"));
+    assert!(wait_dead(pid), "hung bridge pid {pid} still alive");
+}
+
+#[test]
+fn wrong_protocol_and_malformed_frames_are_rejected() {
+    let dir = TestDir::new("badproto");
+    let config = dir.config("fake_bridge_bad_protocol.py");
+    let error = pho_docs_core::CoreSession::start(&config).err().unwrap_or_else(|| panic!("{}", "wrong protocol must fail"));
+    assert!(matches!(error, CoreError::HandshakeRejected(_)), "{error}");
+    let pid: u32 = fs::read_to_string(dir.path().join("pid.txt"))
+        .unwrap_or_else(|error| panic!("{}: {error}", "pid file"))
+        .trim()
+        .parse()
+        .unwrap_or_else(|error| panic!("{}: {error}", "pid"));
+    assert!(wait_dead(pid), "bad protocol bridge pid {pid} still alive");
+
+    let dir = TestDir::new("malformed");
+    let config = dir.config("fake_bridge_malformed.py");
+    let error = pho_docs_core::CoreSession::start(&config).err().unwrap_or_else(|| panic!("{}", "malformed frame must fail"));
+    assert!(matches!(error, CoreError::Protocol(_)), "{error}");
+}
+
+#[test]
+fn kill_group_reaps_children_and_restart_uses_new_process() {
+    let dir = TestDir::new("group");
+    let config = dir.config("fake_bridge_group.py");
+    let mut supervisor = Supervisor::new(config);
+    supervisor.ensure_running().unwrap_or_else(|error| panic!("{}: {error}", "start"));
+    let (pid, child) = read_pids(&dir.path().join("pids.txt"));
+    assert!(process_alive(pid));
+    assert!(process_alive(child));
+
+    supervisor.restart().unwrap_or_else(|error| panic!("{}: {error}", "restart"));
+    assert!(wait_dead(pid), "old bridge pid {pid} still alive after restart");
+    assert!(wait_dead(child), "old bridge child {child} still alive after restart");
+    let (new_pid, new_child) = read_pids(&dir.path().join("pids.txt"));
+    assert_ne!(new_pid, pid);
+    assert_ne!(new_child, child);
+    assert!(process_alive(new_child));
+
+    supervisor.kill().unwrap_or_else(|error| panic!("{}: {error}", "kill group"));
+    assert!(wait_dead(new_pid));
+    assert!(wait_dead(new_child));
+}
+
+#[test]
+fn rejects_bad_config_bridge_and_symlink() {
+    let dir = TestDir::new("config");
+    let mut config = CoreConfig::new("/nonexistent/bridge", dir.path().join("lo/program"), dir.path().join("state"), "bad/id");
+    assert!(matches!(pho_docs_core::CoreSession::start(&config), Err(CoreError::Config(_))));
+    config.session_id = "ok".into();
+    assert!(matches!(pho_docs_core::CoreSession::start(&config), Err(CoreError::InvalidBridge(_))));
+
+    let real = dir.bridge("fake_bridge_ok.py");
+    let link = dir.path().join("bridge-link.py");
+    std::os::unix::fs::symlink(&real, &link).unwrap_or_else(|error| panic!("{}: {error}", "symlink"));
+    config.bridge = link;
+    assert!(matches!(pho_docs_core::CoreSession::start(&config), Err(CoreError::InvalidBridge(_))));
+
+    let plain = dir.path().join("not-executable");
+    fs::write(&plain, b"#!/bin/sh\n").unwrap_or_else(|error| panic!("write plain: {error}"));
+    fs::set_permissions(&plain, fs::Permissions::from_mode(0o600)).unwrap_or_else(|error| panic!("chmod plain: {error}"));
+    config.bridge = plain;
+    assert!(matches!(pho_docs_core::CoreSession::start(&config), Err(CoreError::InvalidBridge(_))));
+
+    let fifo = dir.path().join("fifo-bridge");
+    let status = std::process::Command::new("mkfifo").arg(&fifo).status().unwrap_or_else(|error| panic!("mkfifo: {error}"));
+    assert!(status.success());
+    config.bridge = fifo;
+    assert!(matches!(pho_docs_core::CoreSession::start(&config), Err(CoreError::InvalidBridge(_))));
+}
+
+#[test]
+fn ensure_running_restarts_after_bridge_crash() {
+    let dir = TestDir::new("crash");
+    let config = dir.config("fake_bridge_crash.py");
+    let mut supervisor = Supervisor::new(config);
+    supervisor.ensure_running().unwrap_or_else(|error| panic!("first start: {error}"));
+    let first_pid: u32 = fs::read_to_string(dir.path().join("pid.txt"))
+        .unwrap_or_else(|error| panic!("pid: {error}"))
+        .trim()
+        .parse()
+        .unwrap_or_else(|error| panic!("pid parse: {error}"));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        let running = supervisor.session_mut().map(|session| session.is_running().unwrap_or(false)).unwrap_or(false);
+        if !running {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    supervisor.ensure_running().unwrap_or_else(|error| panic!("restart after crash: {error}"));
+    let second_pid: u32 = fs::read_to_string(dir.path().join("pid.txt"))
+        .unwrap_or_else(|error| panic!("pid2: {error}"))
+        .trim()
+        .parse()
+        .unwrap_or_else(|error| panic!("pid2 parse: {error}"));
+    assert_ne!(first_pid, second_pid);
+}

@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md)
 
-**Updated:** 2026-12-20. **Status:** planned architecture; P1 UI scaffold exists, document core not built yet. Components, data
+**Updated:** 2026-12-20. **Status:** planned architecture; P1 UI scaffold and P2 slice 1 (IPC protocol, core supervisor, C++ bridge handshake) exist; full document core not built yet. Components, data
 flows, storage, security and the decision table. Product scope is in [PRODUCT.en.md](PRODUCT.en.md);
 process in [SECURE-SDLC.en.md](SECURE-SDLC.en.md); detailed threat model in
 [SECURITY.en.md](SECURITY.en.md); libraries in [LIBRARIES.en.md](LIBRARIES.en.md); plan in
@@ -233,6 +233,20 @@ most once per second; the app adds a final flush on quit.
 | A5 | PHO Docs code licensed `MIT OR Apache-2.0`; no GPL/LGPL/AGPL linked into project code; bundled LibreOffice runtime per P0 audit (exclude GPL, LGPL dynamic link + notice + source, MPL/CPL/CC-BY-SA/BSD/ICU/Apache/OpenLDAP notices per P0-SPIKE §7) | Matches PHO Typeset, craft-libs and egui; works with LibreOffice MPL-2.0; keeps licence flexibility. Approved 2026-12-17 |
 | A6 | PHO Docs uses **only audited bundled fonts under OFL 1.1 or Apache-2.0**; LibreOffice runs application-font-only via `SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`, so system fonts are neither used nor rejected; opting into system fonts later is a separate decision. P0 cached baseline fonts (P5 package): Noto Sans Symbols 2/Symbols/Math, Noto Sans, STIXGeneral (OFL 1.1, licence texts/copyright/reserved names/release + checksum); future Office-compatible additions (Selawik, Carlito, Liberation 2.x, Caladea) must be OFL 1.1/Apache-2.0 audited. Never Microsoft proprietary or GPL/LGPL/AGPL fonts (`libobasis26.8-ooofonts` excluded) | Deterministic, legally redistributable rendering on every OS without system-font dependence; avoids proprietary/copyleft font obligations. Revised/approved 2026-12-20 (supersedes 2026-12-18 system-font fallback) |
 | A7 | Use `craft-window` alongside eframe/winit viewports for one native window per document: titlebar/frame policy (`ui`), `WindowList`/`WindowMenu` bookkeeping, macOS native menu (`appkit`), placement restore; not a window-creation API | Matches A4 and PHO Typeset; provides multi-window bookkeeping, Window menu and restore without hand-rolling them; native windows themselves are eframe/winit viewports. Approved 2026-12-18 |
+
+### A4 proposal (P2, not yet approved)
+
+**Recommendation:** use **one `pho-docs-core` process per open document window** as the P2
+default (each document session has its own LOK process, profile and supervisor). Trade-offs:
+- **Pros:** a crash or hang in one document cannot take down other open documents; restart only
+  that session; one profile/session directory and lifecycle owner per window; simpler timeout/kill
+  and no cross-document state locking.
+- **Cons:** each process loads its own LibreOffice runtime (higher RSS than sharing one process)
+  and adds startup latency per document (P0 measured ~1.1 s cold init; still to be measured in the
+  UI). Clipboard/export sharing across documents still goes through Rust mediation.
+- **Revisit:** share or pool a core only if P2 measurements show memory/startup cost is
+  unacceptable and crash isolation can still be met. This is a proposal; A4 remains open until
+  human approval.
 
 ## 8. Technical debt
 

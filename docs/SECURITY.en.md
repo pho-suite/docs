@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [SECURITY.vi.md](SECURITY.vi.md)
 
-**Updated:** 2026-12-20. **Status:** planned model; P1 Rust UI scaffold exists, document core not built yet. PHO Docs' threat model,
+**Updated:** 2026-12-20. **Status:** planned model; P1 UI scaffold and P2 slice 1 protocol/supervisor/bridge handshake exist; full document core not built yet. PHO Docs' threat model,
 the invariants that must hold and the abuse-case groups to test. The working process is in
 [SECURE-SDLC.en.md](SECURE-SDLC.en.md); report bugs per [`SECURITY.md`](../SECURITY.md);
 architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
