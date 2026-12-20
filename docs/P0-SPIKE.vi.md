@@ -222,8 +222,7 @@ bộ tác phẩm kết hợp (AGPL-3.0 chỉ đặt ra nếu sau này có dịch
     MariaDB Connector/C **được liên kết tĩnh vào `program/libmysqlclo.so`** (không có NEEDED
     `libmariadb`) theo LGPL-2.1, không đạt điều kiện dynamic-link của A5: quyết định 1A
     (2026-12-20) loại connector và đăng ký MySQL SDBC khỏi bundle đã chọn (mục 7.2; không còn
-    relink) và loại khỏi notice/source. Tất cả cần notice (gồm MIT-style/OpenLDAP
-    MIT-style/OpenLDAP; CC-BY-SA 3.0 cho numbertext chỉ áp cho ba file `.sor` đã strip ở
+    relink) và loại khỏi notice/source. Tất cả cần notice (gồm MIT-style/OpenLDAP; CC-BY-SA 3.0 cho numbertext chỉ áp cho ba file `.sor` đã strip ở
     mục 7.2), thông báo nguồn MPL/MPL-1.1/CPL, Apache-2.0 NOTICE, source offer LGPL nếu áp
     dụng, deliverable nháp ở mục 7.2 và SBOM/legal review.
   - Các gói bị loại chủ yếu để giảm kích thước/bề mặt tấn công (extensions, `pyuno`/Python
@@ -287,7 +286,7 @@ bằng strip và deliverable nháp (bước tiếp theo mục 7.2), nhưng hai t
 (`flexsearch.compact.debug.js`, `prism.js`, `prism.css`, `normalize.css`, `paginathing.js`,
 `polyfills.js`), toàn bộ 17 script mẫu BeanShell `.bsh` (và 7 `parcel-descriptor.xml`), và
 `share/numbertext/{hr,sh,sr}.sor`; test lại đều PASS. MariaDB Connector/C và OpenSymbol đã bỏ
-từ trước bằng 1A/2A; 5 font 2B/OFL notice được gồm. Help HTML/JS/default CSS còn lại và icon
+từ trước bằng 1A/2A; 5 font 2B/OFL notice đã được đưa vào. Help HTML/JS/default CSS còn lại và icon
 Colibre CC0 là của LO/CC0 (`COPYING-ICONS`), không phải blocker notice JS/CSS bên thứ ba;
 xung đột CC-BY-SA của numbertext `.sor` đã hết. Không asset mục tiêu nào phải giữ.
 

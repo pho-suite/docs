@@ -1,4 +1,4 @@
-# Yêu cầu thông tin SBOM và license — LibreOffice 26.8.3.1 bộ 6 gói Linux
+# Yêu cầu thông tin SBOM và license — LibreOffice 26.8.3 (gói 26.8.3.1-1) bộ 6 gói Linux
 
 **English:** [SBOM-REQUEST.en.md](SBOM-REQUEST.en.md)
 
@@ -10,15 +10,15 @@ automation. Đây là yêu cầu thông tin thành phần/license, không phải
 Chúng tôi đang chuẩn bị **PHO Docs**, một **prototype độc lập, phi thương mại** (không phải
 sản phẩm TDF và chưa phân phối công khai). Để chứng minh khái niệm, chúng tôi đang cân nhắc
 bundle một runtime Writer/LibreOfficeKit nhỏ trích từ tarball `.deb` chính thức của LibreOffice
-**26.8.3.1** Linux x86-64:
+**26.8.3** Linux x86-64 (phiên bản gói Debian **26.8.3.1-1**):
 
 - Tarball nguồn: `LibreOffice_26.8.3_Linux_x86-64_deb.tar.gz`
 - SHA-256: `e7cd3538e85818ff9dd9bb65386769fde927011242aace5a144989f4000dcabf`
 - BuildId quan sát được: `861effc5289d539f15c4c18d1ba8579ffd78728b`
 - Kiến trúc: `amd64`; phiên bản gói: `26.8.3.1-1`
 - Cách làm: giải nén tay bằng `dpkg-deb -x` vào thư mục cục bộ (không cài bằng `apt`; tập đã
-  giải nén **không dependency-closed** vì một số thư viện host và gói như
-  `libobasis26.8-ooofonts`, `libobasis26.8-images` được cố ý không bundle).
+  giải nén **không dependency-closed** vì một số thư viện host và gói tách riêng từ cùng
+  tarball (`libobasis26.8-ooofonts`, `libobasis26.8-images`) được cố ý không bundle).
 
 Sáu gói thực tế đang dùng:
 
@@ -46,7 +46,7 @@ nghiệm của chúng tôi:
   polyfills), script mẫu BeanShell trong `share/Scripts/beanshell/`, và
   `share/numbertext/{hr,sh,sr}.sor` có header xung đột với mục trong `LICENSE`.
 - Gallery/media, asset ảnh JPEG/PNG và phần còn lại của các gói vẫn còn; chúng tôi không giả
-  định chúng vô hại về notice hay không cần thiết.
+  định chúng không có nghĩa vụ notice hay không cần thiết.
 - Chúng tôi đã soạn **bản nháp** notice/license/source-offer đã lọc cục bộ từ tập thực tế;
   vẫn cần component manifest tin cậy và legal review. Chúng tôi **không** tự khẳng định gate
   export hay license đã sạch.
@@ -79,17 +79,17 @@ nghiệm của chúng tôi:
 
 ## 4. Bản dịch email (bản tiếng Anh ở SBOM-REQUEST.en.md là bản gửi)
 
-**To:** `[TDF official contact channel — verify before sending]`
-**From:** `[Tên người gửi / reply-to]`
-**Date:** `[Ngày]`
-**Subject:** Request: SBOM / licence-completeness info for LibreOffice 26.8.3.1 Linux deb packages
-
 ```text
+To: [TDF official contact channel — verify before sending]
+From: [Tên người gửi / reply-to]
+Date: [Ngày]
+Subject: Request: SBOM / licence-completeness info for LibreOffice 26.8.3 Linux deb packages
+
 Xin chào đội TDF,
 
 Tôi đang làm PHO Docs, một prototype độc lập phi thương mại (không phải sản phẩm TDF
 và chưa phân phối công khai). Chúng tôi đang đánh giá một runtime Writer/LibreOfficeKit
-nhỏ trích từ LibreOffice 26.8.3.1 Linux x86-64:
+nhỏ trích từ LibreOffice 26.8.3 Linux x86-64 (phiên bản gói deb 26.8.3.1-1):
 LibreOffice_26.8.3_Linux_x86-64_deb.tar.gz
 SHA-256 e7cd3538e85818ff9dd9bb65386769fde927011242aace5a144989f4000dcabf.
 

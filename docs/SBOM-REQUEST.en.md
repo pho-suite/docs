@@ -1,4 +1,4 @@
-# SBOM and licence information request — LibreOffice 26.8.3.1 Linux 6-package set
+# SBOM and licence information request — LibreOffice 26.8.3 (packages 26.8.3.1-1) Linux 6-package set
 
 **Tiếng Việt:** [SBOM-REQUEST.vi.md](SBOM-REQUEST.vi.md)
 
@@ -10,16 +10,17 @@ legal opinion.
 
 We are preparing **PHO Docs**, an **independent, non-commercial prototype** (not a TDF product
 and not yet publicly distributed). For a proof of concept we are evaluating bundling a small
-LibreOffice Writer/LibreOfficeKit runtime extracted from the official LibreOffice
-**26.8.3.1** Linux x86-64 `.deb` tarball:
+LibreOffice Writer/LibreOfficeKit runtime extracted from the official LibreOffice **26.8.3**
+Linux x86-64 `.deb` tarball (Debian package version **26.8.3.1-1**):
 
 - Source tarball: `LibreOffice_26.8.3_Linux_x86-64_deb.tar.gz`
 - SHA-256: `e7cd3538e85818ff9dd9bb65386769fde927011242aace5a144989f4000dcabf`
 - BuildId observed: `861effc5289d539f15c4c18d1ba8579ffd78728b`
 - Architecture: `amd64`; package version: `26.8.3.1-1`
 - Method: hand-extracted with `dpkg-deb -x` into a local directory (not installed with `apt`; the
-  extracted set is **not dependency-closed** because some host libraries and packages such as
-  `libobasis26.8-ooofonts` and `libobasis26.8-images` are intentionally not bundled).
+  extracted set is **not dependency-closed** because some host libraries and separate packages
+  from the same tarball (`libobasis26.8-ooofonts`, `libobasis26.8-images`) are intentionally not
+  bundled).
 
 The six packages actually used:
 
@@ -38,7 +39,7 @@ changes in our experimental copy:
 - Removed `program/libmysqlclo.so` (MariaDB Connector/C) and its MySQL SDBC component/registry
   registration (`services.rdb` component and `sdbc:mysql:mysqlc:*` node in `main.xcd`); excluded
   Connector/C from our draft notice/source scope.
-- Removed `program/resource/common/fonts/opens___.ttf` (OpenSymbol) and instead bundle five
+- Removed `program/resource/common/fonts/opens___.ttf` (OpenSymbol) and instead bundled five
   unmodified OFL 1.1 fonts (Noto Sans Symbols 2, Noto Sans Symbols, Noto Sans Math, Noto Sans,
   STIXGeneral) with their licence files; LibreOffice runs application-font-only with
   `SAL_NON_APPLICATION_FONT_USE=1` and a local `pho-fonts.conf` (system fonts are neither used
@@ -61,12 +62,11 @@ changes in our experimental copy:
    tag/build manifest, licence inventory, or generation script we can use to build one
    ourselves for exactly these six packages.
 2. **Static/embedded component confirmation.** We cannot reliably infer all statically embedded
-   components from stripped binaries. Examples we observed or suspect (for example
-   libjpeg-turbo, libpng, libtiff, expat, libeot, Zstd, Hyphen, MyThes, Numbertext, OpenSSL
-   3.5.9, libcmis, and the removed connector) are examples needing confirmation — we are **not**
-   asserting that TDF omitted any legal notice. Please confirm the exact embedded component
-   list, versions, and source identity for these six packages, including any components we did
-   not name.
+   components from stripped binaries. We observed or suspect components such as libjpeg-turbo,
+   libpng, libtiff, expat, libeot, Zstd, Hyphen, MyThes, Numbertext, OpenSSL 3.5.9, libcmis,
+   and the removed connector; please confirm their exact embedded versions and source identity,
+   and include any components we did not name — we are **not** asserting that TDF omitted any
+   legal notice.
 3. **Filtered NOTICE and licence/source-offer guidance for the actual set.** We have a draft
    filtered `NOTICE`, third-party licence text collection, and source-offer checklist covering
    the families that remain in our copy (LGPL, MPL, CPL, BSD, ICU, Apache, OpenLDAP, etc.;
@@ -83,17 +83,17 @@ changes in our experimental copy:
 
 ## 4. Email draft (plain text, ready to adapt)
 
-**To:** `[TDF official contact channel — verify before sending]`
-**From:** `[Sender name / reply-to]`
-**Date:** `[Date]`
-**Subject:** Request: SBOM / licence-completeness info for LibreOffice 26.8.3.1 Linux deb packages
-
 ```text
+To: [TDF official contact channel — verify before sending]
+From: [Sender name / reply-to]
+Date: [Date]
+Subject: Request: SBOM / licence-completeness info for LibreOffice 26.8.3 Linux deb packages
+
 Hello TDF team,
 
 I am working on PHO Docs, an independent non-commercial prototype (not a TDF product and
 not yet publicly distributed). We are evaluating a small Writer/LibreOfficeKit runtime
-extracted from LibreOffice 26.8.3.1 for Linux x86-64:
+extracted from LibreOffice 26.8.3 Linux x86-64 (deb package version 26.8.3.1-1):
 LibreOffice_26.8.3_Linux_x86-64_deb.tar.gz
 SHA-256 e7cd3538e85818ff9dd9bb65386769fde927011242aace5a144989f4000dcabf.
 
