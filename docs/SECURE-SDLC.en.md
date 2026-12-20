@@ -25,7 +25,7 @@ quality and security for every change, whether written by a human or an agent.
 | **R2** | trust boundary: reading/writing files and documents, spawning external processes, download/unpack/install, packaging/licence bundle, network/AI, MCP, store/settings, `scripts/`, `.github/` (except `workflows/`) | approved plan, 4-question threat-check, negative/abuse test, independent review, human CODEOWNERS |
 | **R3** | dependency/rev/SHA-256 manifest, `.github/workflows/` (CI/release workflows), signing/release, network/hyperlink confirmation permissions or runtime trust | human only; separate PR; never mixed with normal changes |
 
-R2 paths in this repo: `crates/protocol/`, `crates/core/`, `core/` (C++ bridge), `scripts/`, `.github/` except `workflows/`, and trust-boundary files listed in `.github/CODEOWNERS` (following PHO Typeset's pattern).
+R2 paths in this repo: `crates/protocol/`, `crates/core/`, `crates/engine/`, `core/` (C++ bridge), `crates/ui-egui/src/document.rs`, `crates/ui-egui/src/shell.rs` (engine/path/canvas edge), `scripts/`, `.github/` except `workflows/`, and trust-boundary files listed in `.github/CODEOWNERS` (following PHO Typeset's pattern). P2 slice 3b (UI multi-window + tile canvas) is R2: its four-question threat check and negative/state tests are recorded in [SECURITY.en.md](SECURITY.en.md) §5.
 
 ## 3. Secure SDLC — phases
 

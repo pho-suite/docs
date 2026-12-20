@@ -2,7 +2,7 @@
 
 **English:** [SECURITY.en.md](SECURITY.en.md)
 
-**Cập nhật:** 2026-12-20. **Trạng thái:** mô hình dự kiến; đã có scaffold UI P1 và P2 slice 1–3a (protocol, supervisor, bridge, Rust engine safe open/save/recovery); tích hợp UI đa cửa sổ còn ở 3b. Threat model của PHO
+**Cập nhật:** 2026-12-20. **Trạng thái:** mô hình kèm nguyên mẫu P2 slice 3b; đã có scaffold UI P1 và P2 slice 1–3b (protocol, supervisor, bridge, Rust engine safe open/save/recovery, vertical slice UI đa cửa sổ + tile canvas). Threat model của PHO
 Docs, các bất biến phải giữ và nhóm abuse case để test. Quy trình làm việc ở
 [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md); báo lỗi bảo mật ở [`SECURITY.md`](../SECURITY.md) (tiếng
 Anh); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).
@@ -137,14 +137,38 @@ Anh); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).
 - **Clipboard:** dán HTML/RTF có tracking pixel/ảnh lớn/quá trần (lọc/giới hạn trước khi đưa vào
   tài liệu).
 - **UI:** chuỗi thiếu i18n; control thiếu AccessKit name; focus kẹt trong hộp thoại; đóng cửa sổ
-  chưa lưu không hỏi.
+  chưa lưu không hỏi; màu raw ngoài `theme.rs`; đường dẫn có `..`/tương đối/trong state bị engine
+  từ chối; đóng dirty phải Lưu/Không lưu/Huỷ (Không lưu là rõ ràng); SourceChanged phải từ chối
+  ghi đè và giữ draft; crash lõi liên tiếp mở breaker sau 2 lần và hiện cảnh báo; chỉ dán text
+  thuần (không có `.uno:Paste`, không có đường HTML/RTF hay clipboard OS), tile mode/kích thước/
+  độ dài được kiểm, lưới tile có trần. Test âm tính/state: test `document`/`shell` của
+  `crates/ui-egui` (mở/list/menu cửa sổ, chuyển tile mode 0/1/7, kích thước hỏng, title dirty,
+  cảnh báo SourceChanged + giữ draft, cảnh báo breaker và cảnh báo recovery khi mở lại) cùng các
+  test âm tính protocol/engine/C++ hiện có.
 
 ## 5. Việc cần cải thiện đã biết
 
-Đã có scaffold UI P1 và P2 slice 1–3a. Profile config của bridge tắt macro, Python runtime,
+Đã có scaffold UI P1 và P2 slice 1–3b. Profile config của bridge tắt macro, Python runtime,
 active content (OLE/DDE), OLE automation và file locking; lệnh `.uno:*` phải qua allowlist và
 arg schema; file bị giới hạn trong session dir và cap tile/arg/frame được thực thi. `crates/engine`
 thực thi open-first copy không follow symlink, baseline identity+hash, từ chối `SourceChanged`,
-publish qua temp file và recovery draft có cap/crash-loop breaker. Còn lại: tích hợp UI đa cửa sổ
-(3b), filter UTF-8 cho TXT export, và OS exchange/backup file bị thay (hiện overwrite dùng
-verify+rename fallback). Cập nhật mục này sau mỗi đợt review và ở rà soát hàng quý.
+publish qua temp file và recovery draft có cap/crash-loop breaker. UI slice 3b là shell
+Office-style clean-room dựng trong `crates/ui-egui` từ primitive craft-ui/theme (Backstage File,
+QAT, ribbon tab, status bar; không asset Microsoft hay copy thành phần Typeset); chỉ gọi engine,
+vẽ tile bridge sau khi kiểm mode/kích thước/độ dài, relay văn bản/IME và phím/chuột, chỉ mở các
+lệnh allowlist cố định, hỏi Lưu/Không lưu/Huỷ khi đóng dirty, và hiện cảnh báo SourceChanged/
+recovery/breaker bằng en/vi. Còn lại: không có `.uno:Paste` hay lọc HTML/RTF/xuất Copy ra clipboard OS
+(chỉ dán text thuần qua `Event::Paste`→`ExtTextInput`); draft khôi phục cảnh báo/bỏ được nhưng
+chưa khôi phục; core dừng cảnh báo + breaker nhưng chưa tự restart; gọi engine đồng bộ, tối đa
+12 tile mỗi tài liệu và trang hiển thị 1/1; filter UTF-8 cho TXT export; OS exchange/backup file
+bị thay (hiện overwrite verify+rename fallback); sandbox đầy đủ và smoke 3 OS còn ở P5.
+
+Threat check R2 slice 3b (2026-12-20): (1) đầu vào không tin cậy là đường dẫn tài liệu nhập/CLI,
+nội dung tài liệu và reply tile/callback từ bridge; (2) không thể ra ngoài file đã chọn hoặc
+state dir vì UI chuyển đường dẫn tuyệt đối đã lọc tới containment no-follow của engine và không
+nói trực tiếp với bridge; (3) mất dữ liệu được ngăn bởi từ chối ghi đè khi SourceChanged và giữ
+draft, Lưu/Không lưu/Huỷ rõ ràng khi đóng dirty, kiểm reply tile và cảnh báo crash; không thêm
+bí mật/mạng; (4) test âm tính/state trong `crates/ui-egui` (từ chối `tile_mode`/kích thước,
+SourceChanged giữ file ngoài + draft, câu chữ breaker, cảnh báo recovery khi mở lại, state
+Backstage/ribbon, gate asset/i18n/màu raw clean-room) và các test abuse protocol/engine/C++
+không đổi chứng minh. Cập nhật mục này sau mỗi đợt review và ở rà soát hàng quý.

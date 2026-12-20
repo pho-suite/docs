@@ -17,9 +17,12 @@ you depart from a SHOULD, say so and why in the PR.
 
 **PHO Docs** is a word processor prototype for PHO Suite: **LibreOffice** is the processing core,
 the UI/UX is written in **Rust**, and the layout and behaviour follow **Microsoft Office**
-(clean-room). P0 spike results, the P1 Rust scaffold and P2 slices 1–3a (protocol, supervisor, C++ profile/
-allowlist, LOK open/tile/input/save, Rust engine safe open/save/recovery) exist; UI multi-window
-integration is slice 3b and not connected yet. P0's final SBOM/legal review is deferred with its two blockers open (TDF SBOM/component
+(clean-room). P0 spike results, the P1 Rust scaffold and P2 slices 1–3b (protocol, supervisor, C++
+profile/allowlist, LOK open/tile/input/save, Rust engine safe open/save/recovery, and the UI
+multi-window + tile canvas vertical slice) exist. P2 slice 3b is still a prototype: the document
+window paints a capped tile grid and relays input/IME and allowlisted commands; full ribbon,
+plain-text-only paste (`.uno:Paste`/HTML/RTF clipboard sanitisation deferred), recovery-draft
+restore, automatic core restart, real page counts and async engine calls remain deferred. P0's final SBOM/legal review is deferred with its two blockers open (TDF SBOM/component
 manifest + human legal sign-off; see [`docs/P0-SPIKE.en.md`](docs/P0-SPIKE.en.md) §7.1); P0 Go is
 not claimed. The documentation map is [`docs/README.md`](docs/README.md); the quality and security
 process is [`docs/SECURE-SDLC.vi.md`](docs/SECURE-SDLC.vi.md)
@@ -28,19 +31,32 @@ process is [`docs/SECURE-SDLC.vi.md`](docs/SECURE-SDLC.vi.md)
 
 Layout:
 
-- `apps/pho-docs` — eframe desktop shell (window via eframe/winit, `craft-window` frame policy
-  `policy::apply`); no document core yet.
-- `crates/ui-egui` — P1 shell: Backstage, ribbon frame, document placeholder, status bar,
-  `craft-theme` tokens and `craft-i18n` English/Vietnamese catalogs; `Store::in_memory()` only
-  (hardened placement `Store` is an upstream craft-libs R3 prerequisite; never call `Store::at`
-  until then).
+- `apps/pho-docs` — eframe launcher: optional first CLI argument is an absolute/relative document
+  path; root window via eframe/winit and `craft-window` frame policy `policy::apply`.
+- `crates/ui-egui` — P2 slice 3b prototype UI built clean-room Office-style in `crates/ui-egui`
+  (not Typeset layout/components): `document.rs` owns one engine `Session` per document window
+  (A4) with tile grid/BGRA→RGBA conversion, text/IME/key/mouse relay and allowlisted commands;
+  `shell.rs` provides the Office-style shell — Backstage (File) as main navigation (Home/New/Open/
+  Recent/Info/Save/Save As/Print/Export PDF/Options), Quick Access Toolbar, ribbon tabs
+  (Home/Insert/Layout/References/Review/View) with Home wired to Bold/Italic/Underline/Cut/Copy/
+  Select All/Undo/Redo/zoom and other tabs as P3/P4 frames, one eframe viewport per document
+  tracked in `pho_window::WindowList`/`WindowMenu` (A7), tile canvas, status bar (status/page/
+  words/zoom/language/dirty), dirty close confirmation, craft-ui `Alert`/`Dialog` notices;
+  `craft-theme` tokens and `craft-i18n` en/vi; `Store::in_memory()` only (hardened placement
+  `Store` is upstream craft-libs R3 prerequisite; never call `Store::at` until then). No Microsoft
+  assets/fonts/trademarks and no copied Typeset components. Known slice limitations: capped tile
+  grid (12 tiles, page 1/1 label, words shown as em dash), synchronous engine calls, plain-text
+  paste through `Event::Paste`→`ExtTextInput` (no `.uno:Paste`, no HTML/RTF clipboard sanitisation
+  or OS clipboard Copy export yet), recovery draft warning/discard but no draft restore,
+  crash-breaker warning but no automatic core restart; full ribbon commands, real word/page
+  counts, navigation panes and 3-OS smoke are later P3/P5.
 - `crates/protocol` — R2 length-prefixed IPC framing (`json`/`state`/`bytes`), caps and bounded
   queues, tile/msg validation; `crates/core` — R2 supervisor for the C++ bridge (argv no shell,
   env allowlist, per-session dirs/profile URL, per-instance `registrymodifications.xcu` profile
   hardening, handshake, process-group kill/timeout/restart).
 - `crates/engine` — R2 document engine: no-follow open-first session copy, baseline identity+hash,
   `SourceChanged` refusal, temp-file publish, bounded recovery drafts/crash-loop breaker and
-  bridge relay.
+  bridge relay; called by `crates/ui-egui` (internal workspace edge only, no new external deps).
 - `core/` — C++20 `pho-docs-core` LibreOfficeKit bridge (`core/src/main.cpp`): opens only session
   files, forwards bounded tiles/state/callbacks, input and `postWindowExtTextInputEvent`,
   validates the `.uno:*` allowlist + arg schema, and saves/exports under the session dir; built
@@ -93,8 +109,9 @@ Code rules and checks for the scaffold:
   `crates/ui-egui/i18n/vi/pho-docs.tsv`; missing rows fall back to English.
 - Assets and dependency provenance are recorded in `ATTRIBUTION.md`, `NOTICE`, `docs/LIBRARIES.*`
   and `Cargo.lock`; never add a dependency or change a pin in an ordinary code PR (R3, human only).
-- P1 shell has no document core and no LibreOfficeKit integration. The P2 supervisor (slices 1–2)
-  passes `SAL_NON_APPLICATION_FONT_USE=1` and
+- The slice 3b Office-style UI calls only `pho-docs-engine` (`Session::forward`; it builds
+  `pho-docs-protocol` request values directly as an internal workspace edge, never talks to the
+  bridge directly, and sends no raw OS clipboard into `.uno:Paste`). The P2 supervisor (slices 1–2) passes `SAL_NON_APPLICATION_FONT_USE=1` and
   `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf` (A6), pins `HOME`/`TMP*`/`XDG_*` to the
   session dir, passes the explicit `-env:UserInstallation=file://…` profile URL, writes the
   hardened profile config and keeps placement in memory until the hardened `Store` rev lands;

@@ -74,6 +74,14 @@ while True:
         send({"type": "tile", "width": width, "height": height, "tile_mode": 1, "byte_len": width * height * 4})
         sys.stdout.buffer.write(struct.pack(">I", width * height * 4 + 1) + b"\x03" + bytes([7]) * (width * height * 4))
         sys.stdout.buffer.flush()
+    elif mtype == "ext_text_input":
+        send({"type": "accepted", "operation": "ext_text_input"})
+    elif mtype == "key":
+        send({"type": "accepted", "operation": "key"})
+    elif mtype == "mouse":
+        send({"type": "accepted", "operation": "mouse"})
+    elif mtype == "command":
+        send({"type": "accepted", "operation": "command"})
     elif mtype == "state":
         send({"type": "callback", "kind": "LOK_CALLBACK_STATE_CHANGED", "payload": ".uno:Bold=true"}, kind=2)
         send({"type": "state", "selection": "fake"})

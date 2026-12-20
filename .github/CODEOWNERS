@@ -9,6 +9,8 @@
 /.clang-format @NCQH
 /.clang-tidy @NCQH
 /crates/ui-egui/src/theme.rs @NCQH
+/crates/ui-egui/src/document.rs @NCQH
+/crates/ui-egui/src/shell.rs @NCQH
 /.github/ @NCQH
 /scripts/ @NCQH
 /Cargo.toml @NCQH

@@ -2,9 +2,10 @@
 
 **Tiếng Việt:** [LIBRARIES.vi.md](LIBRARIES.vi.md)
 
-**Updated:** 2026-12-20. **Status:** P1 scaffold pinned in `Cargo.toml`/`Cargo.lock`; document
-core not built yet. What is used from `storytold/craft-libs`, the egui fork, LibreOffice and other
-Rust libraries; what may be used later and under what conditions.
+**Updated:** 2026-12-20. **Status:** P1 scaffold and P2 slices 1–3b pinned in `Cargo.toml`/`Cargo.lock`;
+the UI prototype calls the internal engine crate (no new external dependency in 3b). What is used
+from `storytold/craft-libs`, the egui fork, LibreOffice and other Rust libraries; what may be used
+later and under what conditions.
 
 ## 1. Pinned in `Cargo.toml` (P1 scaffold)
 
@@ -16,7 +17,7 @@ Rust libraries; what may be used later and under what conditions.
 | `pho-theme` (package `craft-theme`) | craft-libs `39c7c75...` | Colour tokens (theme.rs resolves the suite theme defaults) |
 | `pho-i18n`, `pho-i18n-build` (package `craft-i18n`, `craft-i18n-build`) | craft-libs `39c7c75...` | English/Vietnamese catalogs |
 | `pho-host` (package `craft-host`) | craft-libs `39c7c75...` | `ShellInfo` for the craft-ui runtime |
-| `pho-window` (package `craft-window`; feature `ui`) | craft-libs `39c7c75...` | A7: `policy::apply` frame policy and placement `Store::in_memory()` (runtime placement currently writes nothing); `WindowList`/`WindowMenu` and macOS `appkit` services are planned for later P1–P3, not enabled on Linux P1; hardened `restore::Store` waits for a new craft-libs rev (R3) |
+| `pho-window` (package `craft-window`; feature `ui`) | craft-libs `39c7c75...` | A7: `policy::apply` frame policy, `WindowList`/`WindowMenu` for slice 3b document windows, and placement `Store::in_memory()` (runtime placement currently writes nothing); macOS `appkit` services remain later P3; hardened `restore::Store` waits for a new craft-libs rev (R3) |
 | `pho-behavior` (package `craft-behavior`) | transitive via `pho-ui`/`pho-window` | `IconId` and shared UI behaviour; direct declaration only when icons arrive |
 | `pho-svg` (package `craft-svg`), `pho-pdf` (package `craft-pdf`) | planned; not direct P1 dependencies | UI icon asset, PDF preview/print later (same craft-libs rev when added) |
 | `serde`, `serde_json` | `serde` 1 (derive), `serde_json` 1 (direct in P2 `crates/protocol`) | IPC JSON framing/messages |
@@ -31,8 +32,9 @@ craft-libs crates listed in this table are MIT OR Apache-2.0 (workspace default)
 crate in the suite shares that (e.g. `craft-http-url` is Apache-2.0 only) — check each crate in
 the SBOM.
 
-`Cargo.lock` (updated 2026-12-20 for P2 slices 1–3a) records 574 package entries (569 external +
-five workspace packages); `cargo deny check` (advisories, bans,
+`Cargo.lock` (updated 2026-12-20 for P2 slices 1–3b) records 574 package entries (569 external +
+five workspace packages); slice 3b only adds internal edges from `pho-docs-ui-egui` to
+`pho-docs-engine`/`pho-docs-protocol` (no new external crate or pin); `cargo deny check` (advisories, bans,
 licences, sources) passes with the scaffold `deny.toml` and no new licence exception. The
 workspace `[patch.crates-io]` mirrors the egui/winit fork revs; craft-libs crates used by P1 are
 pinned to the craft-libs rev above. Upstream `craft-*` crates are aliased `pho-*` in

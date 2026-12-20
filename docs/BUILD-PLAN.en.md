@@ -2,12 +2,22 @@
 
 **Tiếng Việt:** [BUILD-PLAN.vi.md](BUILD-PLAN.vi.md)
 
-**Updated:** 2026-12-20. **Status:** plan; P1 Rust scaffold and P2 slices 1–3a (bridge + Rust engine open/save/recovery) exist; UI integration is slice 3b.
+**Updated:** 2026-12-20. **Status:** plan; P1 Rust scaffold and P2 slices 1–3b (bridge, Rust engine open/save/recovery, UI multi-window + tile canvas vertical slice) exist.
 **P1 note (2026-12-20):** P1 scaffold work started while P0 is deferred with open final-review
 blockers (TDF SBOM/component manifest + human legal sign-off; see P0-SPIKE §7.1). P0 Go is not
 claimed. **P2 note (2026-12-20):** slices 1–2 (protocol, supervisor, bridge profile hardening,
-`.uno:*` allowlist/arg schema, LOK open/tile/input/save/PDF) and slice 3a (Rust engine safe
-open/save/SourceChanged/recovery drafts) are built; UI multi-window integration (3b) remains planned. PHO Docs is the word processor app
+`.uno:*` allowlist/arg schema, LOK open/tile/input/save/PDF), slice 3a (Rust engine safe
+open/save/SourceChanged/recovery drafts) and slice 3b (Office-style clean-room shell built in
+`crates/ui-egui`, Backstage File navigation, Quick Access Toolbar + ribbon tabs frame, one window
+per document viewport via `WindowList`/`WindowMenu`, tile canvas, input/IME relay, allowlisted
+commands, Save/Save As/Export PDF, dirty close flow, SourceChanged/recovery/crash notices) are
+built. Decision A8 (2026-12-20): whole UI follows Microsoft Office desktop clean-room, PHO Docs
+builds its own components with craft-ui/theme primitives; not Typeset, no Microsoft assets or
+copied components. Slice 3b is a prototype vertical slice: capped 12-tile grid/page 1/1/word
+placeholder, synchronous engine calls, plain-text paste only (no `.uno:Paste`, HTML/RTF
+sanitisation or OS clipboard Copy export), no draft restore, no automatic core restart; full
+ribbon commands/real word count/navigation panes remain P3. P0 final blockers
+still open (P0 Go not claimed). PHO Docs is the word processor app
 for PHO Suite: **LibreOffice** is the processing core, the UI/UX is written in **Rust**, and the
 layout and behaviour follow **Microsoft Office** (clean-room). The working process is in
 [SECURE-SDLC.en.md](SECURE-SDLC.en.md); architecture and data flows are in
