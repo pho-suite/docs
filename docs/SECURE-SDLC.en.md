@@ -2,8 +2,9 @@
 
 **Tiếng Việt:** [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md)
 
-**Updated:** 2026-12-18. **Status:** process in effect; this repo has no source code yet, so there
-are no mechanical gates — gates are added with the scaffold and recorded here. How PHO Docs ensures
+**Updated:** 2026-12-20. **Status:** process in effect; P1 Rust scaffold and its mechanical gates
+(`scripts/ui-check.sh`, `scripts/security-check.sh`, `cargo deny check`) exist; the C++ bridge and
+document core gates are added with P2. How PHO Docs ensures
 quality and security for every change, whether written by a human or an agent.
 
 ## 1. Principles
@@ -56,10 +57,11 @@ Exact R2 crate paths are filled into this table at scaffold time (following PHO 
   tests.
 
 ### 3.4. Verification
-- There are no mechanical gates yet (this repo holds documents only). At P1 scaffold, add
-  `scripts/security-check.sh` bundling fmt, clippy `-D warnings`, tests and `cargo deny check`
-  (licence/advisory/source); CI runs the same script. The C++ gate (`build + clang-tidy +
-  clang-format + ASan/UBSan`) is added to the script in P2 with `pho-docs-core`.
+- P1 scaffold has mechanical gates: `scripts/security-check.sh` bundles `scripts/ui-check.sh`
+  (raw-colour guard, i18n checks, fmt, clippy `-D warnings`, tests), the MSRV check and
+  `cargo deny check` (licence/advisory/source); CI runs the same script. The C++ gate
+  (`build + clang-tidy + clang-format + ASan/UBSan`) is added to the script in P2 with
+  `pho-docs-core`.
 - Touching the document core: also run open–edit–save–export PDF smoke on the original sample
   documents (`sample/*`), recording the LibreOffice version.
 - Fuzzing/property tests for parsers and a coverage floor for R2 crates are future work, off by

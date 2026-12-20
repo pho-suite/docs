@@ -2,9 +2,10 @@
 
 **English:** [SECURE-SDLC.en.md](SECURE-SDLC.en.md)
 
-**Cập nhật:** 2026-12-18. **Trạng thái:** quy trình đang áp dụng; repo chưa có mã nguồn nên chưa
-có gate máy móc — các gate sẽ được thêm cùng scaffold và ghi vào đây. Cách PHO Docs đảm bảo chất
-lượng và bảo mật cho mọi thay đổi, dù do người hay agent viết.
+**Cập nhật:** 2026-12-20. **Trạng thái:** quy trình đang áp dụng; scaffold Rust P1 và các gate máy
+móc (`scripts/ui-check.sh`, `scripts/security-check.sh`, `cargo deny check`) đã có; gate cầu nối
+C++ và lõi tài liệu được thêm ở P2. Cách PHO Docs đảm bảo chất lượng và bảo mật cho mọi thay đổi,
+dù do người hay agent viết.
 
 ## 1. Nguyên tắc
 
@@ -53,10 +54,10 @@ lượng và bảo mật cho mọi thay đổi, dù do người hay agent viết
 - Không trộn trong cùng PR: đổi pin dependency, sửa CI/release, nới trust/sandbox, xoá test.
 
 ### 3.4. Verification
-- Hiện chưa có gate máy móc (repo chỉ có tài liệu). Ở scaffold P1: thêm `scripts/security-check.sh`
-  gói fmt, clippy `-D warnings`, test và `cargo deny check` (license/advisory/source); CI chạy
-  cùng script đó. Gate C++ (`build + clang-tidy + clang-format + ASan/UBSan`) được thêm vào
-  script ở P2 cùng `pho-docs-core`.
+- Scaffold P1 đã có gate máy móc: `scripts/security-check.sh` gồm `scripts/ui-check.sh` (chặn
+  màu raw, kiểm i18n, fmt, clippy `-D warnings`, test), kiểm MSRV và `cargo deny check`
+  (license/advisory/source); CI chạy cùng script đó. Gate C++ (`build + clang-tidy +
+  clang-format + ASan/UBSan`) được thêm vào script ở P2 cùng `pho-docs-core`.
 - Đụng lõi tài liệu: chạy smoke mở–sửa–lưu–xuất PDF trên tài liệu mẫu gốc (`sample/*`), ghi rõ
   phiên bản LibreOffice.
 - Fuzz/property cho parser và coverage floor cho crate R2 là việc mở rộng, không bật sẵn.

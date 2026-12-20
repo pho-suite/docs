@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md)
 
-**Updated:** 2026-12-20. **Status:** planned architecture, no source code yet. Components, data
+**Updated:** 2026-12-20. **Status:** planned architecture; P1 UI scaffold exists, document core not built yet. Components, data
 flows, storage, security and the decision table. Product scope is in [PRODUCT.en.md](PRODUCT.en.md);
 process in [SECURE-SDLC.en.md](SECURE-SDLC.en.md); detailed threat model in
 [SECURITY.en.md](SECURITY.en.md); libraries in [LIBRARIES.en.md](LIBRARIES.en.md); plan in
@@ -236,4 +236,5 @@ most once per second; the app adds a final flush on quit.
 
 ## 8. Technical debt
 
-No source code yet. Record known debt and limits from P0 onward.
+P1 UI scaffold exists; the document core is not built yet. Record known debt and limits from P0
+onward.

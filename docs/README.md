@@ -1,18 +1,19 @@
 # PHO Docs documentation
 
 **Updated:** 2026-12-20. Docs are in Vietnamese and English: each topic below has a `.vi.md` and
-`.en.md` pair.
+`.en.md` pair (the feature-names naming record is English-only).
 
 | Document | Tiếng Việt | English | Read it for |
 |---|---|---|---|
 | Product | [PRODUCT.vi.md](PRODUCT.vi.md) | [PRODUCT.en.md](PRODUCT.en.md) | What the app is, planned features, out of scope, quality criteria |
 | Architecture | [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md) | [ARCHITECTURE.en.md](ARCHITECTURE.en.md) | Components, flows, storage, decisions A1–A7, tech debt |
 | Security | [SECURITY.vi.md](SECURITY.vi.md) | [SECURITY.en.md](SECURITY.en.md) | Threat model, security invariants, abuse cases |
-| Libraries | [LIBRARIES.vi.md](LIBRARIES.vi.md) | [LIBRARIES.en.md](LIBRARIES.en.md) | Planned libraries, pin rules, candidates |
-| Build plan | [BUILD-PLAN.vi.md](BUILD-PLAN.vi.md) | [BUILD-PLAN.en.md](BUILD-PLAN.en.md) | Options compared, roadmap P0–P6, gates, risks, MVP |
+| Libraries | [LIBRARIES.vi.md](LIBRARIES.vi.md) | [LIBRARIES.en.md](LIBRARIES.en.md) | Pinned workspace libraries, pin rules, candidates |
+| Build plan | [BUILD-PLAN.vi.md](BUILD-PLAN.vi.md) | [BUILD-PLAN.en.md](BUILD-PLAN.en.md) | Options compared, roadmap P0–P6, P1 scaffold status, gates, risks, MVP |
 | Secure SDLC | [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md) | [SECURE-SDLC.en.md](SECURE-SDLC.en.md) | Risk classes, SSDLC phases and the AgentDLC 8-step (0–7) lifecycle |
 | P0 spike | [P0-SPIKE.vi.md](P0-SPIKE.vi.md) | [P0-SPIKE.en.md](P0-SPIKE.en.md) | LibreOfficeKit 26.8.3.1 spike results, measurements, findings, open items |
 | SBOM request | [SBOM-REQUEST.vi.md](SBOM-REQUEST.vi.md) | [SBOM-REQUEST.en.md](SBOM-REQUEST.en.md) | Draft request to TDF for component manifest, licence/NOTICE and source-offer information (not sent) |
+| Feature names | — | [feature-names.md](feature-names.md) | Display name and clean-room naming/asset check |
 
 Security reporting policy: [`SECURITY.md`](../SECURITY.md) (English).
 

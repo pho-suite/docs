@@ -2,7 +2,7 @@
 
 **English:** [SECURITY.en.md](SECURITY.en.md)
 
-**Cập nhật:** 2026-12-18. **Trạng thái:** mô hình dự kiến, chưa có mã nguồn. Threat model của PHO
+**Cập nhật:** 2026-12-20. **Trạng thái:** mô hình dự kiến; đã có scaffold UI Rust P1, chưa có lõi tài liệu. Threat model của PHO
 Docs, các bất biến phải giữ và nhóm abuse case để test. Quy trình làm việc ở
 [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md); báo lỗi bảo mật ở [`SECURITY.md`](../SECURITY.md) (tiếng
 Anh); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).
@@ -141,4 +141,4 @@ Anh); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).
 
 ## 5. Việc cần cải thiện đã biết
 
-Chưa có mã nguồn. Cập nhật mục này sau mỗi đợt review và ở rà soát hàng quý.
+Đã có scaffold UI P1; chưa có lõi tài liệu. Cập nhật mục này sau mỗi đợt review và ở rà soát hàng quý.

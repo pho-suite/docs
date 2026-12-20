@@ -1,0 +1,13 @@
+# Security-sensitive paths need the maintainer's review (see docs/SECURE-SDLC.vi.md).
+* @NCQH
+
+/apps/pho-docs/ @NCQH
+/crates/ui-egui/src/theme.rs @NCQH
+/.github/ @NCQH
+/scripts/ @NCQH
+/Cargo.toml @NCQH
+/Cargo.lock @NCQH
+/deny.toml @NCQH
+/SECURITY.md @NCQH
+/docs/SECURITY.vi.md @NCQH
+/docs/SECURE-SDLC.vi.md @NCQH

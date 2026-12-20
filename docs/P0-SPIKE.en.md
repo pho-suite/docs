@@ -417,7 +417,9 @@ component registration).
   dictionaries/extensions; CC-BY-SA 3.0 is no longer present after `.sor` stripping.
 - Remaining blockers are only TDF SBOM/component manifest + human legal sign-off (§7.1);
   final source-offer text/URLs and notice filtering must be confirmed against that manifest.
-  Draft TDF request (not sent): [SBOM-REQUEST.en.md](SBOM-REQUEST.en.md).
+  Draft TDF request (not sent): [SBOM-REQUEST.en.md](SBOM-REQUEST.en.md). **P1 note
+  (2026-12-20):** project work moved to the P1 Rust scaffold while P0 remains deferred with these
+  blockers open; this is not a P0 Go claim.
 
 ## 8. Kill/restart and supervisor spike (2026-12-18)
 

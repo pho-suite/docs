@@ -403,7 +403,9 @@ duyệt font/config 2B và A6 sửa application-font-only.
   CC-BY-SA 3.0 không còn sau khi strip `.sor`.
 - Blocker còn lại chỉ là SBOM/component manifest TDF + ký duyệt pháp lý của người (§7.1);
   text/URL source offer cuối và phạm vi notice phải được xác nhận với manifest đó. Bản nháp
-  yêu cầu TDF (chưa gửi): [SBOM-REQUEST.vi.md](SBOM-REQUEST.vi.md).
+  yêu cầu TDF (chưa gửi): [SBOM-REQUEST.vi.md](SBOM-REQUEST.vi.md). **Ghi chú P1 (2026-12-20):**
+  công việc chuyển sang scaffold Rust P1 khi P0 vẫn tạm gác với các blocker này còn mở; không phải
+  tuyên bố P0 Go.
 
 ## 8. Kill/restart và supervisor spike (2026-12-18)
 

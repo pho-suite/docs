@@ -15,10 +15,30 @@ you depart from a SHOULD, say so and why in the PR.
 
 ## This repository
 
-**PHO Docs** is a planned word processor for PHO Suite. Not started yet: no code, layout or build
-exists. The documentation map is [`docs/README.md`](docs/README.md); the quality and security
+**PHO Docs** is a word processor prototype for PHO Suite: **LibreOffice** is the processing core,
+the UI/UX is written in **Rust**, and the layout and behaviour follow **Microsoft Office**
+(clean-room). P0 spike results and the P1 Rust scaffold exist; the LibreOffice core is not connected
+yet. P0's final SBOM/legal review is deferred with its two blockers open (TDF SBOM/component
+manifest + human legal sign-off; see [`docs/P0-SPIKE.en.md`](docs/P0-SPIKE.en.md) §7.1); P0 Go is
+not claimed. The documentation map is [`docs/README.md`](docs/README.md); the quality and security
 process is [`docs/SECURE-SDLC.vi.md`](docs/SECURE-SDLC.vi.md)
-([English](docs/SECURE-SDLC.en.md)); add checks and paths to it as files appear.
+([English](docs/SECURE-SDLC.en.md)); naming/asset record is
+[`docs/feature-names.md`](docs/feature-names.md).
+
+Layout:
+
+- `apps/pho-docs` — eframe desktop shell (window via eframe/winit, `craft-window` frame policy
+  `policy::apply`); no document core yet.
+- `crates/ui-egui` — P1 shell only: Backstage, ribbon frame, document placeholder, status bar,
+  `craft-theme` tokens and `craft-i18n` English/Vietnamese catalogs; `Store::in_memory()` only
+  (hardened placement `Store` is an upstream craft-libs R3 prerequisite; never call `Store::at`
+  until then).
+- `scripts/` — `ui-check.sh` (raw-colour guard, i18n catalog checks, fmt, clippy, tests),
+  `security-check.sh` (`ui-check.sh` + MSRV check + `cargo deny check`), `check-i18n.py`,
+  `check-msrv.py`.
+- `spike/p0-lok/` and `sample/p0/` — P0 LOK probes, glyph fixtures and original sample documents.
+- `docs/` — product, architecture, security, libraries, build plan, Secure SDLC, P0 spike, SBOM
+  request and feature names.
 
 Decisions A1–A7 (approved 2026-12-17/18; A6 revised 2026-12-20: PHO Docs uses only audited bundled fonts under OFL 1.1/Apache-2.0, never Microsoft proprietary or GPL/LGPL/AGPL fonts; LibreOffice runs application-font-only via `SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`, no system-font use or reject, and opting into system fonts is a separate decision; A7 uses `craft-window` (frame policy, window bookkeeping/menu, placement restore) alongside eframe/winit viewports for one window per document) are in [`docs/ARCHITECTURE.vi.md`](docs/ARCHITECTURE.vi.md)
 ([English](docs/ARCHITECTURE.en.md)) §7: LibreOfficeKit through a C++ bridge process, bundled pinned
@@ -28,8 +48,8 @@ Conventions:
 
 - Topic docs come in Vietnamese and English pairs (`.vi.md` / `.en.md`), record the "Updated"
   date, describe what exists today and mark planned work as planned. Put both language links at
-  the top. Exceptions: `SECURITY.md` is English only; root `README.md` and `docs/README.md` are
-  English-only index files (both carry an "Updated" date).
+  the top. Exceptions: `SECURITY.md` is English only; `docs/feature-names.md` is the naming record;
+  root `README.md` and `docs/README.md` are English-only index files (both carry an "Updated" date).
 - Every change states its risk class (R0–R3) and follows `docs/SECURE-SDLC.vi.md`.
 - Triage review findings before fixing them. Fix only a finding that is inside the PR's stated
   scope and either contradicts an approved decision or existing code/docs, is factually wrong, or
@@ -43,5 +63,20 @@ Conventions:
 - License: PHO Docs code is `MIT OR Apache-2.0` (`LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`). Do
   not link GPL/LGPL/AGPL into project code; the bundled LibreOffice runtime follows the P0 licence
   audit (exclude GPL components, LGPL dynamic link + notice + source, MPL/CPL/CC-BY-SA/BSD/ICU/Apache/OpenLDAP notices per P0-SPIKE §7). Bundled fonts follow A6 (revised 2026-12-20): only audited OFL 1.1/Apache-2.0 bundled fonts, with licence texts, copyright notices, reserved names and pinned release + checksum; LibreOffice runs application-font-only with `SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf` (no system fonts used or rejected; opting into system fonts later is a separate decision); never Microsoft proprietary or GPL/LGPL/AGPL fonts.
-- Code rules for PHO apps (no `unsafe`, original assets recorded in `ATTRIBUTION.md`, local-first
-  data, i18n, UI design system) apply once the scaffold exists; add them here with the scaffold.
+
+Code rules and checks for the scaffold:
+
+- `#![forbid(unsafe_code)]` at every crate root and `unsafe_code = "forbid"` in workspace lints;
+  clippy `unwrap_used`/`expect_used` are denied (`clippy.toml` allows them in tests only).
+- Run `./scripts/security-check.sh` for every code change; paste real output in the PR/evidence.
+  The gate runs `scripts/ui-check.sh`, `scripts/check-msrv.py` (declared MSRV 1.98) and
+  `cargo deny check` (licences, advisories, bans, sources). CI runs the same checks.
+- Raw `Color32::from_*` colours are allowed only in `crates/ui-egui/src/theme.rs`; screens use
+  `theme::tokens`. User-facing strings go through `i18n::t`/`i18n::tf` with a Vietnamese row in
+  `crates/ui-egui/i18n/vi/pho-docs.tsv`; missing rows fall back to English.
+- Assets and dependency provenance are recorded in `ATTRIBUTION.md`, `NOTICE`, `docs/LIBRARIES.*`
+  and `Cargo.lock`; never add a dependency or change a pin in an ordinary code PR (R3, human only).
+- P1 shell has no document core and no LibreOfficeKit integration. When the core/launcher is added
+  it must pass `SAL_NON_APPLICATION_FONT_USE=1` and
+  `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf` (A6), keep placement in memory until the
+  hardened `Store` rev lands, and follow the file/process invariants in `docs/SECURITY.*`.
