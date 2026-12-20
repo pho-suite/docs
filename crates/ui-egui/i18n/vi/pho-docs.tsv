@@ -1,28 +1,83 @@
 @id	language.name	Tiếng Việt
 	File	Tệp
-	Back	Quay lại
-	Backstage	Backstage
-	New	Mới
 	Open	Mở
-	Info	Thông tin
 	Save	Lưu
 	Save As	Lưu thành
-	Print	In
 	Export PDF	Xuất PDF
-	Options	Tuỳ chọn
-	Recent	Gần đây
-	Home	Trang đầu
-	Insert	Chèn
-	Layout	Bố cục
-	References	Tham chiếu
-	Review	Xem lại
-	View	Xem
-	This ribbon is a P1 placeholder; {tab} commands arrive in P3/P4.	Ribbon này là placeholder P1; lệnh {tab} sẽ có ở P3/P4.
-	P1 shell only: no document is open.	Chỉ là shell P1: chưa có tài liệu nào được mở.
-	Document canvas will sit here after P2 connects the LibreOffice core.	Vùng tài liệu sẽ ở đây sau khi P2 kết nối lõi LibreOffice.
 	Ready	Sẵn sàng
 	Page {page} of {count}	Trang {page}/{count}
 	Language	Ngôn ngữ
 	English	Tiếng Anh
 	Tiếng Việt	Tiếng Việt
-	Backstage is the File view: New, Open, Info, Save, Save As, Print, Export PDF, Options and Recent arrive with the document core.	Backstage là màn File: Mới, Mở, Thông tin, Lưu, Lưu thành, In, Xuất PDF, Tuỳ chọn và Gần đây sẽ có khi lõi tài liệu xuất hiện.
+	A recovery draft exists for this document. Restoring drafts into the editor is deferred; the draft is kept until a successful save or explicit discard.	Đã có bản nháp khôi phục cho tài liệu này. Việc khôi phục bản nháp vào trình soạn thảo sẽ làm sau; bản nháp được giữ đến khi lưu thành công hoặc bỏ rõ ràng.
+	Absolute destination path	Đường dẫn đích tuyệt đối
+	Absolute path to an ODT, DOCX, RTF or TXT file	Đường dẫn tuyệt đối tới tệp ODT, DOCX, RTF hoặc TXT
+	Automatic reopen is paused after repeated core stops. Close the window and reopen the document after checking the recovery draft.	Tự động mở lại đã tạm dừng sau nhiều lần lõi dừng. Hãy đóng cửa sổ và mở lại tài liệu sau khi kiểm tra bản nháp khôi phục.
+	Bold	Đậm
+	Cancel	Huỷ
+	Close all document windows to exit PHO Docs.	Đóng tất cả cửa sổ tài liệu để thoát PHO Docs.
+	Copy	Sao chép
+	Could not open document	Không mở được tài liệu
+	Cut	Cắt
+	Discard	Không lưu
+	Discard recovery draft	Bỏ bản nháp khôi phục
+	Document canvas	Vùng tài liệu
+	Document core stopped	Lõi tài liệu đã dừng
+	Document core stopped repeatedly	Lõi tài liệu dừng liên tiếp
+	Document operation failed	Thao tác tài liệu thất bại
+	Document path	Đường dẫn tài liệu
+	Enter the absolute path of an ODT, DOCX, RTF or TXT document.	Nhập đường dẫn tuyệt đối của tài liệu ODT, DOCX, RTF hoặc TXT.
+	Exported PDF	Đã xuất PDF
+	Italic	Nghiêng
+	Modified	Đã sửa
+	No document is open.	Chưa mở tài liệu nào.
+	No document path	Chưa có đường dẫn tài liệu
+	Only part of the document is rendered (tile limit).	Chỉ một phần tài liệu được hiển thị (giới hạn tile).
+	Open a document in its own window. Editing, tile rendering, Save and Export PDF use the local document core.	Mở tài liệu trong cửa sổ riêng. Chỉnh sửa, hiển thị tile, Lưu và Xuất PDF dùng lõi tài liệu cục bộ.
+	Open documents	Tài liệu đang mở
+	Open sample	Mở mẫu
+	Recovery draft available	Có bản nháp khôi phục
+	Recovery draft discarded	Đã bỏ bản nháp khôi phục
+	Recovery draft warning	Cảnh báo bản nháp khôi phục
+	Redo	Làm lại
+	Sample document unavailable	Không có tài liệu mẫu
+	Save changes to {name} before closing?	Lưu thay đổi vào {name} trước khi đóng?
+	Saved	Đã lưu
+	Select All	Chọn tất cả
+	Source file changed	Tệp gốc đã thay đổi
+	The bundled sample document could not be located.	Không tìm thấy tài liệu mẫu đi kèm.
+	The document core stopped unexpectedly. A recovery draft is kept when possible; restarting the core is not implemented yet. Close the window and reopen the document.	Lõi tài liệu dừng bất ngờ. Bản nháp khôi phục được giữ khi có thể; khởi động lại lõi chưa được làm. Hãy đóng cửa sổ và mở lại tài liệu.
+	The document could not be opened: {detail}	Không thể mở tài liệu: {detail}
+	The file on disk changed after it was opened. Overwriting is blocked to protect the external changes. Use Save As to keep your work in a new file; your recovery draft is kept.	Tệp trên đĩa đã thay đổi sau khi mở. Ghi đè bị chặn để bảo vệ thay đổi bên ngoài. Hãy dùng Lưu thành để giữ công việc trong tệp mới; bản nháp khôi phục của bạn được giữ.
+	The operation failed: {detail}	Thao tác thất bại: {detail}
+	The recovery draft could not be written: {detail}	Không ghi được bản nháp khôi phục: {detail}
+	Underline	Gạch chân
+	Undo	Hoàn tác
+	Unsaved changes	Thay đổi chưa lưu
+	Zoom in	Phóng to
+	Zoom out	Thu nhỏ
+	Zoom {percent}%	Thu phóng {percent}%
+	Back	Quay lại
+	Back to document	Quay lại tài liệu
+	Backstage is the File view: open, save, export and see document information.	Backstage là màn File: mở, lưu, xuất và xem thông tin tài liệu.
+	Full ribbon commands and contextual tabs are planned for P3/P4.	Lệnh ribbon đầy đủ và contextual tab dự kiến ở P3/P4.
+	Home	Trang đầu
+	Info	Thông tin
+	Insert	Chèn
+	Layout	Bố cục
+	New	Mới
+	New documents are planned for P3/P4.	Tạo tài liệu mới dự kiến ở P3/P4.
+	Open a document from its absolute path.	Mở tài liệu từ đường dẫn tuyệt đối của nó.
+	Options	Tuỳ chọn
+	Options are planned for P3/P4.	Tuỳ chọn dự kiến ở P3/P4.
+	PHO Docs prototype: P2 slice 3b, Office-style clean-room shell.	Nguyên mẫu PHO Docs: P2 slice 3b, shell Office-style clean-room.
+	Print	In
+	Printing is planned for P3/P4; use Export PDF for now.	In dự kiến ở P3/P4; tạm thời dùng Xuất PDF.
+	Recent	Gần đây
+	References	Tham chiếu
+	Review	Xem lại
+	Save changes to the original file.	Lưu thay đổi vào tệp gốc.
+	Saving and export need an open document.	Lưu và xuất cần một tài liệu đang mở.
+	The {tab} ribbon is planned for P3/P4. Home has the working prototype commands.	Ribbon {tab} dự kiến ở P3/P4. Tab Trang đầu có các lệnh nguyên mẫu đang chạy.
+	View	Xem
+	Words: —	Từ: —

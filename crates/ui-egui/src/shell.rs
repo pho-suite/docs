@@ -1,220 +1,1061 @@
-//! P1 desktop shell: Backstage, ribbon frame, document placeholder and status bar.
-//!
-//! P1 deliberately has no document core, no LibreOfficeKit bridge and no file I/O.
+//! Desktop workspace: Home/Backstage window, one native window per document, tile canvas and
+//! engine dialogs. One document window owns one `Session`/core process (A4).
+
+use std::path::{Component, Path, PathBuf};
+use std::time::Instant;
 
 use egui::{Align, Layout, RichText, Ui};
+use pho_docs_engine::{EngineConfig, EngineError};
+use pho_docs_protocol::{KeyEventKind, MouseEventKind};
 use pho_theme::ControlSize;
 use pho_ui::buttons::Button;
-use pho_ui::contract::{Props as _, Show as _};
+use pho_ui::contract::{Bind, Pad, Props as _, Show as _, ShowContainer as _};
+use pho_ui::dialog::{Alert, Dialog};
+use pho_ui::shell::embed::CloseDecision;
 use pho_ui::style::Variant;
+use pho_window::{Document, WindowId, WindowList, WindowMenu};
 
+use crate::document::{AUTOSAVE_DELAY, BackstagePage, DocumentWindow, Notice, PathPanelKind, RibbonTab, TWIPS_PER_PIXEL, key_edits, lok_key_code};
 use crate::i18n;
 use crate::theme;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RibbonTab {
-    Home,
-    Insert,
-    Layout,
-    References,
-    Review,
-    View,
-}
-
-impl RibbonTab {
-    const ALL: [RibbonTab; 6] = [RibbonTab::Home, RibbonTab::Insert, RibbonTab::Layout, RibbonTab::References, RibbonTab::Review, RibbonTab::View];
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Home => i18n::t("Home"),
-            Self::Insert => i18n::t("Insert"),
-            Self::Layout => i18n::t("Layout"),
-            Self::References => i18n::t("References"),
-            Self::Review => i18n::t("Review"),
-            Self::View => i18n::t("View"),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BackstagePage {
-    Home,
-    New,
-    Open,
-    Info,
-    Save,
-    SaveAs,
-    Print,
-    ExportPdf,
-    Options,
-    Recent,
-}
-
-impl BackstagePage {
-    const ALL: [BackstagePage; 10] = [
-        BackstagePage::Home,
-        BackstagePage::New,
-        BackstagePage::Open,
-        BackstagePage::Info,
-        BackstagePage::Save,
-        BackstagePage::SaveAs,
-        BackstagePage::Print,
-        BackstagePage::ExportPdf,
-        BackstagePage::Options,
-        BackstagePage::Recent,
-    ];
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Home => i18n::t("Home"),
-            Self::New => i18n::t("New"),
-            Self::Open => i18n::t("Open"),
-            Self::Info => i18n::t("Info"),
-            Self::Save => i18n::t("Save"),
-            Self::SaveAs => i18n::t("Save As"),
-            Self::Print => i18n::t("Print"),
-            Self::ExportPdf => i18n::t("Export PDF"),
-            Self::Options => i18n::t("Options"),
-            Self::Recent => i18n::t("Recent"),
-        }
-    }
-}
-
-pub(crate) struct Shell {
-    backstage: bool,
+/// The root window is the Home/Backstage launcher; each document gets its own viewport.
+pub(crate) struct Workspace {
+    windows: WindowList<DocumentWindow>,
+    next_session: u64,
+    config_override: Option<EngineConfig>,
+    path_input: String,
+    initial_path: Option<PathBuf>,
+    started: bool,
+    exit_requested: bool,
+    exit_focus_sent: bool,
+    root_dialog: Option<Notice>,
+    root_status: Option<String>,
     backstage_page: BackstagePage,
-    tab: RibbonTab,
 }
 
-impl Shell {
-    pub(crate) fn new() -> Self {
-        Self { backstage: false, backstage_page: BackstagePage::Home, tab: RibbonTab::Home }
+impl Workspace {
+    pub(crate) fn new(initial_path: Option<PathBuf>, config_override: Option<EngineConfig>) -> Self {
+        Self {
+            windows: WindowList::new(),
+            next_session: 0,
+            config_override,
+            path_input: String::new(),
+            initial_path,
+            started: false,
+            exit_requested: false,
+            exit_focus_sent: false,
+            root_dialog: None,
+            root_status: None,
+            backstage_page: BackstagePage::Home,
+        }
     }
 
+    /// Runs startup (CLI/sample open), draws the root Home window and shows each document viewport.
     pub(crate) fn show(&mut self, ui: &mut Ui) {
-        if self.backstage {
-            self.show_backstage(ui);
+        self.startup();
+        let ctx = ui.ctx().clone();
+        self.show_root(ui);
+        self.show_documents(&ctx);
+    }
+
+    fn startup(&mut self) {
+        if self.started {
+            return;
+        }
+        self.started = true;
+        if let Some(path) = self.initial_path.take()
+            && let Err(error) = self.open_path(&path)
+        {
+            self.root_dialog = Some(open_error_notice(error));
+        }
+    }
+
+    /// Whether the root window may close. With open documents the close is held and focused so
+    /// each document window asks about unsaved changes safely.
+    pub(crate) fn root_close_decision(&mut self) -> CloseDecision {
+        if self.windows.is_empty() {
+            CloseDecision::Close
         } else {
-            self.show_shell(ui);
+            self.exit_requested = true;
+            CloseDecision::Hold
         }
     }
 
-    fn show_shell(&mut self, ui: &mut Ui) {
-        let tokens = theme::tokens(ui);
-        let mut open_backstage = false;
+    fn window_menu(&self) -> WindowMenu {
+        WindowMenu::new(&self.windows, |_, doc| Document { key: doc.session_id.clone(), name: doc.name.clone(), dirty: doc.is_dirty() })
+    }
 
-        egui::Panel::top("pho-docs-top").exact_size(theme::size::TOP_BAR).show_separator_line(false).show(ui, |ui| {
+    fn open_path(&mut self, path: &Path) -> Result<WindowId, EngineError> {
+        let absolute = absolute_path(path)?;
+        let config = match &self.config_override {
+            Some(config) => config.clone(),
+            None => resolve_config()?,
+        };
+        let session_id = format!("pho-docs-{}-{}", std::process::id(), self.next_session);
+        self.next_session = self.next_session.saturating_add(1);
+        let document = DocumentWindow::open(config, session_id, &absolute)?;
+        let id = self.windows.open(document);
+        self.root_status = None;
+        Ok(id)
+    }
+
+    fn open_input(&mut self) {
+        let trimmed = self.path_input.trim().to_owned();
+        if trimmed.is_empty() {
+            self.root_dialog = Some(Notice {
+                title: i18n::t("No document path").to_owned(),
+                body: i18n::t("Enter the absolute path of an ODT, DOCX, RTF or TXT document.").to_owned(),
+            });
+            return;
+        }
+        match self.open_path(Path::new(&trimmed)) {
+            Ok(_) => self.path_input.clear(),
+            Err(error) => self.root_dialog = Some(open_error_notice(error)),
+        }
+    }
+
+    fn open_sample(&mut self) {
+        let Some(path) = sample_document() else {
+            self.root_dialog = Some(Notice {
+                title: i18n::t("Sample document unavailable").to_owned(),
+                body: i18n::t("The bundled sample document could not be located.").to_owned(),
+            });
+            return;
+        };
+        if let Err(error) = self.open_path(&path) {
+            self.root_dialog = Some(open_error_notice(error));
+        }
+    }
+
+    fn show_root(&mut self, ui: &mut Ui) {
+        let tokens = theme::tokens(ui);
+        let mut open_input = false;
+        let mut open_sample = false;
+        let mut focus: Option<WindowId> = None;
+        let menu = self.window_menu();
+        let language = i18n::language();
+        let next_language = if language == "vi" { "en" } else { "vi" };
+        let language_label = if language == "vi" { i18n::t("Tiếng Việt") } else { i18n::t("English") };
+        let page = self.backstage_page;
+        let mut new_page: Option<BackstagePage> = None;
+
+        egui::Panel::top("pho-docs-root-top").exact_size(theme::size::TOP_BAR).show_separator_line(false).show(ui, |ui| {
             ui.horizontal_centered(|ui| {
-                if button(ui, i18n::t("File"), Variant::PRIMARY) {
-                    open_backstage = true;
-                }
-                ui.add_space(theme::spacing::MD);
                 ui.label(RichText::new("PHO Docs").strong().color(tokens.text_primary));
-            });
-        });
-        if open_backstage {
-            self.backstage = true;
-            ui.ctx().request_repaint();
-            return;
-        }
-
-        egui::Panel::top("pho-docs-tabs").exact_size(theme::size::TAB_BAR).show_separator_line(true).show(ui, |ui| {
-            ui.horizontal_centered(|ui| {
-                for tab in RibbonTab::ALL {
-                    let variant = if tab == self.tab { Variant::PRIMARY } else { Variant::GHOST };
-                    if button(ui, tab.label(), variant) {
-                        self.tab = tab;
-                    }
-                }
-            });
-        });
-
-        egui::Panel::top("pho-docs-ribbon").exact_size(theme::size::RIBBON).show_separator_line(true).show(ui, |ui| {
-            ui.vertical(|ui| {
-                ui.add_space(theme::spacing::SM);
-                ui.label(RichText::new(self.tab.label()).strong().color(tokens.text_primary));
-                ui.label(
-                    RichText::new(i18n::tf("This ribbon is a P1 placeholder; {tab} commands arrive in P3/P4.", &[("tab", self.tab.label())]))
-                        .color(tokens.text_secondary),
-                );
-            });
-        });
-
-        self.show_status_bar(ui);
-
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(tokens.surface)).show(ui, |ui| {
-            ui.centered_and_justified(|ui| {
-                ui.vertical_centered(|ui| {
-                    ui.add_space(theme::spacing::XL);
-                    ui.heading(i18n::t("P1 shell only: no document is open."));
-                    ui.label(i18n::t("Document canvas will sit here after P2 connects the LibreOffice core."));
-                });
-            });
-        });
-    }
-
-    fn show_backstage(&mut self, ui: &mut Ui) {
-        let tokens = theme::tokens(ui);
-        let mut close = false;
-
-        egui::Panel::top("pho-docs-backstage-top").exact_size(theme::size::TOP_BAR).show_separator_line(false).show(ui, |ui| {
-            ui.horizontal_centered(|ui| {
-                if button(ui, i18n::t("Back"), Variant::GHOST) {
-                    close = true;
-                }
-                ui.add_space(theme::spacing::MD);
-                ui.label(RichText::new(i18n::t("Backstage")).strong().color(tokens.text_primary));
-            });
-        });
-        if close {
-            self.backstage = false;
-            ui.ctx().request_repaint();
-            return;
-        }
-
-        egui::Panel::left("pho-docs-backstage-nav").exact_size(theme::size::NAV).resizable(false).show_separator_line(true).show(ui, |ui| {
-            ui.vertical(|ui| {
-                ui.add_space(theme::spacing::SM);
-                for page in BackstagePage::ALL {
-                    let variant = if page == self.backstage_page { Variant::PRIMARY } else { Variant::GHOST };
-                    if button(ui, page.label(), variant) {
-                        self.backstage_page = page;
-                    }
-                }
-            });
-        });
-
-        egui::CentralPanel::default().show(ui, |ui| {
-            ui.vertical(|ui| {
-                ui.add_space(theme::spacing::XL);
-                ui.heading(self.backstage_page.label());
-                ui.add_space(theme::spacing::SM);
-                ui.label(i18n::t("Backstage is the File view: New, Open, Info, Save, Save As, Print, Export PDF, Options and Recent arrive with the document core."));
-            });
-        });
-    }
-
-    fn show_status_bar(&mut self, ui: &mut Ui) {
-        egui::Panel::bottom("pho-docs-status").exact_size(theme::size::STATUS_BAR).show_separator_line(true).show(ui, |ui| {
-            ui.horizontal_centered(|ui| {
-                ui.label(i18n::t("Ready"));
-                ui.separator();
-                ui.label(i18n::tf("Page {page} of {count}", &[("page", "1"), ("count", "1")]));
+                ui.label(RichText::new(i18n::t("File")).color(tokens.text_secondary));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let code = i18n::language();
-                    let next = if code == "vi" { "en" } else { "vi" };
-                    let label = if code == "vi" { i18n::t("Tiếng Việt") } else { i18n::t("English") };
-                    let tip = i18n::t("Language");
-                    let output = Button::new(label).variant(Variant::GHOST).size(ControlSize::Sm).show(ui);
+                    let output = Button::new(language_label).variant(Variant::GHOST).size(ControlSize::Sm).show(ui);
                     let clicked = output.clicked();
-                    output.response.on_hover_text(tip);
-                    if clicked && i18n::set_language(next) {
-                        crate::install_ui_fonts(ui.ctx(), next);
+                    output.response.on_hover_text(i18n::t("Language"));
+                    if clicked && i18n::set_language(next_language) {
+                        crate::install_ui_fonts(ui.ctx(), next_language);
                         ui.ctx().request_repaint();
                     }
                 });
             });
         });
+
+        egui::Panel::left("pho-docs-root-nav").exact_size(theme::size::NAV).resizable(false).show_separator_line(true).show(ui, |ui| {
+            ui.add_space(theme::spacing::SM);
+            ui.vertical(|ui| {
+                for entry in BackstagePage::ALL {
+                    let variant = if entry == page { Variant::PRIMARY } else { Variant::GHOST };
+                    if button(ui, entry.label(), variant) {
+                        new_page = Some(entry);
+                    }
+                }
+            });
+        });
+
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(tokens.surface)).show(ui, |ui| {
+            ui.add_space(theme::spacing::XL);
+            match page {
+                BackstagePage::Home => {
+                    ui.heading("PHO Docs");
+                    ui.label(
+                        RichText::new(i18n::t(
+                            "Open a document in its own window. Editing, tile rendering, Save and Export PDF use the local document core.",
+                        ))
+                        .color(tokens.text_secondary),
+                    );
+                    ui.add_space(theme::spacing::MD);
+                    if button(ui, i18n::t("Open"), Variant::PRIMARY) {
+                        new_page = Some(BackstagePage::Open);
+                    }
+                    if button(ui, i18n::t("Open sample"), Variant::GHOST) {
+                        open_sample = true;
+                    }
+                    if let Some(status) = &self.root_status {
+                        ui.label(RichText::new(status).color(tokens.text_secondary));
+                    }
+                    if self.exit_requested {
+                        ui.add_space(theme::spacing::MD);
+                        ui.label(RichText::new(i18n::t("Close all document windows to exit PHO Docs.")).color(tokens.text_secondary));
+                    }
+                }
+                BackstagePage::New => {
+                    ui.heading(i18n::t("New"));
+                    ui.label(RichText::new(i18n::t("New documents are planned for P3/P4.")).color(tokens.text_secondary));
+                }
+                BackstagePage::Open => {
+                    ui.heading(i18n::t("Open"));
+                    ui.label(RichText::new(i18n::t("Open a document from its absolute path.")).color(tokens.text_secondary));
+                    ui.add_space(theme::spacing::SM);
+                    ui.label(RichText::new(i18n::t("Document path")).strong().color(tokens.text_primary));
+                    ui.horizontal(|ui| {
+                        let response = ui.add(
+                            egui::TextEdit::singleline(&mut self.path_input)
+                                .desired_width(520.0)
+                                .hint_text(i18n::t("Absolute path to an ODT, DOCX, RTF or TXT file")),
+                        );
+                        if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                            open_input = true;
+                        }
+                        if button(ui, i18n::t("Open"), Variant::PRIMARY) {
+                            open_input = true;
+                        }
+                        if button(ui, i18n::t("Open sample"), Variant::GHOST) {
+                            open_sample = true;
+                        }
+                    });
+                }
+                BackstagePage::Recent => {
+                    ui.heading(i18n::t("Recent"));
+                    ui.label(RichText::new(i18n::t("Open documents")).strong().color(tokens.text_primary));
+                    if menu.entries().is_empty() {
+                        ui.label(RichText::new(i18n::t("No document is open.")).color(tokens.text_secondary));
+                    }
+                    for entry in menu.entries() {
+                        let label = if entry.dirty { format!("{} *", entry.title) } else { entry.title.clone() };
+                        let variant = if entry.active { Variant::PRIMARY } else { Variant::GHOST };
+                        if button(ui, &label, variant) {
+                            focus = Some(entry.id);
+                        }
+                    }
+                }
+                BackstagePage::Info => {
+                    ui.heading(i18n::t("Info"));
+                    ui.label(RichText::new(i18n::t("PHO Docs prototype: P2 slice 3b, Office-style clean-room shell.")).color(tokens.text_secondary));
+                }
+                BackstagePage::Save | BackstagePage::SaveAs | BackstagePage::Print | BackstagePage::ExportPdf => {
+                    ui.heading(page.label());
+                    ui.label(RichText::new(i18n::t("Saving and export need an open document.")).color(tokens.text_secondary));
+                    if button(ui, i18n::t("Open"), Variant::PRIMARY) {
+                        new_page = Some(BackstagePage::Open);
+                    }
+                }
+                BackstagePage::Options => {
+                    ui.heading(i18n::t("Options"));
+                    ui.label(RichText::new(i18n::t("Options are planned for P3/P4.")).color(tokens.text_secondary));
+                }
+            }
+        });
+
+        if let Some(page) = new_page {
+            self.backstage_page = page;
+        }
+        if let Some(id) = focus {
+            self.windows.focus(id);
+            if let Some(document) = self.windows.get(id) {
+                ui.ctx().send_viewport_cmd_to(document.viewport_id, egui::ViewportCommand::Focus);
+            }
+        }
+        if open_input {
+            self.open_input();
+        }
+        if open_sample {
+            self.open_sample();
+        }
+        if self.exit_requested {
+            if self.windows.is_empty() {
+                self.exit_requested = false;
+                self.exit_focus_sent = false;
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            } else if !self.exit_focus_sent {
+                self.exit_focus_sent = true;
+                let id = self.windows.active().or_else(|| self.windows.ids().next());
+                if let Some(id) = id {
+                    self.windows.focus(id);
+                    if let Some(document) = self.windows.get(id) {
+                        ui.ctx().send_viewport_cmd_to(document.viewport_id, egui::ViewportCommand::Focus);
+                    }
+                }
+            }
+        }
+        if let Some(notice) = self.root_dialog.clone() {
+            let output = Alert::new(notice.title, notice.body).show(ui);
+            if output.closed.is_some() {
+                self.root_dialog = None;
+            }
+        }
+    }
+
+    fn show_documents(&mut self, ctx: &egui::Context) {
+        let menu = self.window_menu();
+        let mut actions: Vec<(WindowId, DocAction)> = Vec::new();
+        for (id, document) in self.windows.iter_mut() {
+            let title = document.window_title();
+            if document.last_title.as_deref() != Some(title.as_str()) {
+                ctx.send_viewport_cmd_to(document.viewport_id, egui::ViewportCommand::Title(title.clone()));
+                document.last_title = Some(title.clone());
+            }
+            let viewport_id = document.viewport_id;
+            let mut builder = egui::ViewportBuilder::default()
+                .with_app_id(crate::APP_ID)
+                .with_title(title)
+                .with_inner_size([1100.0, 800.0])
+                .with_min_inner_size([640.0, 480.0]);
+            if document.activate_once {
+                builder = builder.with_active(true);
+                document.activate_once = false;
+            }
+            ctx.show_viewport_immediate(viewport_id, builder, |ui, _class| {
+                if let Some(action) = show_document(document, ui, &menu) {
+                    actions.push((id, action));
+                }
+            });
+        }
+        for (id, action) in actions {
+            match action {
+                DocAction::Close => self.close_window(ctx, id),
+                DocAction::OpenPath(path) => match self.open_path(&path) {
+                    Ok(_) => {}
+                    Err(error) => {
+                        if let Some(document) = self.windows.get_mut(id) {
+                            document.handle_error(error);
+                        }
+                    }
+                },
+                DocAction::Focus(target) => {
+                    let viewport = self.windows.get_mut(target).map(|document| {
+                        document.activate_once = false;
+                        document.viewport_id
+                    });
+                    if let Some(viewport) = viewport {
+                        self.windows.focus(target);
+                        ctx.send_viewport_cmd_to(viewport, egui::ViewportCommand::Focus);
+                    }
+                }
+            }
+        }
+        if self.exit_requested && self.windows.is_empty() {
+            self.exit_requested = false;
+            self.exit_focus_sent = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    fn close_window(&mut self, ctx: &egui::Context, id: WindowId) {
+        let Some(closed) = self.windows.close(id) else { return };
+        let mut document = closed.data;
+        ctx.send_viewport_cmd_to(document.viewport_id, egui::ViewportCommand::Close);
+        document.close();
+        if let Some(next) = closed.focus
+            && let Some(next_viewport) = self.windows.get(next).map(|document| document.viewport_id)
+        {
+            self.windows.focus(next);
+            ctx.send_viewport_cmd_to(next_viewport, egui::ViewportCommand::Focus);
+        }
+    }
+}
+
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        let ids: Vec<WindowId> = self.windows.ids().collect();
+        for id in ids {
+            if let Some(closed) = self.windows.close(id) {
+                let mut document = closed.data;
+                document.close();
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum DocAction {
+    Close,
+    OpenPath(PathBuf),
+    Focus(WindowId),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ToolbarAction {
+    Save,
+    SaveAs,
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    SelectAll,
+    Bold,
+    Italic,
+    Underline,
+    ZoomOut,
+    ZoomIn,
+    DiscardDraft,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UnsavedChoice {
+    Save,
+    Discard,
+    Cancel,
+}
+
+enum CloseReply {
+    Open,
+    Dismissed,
+    Picked(UnsavedChoice),
+}
+
+fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) -> Option<DocAction> {
+    let tokens = theme::tokens(ui);
+
+    if ui.input(|input| input.viewport().close_requested()) {
+        if document.is_dirty() {
+            if !document.close_dialog {
+                document.close_dialog = true;
+            }
+            ui.ctx().send_viewport_cmd_to(document.viewport_id, egui::ViewportCommand::CancelClose);
+        } else {
+            return Some(DocAction::Close);
+        }
+    }
+
+    if let Some(page) = document.backstage {
+        let action = show_backstage(document, page, ui, menu);
+        run_autosave_if_due(document, ui);
+        let close = show_overlays(document, ui);
+        return close.or(action);
+    }
+
+    let mut toolbar: Option<ToolbarAction> = None;
+    let mut tab_request: Option<RibbonTab> = None;
+    let mut backstage_request: Option<BackstagePage> = None;
+    let active_tab = document.active_tab;
+
+    // Office-style Quick Access Toolbar row (top of the document window).
+    egui::Panel::top(("pho-docs-doc-qat", &document.session_id)).exact_size(theme::size::TOP_BAR).show_separator_line(false).show(ui, |ui| {
+        ui.horizontal_centered(|ui| {
+            ui.label(RichText::new(&document.name).strong().color(tokens.text_primary));
+            ui.separator();
+            if button(ui, i18n::t("Save"), Variant::PRIMARY) {
+                toolbar = Some(ToolbarAction::Save);
+            }
+            if button(ui, i18n::t("Undo"), Variant::GHOST) {
+                toolbar = Some(ToolbarAction::Undo);
+            }
+            if button(ui, i18n::t("Redo"), Variant::GHOST) {
+                toolbar = Some(ToolbarAction::Redo);
+            }
+            if document.is_dirty() {
+                ui.label(RichText::new(i18n::t("Modified")).color(tokens.text_secondary));
+            }
+        });
+    });
+
+    // Ribbon tab row: File opens Backstage; other tabs select the ribbon.
+    egui::Panel::top(("pho-docs-doc-tabs", &document.session_id)).exact_size(theme::size::TAB_BAR).show_separator_line(true).show(ui, |ui| {
+        ui.horizontal_centered(|ui| {
+            if button(ui, i18n::t("File"), Variant::GHOST) {
+                backstage_request = Some(BackstagePage::Home);
+            }
+            for tab in RibbonTab::ALL {
+                let variant = if tab == active_tab { Variant::PRIMARY } else { Variant::GHOST };
+                if button(ui, tab.label(), variant) {
+                    tab_request = Some(tab);
+                }
+            }
+        });
+    });
+
+    // Ribbon body: Home carries the working prototype commands; other tabs are frames for P3/P4.
+    egui::Panel::top(("pho-docs-doc-ribbon", &document.session_id)).exact_size(theme::size::RIBBON).show_separator_line(true).show(ui, |ui| {
+        ui.add_space(theme::spacing::XS);
+        match active_tab {
+            RibbonTab::Home => {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(i18n::t("Home")).strong().color(tokens.text_primary));
+                    if button(ui, i18n::t("Bold"), Variant::GHOST) {
+                        toolbar = Some(ToolbarAction::Bold);
+                    }
+                    if button(ui, i18n::t("Italic"), Variant::GHOST) {
+                        toolbar = Some(ToolbarAction::Italic);
+                    }
+                    if button(ui, i18n::t("Underline"), Variant::GHOST) {
+                        toolbar = Some(ToolbarAction::Underline);
+                    }
+                    ui.separator();
+                    if button(ui, i18n::t("Cut"), Variant::GHOST) {
+                        toolbar = Some(ToolbarAction::Cut);
+                    }
+                    if button(ui, i18n::t("Copy"), Variant::GHOST) {
+                        toolbar = Some(ToolbarAction::Copy);
+                    }
+                    if button(ui, i18n::t("Select All"), Variant::GHOST) {
+                        toolbar = Some(ToolbarAction::SelectAll);
+                    }
+                    ui.separator();
+                    if button(ui, i18n::t("Undo"), Variant::GHOST) {
+                        toolbar = Some(ToolbarAction::Undo);
+                    }
+                    if button(ui, i18n::t("Redo"), Variant::GHOST) {
+                        toolbar = Some(ToolbarAction::Redo);
+                    }
+                    ui.separator();
+                    if button(ui, i18n::t("Zoom out"), Variant::GHOST) {
+                        toolbar = Some(ToolbarAction::ZoomOut);
+                    }
+                    let percent = (document.zoom * 100.0).round() as i32;
+                    let percent_text = percent.to_string();
+                    ui.label(i18n::tf("Zoom {percent}%", &[("percent", &percent_text)]));
+                    if button(ui, i18n::t("Zoom in"), Variant::GHOST) {
+                        toolbar = Some(ToolbarAction::ZoomIn);
+                    }
+                    if document.recovery_draft_exists() && button(ui, i18n::t("Discard recovery draft"), Variant::GHOST) {
+                        toolbar = Some(ToolbarAction::DiscardDraft);
+                    }
+                });
+                ui.label(RichText::new(i18n::t("Full ribbon commands and contextual tabs are planned for P3/P4.")).color(tokens.text_secondary));
+            }
+            tab => {
+                ui.label(RichText::new(tab.label()).strong().color(tokens.text_primary));
+                ui.label(
+                    RichText::new(i18n::tf(
+                        "The {tab} ribbon is planned for P3/P4. Home has the working prototype commands.",
+                        &[("tab", tab.label())],
+                    ))
+                    .color(tokens.text_secondary),
+                );
+            }
+        }
+        ui.add_space(theme::spacing::XS);
+    });
+
+    if let Some(tab) = tab_request {
+        document.active_tab = tab;
+        ui.ctx().request_repaint();
+    }
+    if let Some(page) = backstage_request {
+        document.open_backstage(page);
+        ui.ctx().request_repaint();
+        return None;
+    }
+    if let Some(action) = toolbar
+        && let Some(close) = apply_toolbar_action(document, action, ui.ctx())
+    {
+        return Some(close);
+    }
+    if document.backstage.is_some() {
+        ui.ctx().request_repaint();
+        return None;
+    }
+
+    // Status bar: status, page, words, zoom, language and dirty state.
+    egui::Panel::bottom(("pho-docs-doc-status", &document.session_id)).exact_size(theme::size::STATUS_BAR).show_separator_line(true).show(ui, |ui| {
+        ui.horizontal_centered(|ui| {
+            let status = document.status.clone().unwrap_or_else(|| i18n::t("Ready").to_owned());
+            ui.label(status);
+            ui.separator();
+            ui.label(i18n::tf("Page {page} of {count}", &[("page", "1"), ("count", "1")]));
+            ui.separator();
+            ui.label(i18n::t("Words: —"));
+            ui.separator();
+            let percent = (document.zoom * 100.0).round() as i32;
+            let percent_text = percent.to_string();
+            ui.label(i18n::tf("Zoom {percent}%", &[("percent", &percent_text)]));
+            ui.separator();
+            let language = i18n::language();
+            let next_language = if language == "vi" { "en" } else { "vi" };
+            let language_label = if language == "vi" { i18n::t("Tiếng Việt") } else { i18n::t("English") };
+            let output = Button::new(language_label).variant(Variant::GHOST).size(ControlSize::Sm).show(ui);
+            let clicked = output.clicked();
+            output.response.on_hover_text(i18n::t("Language"));
+            if clicked && i18n::set_language(next_language) {
+                crate::install_ui_fonts(ui.ctx(), next_language);
+                ui.ctx().request_repaint();
+            }
+            ui.separator();
+            if document.is_dirty() {
+                ui.label(RichText::new(i18n::t("Modified")).color(tokens.text_secondary));
+            } else {
+                ui.label(i18n::t("Saved"));
+            }
+            if document.tile_truncated {
+                ui.separator();
+                ui.label(RichText::new(i18n::t("Only part of the document is rendered (tile limit).")).color(tokens.text_secondary));
+            }
+        });
+    });
+
+    egui::CentralPanel::default().frame(egui::Frame::new().fill(tokens.surface)).show(ui, |ui| {
+        render_canvas(document, ui);
+    });
+
+    run_autosave_if_due(document, ui);
+    show_overlays(document, ui)
+}
+
+fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut Ui, menu: &WindowMenu) -> Option<DocAction> {
+    let tokens = theme::tokens(ui);
+    let mut leave = false;
+    let mut new_page: Option<BackstagePage> = None;
+    let mut focus: Option<WindowId> = None;
+    let mut action: Option<DocAction> = None;
+
+    egui::Panel::top(("pho-docs-backstage-top", &document.session_id)).exact_size(theme::size::TOP_BAR).show_separator_line(false).show(ui, |ui| {
+        ui.horizontal_centered(|ui| {
+            if button(ui, i18n::t("Back"), Variant::GHOST) {
+                leave = true;
+            }
+            ui.add_space(theme::spacing::MD);
+            ui.label(RichText::new(i18n::t("File")).strong().color(tokens.text_primary));
+            ui.separator();
+            ui.label(RichText::new(&document.name).color(tokens.text_secondary));
+        });
+    });
+    if leave {
+        document.leave_backstage();
+        return None;
+    }
+
+    egui::Panel::left(("pho-docs-backstage-nav", &document.session_id)).exact_size(theme::size::NAV).resizable(false).show_separator_line(true).show(
+        ui,
+        |ui| {
+            ui.add_space(theme::spacing::SM);
+            ui.vertical(|ui| {
+                for entry in BackstagePage::ALL {
+                    let variant = if entry == page { Variant::PRIMARY } else { Variant::GHOST };
+                    if button(ui, entry.label(), variant) {
+                        new_page = Some(entry);
+                    }
+                }
+            });
+        },
+    );
+    if let Some(next) = new_page {
+        document.open_backstage(next);
+        ui.ctx().request_repaint();
+        return None;
+    }
+
+    egui::CentralPanel::default().frame(egui::Frame::new().fill(tokens.surface)).show(ui, |ui| {
+        ui.add_space(theme::spacing::XL);
+        ui.heading(page.label());
+        ui.add_space(theme::spacing::SM);
+        match page {
+            BackstagePage::Home => {
+                ui.label(
+                    RichText::new(i18n::t("Backstage is the File view: open, save, export and see document information."))
+                        .color(tokens.text_secondary),
+                );
+                ui.add_space(theme::spacing::MD);
+                if button(ui, i18n::t("Back to document"), Variant::PRIMARY) {
+                    leave = true;
+                }
+            }
+            BackstagePage::New => {
+                ui.label(RichText::new(i18n::t("New documents are planned for P3/P4.")).color(tokens.text_secondary));
+            }
+            BackstagePage::Open => {
+                ui.label(RichText::new(i18n::t("Open a document from its absolute path.")).color(tokens.text_secondary));
+                ui.add_space(theme::spacing::SM);
+                ui.label(RichText::new(i18n::t("Document path")).strong().color(tokens.text_primary));
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut document.backstage_open_path)
+                            .desired_width(520.0)
+                            .hint_text(i18n::t("Absolute path to an ODT, DOCX, RTF or TXT file")),
+                    );
+                    if button(ui, i18n::t("Open"), Variant::PRIMARY) {
+                        let trimmed = document.backstage_open_path.trim().to_owned();
+                        if trimmed.is_empty() {
+                            document.dialog = Some(Notice {
+                                title: i18n::t("No document path").to_owned(),
+                                body: i18n::t("Enter the absolute path of an ODT, DOCX, RTF or TXT document.").to_owned(),
+                            });
+                        } else {
+                            action = Some(DocAction::OpenPath(PathBuf::from(trimmed)));
+                        }
+                    }
+                });
+            }
+            BackstagePage::Recent => {
+                ui.label(RichText::new(i18n::t("Open documents")).strong().color(tokens.text_primary));
+                for entry in menu.entries() {
+                    let label = if entry.dirty { format!("{} *", entry.title) } else { entry.title.clone() };
+                    let variant = if menu.entries().first().is_some_and(|first| first.id == entry.id) { Variant::PRIMARY } else { Variant::GHOST };
+                    if button(ui, &label, variant) {
+                        focus = Some(entry.id);
+                    }
+                }
+            }
+            BackstagePage::Info => {
+                ui.label(RichText::new(&document.name).strong().color(tokens.text_primary));
+                ui.label(RichText::new(document.destination_display()).color(tokens.text_secondary));
+                ui.add_space(theme::spacing::SM);
+                ui.label(if document.is_dirty() { i18n::t("Modified") } else { i18n::t("Saved") });
+            }
+            BackstagePage::Save => {
+                ui.label(RichText::new(i18n::t("Save changes to the original file.")).color(tokens.text_secondary));
+                ui.add_space(theme::spacing::MD);
+                if button(ui, i18n::t("Save"), Variant::PRIMARY) {
+                    match document.save() {
+                        Ok(_) => {
+                            document.leave_backstage();
+                        }
+                        Err(error) => {
+                            document.handle_error(error);
+                        }
+                    }
+                }
+            }
+            BackstagePage::SaveAs | BackstagePage::ExportPdf => {
+                render_backstage_path(document, page, ui);
+            }
+            BackstagePage::Print => {
+                ui.label(RichText::new(i18n::t("Printing is planned for P3/P4; use Export PDF for now.")).color(tokens.text_secondary));
+                ui.add_space(theme::spacing::MD);
+                if button(ui, i18n::t("Export PDF"), Variant::PRIMARY) {
+                    document.open_backstage(BackstagePage::ExportPdf);
+                }
+            }
+            BackstagePage::Options => {
+                ui.label(RichText::new(i18n::t("Options are planned for P3/P4.")).color(tokens.text_secondary));
+            }
+        }
+    });
+
+    if leave {
+        document.leave_backstage();
+    }
+    if let Some(id) = focus {
+        action = Some(DocAction::Focus(id));
+    }
+    action
+}
+
+fn render_backstage_path(document: &mut DocumentWindow, page: BackstagePage, ui: &mut Ui) {
+    let tokens = theme::tokens(ui);
+    let hint = i18n::t("Absolute destination path");
+    let (submit_label, is_save_as) = match page {
+        BackstagePage::SaveAs => (i18n::t("Save"), true),
+        _ => (i18n::t("Export PDF"), false),
+    };
+    let expected = if is_save_as { PathPanelKind::SaveAs } else { PathPanelKind::ExportPdf };
+    let needs_panel = !matches!(&document.action_panel, Some(panel) if panel.kind == expected);
+    if needs_panel {
+        document.prepare_backstage_page(page);
+    }
+    let panel = document.action_panel.take();
+    if let Some(mut panel) = panel {
+        let mut submit = false;
+        let mut cancel = false;
+        ui.label(RichText::new(i18n::t("Absolute destination path")).color(tokens.text_secondary));
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut panel.text).desired_width(520.0).hint_text(hint));
+            if button(ui, submit_label, Variant::PRIMARY) {
+                submit = true;
+            }
+            if button(ui, i18n::t("Cancel"), Variant::GHOST) {
+                cancel = true;
+            }
+        });
+        if cancel {
+            document.leave_backstage();
+        } else if submit {
+            let path = PathBuf::from(panel.text.trim());
+            let result = if is_save_as { document.save_as(&path).map(|_| ()) } else { document.export_pdf(&path).map(|_| ()) };
+            match result {
+                Ok(()) => document.leave_backstage(),
+                Err(error) => {
+                    document.action_panel = Some(panel);
+                    document.handle_error(error);
+                }
+            }
+        } else {
+            document.action_panel = Some(panel);
+        }
+    }
+}
+
+fn run_autosave_if_due(document: &mut DocumentWindow, ui: &mut Ui) {
+    if let Some(now) = document.last_edit {
+        let wait = AUTOSAVE_DELAY.saturating_sub(Instant::now().saturating_duration_since(now));
+        ui.ctx().request_repaint_after(wait);
+        if let Err(error) = document.autosave_if_due(Instant::now()) {
+            document.handle_error(error);
+        }
+    }
+}
+
+fn show_overlays(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction> {
+    if document.close_dialog {
+        match show_unsaved_dialog(document, ui) {
+            CloseReply::Picked(UnsavedChoice::Save) => {
+                document.close_dialog = false;
+                match document.save() {
+                    Ok(_) => return Some(DocAction::Close),
+                    Err(error) => {
+                        document.handle_error(error);
+                    }
+                }
+            }
+            CloseReply::Picked(UnsavedChoice::Discard) => {
+                if let Err(error) = document.discard_draft() {
+                    document.handle_error(error);
+                } else {
+                    document.close_dialog = false;
+                    return Some(DocAction::Close);
+                }
+            }
+            CloseReply::Picked(UnsavedChoice::Cancel) | CloseReply::Dismissed => {
+                document.close_dialog = false;
+            }
+            CloseReply::Open => {}
+        }
+    }
+    if let Some(notice) = document.dialog.clone() {
+        let output = Alert::new(notice.title, notice.body).show(ui);
+        if output.closed.is_some() {
+            document.dialog = None;
+        }
+    }
+    None
+}
+
+fn apply_toolbar_action(document: &mut DocumentWindow, action: ToolbarAction, ctx: &egui::Context) -> Option<DocAction> {
+    match action {
+        ToolbarAction::Save => {
+            if let Err(error) = document.save() {
+                document.handle_error(error);
+            }
+            ctx.request_repaint();
+        }
+        ToolbarAction::SaveAs => {
+            document.open_backstage(BackstagePage::SaveAs);
+            ctx.request_repaint();
+        }
+        ToolbarAction::Undo => run_command(document, ".uno:Undo", None),
+        ToolbarAction::Redo => run_command(document, ".uno:Redo", None),
+        ToolbarAction::Cut => run_command(document, ".uno:Cut", None),
+        ToolbarAction::Copy => run_command(document, ".uno:Copy", None),
+        ToolbarAction::SelectAll => run_command(document, ".uno:SelectAll", None),
+        ToolbarAction::Bold => run_command(document, ".uno:Bold", Some(bool_args("Bold", true))),
+        ToolbarAction::Italic => run_command(document, ".uno:Italic", Some(bool_args("Italic", true))),
+        ToolbarAction::Underline => run_command(document, ".uno:Underline", Some(bool_args("Underline", true))),
+        ToolbarAction::ZoomOut => {
+            document.zoom = (document.zoom - 0.1).max(0.5);
+            ctx.request_repaint();
+        }
+        ToolbarAction::ZoomIn => {
+            document.zoom = (document.zoom + 0.1).min(3.0);
+            ctx.request_repaint();
+        }
+        ToolbarAction::DiscardDraft => {
+            if let Err(error) = document.discard_draft() {
+                document.handle_error(error);
+            }
+        }
+    }
+    None
+}
+
+fn run_command(document: &mut DocumentWindow, command: &str, args: Option<String>) {
+    if let Err(error) = document.send_command(command, args) {
+        document.handle_error(error);
+    } else {
+        paint_if_needed(document);
+    }
+}
+
+fn bool_args(property: &str, value: bool) -> String {
+    format!("{{\"{property}\":{{\"type\":\"boolean\",\"value\":\"{value}\"}}}}")
+}
+
+fn paint_if_needed(document: &mut DocumentWindow) {
+    if document.needs_paint
+        && !document.core_crashed
+        && let Err(error) = document.refresh_tiles()
+    {
+        document.handle_error(error);
+    }
+}
+
+fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) {
+    let ctx = ui.ctx().clone();
+    egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
+        let (extent_width, extent_height) = document.rendered_extent_px();
+        let size = egui::vec2(extent_width as f32 * document.zoom, extent_height as f32 * document.zoom).max(egui::vec2(1.0, 1.0));
+        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Document, ui.is_enabled(), i18n::t("Document canvas")));
+
+        let blocked = document.close_dialog || document.dialog.is_some() || document.action_panel.is_some();
+        if !blocked {
+            process_canvas_input(document, ui, rect);
+        }
+
+        let painter = ui.painter_at(rect);
+        for (index, tile) in document.tiles.iter_mut().enumerate() {
+            let texture = tile.texture_id(&ctx, format!("pho-docs-tile-{}-{index}", document.session_id));
+            let min = rect.min + egui::vec2(tile.x_px as f32 * document.zoom, tile.y_px as f32 * document.zoom);
+            let tile_size = egui::vec2(tile.width as f32 * document.zoom, tile.height as f32 * document.zoom);
+            painter.image(
+                texture,
+                egui::Rect::from_min_size(min, tile_size),
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                theme::image_tint(),
+            );
+        }
+        if response.clicked() {
+            response.request_focus();
+        }
+    });
+}
+
+fn process_canvas_input(document: &mut DocumentWindow, ui: &mut Ui, rect: egui::Rect) {
+    let events = ui.input(|input| input.events.clone());
+    let shortcut = ui.input_mut(|input| {
+        let command_shift = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+        if input.consume_key(command_shift, egui::Key::S) {
+            Some(ToolbarAction::SaveAs)
+        } else if input.consume_key(egui::Modifiers::COMMAND, egui::Key::S) {
+            Some(ToolbarAction::Save)
+        } else if input.consume_key(egui::Modifiers::COMMAND, egui::Key::C) {
+            Some(ToolbarAction::Copy)
+        } else if input.consume_key(egui::Modifiers::COMMAND, egui::Key::X) {
+            Some(ToolbarAction::Cut)
+        } else if input.consume_key(egui::Modifiers::COMMAND, egui::Key::A) {
+            Some(ToolbarAction::SelectAll)
+        } else if input.consume_key(egui::Modifiers::COMMAND, egui::Key::Z) {
+            Some(ToolbarAction::Undo)
+        } else if input.consume_key(command_shift, egui::Key::Z) || input.consume_key(egui::Modifiers::COMMAND, egui::Key::Y) {
+            Some(ToolbarAction::Redo)
+        } else if input.consume_key(egui::Modifiers::COMMAND, egui::Key::B) {
+            Some(ToolbarAction::Bold)
+        } else if input.consume_key(egui::Modifiers::COMMAND, egui::Key::I) {
+            Some(ToolbarAction::Italic)
+        } else if input.consume_key(egui::Modifiers::COMMAND, egui::Key::U) {
+            Some(ToolbarAction::Underline)
+        } else {
+            None
+        }
+    });
+    if let Some(action) = shortcut {
+        let _ = apply_toolbar_action(document, action, ui.ctx());
+        return;
+    }
+
+    for event in events {
+        let result = match event {
+            egui::Event::Text(text) if !text.is_empty() => document.insert_text(&text),
+            egui::Event::Ime(egui::ImeEvent::Commit(text)) => document.insert_text(&text),
+            egui::Event::Paste(text) => document.insert_text(&text),
+            egui::Event::Key { key, pressed, modifiers, .. } if !modifiers.command => {
+                if let Some(key_code) = lok_key_code(key) {
+                    let event = if pressed { KeyEventKind::KeyInput } else { KeyEventKind::KeyUp };
+                    document.send_key(event, key_code, pressed && key_edits(key))
+                } else {
+                    Ok(())
+                }
+            }
+            egui::Event::PointerButton { pos, button, pressed, modifiers } if rect.contains(pos) => {
+                let (x, y) = twips_from_pos(rect.min, pos, document.zoom);
+                let event = if pressed { MouseEventKind::ButtonDown } else { MouseEventKind::ButtonUp };
+                let modifiers = mouse_modifiers(modifiers);
+                document.send_mouse(event, x, y, 1, mouse_button(button), modifiers)
+            }
+            _ => Ok(()),
+        };
+        if let Err(error) = result {
+            document.handle_error(error);
+            return;
+        }
+    }
+    if ui.input(|input| input.pointer.primary_down())
+        && let Some(pos) = ui.input(|input| input.pointer.interact_pos())
+        && rect.contains(pos)
+    {
+        let (x, y) = twips_from_pos(rect.min, pos, document.zoom);
+        let modifiers = mouse_modifiers(ui.input(|input| input.modifiers));
+        if let Err(error) = document.send_mouse(MouseEventKind::Move, x, y, 1, 0, modifiers) {
+            document.handle_error(error);
+            return;
+        }
+    }
+    paint_if_needed(document);
+}
+
+fn twips_from_pos(origin: egui::Pos2, pos: egui::Pos2, zoom: f32) -> (i32, i32) {
+    let local = pos - origin;
+    let zoom = zoom.max(0.01);
+    let x = (local.x.max(0.0) / zoom * TWIPS_PER_PIXEL as f32).round().min(i32::MAX as f32) as i32;
+    let y = (local.y.max(0.0) / zoom * TWIPS_PER_PIXEL as f32).round().min(i32::MAX as f32) as i32;
+    (x, y)
+}
+
+fn mouse_button(button: egui::PointerButton) -> i32 {
+    match button {
+        egui::PointerButton::Primary => 0,
+        egui::PointerButton::Middle => 1,
+        egui::PointerButton::Secondary => 2,
+        _ => 0,
+    }
+}
+
+fn mouse_modifiers(modifiers: egui::Modifiers) -> i32 {
+    let mut value = 0;
+    if modifiers.shift {
+        value |= 1;
+    }
+    if modifiers.ctrl {
+        value |= 2;
+    }
+    if modifiers.alt {
+        value |= 4;
+    }
+    value
+}
+
+fn show_unsaved_dialog(document: &DocumentWindow, ui: &mut Ui) -> CloseReply {
+    let mut open = true;
+    let mut picked: Option<UnsavedChoice> = None;
+    let title = i18n::t("Unsaved changes");
+    let message = i18n::tf("Save changes to {name} before closing?", &[("name", &document.name)]);
+    let shown = Dialog::new(title).pad(Pad::Control).opened(Bind::bound(&mut open)).show(ui, |ui, _cx| {
+        let measuring = pho_ui::runtime::measure::active(ui.ctx());
+        let draw = |ui: &mut Ui, picked: &mut Option<UnsavedChoice>| {
+            ui.label(message.clone());
+            ui.add_space(theme::spacing::MD);
+            ui.horizontal(|ui| {
+                if button(ui, i18n::t("Save"), Variant::PRIMARY) {
+                    *picked = Some(UnsavedChoice::Save);
+                }
+                if button(ui, i18n::t("Discard"), Variant::GHOST) {
+                    *picked = Some(UnsavedChoice::Discard);
+                }
+                if button(ui, i18n::t("Cancel"), Variant::GHOST) {
+                    *picked = Some(UnsavedChoice::Cancel);
+                }
+            });
+        };
+        if measuring {
+            ui.push_id("measuring", |ui| {
+                let mut ignored = None;
+                draw(ui, &mut ignored);
+            });
+        } else {
+            draw(ui, &mut picked);
+        }
+        let _ = ui.allocate_space(egui::vec2(1.0, theme::spacing::MD));
+    });
+    if let Some(choice) = picked {
+        CloseReply::Picked(choice)
+    } else if !open || shown.output.closed.is_some() {
+        CloseReply::Dismissed
+    } else {
+        CloseReply::Open
     }
 }
 
@@ -222,25 +1063,237 @@ fn button(ui: &mut Ui, label: &str, variant: Variant) -> bool {
     Button::new(label.to_owned()).variant(variant).size(ControlSize::Sm).show(ui).clicked()
 }
 
-#[cfg(test)]
+fn absolute_path(path: &Path) -> Result<PathBuf, EngineError> {
+    let joined = if path.is_absolute() { path.to_path_buf() } else { std::env::current_dir()?.join(path) };
+    let mut clean = PathBuf::new();
+    for component in joined.components() {
+        match component {
+            Component::CurDir => {}
+            other => clean.push(other.as_os_str()),
+        }
+    }
+    Ok(clean)
+}
+
+fn env_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from)
+}
+
+fn state_root() -> Result<PathBuf, EngineError> {
+    if let Some(path) = env_path("PHO_DOCS_STATE_DIR") {
+        return Ok(path);
+    }
+    if let Some(path) = env_path("XDG_STATE_HOME") {
+        return Ok(path);
+    }
+    if let Some(home) = env_path("HOME") {
+        return Ok(home.join(".local").join("state"));
+    }
+    Err(EngineError::Config("cannot resolve the per-user state directory (set PHO_DOCS_STATE_DIR)".into()))
+}
+
+fn resolve_config() -> Result<EngineConfig, EngineError> {
+    let state_root = state_root()?;
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(Path::to_path_buf))
+        .ok_or_else(|| EngineError::Config("cannot resolve the application directory".into()))?;
+    let bridge = env_path("PHO_DOCS_CORE").unwrap_or_else(|| exe_dir.join("pho-docs-core"));
+    let lo_program = env_path("PHO_DOCS_LO_PROGRAM").unwrap_or_else(|| exe_dir.join("lib").join("libreoffice").join("program"));
+    Ok(EngineConfig::new(state_root, bridge, lo_program))
+}
+
+fn sample_document() -> Option<PathBuf> {
+    if let Some(path) = env_path("PHO_DOCS_SAMPLE") {
+        return Some(path);
+    }
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = manifest.parent()?.parent()?;
+    Some(root.join("sample").join("p0").join("hello.odt"))
+}
+
+fn open_error_notice(error: EngineError) -> Notice {
+    Notice {
+        title: i18n::t("Could not open document").to_owned(),
+        body: i18n::tf("The document could not be opened: {detail}", &[("detail", &error.to_string())]),
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::SystemTime;
+
+    use pho_docs_engine::EngineError;
+    use pho_docs_protocol::{KeyEventKind, MouseEventKind, ProtocolError};
+
     use super::*;
 
-    #[test]
-    fn shell_starts_on_home_with_backstage_closed() {
-        let shell = Shell::new();
-        assert!(!shell.backstage);
-        assert_eq!(shell.tab, RibbonTab::Home);
-        assert_eq!(shell.backstage_page, BackstagePage::Home);
+    struct TestDir(PathBuf);
+
+    impl TestDir {
+        fn new(name: &str) -> Self {
+            let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |time| time.as_nanos());
+            let path = std::env::temp_dir().join(format!("pho-docs-ui-{name}-{}-{nanos}", std::process::id()));
+            fs::create_dir_all(&path).unwrap_or_else(|error| panic!("test dir: {error}"));
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap_or_else(|error| panic!("chmod: {error}"));
+            Self(path)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+
+        fn config(&self) -> EngineConfig {
+            let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine/tests/fixtures/fake_engine_bridge.py");
+            let bridge = self.0.join("fake_bridge.py");
+            fs::copy(fixture, &bridge).unwrap_or_else(|error| panic!("copy fixture: {error}"));
+            fs::set_permissions(&bridge, fs::Permissions::from_mode(0o700)).unwrap_or_else(|error| panic!("chmod: {error}"));
+            let lo = self.0.join("lo");
+            fs::create_dir_all(lo.join("program")).unwrap_or_else(|error| panic!("lo program: {error}"));
+            fs::create_dir_all(lo.join("share/fonts")).unwrap_or_else(|error| panic!("lo fonts: {error}"));
+            fs::write(lo.join("share/fonts/pho-fonts.conf"), b"<fontconfig/>\n").unwrap_or_else(|error| panic!("fontconfig: {error}"));
+            let state = self.0.join("state");
+            fs::create_dir_all(&state).unwrap_or_else(|error| panic!("state: {error}"));
+            EngineConfig::new(state, bridge, lo.join("program"))
+        }
+
+        fn user_doc(&self, name: &str, bytes: &[u8]) -> PathBuf {
+            let path = self.0.join(name);
+            fs::write(&path, bytes).unwrap_or_else(|error| panic!("write doc: {error}"));
+            path
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn source_bytes() -> &'static [u8] {
+        b"PK\x03\x04fake-odt-payload"
     }
 
     #[test]
-    fn all_tabs_and_backstage_pages_have_labels() {
-        for tab in RibbonTab::ALL {
-            assert!(!tab.label().is_empty());
+    fn open_windows_paint_tiles_and_menu_entries() {
+        let dir = TestDir::new("windows");
+        let state = dir.path().join("state");
+        let mut workspace = Workspace::new(None, Some(dir.config()));
+        let first_path = dir.user_doc("first.odt", source_bytes());
+        let second_path = dir.user_doc("second.odt", source_bytes());
+        let first = workspace.open_path(&first_path).unwrap_or_else(|error| panic!("open first: {error}"));
+        {
+            let document = workspace.windows.get_mut(first).unwrap_or_else(|| panic!("first window"));
+            assert_eq!(document.name, "first.odt");
+            assert_eq!(document.window_title(), "first.odt — PHO Docs");
+            assert!(!document.is_dirty());
+            assert_eq!(document.tiles.len(), 2, "A4 sample spans two 1024px-high tiles");
+            let first_tile = document.tiles.first().unwrap_or_else(|| panic!("tile 0"));
+            assert_eq!((first_tile.x_px, first_tile.y_px, first_tile.width, first_tile.height), (0, 0, 854, 1024));
+            let second_tile = document.tiles.get(1).unwrap_or_else(|| panic!("tile 1"));
+            assert_eq!((second_tile.x_px, second_tile.y_px, second_tile.width, second_tile.height), (0, 1024, 854, 70));
+            assert!(document.tiles.iter().all(|tile| tile.pixels.len() == (tile.width as usize) * (tile.height as usize) * 4));
+            assert!(document.tiles.iter().all(|tile| tile.pixels.as_chunks::<4>().0.iter().all(|pixel| pixel == &[7, 7, 7, 7])));
+            assert_eq!(document.active_tab, RibbonTab::Home);
+            assert!(document.backstage.is_none());
+            document.open_backstage(BackstagePage::SaveAs);
+            assert_eq!(document.backstage, Some(BackstagePage::SaveAs));
+            assert!(matches!(
+                &document.action_panel,
+                Some(panel) if panel.kind == PathPanelKind::SaveAs && panel.text.ends_with("first-copy.odt")
+            ));
+            document.open_backstage(BackstagePage::ExportPdf);
+            assert!(matches!(
+                &document.action_panel,
+                Some(panel) if panel.kind == PathPanelKind::ExportPdf && panel.text.ends_with("first.pdf")
+            ));
+            document.open_backstage(BackstagePage::Info);
+            assert!(document.action_panel.is_none());
+            document.leave_backstage();
+            assert!(document.backstage.is_none());
         }
-        for page in BackstagePage::ALL {
-            assert!(!page.label().is_empty());
+
+        let second = workspace.open_path(&second_path).unwrap_or_else(|error| panic!("open second: {error}"));
+        assert_eq!(workspace.windows.len(), 2);
+        assert_eq!(workspace.windows.active(), Some(second));
+        let menu = workspace.window_menu();
+        let titles: Vec<&str> = menu.entries().iter().map(|entry| entry.title.as_str()).collect();
+        assert_eq!(titles, vec!["first.odt", "second.odt"]);
+        assert!(menu.entries().iter().any(|entry| entry.id == second && entry.active && !entry.dirty));
+
+        drop(workspace);
+        let sessions = state.join("pho-docs").join("session");
+        let leftovers = fs::read_dir(&sessions).map_or(0, |entries| entries.count());
+        assert_eq!(leftovers, 0, "closing windows cleans engine session directories");
+    }
+
+    #[test]
+    fn typing_input_dirty_title_save_and_source_changed_notice() {
+        let dir = TestDir::new("edits");
+        let mut workspace = Workspace::new(None, Some(dir.config()));
+        let path = dir.user_doc("report.odt", source_bytes());
+        let id = workspace.open_path(&path).unwrap_or_else(|error| panic!("open: {error}"));
+        {
+            let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+            document.insert_text("xin chào").unwrap_or_else(|error| panic!("text: {error}"));
+            document.send_command(".uno:Bold", Some(bool_args("Bold", true))).unwrap_or_else(|error| panic!("bold: {error}"));
+            document.send_key(KeyEventKind::KeyInput, 0x0400, true).unwrap_or_else(|error| panic!("backspace: {error}"));
+            document.send_mouse(MouseEventKind::Move, 10, 20, 1, 0, 0).unwrap_or_else(|error| panic!("mouse: {error}"));
+            assert!(document.is_dirty());
+            assert_eq!(document.window_title(), "report.odt * — PHO Docs");
         }
+        assert_eq!(workspace.window_menu().get(id).map(|entry| entry.dirty), Some(true));
+        {
+            let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+            let saved = document.save().unwrap_or_else(|error| panic!("save: {error}"));
+            assert_eq!(saved, path);
+            assert!(!document.is_dirty());
+            assert_eq!(fs::read(&path).unwrap_or_default(), source_bytes());
+
+            // An external edit makes overwrite refuse and raises a clear warning while keeping a draft.
+            fs::write(&path, b"changed-externally").unwrap_or_else(|error| panic!("external edit: {error}"));
+            document.mark_edited();
+            let error = document.save().err().unwrap_or_else(|| panic!("save must refuse SourceChanged"));
+            assert!(matches!(error, EngineError::SourceChanged), "{error}");
+            let notice = document.handle_error(error);
+            assert_eq!(notice.title, "Source file changed");
+            assert_eq!(document.dialog.as_ref().map(|notice| notice.title.as_str()), Some("Source file changed"));
+            assert_eq!(fs::read(&path).unwrap_or_default(), b"changed-externally");
+            assert!(document.recovery_draft_exists());
+        }
+    }
+
+    #[test]
+    fn crash_breaker_notice_and_recovery_draft_warning_on_reopen() {
+        let dir = TestDir::new("recovery");
+        let config = dir.config();
+        let mut workspace = Workspace::new(None, Some(config.clone()));
+        let path = dir.user_doc("recover.odt", source_bytes());
+        let id = workspace.open_path(&path).unwrap_or_else(|error| panic!("open: {error}"));
+        let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        document.insert_text("draft").unwrap_or_else(|error| panic!("text: {error}"));
+        let first = document.handle_error(EngineError::Protocol(ProtocolError::ZeroLength));
+        assert_eq!(first.title, "Document core stopped");
+        assert!(document.core_crashed);
+        let second = document.handle_error(EngineError::Protocol(ProtocolError::ZeroLength));
+        assert_eq!(second.title, "Document core stopped repeatedly");
+
+        let mut retry_workspace = Workspace::new(None, Some(config));
+        drop(workspace);
+        // Autosave the draft in a clean session, then close without saving to keep it.
+        let id = retry_workspace.open_path(&path).unwrap_or_else(|error| panic!("reopen: {error}"));
+        let document = retry_workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        document.insert_text("recover me").unwrap_or_else(|error| panic!("text: {error}"));
+        document.last_edit = Some(Instant::now() - AUTOSAVE_DELAY);
+        assert!(document.autosave_if_due(Instant::now()).unwrap_or_else(|error| panic!("autosave: {error}")));
+        let reopen_path = path.clone();
+        drop(retry_workspace);
+
+        let mut reopened = Workspace::new(None, Some(dir.config()));
+        let id = reopened.open_path(&reopen_path).unwrap_or_else(|error| panic!("reopen 2: {error}"));
+        let document = reopened.windows.get(id).unwrap_or_else(|| panic!("window"));
+        assert_eq!(document.dialog.as_ref().map(|notice| notice.title.as_str()), Some("Recovery draft available"));
     }
 }

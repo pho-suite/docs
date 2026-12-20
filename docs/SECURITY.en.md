@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [SECURITY.vi.md](SECURITY.vi.md)
 
-**Updated:** 2026-12-20. **Status:** planned model; P1 UI scaffold and P2 slices 1–3a (protocol, supervisor, bridge, Rust engine safe open/save/recovery) exist; UI multi-window integration remains 3b. PHO Docs' threat model,
+**Updated:** 2026-12-20. **Status:** model with P2 slice 3b prototype; P1 UI scaffold and P2 slices 1–3b (protocol, supervisor, bridge, Rust engine safe open/save/recovery, UI multi-window + tile canvas vertical slice) exist. PHO Docs' threat model,
 the invariants that must hold and the abuse-case groups to test. The working process is in
 [SECURE-SDLC.en.md](SECURE-SDLC.en.md); report bugs per [`SECURITY.md`](../SECURITY.md);
 architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
@@ -139,15 +139,40 @@ architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
 - **Clipboard:** pasting HTML/RTF with tracking pixels/large images/over cap (filter/limit before
   it enters the document).
 - **UI:** missing i18n strings; control with no AccessKit name; focus trapped in a dialog; closing
-  an unsaved window without asking.
+  an unsaved window without asking; raw colour outside `theme.rs`; path text containing `..`/
+  relative/inside state rejected by the engine; dirty close must Save/Discard/Cancel (Discard is
+  explicit); SourceChanged must refuse overwrite and keep a draft; repeated core crashes trip the
+  breaker after 2 and show a warning; plain-text paste only (no `.uno:Paste`, no HTML/RTF or OS
+  clipboard path), tile mode/dimension/length validated, tile grid capped. Negative/state tests:
+  `crates/ui-egui` `document`/`shell` tests (open window/list/menu, tile conversion 0/1/7 modes,
+  malformed sizes, dirty title, SourceChanged notice + preserved draft, crash breaker warning and
+  recovery warning on reopen) plus the existing protocol/engine/C++ negative tests.
 
 ## 5. Known improvements
 
-P1 UI scaffold and P2 slices 1–3a exist. The bridge profile config disables macros, Python
+P1 UI scaffold and P2 slices 1–3b exist. The bridge profile config disables macros, Python
 runtime, active content (OLE/DDE), OLE automation and file locking; `.uno:*` commands require the
 allowlist and arg schema; files are restricted to the session directory and tile/arg/frame caps
 are enforced. `crates/engine` implements no-follow open-first copy, baseline identity+hash,
 `SourceChanged` refusal, temp-file publish and bounded recovery drafts with crash-loop breaker.
-Remaining limits: UI multi-window integration (3b), TXT export UTF-8 filter, and OS exchange/
-displaced-backup publish (current overwrite verify+rename fallback). Update this section after
-every review and at the quarterly review.
+Slice 3b UI is an Office-style clean-room shell built in `crates/ui-egui` from craft-ui/theme
+primitives (Backstage File navigation, QAT, ribbon tabs, status bar; no Microsoft assets or
+copied Typeset components); it calls only the engine, paints bridge tiles after validating
+mode/dimensions/length, relays text/IME and key/mouse input, exposes only the fixed allowlisted
+commands, asks Save/Discard/Cancel on dirty close, and surfaces SourceChanged, recovery and
+crash-breaker notices in en/vi. Remaining limits: no `.uno:Paste` or HTML/RTF sanitisation/OS clipboard Copy
+export (plain-text `Event::Paste` through `ExtTextInput` only); recovery drafts warn/discard but
+cannot be restored yet; a stopped core warns and trips the breaker but automatic restart is not
+wired; engine calls are synchronous, tiles are capped at 12 per document and page status is 1/1;
+TXT export UTF-8 filter; OS exchange/displaced-backup publish (current overwrite verify+rename
+fallback); full sandbox and 3-OS smoke remain P5.
+
+Slice 3b R2 threat check (2026-12-20): (1) untrusted input is the document path typed/CLI-passed,
+document bytes/content and bridge tile/callback replies; (2) it cannot leave the chosen file or
+state directory because UI passes absolute-cleaned paths to the engine's no-follow containment
+and never talks to the bridge directly; (3) data loss is prevented by refusing overwrite on
+SourceChanged while keeping a draft, explicit Save/Discard/Cancel on dirty close, validated tile
+replies and crash warnings; no secrets/network are added; (4) negative/state tests in
+`crates/ui-egui` (`tile_mode`/dimension rejection, SourceChanged preserves external file + draft,
+crash breaker wording, recovery warning on reopen, Backstage/ribbon state, clean-room
+asset/i18n/raw-colour guards) and the unchanged protocol/engine/C++ abuse tests prove the controls. Update this section after every review and at the quarterly review.

@@ -25,7 +25,7 @@ dù do người hay agent viết.
 | **R2** | biên tin cậy: đọc/ghi file và tài liệu, gọi tiến trình ngoài, tải/giải nén/cài đặt, đóng gói/license bundle, mạng/AI, MCP, lưu store/settings, `scripts/`, `.github/` (trừ `workflows/`) | plan duyệt, threat-check 4 câu, negative/abuse test, review độc lập, human CODEOWNERS |
 | **R3** | dependency/rev/SHA-256 manifest, `.github/workflows/` (workflow CI/release), ký/phát hành, quyền mạng/xác nhận hyperlink hoặc tin cậy runtime | chỉ human; PR riêng; không gộp thay đổi thường |
 
-Đường dẫn R2 trong repo này: `crates/protocol/`, `crates/core/`, `core/` (cầu nối C++), `scripts/`, `.github/` trừ `workflows/`, và các file biên tin cậy trong `.github/CODEOWNERS` (theo mẫu PHO Typeset).
+Đường dẫn R2 trong repo này: `crates/protocol/`, `crates/core/`, `crates/engine/`, `core/` (cầu nối C++), `crates/ui-egui/src/document.rs`, `crates/ui-egui/src/shell.rs` (biên engine/đường dẫn/canvas), `scripts/`, `.github/` trừ `workflows/`, và các file biên tin cậy trong `.github/CODEOWNERS` (theo mẫu PHO Typeset). P2 slice 3b (UI đa cửa sổ + tile canvas) là R2: threat-check 4 câu và test âm tính/state ghi ở [SECURITY.vi.md](SECURITY.vi.md) §5.
 
 ## 3. Secure SDLC — các giai đoạn
 

@@ -21,8 +21,8 @@ pub(crate) mod size {
     pub const TAB_BAR: f32 = 32.0;
     pub const RIBBON: f32 = 96.0;
     pub const STATUS_BAR: f32 = 26.0;
-    pub const CONTROL: f32 = 28.0;
     pub const NAV: f32 = 220.0;
+    pub const CONTROL: f32 = 28.0;
 }
 
 /// Semantic colours used by the shell.
@@ -56,6 +56,11 @@ impl Tokens {
 
 pub(crate) fn tokens(ui: &Ui) -> Tokens {
     Tokens::from_visuals(ui.visuals())
+}
+
+/// Tint that leaves bridge-rendered tile pixels unmodified.
+pub(crate) const fn image_tint() -> Color32 {
+    Color32::WHITE
 }
 
 fn rgba(value: Rgba) -> Color32 {

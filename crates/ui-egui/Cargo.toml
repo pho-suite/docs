@@ -13,6 +13,8 @@ pho-theme.workspace = true
 pho-i18n.workspace = true
 pho-host.workspace = true
 pho-window.workspace = true
+pho-docs-engine.workspace = true
+pho-docs-protocol.workspace = true
 egui.workspace = true
 eframe.workspace = true
 

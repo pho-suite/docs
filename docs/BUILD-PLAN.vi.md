@@ -2,12 +2,22 @@
 
 **English:** [BUILD-PLAN.en.md](BUILD-PLAN.en.md)
 
-**Cập nhật:** 2026-12-20. **Trạng thái:** kế hoạch; đã có scaffold Rust P1 và P2 slice 1–3a (bridge + Rust engine open/save/recovery); tích hợp UI ở slice 3b.
+**Cập nhật:** 2026-12-20. **Trạng thái:** kế hoạch; đã có scaffold Rust P1 và P2 slice 1–3b (bridge, Rust engine open/save/recovery, vertical slice UI đa cửa sổ + tile canvas).
 **Ghi chú P1 (2026-12-20):** công việc scaffold P1 bắt đầu khi P0 tạm gác với các blocker review
 cuối còn mở (SBOM/component manifest TDF + ký duyệt pháp lý của người; xem P0-SPIKE §7.1). Không
 tuyên bố P0 Go. **Ghi chú P2 (2026-12-20):** slice 1–2 (protocol, supervisor, bridge profile hardening,
-allowlist/arg schema `.uno:*`, LOK open/tile/input/save/PDF) và slice 3a (Rust engine safe
-open/save/SourceChanged/recovery) đã làm; tích hợp UI đa cửa sổ (3b) vẫn dự kiến. PHO Docs là ứng dụng văn phòng xử lý văn bản cho PHO Suite: lõi xử lý là **LibreOffice**, giao diện (UI/UX) viết bằng
+allowlist/arg schema `.uno:*`, LOK open/tile/input/save/PDF), slice 3a (Rust engine safe
+open/save/SourceChanged/recovery) và slice 3b (shell Office-style clean-room dựng trong
+`crates/ui-egui`, Backstage điều hướng File, Quick Access Toolbar + khung ribbon tab, một viewport
+mỗi tài liệu qua `WindowList`/`WindowMenu`, tile canvas, relay input/IME, lệnh allowlist, Lưu/Lưu
+thành/Xuất PDF, luồng đóng dirty, cảnh báo SourceChanged/recovery/crash) đã làm. Quyết định A8
+(2026-12-20): toàn bộ UI theo Microsoft Office desktop clean-room, PHO Docs tự dựng thành phần
+bằng primitive craft-ui/theme; không theo Typeset, không asset Microsoft hay copy thành phần.
+Slice 3b là vertical slice nguyên mẫu: lưới tối đa 12 tile/nhãn trang 1/1/từ tạm, gọi engine
+đồng bộ, chỉ dán text thuần (không có `.uno:Paste`, chưa lọc HTML/RTF hay đưa Copy ra clipboard
+OS), chưa khôi phục draft, chưa tự restart core; lệnh ribbon đầy đủ/đếm từ thật/navigation pane
+còn ở P3. Blocker cuối P0 vẫn mở (chưa claim
+P0 Go). PHO Docs là ứng dụng văn phòng xử lý văn bản cho PHO Suite: lõi xử lý là **LibreOffice**, giao diện (UI/UX) viết bằng
 **Rust**, bố cục và hành vi theo **Microsoft Office** (clean-room). Quy trình làm việc ở
 [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md); kiến trúc và luồng dữ liệu ở
 [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md); threat model và bất biến ở

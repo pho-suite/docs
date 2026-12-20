@@ -1,0 +1,630 @@
+//! Per-document window state: engine session, tile grid, input/commands and notices.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use egui::{ColorImage, TextureHandle, TextureId, TextureOptions};
+use pho_docs_engine::{BridgeReply, Command, CommandResult, EngineConfig, EngineError, Session, TileData};
+use pho_docs_protocol::{BridgeEvent, BridgeRequest, BridgeResponse, ExtTextInputKind, KeyEventKind, MAX_EXT_TEXT_BYTES, MouseEventKind};
+
+use crate::i18n;
+
+/// LibreOffice tile coordinates use 15 twips per 96-dpi pixel.
+pub(crate) const TWIPS_PER_PIXEL: i64 = 15;
+/// Largest tile requested from the bridge (the protocol also caps each tile at 1024x1024).
+const TILE_PIXELS: u32 = 1024;
+/// Bound the number of tiles painted per document in this prototype slice.
+const MAX_TILES: usize = 12;
+/// Debounce for recovery-draft autosave after an edit.
+pub(crate) const AUTOSAVE_DELAY: Duration = Duration::from_secs(3);
+
+/// A tile as RGBA pixels plus its document pixel origin, with lazily-created egui texture.
+pub(crate) struct RenderedTile {
+    pub(crate) x_px: u32,
+    pub(crate) y_px: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) pixels: Vec<u8>,
+    texture: Option<TextureHandle>,
+}
+
+impl RenderedTile {
+    /// Uploads/refreshes the tile texture and returns its egui id.
+    pub(crate) fn texture_id(&mut self, ctx: &egui::Context, name: String) -> TextureId {
+        if self.texture.is_none() {
+            let image = ColorImage::from_rgba_unmultiplied([self.width as usize, self.height as usize], &self.pixels);
+            self.texture = Some(ctx.load_texture(name, image, TextureOptions::LINEAR));
+        }
+        self.texture.as_ref().map_or(TextureId::Managed(0), TextureHandle::id)
+    }
+}
+
+/// A user-visible warning/error shown in a craft-ui Alert dialog.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Notice {
+    pub(crate) title: String,
+    pub(crate) body: String,
+}
+
+/// Office-style ribbon tabs (contextual tabs arrive later P3/P4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RibbonTab {
+    Home,
+    Insert,
+    Layout,
+    References,
+    Review,
+    View,
+}
+
+impl RibbonTab {
+    pub(crate) const ALL: [RibbonTab; 6] =
+        [RibbonTab::Home, RibbonTab::Insert, RibbonTab::Layout, RibbonTab::References, RibbonTab::Review, RibbonTab::View];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Home => i18n::t("Home"),
+            Self::Insert => i18n::t("Insert"),
+            Self::Layout => i18n::t("Layout"),
+            Self::References => i18n::t("References"),
+            Self::Review => i18n::t("Review"),
+            Self::View => i18n::t("View"),
+        }
+    }
+}
+
+/// Office-style Backstage (File) pages in the left navigation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BackstagePage {
+    Home,
+    New,
+    Open,
+    Recent,
+    Info,
+    Save,
+    SaveAs,
+    Print,
+    ExportPdf,
+    Options,
+}
+
+impl BackstagePage {
+    pub(crate) const ALL: [BackstagePage; 10] = [
+        BackstagePage::Home,
+        BackstagePage::New,
+        BackstagePage::Open,
+        BackstagePage::Recent,
+        BackstagePage::Info,
+        BackstagePage::Save,
+        BackstagePage::SaveAs,
+        BackstagePage::Print,
+        BackstagePage::ExportPdf,
+        BackstagePage::Options,
+    ];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Home => i18n::t("Home"),
+            Self::New => i18n::t("New"),
+            Self::Open => i18n::t("Open"),
+            Self::Recent => i18n::t("Recent"),
+            Self::Info => i18n::t("Info"),
+            Self::Save => i18n::t("Save"),
+            Self::SaveAs => i18n::t("Save As"),
+            Self::Print => i18n::t("Print"),
+            Self::ExportPdf => i18n::t("Export PDF"),
+            Self::Options => i18n::t("Options"),
+        }
+    }
+}
+
+/// Which path prompt is open in a document window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PathPanelKind {
+    SaveAs,
+    ExportPdf,
+}
+
+/// Editable absolute path for Save As / Export PDF.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PathPanel {
+    pub(crate) kind: PathPanelKind,
+    pub(crate) text: String,
+}
+
+/// A document window owns one engine session (one core process, A4) and its tile grid.
+pub(crate) struct DocumentWindow {
+    pub(crate) session_id: String,
+    pub(crate) viewport_id: egui::ViewportId,
+    pub(crate) name: String,
+    path: PathBuf,
+    session: Session,
+    document_width_px: u32,
+    document_height_px: u32,
+    pub(crate) tiles: Vec<RenderedTile>,
+    pub(crate) zoom: f32,
+    pub(crate) needs_paint: bool,
+    pub(crate) tile_truncated: bool,
+    pub(crate) last_edit: Option<Instant>,
+    pub(crate) action_panel: Option<PathPanel>,
+    pub(crate) active_tab: RibbonTab,
+    pub(crate) backstage: Option<BackstagePage>,
+    pub(crate) backstage_open_path: String,
+    pub(crate) close_dialog: bool,
+    pub(crate) dialog: Option<Notice>,
+    pub(crate) status: Option<String>,
+    pub(crate) core_crashed: bool,
+    pub(crate) activate_once: bool,
+    pub(crate) last_title: Option<String>,
+}
+
+impl DocumentWindow {
+    /// Opens the file through the engine and paints the initial tile grid.
+    pub(crate) fn open(config: EngineConfig, session_id: String, path: &Path) -> Result<Self, EngineError> {
+        let session = Session::open(config, session_id.clone(), path)?;
+        let info = session.document_info().clone();
+        let width_px = pixels_for_twips(info.width_twips)?;
+        let height_px = pixels_for_twips(info.height_twips)?;
+        let name = session.destination().file_name().and_then(|name| name.to_str()).unwrap_or("Untitled").to_owned();
+        let destination = session.destination().to_path_buf();
+        let mut document = Self {
+            viewport_id: egui::ViewportId::from_hash_of(("pho-docs-document", session_id.as_str())),
+            session_id,
+            name,
+            path: destination,
+            session,
+            document_width_px: width_px,
+            document_height_px: height_px,
+            tiles: Vec::new(),
+            zoom: 1.0,
+            needs_paint: true,
+            tile_truncated: false,
+            last_edit: None,
+            action_panel: None,
+            active_tab: RibbonTab::Home,
+            backstage: None,
+            backstage_open_path: String::new(),
+            close_dialog: false,
+            dialog: None,
+            status: None,
+            core_crashed: false,
+            activate_once: true,
+            last_title: None,
+        };
+        if let Err(error) = document.refresh_tiles() {
+            document.close();
+            return Err(error);
+        }
+        if document.session.recovery_draft_exists() {
+            document.dialog = Some(Notice {
+                title: i18n::t("Recovery draft available").to_owned(),
+                body: i18n::t(
+                    "A recovery draft exists for this document. Restoring drafts into the editor is deferred; the draft is kept until a successful save or explicit discard.",
+                )
+                .to_owned(),
+            });
+        }
+        Ok(document)
+    }
+
+    pub(crate) fn destination_display(&self) -> String {
+        self.path.to_string_lossy().into_owned()
+    }
+
+    pub(crate) fn is_dirty(&self) -> bool {
+        self.session.is_dirty()
+    }
+
+    pub(crate) fn recovery_draft_exists(&self) -> bool {
+        self.session.recovery_draft_exists()
+    }
+
+    /// Document title shown by the window manager and Window menu; `*` marks unsaved edits.
+    pub(crate) fn window_title(&self) -> String {
+        window_title(&self.name, self.is_dirty())
+    }
+
+    pub(crate) fn rendered_extent_px(&self) -> (u32, u32) {
+        let mut width = 0_u32;
+        let mut height = 0_u32;
+        for tile in &self.tiles {
+            width = width.max(tile.x_px.saturating_add(tile.width));
+            height = height.max(tile.y_px.saturating_add(tile.height));
+        }
+        (width.max(1), height.max(1))
+    }
+
+    /// Paints/refreshes the visible document tile grid from the bridge.
+    pub(crate) fn refresh_tiles(&mut self) -> Result<(), EngineError> {
+        let tile_size = TILE_PIXELS;
+        let cols = self.document_width_px.div_ceil(tile_size);
+        let rows = self.document_height_px.div_ceil(tile_size);
+        let mut tiles = Vec::new();
+        let mut truncated = false;
+        'grid: for row in 0..rows {
+            for col in 0..cols {
+                if tiles.len() >= MAX_TILES {
+                    truncated = true;
+                    break 'grid;
+                }
+                let x_px = col.saturating_mul(tile_size);
+                let y_px = row.saturating_mul(tile_size);
+                let width = self.document_width_px.saturating_sub(x_px).min(tile_size);
+                let height = self.document_height_px.saturating_sub(y_px).min(tile_size);
+                if width == 0 || height == 0 {
+                    continue;
+                }
+                let x_twips =
+                    i32::try_from(i64::from(x_px) * TWIPS_PER_PIXEL).map_err(|_| EngineError::InvalidReply("tile x offset out of range".into()))?;
+                let y_twips =
+                    i32::try_from(i64::from(y_px) * TWIPS_PER_PIXEL).map_err(|_| EngineError::InvalidReply("tile y offset out of range".into()))?;
+                let reply = self.session.forward(BridgeRequest::PaintTile { width, height, x_twips, y_twips })?;
+                self.apply_events(reply.events);
+                let tile = reply.tile.ok_or_else(|| EngineError::InvalidReply("tile reply is missing pixels".into()))?;
+                if tile.width != width || tile.height != height {
+                    return Err(EngineError::InvalidReply("tile dimensions do not match request".into()));
+                }
+                let pixels = tile_rgba(&tile, width, height)?;
+                tiles.push(RenderedTile { x_px, y_px, width, height, pixels, texture: None });
+            }
+        }
+        self.tiles = tiles;
+        self.tile_truncated = truncated;
+        self.needs_paint = false;
+        Ok(())
+    }
+
+    fn apply_events(&mut self, events: Vec<BridgeEvent>) {
+        for event in events {
+            if let BridgeEvent::Callback { kind, .. } = event
+                && (kind.contains("INVALIDATE") || kind.contains("SELECTION") || kind.contains("DOCUMENT") || kind.contains("STATE_CHANGED"))
+            {
+                self.needs_paint = true;
+            }
+        }
+    }
+
+    pub(crate) fn mark_edited(&mut self) {
+        self.session.mark_dirty();
+        self.last_edit = Some(Instant::now());
+        self.needs_paint = true;
+    }
+
+    /// Relays plain text or committed IME text through `postWindowExtTextInputEvent`.
+    pub(crate) fn insert_text(&mut self, text: &str) -> Result<(), EngineError> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        for chunk in utf8_chunks(text, MAX_EXT_TEXT_BYTES.min(4000)) {
+            let reply = self.session.forward(BridgeRequest::ExtTextInput { event: ExtTextInputKind::Input, text: chunk.to_owned() })?;
+            expect_accepted(reply)?;
+            let reply = self.session.forward(BridgeRequest::ExtTextInput { event: ExtTextInputKind::End, text: String::new() })?;
+            expect_accepted(reply)?;
+        }
+        self.mark_edited();
+        Ok(())
+    }
+
+    /// Relays one non-text key (Backspace, Delete, arrows, Enter, ...) with a VCL key code.
+    pub(crate) fn send_key(&mut self, event: KeyEventKind, key_code: u32, edits: bool) -> Result<(), EngineError> {
+        let reply = self.session.forward(BridgeRequest::Key { event, char_code: 0, key_code })?;
+        expect_accepted(reply)?;
+        if edits && event == KeyEventKind::KeyInput {
+            self.mark_edited();
+        } else {
+            self.needs_paint = true;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn send_mouse(&mut self, event: MouseEventKind, x: i32, y: i32, count: i32, button: i32, modifiers: i32) -> Result<(), EngineError> {
+        let reply = self.session.forward(BridgeRequest::Mouse { event, x, y, count, button, modifiers })?;
+        expect_accepted(reply)?;
+        self.needs_paint = true;
+        Ok(())
+    }
+
+    /// Relays one allowlisted `.uno:*` command (Copy/Cut/Undo/Redo/SelectAll/Bold/Italic/Underline).
+    pub(crate) fn send_command(&mut self, command: &str, args: Option<String>) -> Result<(), EngineError> {
+        let reply = self.session.forward(BridgeRequest::Command { command: command.to_owned(), args })?;
+        expect_accepted(reply)?;
+        if is_mutating_command(command) {
+            self.mark_edited();
+        } else {
+            self.needs_paint = true;
+        }
+        Ok(())
+    }
+
+    /// Opens a Backstage (File) page and prepares its path field when needed.
+    pub(crate) fn open_backstage(&mut self, page: BackstagePage) {
+        self.backstage = Some(page);
+        self.prepare_backstage_page(page);
+    }
+
+    pub(crate) fn prepare_backstage_page(&mut self, page: BackstagePage) {
+        match page {
+            BackstagePage::SaveAs => {
+                let already = matches!(&self.action_panel, Some(panel) if panel.kind == PathPanelKind::SaveAs);
+                if !already {
+                    self.action_panel = Some(PathPanel { kind: PathPanelKind::SaveAs, text: self.suggested_path(PathPanelKind::SaveAs) });
+                }
+            }
+            BackstagePage::ExportPdf => {
+                let already = matches!(&self.action_panel, Some(panel) if panel.kind == PathPanelKind::ExportPdf);
+                if !already {
+                    self.action_panel = Some(PathPanel { kind: PathPanelKind::ExportPdf, text: self.suggested_path(PathPanelKind::ExportPdf) });
+                }
+            }
+            _ => self.action_panel = None,
+        }
+    }
+
+    pub(crate) fn leave_backstage(&mut self) {
+        self.backstage = None;
+        self.action_panel = None;
+    }
+
+    pub(crate) fn save(&mut self) -> Result<PathBuf, EngineError> {
+        match self.session.execute(Command::Save)? {
+            CommandResult::Saved(path) => {
+                self.after_save(&path);
+                Ok(path)
+            }
+            other => Err(EngineError::InvalidReply(format!("unexpected save result: {other:?}"))),
+        }
+    }
+
+    pub(crate) fn save_as(&mut self, path: &Path) -> Result<PathBuf, EngineError> {
+        match self.session.execute(Command::SaveAs(path.to_path_buf()))? {
+            CommandResult::Saved(saved) => {
+                self.path = saved.clone();
+                self.name = saved.file_name().and_then(|name| name.to_str()).unwrap_or("Untitled").to_owned();
+                self.after_save(&saved);
+                Ok(saved)
+            }
+            other => Err(EngineError::InvalidReply(format!("unexpected save-as result: {other:?}"))),
+        }
+    }
+
+    fn after_save(&mut self, _path: &Path) {
+        self.last_edit = None;
+        self.action_panel = None;
+        self.close_dialog = false;
+        self.needs_paint = true;
+        self.status = Some(i18n::t("Saved").to_owned());
+    }
+
+    pub(crate) fn export_pdf(&mut self, path: &Path) -> Result<PathBuf, EngineError> {
+        match self.session.execute(Command::ExportPdf(path.to_path_buf()))? {
+            CommandResult::Exported(saved) => {
+                self.action_panel = None;
+                self.status = Some(i18n::t("Exported PDF").to_owned());
+                Ok(saved)
+            }
+            other => Err(EngineError::InvalidReply(format!("unexpected PDF result: {other:?}"))),
+        }
+    }
+
+    /// Writes a recovery draft if the document is dirty; called by the autosave timer.
+    pub(crate) fn autosave_if_due(&mut self, now: Instant) -> Result<bool, EngineError> {
+        let Some(last) = self.last_edit else { return Ok(false) };
+        if now.saturating_duration_since(last) < AUTOSAVE_DELAY {
+            return Ok(false);
+        }
+        self.last_edit = None;
+        if self.core_crashed {
+            return Ok(false);
+        }
+        self.session.autosave()
+    }
+
+    pub(crate) fn discard_draft(&mut self) -> Result<(), EngineError> {
+        let result = self.session.discard_draft();
+        if result.is_ok() {
+            self.status = Some(i18n::t("Recovery draft discarded").to_owned());
+        }
+        result
+    }
+
+    /// Maps engine errors to clear UI notices and records core crashes in the breaker.
+    pub(crate) fn handle_error(&mut self, error: EngineError) -> Notice {
+        let notice = match &error {
+            EngineError::SourceChanged => {
+                let _ = self.session.autosave();
+                Notice {
+                    title: i18n::t("Source file changed").to_owned(),
+                    body: i18n::t(
+                        "The file on disk changed after it was opened. Overwriting is blocked to protect the external changes. Use Save As to keep your work in a new file; your recovery draft is kept.",
+                    )
+                    .to_owned(),
+                }
+            }
+            EngineError::Core(_) | EngineError::Protocol(_) | EngineError::InvalidReply(_) => {
+                self.core_crashed = true;
+                let allowed = self.session.record_core_crash();
+                if allowed {
+                    Notice {
+                        title: i18n::t("Document core stopped").to_owned(),
+                        body: i18n::t(
+                            "The document core stopped unexpectedly. A recovery draft is kept when possible; restarting the core is not implemented yet. Close the window and reopen the document.",
+                        )
+                        .to_owned(),
+                    }
+                } else {
+                    Notice {
+                        title: i18n::t("Document core stopped repeatedly").to_owned(),
+                        body: i18n::t(
+                            "Automatic reopen is paused after repeated core stops. Close the window and reopen the document after checking the recovery draft.",
+                        )
+                        .to_owned(),
+                    }
+                }
+            }
+            EngineError::Recovery(_) => Notice {
+                title: i18n::t("Recovery draft warning").to_owned(),
+                body: i18n::tf("The recovery draft could not be written: {detail}", &[("detail", &error.to_string())]),
+            },
+            _ => Notice {
+                title: i18n::t("Document operation failed").to_owned(),
+                body: i18n::tf("The operation failed: {detail}", &[("detail", &error.to_string())]),
+            },
+        };
+        self.status = Some(notice.title.clone());
+        self.dialog = Some(notice.clone());
+        notice
+    }
+
+    pub(crate) fn close(&mut self) {
+        let _ = self.session.execute(Command::Close);
+    }
+
+    /// Suggests a destination for Save As / Export PDF in the document's folder.
+    pub(crate) fn suggested_path(&self, kind: PathPanelKind) -> String {
+        let parent = self.path.parent().unwrap_or_else(|| Path::new(""));
+        let stem = self.path.file_stem().and_then(|stem| stem.to_str()).unwrap_or("document");
+        let filename = match kind {
+            PathPanelKind::SaveAs => {
+                let ext = self.path.extension().and_then(|ext| ext.to_str()).unwrap_or("odt");
+                format!("{stem}-copy.{ext}")
+            }
+            PathPanelKind::ExportPdf => format!("{stem}.pdf"),
+        };
+        parent.join(filename).to_string_lossy().into_owned()
+    }
+}
+
+fn expect_accepted(reply: BridgeReply) -> Result<(), EngineError> {
+    if matches!(reply.response, BridgeResponse::Accepted { .. }) {
+        Ok(())
+    } else {
+        Err(EngineError::InvalidReply(format!("unexpected bridge reply: {:?}", reply.response)))
+    }
+}
+
+fn is_mutating_command(command: &str) -> bool {
+    matches!(command, ".uno:Undo" | ".uno:Redo" | ".uno:Cut" | ".uno:Bold" | ".uno:Italic" | ".uno:Underline")
+}
+
+/// Converts BGRA (`LOK_TILEMODE_BGRA = 1`) or RGBA (`LOK_TILEMODE_RGBA = 0`) tile pixels to RGBA.
+pub(crate) fn tile_rgba(tile: &TileData, expected_width: u32, expected_height: u32) -> Result<Vec<u8>, EngineError> {
+    let expected = usize::try_from(expected_width)
+        .ok()
+        .and_then(|w| usize::try_from(expected_height).ok().and_then(|h| w.checked_mul(h)))
+        .and_then(|pixels| pixels.checked_mul(4))
+        .ok_or_else(|| EngineError::InvalidReply("tile dimensions overflow".into()))?;
+    if tile.width != expected_width || tile.height != expected_height || tile.pixels.len() != expected {
+        return Err(EngineError::InvalidReply("tile pixel length does not match dimensions".into()));
+    }
+    match tile.tile_mode {
+        0 => Ok(tile.pixels.clone()),
+        1 => {
+            let mut pixels = tile.pixels.clone();
+            for pixel in pixels.as_chunks_mut::<4>().0 {
+                pixel.swap(0, 2);
+            }
+            Ok(pixels)
+        }
+        other => Err(EngineError::InvalidReply(format!("unsupported tile pixel mode {other}"))),
+    }
+}
+
+fn pixels_for_twips(twips: i64) -> Result<u32, EngineError> {
+    if twips <= 0 {
+        return Ok(1);
+    }
+    let twips = u64::try_from(twips).map_err(|_| EngineError::InvalidReply("document size out of range".into()))?;
+    let pixels = twips.div_ceil(TWIPS_PER_PIXEL as u64);
+    u32::try_from(pixels).map_err(|_| EngineError::InvalidReply("document size out of range".into()))
+}
+
+/// Window title with an unsaved-changes marker.
+pub(crate) fn window_title(name: &str, dirty: bool) -> String {
+    if dirty { format!("{name} * — PHO Docs") } else { format!("{name} — PHO Docs") }
+}
+
+/// Splits text on UTF-8 character boundaries into chunks of at most `max_bytes` bytes.
+fn utf8_chunks(text: &str, max_bytes: usize) -> Vec<&str> {
+    if text.len() <= max_bytes {
+        return vec![text];
+    }
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    while start < text.len() {
+        let mut end = (start + max_bytes).min(text.len());
+        while end > start && !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        if end == start {
+            end = text[start..].chars().next().map_or(text.len(), |ch| start + ch.len_utf8());
+        }
+        chunks.push(&text[start..end]);
+        start = end;
+    }
+    chunks
+}
+
+/// Maps egui keys that must be sent as VCL/LibreOffice key codes (not as text input).
+/// Values follow `com.sun.star.awt.Key` (letters start at 0x200; special keys at 0x400).
+pub(crate) fn lok_key_code(key: egui::Key) -> Option<u32> {
+    Some(match key {
+        egui::Key::Backspace => 0x0400,
+        egui::Key::Tab => 0x0401,
+        egui::Key::Enter => 0x0402,
+        egui::Key::Escape => 0x0403,
+        egui::Key::Delete => 0x0405,
+        egui::Key::ArrowLeft => 0x0406,
+        egui::Key::ArrowRight => 0x0407,
+        egui::Key::ArrowUp => 0x0408,
+        egui::Key::ArrowDown => 0x0409,
+        egui::Key::Home => 0x040A,
+        egui::Key::End => 0x040B,
+        egui::Key::PageUp => 0x040C,
+        egui::Key::PageDown => 0x040D,
+        _ => return None,
+    })
+}
+
+/// Key edits mark the document dirty on key input.
+pub(crate) fn key_edits(key: egui::Key) -> bool {
+    matches!(key, egui::Key::Backspace | egui::Key::Delete | egui::Key::Enter | egui::Key::Tab)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_tile(mode: i32, pixels: Vec<u8>) -> TileData {
+        TileData { width: 1, height: 2, tile_mode: mode, pixels }
+    }
+
+    #[test]
+    fn tile_modes_convert_rgba_and_bgra_to_rgba() {
+        let rgba = sample_tile(0, vec![1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(tile_rgba(&rgba, 1, 2).unwrap_or_default(), vec![1, 2, 3, 4, 5, 6, 7, 8]);
+        let bgra = sample_tile(1, vec![3, 2, 1, 4, 7, 6, 5, 8]);
+        assert_eq!(tile_rgba(&bgra, 1, 2).unwrap_or_default(), vec![1, 2, 3, 4, 5, 6, 7, 8]);
+        assert!(tile_rgba(&sample_tile(7, vec![0; 8]), 1, 2).is_err());
+        assert!(tile_rgba(&sample_tile(0, vec![0; 4]), 1, 2).is_err());
+    }
+
+    #[test]
+    fn title_and_utf8_chunks_are_bounded() {
+        assert_eq!(window_title("report.odt", false), "report.odt — PHO Docs");
+        assert_eq!(window_title("report.odt", true), "report.odt * — PHO Docs");
+        let text = "xin chào ".repeat(1000);
+        let chunks = utf8_chunks(&text, 4000);
+        assert!(chunks.iter().all(|chunk| chunk.len() <= 4000));
+        assert_eq!(chunks.concat(), text);
+    }
+
+    #[test]
+    fn special_keys_map_to_vcl_codes_and_letters_are_text() {
+        assert_eq!(lok_key_code(egui::Key::Backspace), Some(0x0400));
+        assert_eq!(lok_key_code(egui::Key::Enter), Some(0x0402));
+        assert_eq!(lok_key_code(egui::Key::ArrowDown), Some(0x0409));
+        assert_eq!(lok_key_code(egui::Key::A), None);
+        assert!(key_edits(egui::Key::Backspace));
+        assert!(!key_edits(egui::Key::ArrowLeft));
+    }
+}

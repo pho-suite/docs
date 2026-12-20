@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use egui::Ui;
@@ -7,6 +8,7 @@ use pho_window::Prefix;
 use pho_window::policy::{self, Backend, Decision, TitleBarPref};
 use pho_window::restore::Store;
 
+mod document;
 mod i18n;
 mod shell;
 mod theme;
@@ -54,16 +56,16 @@ pub(crate) fn install_ui_fonts(ctx: &egui::Context, language: &str) {
 
 /// The PHO Docs desktop shell.
 pub struct PhoDocsApp {
-    shell: shell::Shell,
+    workspace: shell::Workspace,
 }
 
 impl PhoDocsApp {
     /// Creates the shell and installs theme, runtime and the system language.
-    pub fn new(cc: &eframe::CreationContext<'_>, decision: Decision) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, decision: Decision, initial_path: Option<PathBuf>) -> Self {
         i18n::use_system_language();
         install_runtime(&cc.egui_ctx, decision, i18n::language());
         theme::install(&cc.egui_ctx);
-        Self { shell: shell::Shell::new() }
+        Self { workspace: shell::Workspace::new(initial_path, None) }
     }
 }
 
@@ -76,12 +78,13 @@ impl eframe::App for PhoDocsApp {
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        pho_ui::shell::embed::logic(ctx, || pho_ui::shell::embed::CloseDecision::Close);
+        let workspace = &mut self.workspace;
+        pho_ui::shell::embed::logic(ctx, || workspace.root_close_decision());
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         pho_ui::shell::embed::before_ui(ui.ctx(), frame);
-        self.shell.show(ui);
+        self.workspace.show(ui);
     }
 }
 
