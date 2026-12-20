@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md)
 
-**Updated:** 2026-12-18. **Status:** planned architecture, no source code yet. Components, data
+**Updated:** 2026-12-20. **Status:** planned architecture, no source code yet. Components, data
 flows, storage, security and the decision table. Product scope is in [PRODUCT.en.md](PRODUCT.en.md);
 process in [SECURE-SDLC.en.md](SECURE-SDLC.en.md); detailed threat model in
 [SECURITY.en.md](SECURITY.en.md); libraries in [LIBRARIES.en.md](LIBRARIES.en.md); plan in
@@ -24,8 +24,11 @@ process in [SECURE-SDLC.en.md](SECURE-SDLC.en.md); detailed threat model in
    into project code. The bundled LibreOffice runtime (MPL-2.0 and bundled components) follows the
    P0 audit: exclude GPL components, handle LGPL (dynamic link + notice + source) and provide the
    MPL/CPL/CC-BY-SA/BSD/ICU/Apache/OpenLDAP notices per P0-SPIKE §7 when distributing binaries.
-   Bundled fonts follow A6: OFL 1.1/Apache-2.0 licence texts, copyright notices, reserved-name
-   compliance and pinned release + checksum, never Microsoft proprietary or GPL/LGPL/AGPL fonts.
+   Bundled fonts follow A6 (revised 2026-12-20): only audited bundled fonts under OFL 1.1 or
+   Apache-2.0, with licence texts, copyright notices, reserved-name compliance and pinned release
+   + checksum; LibreOffice runs application-font-only via `SAL_NON_APPLICATION_FONT_USE=1` +
+   `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf` (system fonts not used or rejected; opting into system fonts is a separate
+   decision); never Microsoft proprietary or GPL/LGPL/AGPL fonts.
 7. **Office-style UI, clean-room:** same functional layout/behaviour, no Microsoft proprietary
    assets/fonts or trademarks (A6-approved OFL/Apache fonts such as Selawik are allowed).
 8. **Pinned version:** the LibreOffice runtime is bundled by default; a system copy is accepted
@@ -228,7 +231,7 @@ most once per second; the app adds a final flush on quit.
 | A3 | Pin one LibreOffice/LOK version; handshake refuses mismatch | Stable ABI/behaviour, one test matrix; upgrade is a separate R3 PR. Approved 2026-12-17 |
 | A4 | One native window per document, Office-style; shared core vs per-document settled in P2 | Office-like, side-by-side/two monitors work. Approved 2026-12-17 |
 | A5 | PHO Docs code licensed `MIT OR Apache-2.0`; no GPL/LGPL/AGPL linked into project code; bundled LibreOffice runtime per P0 audit (exclude GPL, LGPL dynamic link + notice + source, MPL/CPL/CC-BY-SA/BSD/ICU/Apache/OpenLDAP notices per P0-SPIKE §7) | Matches PHO Typeset, craft-libs and egui; works with LibreOffice MPL-2.0; keeps licence flexibility. Approved 2026-12-17 |
-| A6 | Bundle audited open-source Office-compatible fonts under OFL 1.1 or Apache-2.0 only (Selawik OFL 1.1, Carlito OFL 1.1, Liberation 2.x OFL 1.1, Caladea with its pinned release matching licence — OFL 1.1 current, Apache-2.0 in LO 26.8.3.1; licence texts, copyright notices, reserved-name rules, release + checksum pin) with system fonts as fallback; never bundle Microsoft proprietary fonts or GPL/LGPL/AGPL fonts (`libobasis26.8-ooofonts` stays excluded) | Closer Office typography on all OSes and legally redistributable; avoids proprietary/copyleft font obligations. Approved 2026-12-18 |
+| A6 | PHO Docs uses **only audited bundled fonts under OFL 1.1 or Apache-2.0**; LibreOffice runs application-font-only via `SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`, so system fonts are neither used nor rejected; opting into system fonts later is a separate decision. P0 cached baseline fonts (P5 package): Noto Sans Symbols 2/Symbols/Math, Noto Sans, STIXGeneral (OFL 1.1, licence texts/copyright/reserved names/release + checksum); future Office-compatible additions (Selawik, Carlito, Liberation 2.x, Caladea) must be OFL 1.1/Apache-2.0 audited. Never Microsoft proprietary or GPL/LGPL/AGPL fonts (`libobasis26.8-ooofonts` excluded) | Deterministic, legally redistributable rendering on every OS without system-font dependence; avoids proprietary/copyleft font obligations. Revised/approved 2026-12-20 (supersedes 2026-12-18 system-font fallback) |
 | A7 | Use `craft-window` alongside eframe/winit viewports for one native window per document: titlebar/frame policy (`ui`), `WindowList`/`WindowMenu` bookkeeping, macOS native menu (`appkit`), placement restore; not a window-creation API | Matches A4 and PHO Typeset; provides multi-window bookkeeping, Window menu and restore without hand-rolling them; native windows themselves are eframe/winit viewports. Approved 2026-12-18 |
 
 ## 8. Technical debt

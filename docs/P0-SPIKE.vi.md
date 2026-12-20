@@ -2,7 +2,7 @@
 
 **English:** [P0-SPIKE.en.md](P0-SPIKE.en.md)
 
-**Cập nhật:** 2026-12-18. **Trạng thái:** P0 đã chạy trên Linux x86-64; chưa mã nguồn sản phẩm.
+**Cập nhật:** 2026-12-20. **Trạng thái:** P0 đã chạy trên Linux x86-64; chưa mã nguồn sản phẩm.
 Báo cáo này ghi kết quả spike cho [BUILD-PLAN.vi.md](BUILD-PLAN.vi.md) P0: LOK có đáp ứng lõi xử
 lý của PHO Docs không, đo hiệu năng ban đầu và các phát hiện cần đưa vào kế hoạch/kiến trúc.
 
@@ -12,9 +12,13 @@ lý của PHO Docs không, đo hiệu năng ban đầu và các phát hiện c�
 được ở chế độ nhúng qua `libreofficekit_hook_2`, với bốn định dạng mẫu ODT/DOCX/RTF/TXT, render
 tile, sửa văn bản (kể cả chữ Việt qua `ExtTextInput`), chọn/copy/paste, lưu ODT và xuất PDF, nhiều
 tài liệu trong một tiến trình. **Chưa phải Go đầy đủ:** các gate P0 còn mở — SBOM/legal review
-cuối cho tập 6 gói Linux tạm thời (mục 7; font policy A6 đã quyết: bundle font mã nguồn mở
-tương thích Office đã audit dưới OFL 1.1/Apache-2.0, không bao giờ bundle font Microsoft
-proprietary hay GPL/LGPL/AGPL), kill/restart cầu nối core sản phẩm
+cuối (bị chặn; mục 7.1–7.2: chưa có SBOM/ký duyệt legal, còn notice help/numbertext; blocker
+glyph 2B đã giải quyết bằng A6 sửa 2026-12-20: chỉ font bundle, application-font-only qua
+`SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`, không dùng hay reject font hệ thống;
+MariaDB connector và OpenSymbol đã bỏ ở baseline stripped) cho tập 6 gói Linux tạm thời (mục 7;
+A6 sửa 2026-12-20: chỉ font bundle đã audit OFL 1.1/Apache-2.0, không bao giờ font Microsoft
+proprietary hay GPL/LGPL/AGPL),
+kill/restart cầu nối core sản phẩm
 (worker LOK spike độc lập đã kiểm ở mục 8), ghép Telex/VNI đầy đủ ở UI (mapping Unicode
 `postKeyEvent` đã kiểm ở mục 9), và khảo sát 3 OS chưa chạy. A7 đã quyết (`craft-window` cho
 chính sách khung/bookkeeping/khôi phục, cùng viewport eframe/winit), dự kiến cho P1–P3 và không kiểm
@@ -32,7 +36,8 @@ macOS/Windows để P5.
   hệ thống; `ldd libmergedlo.so` không thiếu thư viện trên host này: ~67 thư viện hệ thống lấy từ host, không bundle (mục 7).
 - Header LibreOfficeKit lấy từ tag `libreoffice-26.8.3.1` (`include/LibreOfficeKit/*.h`), biên
   dịch với `-DLOK_USE_UNSTABLE_API`; mã spike ở `spike/p0-lok/` (`lok_spike.cpp`, `probe2.cpp`,
-  `probe3.cpp`, `lok_worker.cpp`, `supervisor_spike.py`, `probe_keys.cpp`, `probe_sandbox.cpp`).
+  `probe3.cpp`, `lok_worker.cpp`, `supervisor_spike.py`, `probe_keys.cpp`, `probe_sandbox.cpp`,
+  `probe_glyphs.cpp` cùng `check_glyphs.py` và `glyphs.odt`/`glyphs-focused.odt`).
 - Tiến trình chạy với env rút gọn: `PATH`, `LANG`/`LC_ALL`/`LC_CTYPE`, `TZ`; `HOME`, `TMPDIR`,
   `TEMP`, `TMP`, `XDG_CACHE_HOME`/`XDG_CONFIG_HOME`/`XDG_DATA_HOME`/`XDG_STATE_HOME` trỏ vào thư
   mục session; profile truyền tường minh bằng URL file `file:///tmp/pho-docs-p0/session/run1/profile/run1`.
@@ -108,10 +113,13 @@ Số dưới đây đo trên bản giải nén đầy đủ 42 gói (baseline); 
   trong runtime đóng gói (LGPL chỉ được link động kèm notice + nguồn; MPL-2.0 cần thông báo
   nguồn), **không thể đóng gói nguyên tarball**; cần chọn tập gói tối thiểu, loại extension và
   Python core; sau đó đáp ứng A5 trên các script và thư viện còn lại ở mục 7 — LGPL dynamic-link
-  + notice + source (loại bỏ hoặc relink connector MariaDB liên kết tĩnh), notice MPL/MPL-1.1/
-  CPL/CC-BY-SA 3.0/BSD/ICU/MIT-style/OpenLDAP và thông báo nguồn MPL/CPL, Apache-2.0 NOTICE — và hoàn tất
-  SBOM/legal review cuối cho tập 6 gói Linux tạm thời làm gate đóng P0. Font policy A6 cho phép
-  bundle font mã nguồn mở tương thích Office đã audit (OFL 1.1/Apache-2.0) nhưng không bao giờ bundle font Microsoft proprietary hay GPL/LGPL/AGPL.
+  + notice + source (quyết định 1A loại connector MariaDB liên kết tĩnh, mục 7.2; không relink),
+  notice MPL/MPL-1.1/CPL/CC-BY-SA 3.0/BSD/ICU/MIT-style/OpenLDAP và thông báo nguồn MPL/CPL,
+  Apache-2.0 NOTICE — và hoàn tất
+  SBOM/legal review cuối cho tập 6 gói Linux tạm thời làm gate đóng P0. Font policy A6 (sửa
+  2026-12-20) chỉ dùng font bundle đã audit OFL 1.1/Apache-2.0 (Noto/STIX symbol đã bundle;
+  bổ sung kiểu Office sau này như Selawik/Carlito/Caladea/Liberation) với LibreOffice
+  application-font-only — không bao giờ font Microsoft proprietary hay GPL/LGPL/AGPL.
 - **Sandbox:** seccomp chặn mạng không cần đặc quyền chạy được trên host Linux này và LOK vẫn
   load, paint, xuất PDF khi filter bật (§10); `unshare -n` không được phép ở đây
   (`Operation not permitted`). Landlock/filesystem và sandbox macOS/Windows vẫn là việc tích hợp
@@ -119,8 +127,8 @@ Số dưới đây đo trên bản giải nén đầy đủ 42 gói (baseline); 
 
 ## 5. Việc tiếp theo
 
-- **P0 còn mở:** SBOM/legal review cuối (gồm audit bundle font A6) cho tập 6 gói Linux tạm thời
-  (mục 7), kill/restart cầu nối core sản phẩm (worker spike đã kiểm ở mục 8), khảo sát 3 OS
+- **P0 còn mở:** SBOM/legal review cuối (gồm audit font A6/2B; bị chặn, mục 7.1–7.2; blocker glyph 2B đã giải quyết bằng A6 sửa 2026-12-20) cho tập 6 gói
+  Linux tạm thời (mục 7; dùng baseline stripped ở mục 7.2), kill/restart cầu nối core sản phẩm (worker spike đã kiểm ở mục 8), khảo sát 3 OS
   (macOS/Windows chưa chạy). Seccomp mạng Linux đã kiểm (§10); tích hợp Landlock/filesystem
   và sandbox macOS/Windows thuộc P5.
 - **P1/P2/P3:** scaffold Rust theo `BUILD-PLAN`; nối `craft-window` (A7: chính sách khung ở P1,
@@ -136,9 +144,9 @@ Giữ **`MIT OR Apache-2.0`** (A5) cho mã PHO Docs; không chuyển dự án sa
 LibreOffice chính thức đầy đủ không được bundle nguyên trạng; tập 6 gói Linux tạm thời được
 thử tạm thời ở mục 7 (chỉ chốt sau SBOM/legal review mục 7 và repackage P5), và gate đóng P0 yêu
 cầu SBOM/legal review cuối với các nghĩa vụ ghi ở đó (LGPL dynamic-link + notice + nguồn;
-loại/relink connector MariaDB liên kết tĩnh; notice và source notice
-MPL/MPL-1.1/CPL/CC-BY-SA/Apache/BSD/ICU). Font policy A6 cho phép bundle font mã nguồn mở tương
-thích Office đã audit (OFL 1.1/Apache-2.0) và không bao giờ font Microsoft proprietary hay
+quyết định 1A loại connector MariaDB tĩnh, mục 7.2 — không relink; notice và source notice
+MPL/MPL-1.1/CPL/CC-BY-SA/Apache/BSD/ICU). Font policy A6 (sửa 2026-12-20) chỉ dùng font bundle
+đã audit dưới OFL 1.1 hoặc Apache-2.0 và không bao giờ font Microsoft proprietary hay
 GPL/LGPL/AGPL. Chỉ xem lại quyết định license nếu audit
 chứng minh core/writer bắt buộc phải có thành phần GPL/AGPL; khi đó cân nhắc GPL-3.0 cho toàn
 bộ tác phẩm kết hợp (AGPL-3.0 chỉ đặt ra nếu sau này có dịch vụ mạng).
@@ -168,15 +176,17 @@ bộ tác phẩm kết hợp (AGPL-3.0 chỉ đặt ra nếu sau này có dịch
   thuộc, còn `apt install` sẽ kéo lại cả `ooofonts` (font Culmus GPLv2) và `images` (~50 MiB) đã
   bị loại. `ldd libmergedlo.so` cũng phân giải ~67 thư viện host không có trong cây (NSS/NSPR,
   cairo, glib/dbus, X11, cups, fontconfig/freetype, krb5, …). P5 phải repackage runtime đã chọn;
-  theo A6 chỉ bundle các file font mã nguồn mở tương thích Office đã audit (không bundle nguyên
-  gói `ooofonts` có font GPL, và không bundle font Microsoft proprietary hay GPL/LGPL/AGPL), bundle hoặc khai báo thư viện hệ thống và audit
+  theo A6 sửa 2026-12-20 chỉ bundle các file font đã audit OFL 1.1/Apache-2.0 và chạy
+  application-font-only (không bundle nguyên gói `ooofonts` có font GPL, và không bao giờ font
+  Microsoft proprietary hay GPL/LGPL/AGPL), bundle hoặc khai báo thư viện hệ thống và audit
   tập dependency-closed; đây là baseline Linux tạm thời, chưa phải bundle cuối. Gate P0 chỉ áp cho
   cây giải nén tay này; bộ `.deb`/apt phân phối sẽ không đạt cho tới khi repackage dependency-closed
   qua cùng audit (P5).
 - Chạy lại `lok_spike` với tập 6 gói (session/profile mới): exit 0; ODT/DOCX/RTF/TXT load,
   `paintTile` (tile mode BGRA; tile không rỗng, chưa so kênh/glyph — mục 3), lưu ODT giữ nội dung, xuất PDF, clipboard, đa tài liệu đều đạt.
   `lok_init` 1068 ms; load 7–247 ms; paint 3–22 ms; save ODT 155–171 ms; PDF 4–6 ms. Không có
-  `ooofonts`, render dùng font hệ thống (vẫn ra tile không rỗng). Chạy thêm `probe2` và `probe3`
+  `ooofonts`, lần chạy sơ bộ 2026-12-18 dùng font hệ thống (vẫn ra tile không rỗng; được thay
+  bằng chế độ font bundle A6 sửa 2026-12-20). Chạy thêm `probe2` và `probe3`
   trên cùng tập 6 gói: chọn văn bản (`getTextSelection` sau SelectAll: 123 byte UTF-8), paste
   token, `ExtTextInput` "xin chào", `.uno:Bold` tạo span đậm, callback `STATE_CHANGED` và
   accessibility focused paragraph đều đạt; `postKeyEvent` chỉ key (`nCharCode`=0) vẫn không gõ
@@ -206,28 +216,165 @@ bộ tác phẩm kết hợp (AGPL-3.0 chỉ đặt ra nếu sau này có dịch
     Liên kết tĩnh trong `libmergedlo.so`: Hyphen (`hnj_hyphen_*`, ba giấy phép GPL-2.0/LGPL-2.1/
     MPL-1.1 → chọn **MPL-1.1**, không GPL/LGPL vì LGPL tĩnh không đạt A5) và MyThes (BSD-3).
     MariaDB Connector/C **được liên kết tĩnh vào `program/libmysqlclo.so`** (không có NEEDED
-    `libmariadb`) theo LGPL-2.1, không đạt điều kiện dynamic-link của A5: gate đóng P0 yêu cầu
-    hoặc bỏ connector này khỏi bundle Writer (ưu tiên; Writer không cần nó), hoặc ship
-    `libmariadb` động kèm relink/source offer LGPL-2.1. Tất cả cần notice (gồm MIT-style/OpenLDAP
+    `libmariadb`) theo LGPL-2.1, không đạt điều kiện dynamic-link của A5: quyết định 1A
+    (2026-12-20) loại connector và đăng ký MySQL SDBC khỏi bundle đã chọn (mục 7.2; không còn
+    relink) và loại khỏi notice/source. Tất cả cần notice (gồm MIT-style/OpenLDAP
     và CC-BY-SA 3.0 attribution/share-alike cho numbertext), thông báo nguồn MPL/MPL-1.1/CPL,
     Apache-2.0 NOTICE, source offer LGPL nếu áp dụng và SBOM/legal review.
   - Các gói bị loại chủ yếu để giảm kích thước/bề mặt tấn công (extensions, `pyuno`/Python
     core, dictionaries) và `ooofonts` (có font Culmus GPLv2 và nhóm Linux Libertine/Biolinum —
     A6 xác nhận gói này vẫn bị loại, không cần kiểm lại). Python core bị loại cũng có file vendor ghi GPL/LGPL, extensions có
     license hỗn hợp riêng, nên audit nếu bao giờ thêm lại.
-- **Font policy A6 (2026-12-18):** cho phép bundle font mã nguồn mở tương thích Office đã audit
-  chỉ dưới **OFL 1.1 hoặc Apache-2.0** — Selawik (OFL 1.1, giống Segoe UI), Carlito (OFL 1.1,
-  giống Calibri), Liberation 2.x (OFL 1.1, giống Arial/Times/Courier), Caladea (OFL 1.1 bản
-  hiện tại; `LICENSE` của LO 26.8.3.1 ghi Apache-2.0 cho bản đóng gói — ghim release + checksum
-  từng font và ghi license/notice tương ứng) — kèm license/copyright notice và tuân thủ reserved
-  name; không bao giờ bundle font Microsoft proprietary hay font GPL/LGPL/AGPL
-  (`libobasis26.8-ooofonts` có font Culmus/Libertine GPL nên gói đó vẫn bị loại); font hệ thống
-  vẫn là fallback.
-- Còn lại: chốt danh sách gói + các file font A6 đã audit được chọn, tạo SBOM/
-  `THIRD-PARTY-LICENSES.txt` từ tập thật, legal review là gate đóng P0. Tập 6 gói này là baseline
-  Linux (tạm thời); P5 lặp lại audit thành phần/license cho gói macOS/Windows sau khảo sát 3 OS,
-  và audit lại bundle Linux sau repackage (MariaDB đã bỏ/relink, thư viện host đã bundle/khai
-  báo, font A6 đã chọn); audit lại mỗi khi đổi tập gói.
+- **Font policy A6 (sửa 2026-12-20):** PHO Docs dùng **chỉ font bundle đã audit dưới OFL 1.1
+  hoặc Apache-2.0**; LibreOffice chạy application-font-only với
+  `SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`,
+  nên font hệ thống không được dùng cũng không bị reject; opt-in font hệ thống sau này là quyết
+  định riêng. Baseline cache P0: Noto Sans Symbols 2 v2.008, Noto Sans Symbols v2.003, Noto Sans Math
+  v3.000, Noto Sans v2.015 và STIXGeneral v1.1.0 (OFL 1.1). Bổ sung kiểu Office sau này (Selawik
+  OFL 1.1, Carlito OFL 1.1, Liberation 2.x OFL 1.1, Caladea với release ghim khớp license) cần
+  license text/copyright notice/tuân thủ reserved name và release + checksum. Không bao giờ font
+  Microsoft proprietary hay GPL/LGPL/AGPL (`libobasis26.8-ooofonts` vẫn bị loại). Test glyph 2B
+  PASS dưới chính sách này (mục 7.2).
+- Còn lại (bị chặn, mục 7.1–7.2): dùng baseline stripped (mục 7.2) với env/config application-font-only A6 sửa,
+  chốt danh sách gói + file font, tạo SBOM/`THIRD-PARTY-LICENSES.txt` từ tập thật (bỏ MariaDB
+  Connector/C và OpenSymbol đã gỡ; gồm 5 font bundle + license OFL), legal review là gate đóng
+  P0. Tập 6 gói này là baseline Linux (tạm thời); P5 lặp lại audit thành phần/license cho gói
+  macOS/Windows sau khảo sát 3 OS, và audit lại bundle Linux sau repackage (MariaDB connector đã
+  bỏ, thư viện host đã bundle/khai báo, font A6/2B đã chọn); audit lại mỗi khi đổi tập gói.
+
+### 7.1. SBOM/legal review — bị chặn (2026-12-20)
+
+Tải lại tarball chính thức (SHA-256 khớp) và giải nén 6 gói. Artifact audit kỹ thuật cục bộ
+(không track, ngoài repo) nằm trong cache workspace `../.cache/pho-docs/libreoffice-26.8.3/audit/`
+tính từ gốc repo này (`inventory.json`, `elf.json`, `needed-resolution.txt`,
+`license-scan-all.json`, `debs-6.sha256`, `key-files.sha256`, `external/`). Inventory: 8.689 file
+/ 385.437.129 byte; 154 ELF (144 shared object, 10 executable). Soname `NEEDED` duy nhất: 117 —
+62 trong cây, 55 host (không có trong cây). Quét license cả 8.535 file không phải ELF (gồm 22
+JAR) cùng kiểm tra chuỗi trong ELF không thấy thành phần chỉ GPL hoặc chỉ AGPL trong tập này;
+11 file ScriptForge/Access2Base là MPL-2.0 hoặc LGPL-3.0+ (chọn MPL-2.0).
+
+**Kết quả cổng: bị chặn — chưa sạch.** Quét cục bộ không phải SBOM nhà cung cấp hay ký duyệt
+pháp lý; các mục còn lại:
+
+- **Không có SBOM/component manifest tin cậy.** Tarball chỉ có 42 `.deb` + readme.
+  `LICENSE`/`LICENSE.html` là bản đầy đủ (gồm font, dictionary, extension đã loại); `NOTICE` có
+  Apache Lucene không có trong tập này, và BeanShell — extension/engine bị loại nhưng 17 script
+  mẫu `.bsh` vẫn còn trong `share/Scripts/beanshell/` (kiểm header/notice của chúng; không vội
+  bỏ notice BeanShell); `LICENSE` không có mục OpenSymbol. Thành phần nhúng tĩnh không thể
+  liệt kê đầy đủ từ binary đã strip (ví dụ xác nhận: trong
+  `libmergedlo.so` có libjpeg-turbo 3.1.0, libpng, libtiff, expat, libeot, Zstd, Hyphen,
+  MyThes, Numbertext; OpenSSL 3.5.9 trong `libcurl.so.4`/`libldapbe2lo.so`/`libmysqlclo.so`
+  (cây gốc; libmysqlclo đã bỏ ở mục 7.2); libcmis trong `libucpcmis1lo.so`). Cần source
+  tag/build manifest của TDF hoặc SBOM thành phần, rồi human legal review.
+- **MariaDB Connector/C tĩnh (1A đã xử lý ở baseline stripped, mục 7.2).** `libmysqlclo.so`
+  không có `NEEDED` `libmariadb`; chứa chuỗi đường dẫn `mariadb-connector-c`, marker MariaDB và
+  LGPL, cùng OpenSSL 3.5.9 tĩnh. Quyết định 1A bỏ connector và đăng ký MySQL SDBC khỏi cây đã
+  chọn; loại Connector/C khỏi notice/source của bên thứ ba; gói cuối phải dùng cây stripped
+  (không còn kế hoạch relink động).
+- **Font A6 (sửa 2026-12-20; 2A bỏ OpenSymbol; font 2B, test glyph đã giải quyết ở mục 7.2).** Tập 6 gói gốc có đúng một file
+  font, `program/resource/common/fonts/opens___.ttf` (OpenSymbol 102.12, 207.992 byte, SHA-256
+  `f543e6e2d7275557a839a164941c0a86e5f2c3f2a0042bfc434c88c6dde9e140`). Không có mục font trong
+  `LICENSE` và không có trường license trong name table TTF; SFD upstream không có header
+  license, và copyright Debian (libreoffice `4:26.8.3.1-3`) ghi `OpenSymbol.sfd` là MPL-2.0
+  (một phần tài liệu Apache-2.0). A6 chỉ cho bundle font dưới OFL 1.1 hoặc Apache-2.0; quyết
+  định 2A bỏ font (loại OpenSymbol khỏi notice/source); quyết định 2B thêm 5 font OFL 1.1
+  nguyên bản (Noto Sans Symbols 2/Symbols/Math, Noto Sans, STIXGeneral) kèm license/reserved
+  name và `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`; A6 sửa 2026-12-20 chạy LibreOffice application-font-only qua
+  `SAL_NON_APPLICATION_FONT_USE=1` — test glyph PASS (mục 7.2). Gồm 5 font/OFL notice; loại
+  OpenSymbol.
+- **Asset bên thứ ba trong help thiếu notice.** `help/flexsearch.compact.debug.js`
+  (FlexSearch 0.8.200, Apache-2.0), `help/prism.js` và `help/prism.css` (PrismJS 1.28.0, MIT),
+  `help/normalize.css` (normalize.css 8.0.0, MIT), `help/paginathing.js` (Paginathing, MIT),
+  `help/polyfills.js` (polyfill jszhou MIT; snippet Larry Davis BSD; thêm polyfill MDN
+  `String.prototype.startsWith`/`Element.prototype.matches` và snippet `Set`-iterator từ
+  StackOverflow không ghi license trong file — cần kiểm hoặc thay) không có trong
+  `LICENSE`/`NOTICE`. Thêm notice hoặc bỏ `help` khỏi bundle; icon Colibre trong
+  `help/media/icon-themes` là CC0 (`COPYING-ICONS`).
+- **Xung đột numbertext.** `share/numbertext/hr.sor`, `sh.sor`, `sr.sor` mang header CC-BY-SA
+  3.0 + LGPL-3.0+, trong khi `LICENSE` ghi libnumbertext là BSD-3. Legal review phải chốt nhánh
+  chọn, attribution/share-alike và nghĩa vụ nguồn.
+- **Chưa tạo deliverable.** `THIRD-PARTY-LICENSES.txt` đã lọc theo tập thật nhưng chưa tạo, bao
+  gồm mọi nhóm notice ở mục 7 (MPL, MPL-1.1, CPL, CC-BY-SA 3.0, BSD, ICU, MIT-style, OpenLDAP,
+  Apache-2.0 NOTICE, source offer LGPL), source notice/offer cho MPL/LGPL/CPL, Apache-2.0 `NOTICE`
+  (chỉ bỏ Lucene không có trong tập), và ký duyệt pháp lý của con người; loại MariaDB Connector/C
+  và OpenSymbol đã gỡ khỏi phạm vi notice/source; gồm 5 font OFL 2B cùng notice
+  license/copyright/reserved name. Dữ liệu thiếu phải do TDF/legal cung cấp, không đoán.
+
+### 7.2. Quyết định 1A/2A/2B đã duyệt và baseline stripped (2026-12-20)
+
+Quyết định đã duyệt 2026-12-20: **1A** bỏ `libmysqlclo.so` (MariaDB Connector/C) khỏi bundle
+đã chọn; **2A** bỏ `opens___.ttf` (OpenSymbol); **2B** bundle font symbol OFL 1.1 đã audit;
+**A6 sửa 2026-12-20** — PHO Docs dùng **chỉ font bundle đã audit dưới OFL 1.1 hoặc Apache-2.0**;
+LibreOffice chạy application-font-only qua `SAL_NON_APPLICATION_FONT_USE=1` +
+`FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`, nên font hệ thống không được dùng cũng
+không bị reject; opt-in font hệ thống sau này là quyết định riêng. Yêu cầu license bundle không
+đổi (không font Microsoft proprietary hay GPL/LGPL/AGPL).
+
+Cây đã chọn: `../.cache/pho-docs/libreoffice-26.8.3/minimal-root-stripped/` (giữ nguyên
+`minimal-root/` gốc để đối chiếu). Thay đổi:
+- bỏ `program/libmysqlclo.so` (6.251.312 byte) và
+  `program/resource/common/fonts/opens___.ttf` (207.992 byte);
+- bỏ component `libmysqlclo.so`/`MysqlCDriver` khỏi `program/services/services.rdb` và node
+  driver MySQL SDBC `sdbc:mysql:mysqlc:*` khỏi `share/registry/main.xcd` (XML hợp lệ; giữ nguyên
+  entry JDBC/ODBC);
+- thêm 5 font OFL 1.1 vào `share/fonts/truetype/pho/` cùng license trong `licenses/`, và
+  `share/fonts/pho-fonts.conf` (`<dir prefix="relative">truetype</dir>`, include
+  `/etc/fonts/fonts.conf`, map `OpenSymbol` -> `Noto Sans Symbols 2`, ưu tiên STIXGeneral/Noto;
+  không có `rejectfont`; SHA-256
+  `36006c3e4fb77725316c50ec37199fa2ee580351ebd26aba26608a617f96ccab`);
+- launcher/supervisor P1/P2 phải truyền `SAL_NON_APPLICATION_FONT_USE=1` +
+  `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf` (BUILD-PLAN P1/P2);
+- phạm vi audit/SBOM/notice loại MariaDB Connector/C và OpenSymbol, gồm 5 font OFL + file
+  license; text third-party vẫn chưa tạo lại.
+
+| Font | Phát hành / pin | SHA-256 |
+|---|---|---|
+| NotoSansSymbols2-Regular.ttf | notofonts/symbols v2.008 (zip `346c930b…688f`) | `3ce38effdb615dd929c8b0f52768dfa2cd21f206e3824bc7df61e4074b41ae52` |
+| NotoSansSymbols-Regular.ttf | notofonts/symbols v2.003 (zip `0c113cdc…07f3`) | `0088617baec0e8ac47e022cc1f38695f772301c9ef6d1f24a785abbef1e05d79` |
+| NotoSansMath-Regular.ttf | notofonts/math v3.000 (zip `ac351837…8356`) | `7283c396e9b22699bb542d9631030dc804a7e5b954f193d8f8f5b5f1162fbc61` |
+| NotoSans-Regular.ttf | notofonts/latin-greek-cyrillic v2.015 (zip `0c34df07…58f5`) | `f5f552c8c5edb61fe6efb824baf4d4de47b1a8689ab4925ff43f7bd6a4ebece5` |
+| STIXGeneral-Regular.otf | stipub/stixfonts archive/STIXv1.1.0, commit `ad8621d…9273` | `5add3f3f2bd7fd897d2fa5ccbe468607c52111dc44cdfaaf2d851a574f5357a7` |
+
+Hash đầy đủ của zip phát hành/giấy phép, nguồn, reserved name (`STIX Fonts`, `TM Math`; Noto
+không khai báo) ở cache `fonts/SHA256SUMS.zip`, `fonts/SHA256SUMS.fonts`,
+`audit-stripped/FONTS-2B.md`.
+
+Audit bản stripped (`audit-stripped/`): 8.698 file / 383.087.714 byte; 153 ELF (143 shared
+object, 10 executable); 117 soname `NEEDED` duy nhất (62 trong cây, 55 host). Không còn file
+`libmysqlclo.so`, entry `NEEDED`, service hay registry reference; log `readelf`/`ldd`/grep ở
+`audit-stripped/stripped-checks.log`. Binary LO chung vẫn còn chuỗi ID driver
+`sdbc:mysql:mysqlc` (`libdbalo.so`, `libdbaxmllo.so`, `libmergedlo.so`, `libmysql_jdbclo.so`)
+và ba file `share/config/soffice.cfg/dbaccess/ui/*mysql*.ui`/`specialjdbcconnectionpage.ui`
+có nhãn MariaDB; `LICENSE`/`LICENSE.html` vẫn nhắc MariaDB (không còn driver/component đăng ký
+nạp được).
+
+**Kiểm chứng 1A — đạt trên cây stripped:**
+- `lok_spike` exit 0: ODT/DOCX/RTF/TXT load, paint, lưu ODT, xuất PDF, clipboard và đa tài liệu;
+  ODT/PDF đã lưu chứa văn bản mẫu.
+- `probe2`/`probe3` exit 0 trên session mới: selection sau SelectAll (123 byte), paste token,
+  `postWindowExtTextInputEvent` "xin chào" và span `.uno:Bold` trong ODT đã lưu, callback
+  `STATE_CHANGED` và a11y focused paragraph. (Input async của `probe2` phụ thuộc timing: một lần
+  chạy không pump bỏ sót lưu IME/Bold; lần chạy mới có cả hai.)
+- Chạy lại `lok_spike`/`probe2`/`probe3` với env/config A6 cuối
+  (`SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`): đều exit 0, output đã lưu đã kiểm
+  (`audit-stripped/apponly2-*.log`, `out-apponly2-*`).
+
+**Kiểm chứng 2A — fail (lịch sử, 2026-12-20):** fallback font hệ thống trên `glyphs.odt` mất
+① ② ③, đảo Symbols C và dùng emoji màu/Webdings/Baekmuk; `glyphs-focused.odt` pass 45/45. Từ đó
+duyệt font/config 2B và A6 sửa application-font-only.
+
+**Kiểm chứng 2B — PASS dưới A6 sửa (2026-12-20):**
+- Config cuối `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf` + `SAL_NON_APPLICATION_FONT_USE=1`: LibreOffice dùng chỉ font
+  application/bundle; font hệ thống không được dùng hay reject (`FONTCONFIG_FILE` vẫn include
+  `/etc/fonts/fonts.conf`; config không có `rejectfont`). PDF chỉ nhúng STIXGeneral/Noto.
+- `glyphs.odt`: `check_glyphs.py` PASS đủ 82 ký tự non-ASCII, 7 chuỗi đoạn đúng thứ tự, 2 dấu
+  bullet; tile/PDF visual sạch (`out-final2-glyphs/`, `final2-glyphs.log`).
+- `glyphs-focused.odt`: PASS đủ 45 non-ASCII, 6 chuỗi đoạn đúng thứ tự; visual sạch
+  (`out-final2-glyphs-focused/`, `final2-glyphs-focused.log`).
+- Bằng chứng: `audit-stripped/glyph-check-apponly.log`; giữ artifact lỗi font hệ thống trước đó
+  (`out-final-font-test/`, `out-2b-glyphs-focused/`, `out-stix-test/`) để đối chiếu. Không
+  bundle thêm Liberation; body dùng STIX/Noto bundle (bổ sung body font sau này phải là font đã
+  audit OFL 1.1/Apache-2.0).
 
 ## 8. Kill/restart và supervisor spike (2026-12-18)
 
