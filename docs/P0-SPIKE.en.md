@@ -12,9 +12,11 @@ processing core, initial performance numbers, and findings that feed the plan/ar
 26.8.3.1 works embedded through `libreofficekit_hook_2` with all four sample formats
 (ODT/DOCX/RTF/TXT), tile rendering, text editing (including Vietnamese via `ExtTextInput`),
 selection/copy/paste, ODT save and PDF export, and multiple documents in one process. **Not a
-full Go yet:** P0 gates remain open — final SBOM/legal review (blocked; §7.1) for the provisional
-6-package Linux set (§7; font policy A6 decided: bundle audited open-source Office-compatible
-fonts under OFL 1.1/Apache-2.0, never Microsoft proprietary or GPL/LGPL/AGPL fonts), product core
+full Go yet:** P0 gates remain open — final SBOM/legal review (blocked; §7.1–§7.2: no supplier
+SBOM/legal sign-off, help/numbertext notices remain, 2A glyph fallback fails; MariaDB connector
+and OpenSymbol removed in the stripped baseline) for the provisional 6-package Linux set (§7;
+font policy A6 decided: bundle audited open-source Office-compatible fonts under
+OFL 1.1/Apache-2.0, never Microsoft proprietary or GPL/LGPL/AGPL fonts), product core
 bridge kill/restart (standalone LOK worker verified in
 §8), full Telex/VNI composition in the UI (`postKeyEvent` Unicode mapping is verified in §9),
 and the 3-OS survey has not run. A7 is decided (`craft-window` for frame policy/bookkeeping/
@@ -32,7 +34,8 @@ macOS/Windows sandbox checks remain P5 work.
   system install; `ldd libmergedlo.so` had no missing libraries on this host; about 67 system libraries were resolved from the host, not bundled (§7).
 - LibreOfficeKit headers from tag `libreoffice-26.8.3.1` (`include/LibreOfficeKit/*.h`), compiled
   with `-DLOK_USE_UNSTABLE_API`; spike code in `spike/p0-lok/` (`lok_spike.cpp`, `probe2.cpp`,
-  `probe3.cpp`, `lok_worker.cpp`, `supervisor_spike.py`, `probe_keys.cpp`, `probe_sandbox.cpp`).
+  `probe3.cpp`, `lok_worker.cpp`, `supervisor_spike.py`, `probe_keys.cpp`, `probe_sandbox.cpp`,
+  `probe_glyphs.cpp` with `glyphs.odt`/`glyphs-focused.odt`).
 - Process ran with the minimal env: `PATH`, `LANG`/`LC_ALL`/`LC_CTYPE`, `TZ`; `HOME`, `TMPDIR`,
   `TEMP`, `TMP`, `XDG_CACHE_HOME`/`XDG_CONFIG_HOME`/`XDG_DATA_HOME`/`XDG_STATE_HOME` pointed into
   the session dir; profile passed explicitly as file URL
@@ -126,8 +129,9 @@ run is in §7.
 
 ## 5. Next steps
 
-- **Still open in P0:** final SBOM/legal review (including the A6 font audit; blocked, §7.1)
-  for the provisional 6-package Linux set (§7), product core bridge kill/restart (spike worker verified
+- **Still open in P0:** final SBOM/legal review (including A6 font audit; blocked, §7.1–§7.2)
+  for the provisional 6-package Linux set (§7; use the stripped baseline in §7.2), product core
+  bridge kill/restart (spike worker verified
   in §8), and 3-OS survey (macOS/Windows not run).
   Linux network seccomp is verified (§10); Landlock/filesystem and macOS/Windows sandbox
   integration is P5.
@@ -238,8 +242,9 @@ Checked the official 42-package tarball and tried a minimal Writer + LOK set:
   notices and reserved-name compliance; never bundle Microsoft proprietary fonts or
   GPL/LGPL/AGPL fonts (`libobasis26.8-ooofonts` includes GPL Culmus/Libertine fonts, so that
   package stays excluded); system fonts remain the fallback.
-- Remaining (blocked, §7.1): lock the package list + the selected audited A6 font files, build
-  the SBOM/`THIRD-PARTY-LICENSES.txt` from the actual set, legal review as the P0 exit gate. This
+- Remaining (blocked, §7.1–§7.2): use the stripped baseline (§7.2), lock the package list + the
+  selected audited A6 font files, build the SBOM/`THIRD-PARTY-LICENSES.txt` from the actual set
+  (excluding removed MariaDB Connector/C and OpenSymbol), legal review as the P0 exit gate. This
   6-package set is the Linux baseline (provisional); P5 repeats the component/licence audit for
   the macOS/Windows packages after the 3-OS survey, and re-audits the repackaged Linux bundle
   (stripped/relinked MariaDB, bundled or declared host libraries, selected A6 fonts); re-audit
@@ -267,22 +272,22 @@ these items remain:
   OpenSymbol entry. Statically embedded components cannot be exhaustively attributed
   from stripped binaries (confirmed examples: in `libmergedlo.so` libjpeg-turbo 3.1.0, libpng,
   libtiff, expat, libeot, Zstd, Hyphen, MyThes, Numbertext; OpenSSL 3.5.9 inside
-  `libcurl.so.4`/`libldapbe2lo.so`/`libmysqlclo.so`; libcmis inside `libucpcmis1lo.so`). Need
-  the TDF source tag/build manifest or a supplier component SBOM, then human legal review.
-- **Static MariaDB Connector/C fails A5.** `libmysqlclo.so` has no `NEEDED` `libmariadb` entry;
-  it contains `mariadb-connector-c` path strings, MariaDB and LGPL markers, and a static
-  OpenSSL 3.5.9. Strip this connector (preferred; Writer does not need it) or relink dynamic
-  `libmariadb` + LGPL-2.1 notice/source offer, then retest.
-- **Font A6.** The six packages contain exactly one font file,
-  `program/resource/common/fonts/opens___.ttf` (OpenSymbol 102.12, 207,992 bytes, SHA-256
-  `f543e6e2d7275557a839a164941c0a86e5f2c3f2a0042bfc434c88c6dde9e140`). It has no `LICENSE`
-  font entry and no licence field in the TTF name table; the upstream SFD has no licence
-  header, and Debian copyright (libreoffice `4:26.8.3.1-3`) records `OpenSymbol.sfd` as
-  MPL-2.0 (some Apache-2.0 material). A6 permits bundled fonts only under OFL 1.1 or
-  Apache-2.0 → decision needed: exclude/replace it or grant an explicit exception; MPL-2.0 is
-  not in A6. No audited OFL 1.1/Apache-2.0 Office-compatible font is bundled yet; the P0 gate
-  still needs the selected font files with release, checksum and licence texts (or a scope
-  decision to ship system fonts only); P5 only packages the pinned files.
+  `libcurl.so.4`/`libldapbe2lo.so`/`libmysqlclo.so` (original tree; libmysqlclo removed in §7.2);
+  libcmis inside `libucpcmis1lo.so`). Need the TDF source tag/build manifest or a supplier component SBOM, then human legal review.
+- **Static MariaDB Connector/C (1A resolved in stripped baseline, §7.2).** `libmysqlclo.so` has
+  no `NEEDED` `libmariadb` entry; it contains `mariadb-connector-c` path strings, MariaDB and
+  LGPL markers, and a static OpenSSL 3.5.9. Decision 1A removes the connector and its MySQL
+  SDBC registration from the curated tree; exclude Connector/C from third-party notices/source
+  offers; the final package must use the stripped tree (dynamic relink no longer planned).
+- **Font A6 (2A removed OpenSymbol; glyph test fails, §7.2).** The original six packages contain
+  exactly one font file, `program/resource/common/fonts/opens___.ttf` (OpenSymbol 102.12,
+  207,992 bytes, SHA-256 `f543e6e2d7275557a839a164941c0a86e5f2c3f2a0042bfc434c88c6dde9e140`).
+  It has no `LICENSE` font entry and no licence field in the TTF name table; the upstream SFD has
+  no licence header, and Debian copyright (libreoffice `4:26.8.3.1-3`) records `OpenSymbol.sfd`
+  as MPL-2.0 (some Apache-2.0 material). A6 permits bundled fonts only under OFL 1.1 or
+  Apache-2.0; decision 2A removes the font (exclude OpenSymbol from notices/source) and uses
+  system fonts, but the fallback glyph test fails (§7.2) → **2B decision needed**; no audited
+  OFL 1.1/Apache-2.0 Office-compatible font is bundled yet.
 - **Help third-party assets lack notices.** `help/flexsearch.compact.debug.js` (FlexSearch
   0.8.200, Apache-2.0), `help/prism.js` and `help/prism.css` (PrismJS 1.28.0, MIT),
   `help/normalize.css` (normalize.css 8.0.0, MIT), `help/paginathing.js` (Paginathing, MIT),
@@ -297,8 +302,58 @@ these items remain:
 - **Deliverables not produced.** Filtered `THIRD-PARTY-LICENSES.txt` covering all notice
   families in §7 (MPL, MPL-1.1, CPL, CC-BY-SA 3.0, BSD, ICU, MIT-style, OpenLDAP, Apache-2.0
   NOTICE, LGPL source offer), source notices/offers for MPL/LGPL/CPL, Apache-2.0 `NOTICE`
-  (trim absent Lucene only), and human/legal sign-off. Missing data must come from TDF/legal,
-  not be guessed.
+  (trim absent Lucene only), and human/legal sign-off; exclude the removed MariaDB Connector/C
+  and OpenSymbol from the notice/source scope. Missing data must come from TDF/legal, not be
+  guessed.
+
+### 7.2. Approved fixes 1A/2A and stripped baseline (2026-12-20)
+
+Decisions approved 2026-12-20: **1A** remove `libmysqlclo.so` (MariaDB Connector/C) from the
+curated bundle; **2A** remove `opens___.ttf` (OpenSymbol) and fall back to system fonts.
+
+Curated tree: `../.cache/pho-docs/libreoffice-26.8.3/minimal-root-stripped/` (original
+`minimal-root/` kept for comparison). Changes:
+- removed `program/libmysqlclo.so` (6,251,312 bytes) and
+  `program/resource/common/fonts/opens___.ttf` (207,992 bytes);
+- removed the `libmysqlclo.so`/`MysqlCDriver` component from `program/services/services.rdb` and
+  the `sdbc:mysql:mysqlc:*` MySQL SDBC driver node from `share/registry/main.xcd` (XML valid;
+  JDBC/ODBC entries untouched);
+- audit/SBOM/notice scope now excludes MariaDB Connector/C and OpenSymbol; licences/NOTICE text
+  still not regenerated.
+
+Stripped audit (`audit-stripped/`): 8,687 files / 378,974,592 bytes; 153 ELF (143 shared objects,
+10 executables); 117 unique `NEEDED` sonames (62 in-tree, 55 host). No `libmysqlclo.so` file,
+`NEEDED` entry, service or registry reference; `readelf`/`ldd`/grep log in
+`audit-stripped/stripped-checks.log`. Generic LO binaries still contain dead `MysqlCDriver`/
+MariaDB UI strings and `LICENSE`/`LICENSE.html` still mention MariaDB (docs only).
+
+**1A validation — pass on the stripped tree:**
+- `lok_spike` exit 0: ODT/DOCX/RTF/TXT load, paint, save ODT, PDF export, clipboard and
+  multi-document; saved ODT/PDF contain the fixture text.
+- `probe2`/`probe3` exit 0 on fresh sessions: selection after SelectAll (123 bytes), paste token,
+  `postWindowExtTextInputEvent` "xin chào" and `.uno:Bold` spans in saved ODT,
+  `STATE_CHANGED` callbacks and a11y focused paragraph. (`probe2` async input is timing-sensitive:
+  one unpumped run missed the IME/Bold saves; a fresh run produced both.)
+- Artifacts: `audit-stripped/{inventory.json,elf.json,needed-resolution.txt,license-scan-all.json,stripped-checks.log}`.
+
+**2A validation — FAIL (blocker), propose 2B:**
+- Test: `spike/p0-lok/probe_glyphs.cpp` + `glyphs.odt` (bullets, numbering, arrows, symbols,
+  enclosed list markers ①–⑩, an OpenSymbol-styled span, bullet/numbered lists), render tile +
+  PDF export.
+- Result: bullets, numbering, arrows, common symbols and bullet/numbered lists render/export;
+  the mixed "Symbols C" line drops ① ② ③ (U+2460–U+2462 absent from `pdftotext`, blank in
+  tile/PDF) and repositions trailing glyphs; some symbols fall back to colored emoji
+  (NotoColorEmoji)/Webdings/Baekmuk-Dotum rather than monochrome text faces. Isolated per-line
+  `glyphs-focused.odt` renders all glyphs, so it is a system fallback/layout failure triggered by
+  the mixed line; the original tree also missed ①–③ (plus ☐☒✗✘), so removal is not the sole
+  cause, but 2A's "system fonts fallback without missing glyphs" guarantee is not met here.
+- **Decision needed (not changed here): propose 2B** — bundle audited OFL 1.1/Apache-2.0 font(s)
+  with broad symbol coverage (e.g. Noto Sans + Noto Sans Symbols 2, pinned release + checksum,
+  licence texts/copyright/reserved-name compliance) and map OpenSymbol fallback to them, or an
+  explicit A6 exception for OpenSymbol; re-run glyph test. 2A glyph fallback stays a P0 blocker
+  until decided.
+- Evidence: `audit-stripped/out-glyphs2/{glyphs.pdf,glyphs-tile.ppm,glyphs-copy.odt}` and
+  `probe_glyphs2.log`; baseline `audit/out-glyphs-orig/`.
 
 ## 8. Kill/restart and supervisor spike (2026-12-18)
 
