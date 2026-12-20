@@ -49,6 +49,7 @@ impl RenderedTile {
 pub(crate) enum Alignment {
     Left,
     Center,
+    Right,
     Justify,
 }
 
@@ -57,6 +58,7 @@ impl Alignment {
         match self {
             Self::Left => ".uno:LeftPara",
             Self::Center => ".uno:CenterPara",
+            Self::Right => ".uno:RightPara",
             Self::Justify => ".uno:JustifyPara",
         }
     }
@@ -102,23 +104,98 @@ impl ParagraphStyle {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LineSpacing {
     Single,
+    OneAndFifteen,
     OneAndHalf,
+    Double,
 }
 
 impl LineSpacing {
-    pub(crate) const ALL: [LineSpacing; 2] = [LineSpacing::Single, LineSpacing::OneAndHalf];
+    pub(crate) const ALL: [LineSpacing; 4] = [LineSpacing::Single, LineSpacing::OneAndFifteen, LineSpacing::OneAndHalf, LineSpacing::Double];
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Single => i18n::t("Single"),
+            Self::OneAndFifteen => "1.15",
             Self::OneAndHalf => "1.5",
+            Self::Double => i18n::t("Double"),
         }
     }
     pub(crate) fn command(self) -> &'static str {
         match self {
             Self::Single => ".uno:SpacePara1",
+            Self::OneAndFifteen => ".uno:SpacePara115",
             Self::OneAndHalf => ".uno:SpacePara15",
+            Self::Double => ".uno:SpacePara2",
         }
     }
+}
+
+/// Page orientation exposed through Layout (real page style changes in cached LOK).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PageOrientation {
+    Portrait,
+    Landscape,
+}
+
+/// Paper sizes verified against LOK `PaperFormat` enum values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PageSize {
+    A4,
+    Letter,
+    A5,
+    Legal,
+}
+
+impl PageSize {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::A4 => "A4",
+            Self::Letter => "Letter",
+            Self::A5 => "A5",
+            Self::Legal => "Legal",
+        }
+    }
+    pub(crate) fn code(self) -> u32 {
+        match self {
+            Self::A4 => 4,
+            Self::Letter => 8,
+            Self::A5 => 5,
+            Self::Legal => 9,
+        }
+    }
+}
+
+/// Modal insertion panels (minimal Office-style table grid/picture path prompts).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum InsertPanel {
+    Table { rows: String, columns: String },
+    Picture { path: String },
+}
+
+/// Horizontal ruler metrics reported by LOK (only used when pageWidth > 0).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RulerMetrics {
+    pub(crate) margin1: f32,
+    pub(crate) margin2: f32,
+    pub(crate) page_width: f32,
+}
+
+impl RulerMetrics {
+    pub(crate) fn parse(payload: &str) -> Option<Self> {
+        let margin1 = parse_json_number(payload, "margin1")?;
+        let margin2 = parse_json_number(payload, "margin2")?;
+        let page_width = parse_json_number(payload, "pageWidth")?;
+        (page_width > 0.0 && margin1 >= 0.0 && margin2 >= 0.0).then_some(Self { margin1, margin2, page_width })
+    }
+}
+
+fn parse_json_number(payload: &str, key: &str) -> Option<f32> {
+    let needle = format!("\"{key}\"");
+    let start = payload.find(&needle)? + needle.len();
+    let rest = payload.get(start..)?;
+    let colon = rest.find(':')?;
+    let rest = rest.get(colon + 1..)?.trim_start();
+    let end = rest.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == '+' || c == 'e' || c == 'E')).unwrap_or(rest.len());
+    rest.get(..end)?.parse::<f32>().ok()
 }
 
 /// Two-way ribbon state derived from LOK state callbacks and optimistic UI updates.
@@ -128,6 +205,9 @@ pub(crate) struct FormatState {
     pub(crate) italic: bool,
     pub(crate) underline: bool,
     pub(crate) strikeout: bool,
+    pub(crate) subscript: bool,
+    pub(crate) superscript: bool,
+    pub(crate) control_codes: bool,
     pub(crate) font_name: &'static str,
     pub(crate) alignment: Alignment,
     pub(crate) bullet: bool,
@@ -145,6 +225,9 @@ impl Default for FormatState {
             italic: false,
             underline: false,
             strikeout: false,
+            subscript: false,
+            superscript: false,
+            control_codes: false,
             font_name: "Noto Sans",
             alignment: Alignment::Left,
             bullet: false,
@@ -167,6 +250,19 @@ impl FormatState {
             "Italic" => self.italic = parse_true(value),
             "Underline" => self.underline = parse_true(value),
             "Strikeout" => self.strikeout = parse_true(value),
+            "SubScript" => {
+                self.subscript = parse_true(value);
+                if self.subscript {
+                    self.superscript = false;
+                }
+            }
+            "SuperScript" => {
+                self.superscript = parse_true(value);
+                if self.superscript {
+                    self.subscript = false;
+                }
+            }
+            "ControlCodes" => self.control_codes = parse_true(value),
             "CharFontName" => {
                 let exact = FONT_FAMILIES.iter().find(|font| **font == value);
                 if let Some(font) = exact.or_else(|| FONT_FAMILIES.iter().filter(|font| value.starts_with(**font)).max_by_key(|font| font.len())) {
@@ -189,9 +285,12 @@ impl FormatState {
             }
             "LeftPara" if parse_true(value) => self.alignment = Alignment::Left,
             "CenterPara" if parse_true(value) => self.alignment = Alignment::Center,
+            "RightPara" if parse_true(value) => self.alignment = Alignment::Right,
             "JustifyPara" if parse_true(value) => self.alignment = Alignment::Justify,
             "SpacePara1" if parse_true(value) => self.line_spacing = LineSpacing::Single,
+            "SpacePara115" if parse_true(value) => self.line_spacing = LineSpacing::OneAndFifteen,
             "SpacePara15" if parse_true(value) => self.line_spacing = LineSpacing::OneAndHalf,
+            "SpacePara2" if parse_true(value) => self.line_spacing = LineSpacing::Double,
             "StyleApply" | "ParaStyleName" => {
                 if value == "Numbering 123" {
                     self.numbering = true;
@@ -394,8 +493,8 @@ pub(crate) struct DocumentWindow {
     pub(crate) name: String,
     path: PathBuf,
     session: Session,
-    document_width_px: u32,
-    document_height_px: u32,
+    pub(crate) document_width_px: u32,
+    pub(crate) document_height_px: u32,
     pub(crate) tiles: Vec<RenderedTile>,
     pub(crate) zoom: f32,
     pub(crate) needs_paint: bool,
@@ -434,6 +533,9 @@ pub(crate) struct DocumentWindow {
     pub(crate) nav_truncated: bool,
     pub(crate) print_preview: Option<PathBuf>,
     pub(crate) untitled_seed: Option<PathBuf>,
+    pub(crate) insert_panel: Option<InsertPanel>,
+    pub(crate) ruler_open: bool,
+    pub(crate) ruler_metrics: Option<RulerMetrics>,
     pub(crate) recovery_draft_present: bool,
     pub(crate) selection_context: SelectionContext,
     pub(crate) activate_once: bool,
@@ -512,6 +614,9 @@ impl DocumentWindow {
             nav_truncated: false,
             print_preview: None,
             untitled_seed: None,
+            insert_panel: None,
+            ruler_open: false,
+            ruler_metrics: None,
             recovery_draft_present: false,
             selection_context: SelectionContext::default(),
             activate_once: true,
@@ -606,6 +711,28 @@ impl DocumentWindow {
                 && let Some((x, y)) = parse_caret_position(&payload)
             {
                 self.caret_position = Some((x, y));
+            }
+            if kind == "LOK_CALLBACK_DOCUMENT_SIZE_CHANGED" {
+                let sizes = parse_numbers(&payload);
+                if let [width_twips, height_twips] = sizes.as_slice()
+                    && *width_twips > 0
+                    && *height_twips > 0
+                    && *width_twips <= 1_000_000
+                    && *height_twips <= 1_000_000
+                    && let (Ok(width), Ok(height)) = (pixels_for_twips(i64::from(*width_twips)), pixels_for_twips(i64::from(*height_twips)))
+                    && (width != self.document_width_px || height != self.document_height_px)
+                {
+                    self.document_width_px = width;
+                    self.document_height_px = height;
+                    self.tiles.clear();
+                    self.tile_truncated = false;
+                    self.needs_paint = true;
+                }
+            }
+            if kind == "LOK_CALLBACK_RULER_UPDATE"
+                && let Some(metrics) = RulerMetrics::parse(&payload)
+            {
+                self.ruler_metrics = Some(metrics);
             }
             if kind.contains("INVALIDATE") || kind.contains("SELECTION") || kind.contains("DOCUMENT") || kind == "LOK_CALLBACK_STATE_CHANGED" {
                 self.needs_paint = true;
@@ -842,6 +969,121 @@ impl DocumentWindow {
     pub(crate) fn apply_line_spacing(&mut self, spacing: LineSpacing) -> Result<(), EngineError> {
         self.send_command(spacing.command(), None)?;
         self.format.line_spacing = spacing;
+        Ok(())
+    }
+
+    pub(crate) fn toggle_subscript(&mut self) -> Result<(), EngineError> {
+        let value = !self.format.subscript;
+        self.send_command(".uno:SubScript", None)?;
+        self.format.subscript = value;
+        if value {
+            self.format.superscript = false;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn toggle_superscript(&mut self) -> Result<(), EngineError> {
+        let value = !self.format.superscript;
+        self.send_command(".uno:SuperScript", None)?;
+        self.format.superscript = value;
+        if value {
+            self.format.subscript = false;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn adjust_indent(&mut self, increase: bool) -> Result<(), EngineError> {
+        self.send_command(if increase { ".uno:IncrementIndent" } else { ".uno:DecrementIndent" }, None)
+    }
+
+    pub(crate) fn hanging_indent(&mut self) -> Result<(), EngineError> {
+        self.send_command(".uno:HangingIndent", None)
+    }
+
+    pub(crate) fn adjust_paragraph_spacing(&mut self, increase: bool) -> Result<(), EngineError> {
+        self.send_command(if increase { ".uno:ParaspaceIncrease" } else { ".uno:ParaspaceDecrease" }, None)
+    }
+
+    pub(crate) fn toggle_formatting_marks(&mut self) -> Result<(), EngineError> {
+        let value = !self.format.control_codes;
+        self.send_command(".uno:ControlCodes", None)?;
+        self.format.control_codes = value;
+        Ok(())
+    }
+
+    /// Clears direct character/paragraph formatting via LOK `ResetAttributes`.
+    pub(crate) fn clear_formatting(&mut self) -> Result<(), EngineError> {
+        self.send_command(".uno:ResetAttributes", None)?;
+        self.format.bold = false;
+        self.format.italic = false;
+        self.format.underline = false;
+        self.format.strikeout = false;
+        self.format.subscript = false;
+        self.format.superscript = false;
+        self.format.alignment = Alignment::Left;
+        self.format.line_spacing = LineSpacing::Single;
+        self.format.text_color = "Black";
+        self.format.highlight = "None";
+        Ok(())
+    }
+
+    pub(crate) fn set_page_orientation(&mut self, orientation: PageOrientation) -> Result<(), EngineError> {
+        let (selection, _) = self.session.selection_text()?;
+        if !selection.is_empty() {
+            self.send_key(KeyEventKind::KeyInput, 0x0402, false, 0)?;
+            self.send_key(KeyEventKind::KeyUp, 0x0402, false, 0)?;
+        }
+        let style = match orientation {
+            PageOrientation::Portrait => "Standard",
+            PageOrientation::Landscape => "Landscape",
+        };
+        self.send_command(".uno:StyleApply", Some(style_apply_args(style, "PageStyles")))?;
+        self.status = Some(match orientation {
+            PageOrientation::Portrait => i18n::t("Portrait orientation applied").to_owned(),
+            PageOrientation::Landscape => i18n::t("Landscape orientation applied").to_owned(),
+        });
+        Ok(())
+    }
+
+    pub(crate) fn set_page_size(&mut self, size: PageSize) -> Result<(), EngineError> {
+        self.send_command(".uno:AttributePageSize", Some(paper_format_args(size.code())))?;
+        self.status = Some(i18n::tf("Page size set to {size}", &[("size", size.label())]));
+        Ok(())
+    }
+
+    pub(crate) fn toggle_ruler(&mut self) {
+        self.ruler_open = !self.ruler_open;
+    }
+
+    pub(crate) fn open_insert_table(&mut self) {
+        self.insert_panel = Some(InsertPanel::Table { rows: "2".into(), columns: "3".into() });
+    }
+
+    pub(crate) fn open_insert_picture(&mut self) {
+        self.insert_panel = Some(InsertPanel::Picture { path: String::new() });
+    }
+
+    pub(crate) fn close_insert_panel(&mut self) {
+        self.insert_panel = None;
+    }
+
+    pub(crate) fn insert_table(&mut self, columns: u32, rows: u32) -> Result<(), EngineError> {
+        if !(1..=20).contains(&columns) || !(1..=20).contains(&rows) {
+            return Err(EngineError::InvalidDocument("table columns and rows must be 1..=20".into()));
+        }
+        self.send_command(".uno:InsertTable", Some(table_args(columns, rows)))?;
+        self.status = Some(i18n::t("Table inserted").to_owned());
+        Ok(())
+    }
+
+    pub(crate) fn insert_picture(&mut self, path: &Path) -> Result<(), EngineError> {
+        let imported = self.session.import_image(path)?;
+        let raw = imported.to_str().ok_or_else(|| EngineError::InvalidDocument("image path is not UTF-8".into()))?;
+        if raw.chars().any(|c| c.is_control() || c == '"' || c == '\\') {
+            return Err(EngineError::InvalidDocument("image path contains unsupported characters".into()));
+        }
+        self.send_command(".uno:InsertGraphic", Some(string_args("FileName", raw)))?;
+        self.status = Some(i18n::t("Picture inserted").to_owned());
         Ok(())
     }
 
@@ -1287,6 +1529,14 @@ pub(crate) fn style_apply_args(style: &str, family: &str) -> String {
     format!("{{\"Style\":{{\"type\":\"string\",\"value\":\"{style}\"}},\"FamilyName\":{{\"type\":\"string\",\"value\":\"{family}\"}}}}")
 }
 
+pub(crate) fn table_args(columns: u32, rows: u32) -> String {
+    format!("{{\"Columns\":{{\"type\":\"long\",\"value\":\"{columns}\"}},\"Rows\":{{\"type\":\"long\",\"value\":\"{rows}\"}}}}")
+}
+
+pub(crate) fn paper_format_args(format: u32) -> String {
+    format!("{{\"PaperFormat\":{{\"type\":\"long\",\"value\":\"{format}\"}}}}")
+}
+
 fn expect_accepted(reply: BridgeReply) -> Result<Vec<BridgeEvent>, EngineError> {
     if matches!(reply.response, BridgeResponse::Accepted { .. }) {
         Ok(reply.events)
@@ -1312,12 +1562,26 @@ fn is_mutating_command(command: &str) -> bool {
             | ".uno:Shrink"
             | ".uno:LeftPara"
             | ".uno:CenterPara"
+            | ".uno:RightPara"
             | ".uno:JustifyPara"
             | ".uno:DefaultBullet"
             | ".uno:SpacePara1"
+            | ".uno:SpacePara115"
             | ".uno:SpacePara15"
+            | ".uno:SpacePara2"
             | ".uno:StyleApply"
             | ".uno:InsertPagebreak"
+            | ".uno:IncrementIndent"
+            | ".uno:DecrementIndent"
+            | ".uno:HangingIndent"
+            | ".uno:ParaspaceIncrease"
+            | ".uno:ParaspaceDecrease"
+            | ".uno:SubScript"
+            | ".uno:SuperScript"
+            | ".uno:ResetAttributes"
+            | ".uno:InsertTable"
+            | ".uno:InsertGraphic"
+            | ".uno:AttributePageSize"
     )
 }
 
@@ -1498,11 +1762,51 @@ mod tests {
             ".uno:SpacePara1",
             ".uno:SpacePara15",
             ".uno:StyleApply",
+            ".uno:RightPara",
+            ".uno:SpacePara115",
+            ".uno:SpacePara2",
+            ".uno:IncrementIndent",
+            ".uno:DecrementIndent",
+            ".uno:HangingIndent",
+            ".uno:ParaspaceIncrease",
+            ".uno:ParaspaceDecrease",
+            ".uno:SubScript",
+            ".uno:SuperScript",
+            ".uno:ResetAttributes",
+            ".uno:InsertTable",
+            ".uno:InsertGraphic",
+            ".uno:AttributePageSize",
         ] {
             assert!(is_mutating_command(command), "{command}");
         }
         assert!(!is_mutating_command(".uno:Copy"));
         assert!(!is_mutating_command(".uno:SelectAll"));
+        assert!(!is_mutating_command(".uno:ControlCodes"));
+    }
+    #[test]
+    fn p4b1_helpers_and_new_state_callbacks() {
+        assert_eq!(table_args(3, 2), "{\"Columns\":{\"type\":\"long\",\"value\":\"3\"},\"Rows\":{\"type\":\"long\",\"value\":\"2\"}}");
+        assert_eq!(paper_format_args(4), "{\"PaperFormat\":{\"type\":\"long\",\"value\":\"4\"}}");
+        assert_eq!(PageSize::A4.code(), 4);
+        assert_eq!(PageSize::Letter.code(), 8);
+        let mut format = FormatState::default();
+        assert!(format.apply_state_payload(".uno:SubScript=true").is_some());
+        assert!(format.subscript && !format.superscript);
+        assert!(format.apply_state_payload(".uno:SuperScript=true").is_some());
+        assert!(format.superscript && !format.subscript);
+        assert!(format.apply_state_payload(".uno:ControlCodes=true").is_some());
+        assert!(format.control_codes);
+        assert!(format.apply_state_payload(".uno:RightPara=true").is_some());
+        assert_eq!(format.alignment, Alignment::Right);
+        assert!(format.apply_state_payload(".uno:SpacePara2=true").is_some());
+        assert_eq!(format.line_spacing, LineSpacing::Double);
+        assert!(format.apply_state_payload(".uno:SpacePara115=true").is_some());
+        assert_eq!(format.line_spacing, LineSpacing::OneAndFifteen);
+        assert_eq!(LineSpacing::ALL.len(), 4);
+        let metrics = RulerMetrics::parse("{ \"margin1\": 1440, \"margin2\": 720, \"pageWidth\": 12240 }").unwrap_or_else(|| panic!("ruler metrics"));
+        assert_eq!(metrics.margin1, 1440.0);
+        assert_eq!(metrics.margin2, 720.0);
+        assert!(RulerMetrics::parse("{ \"margin1\": 0, \"margin2\": 0, \"pageWidth\": 0 }").is_none());
     }
     #[test]
     fn outline_lines_are_trimmed_bounded_and_truncated() {
