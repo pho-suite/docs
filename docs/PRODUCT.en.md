@@ -75,7 +75,7 @@ Deferred: rich HTML/RTF clipboard (`.uno:Paste` disallowed), async engine calls,
 | View | Rulers, Navigation pane, Styles pane, views | Navigation (bounded text outline) and Styles panes work; P4b1 Ruler toggle uses real page-size geometry (margin editing unavailable); vertical ruler and extra views deferred P4c |
 | Print / PDF | Print preview, Export PDF | PDF produced by the LibreOffice core into the per-user state area; OS printer dialog deferred |
 | Saving & data safety | Autosave (debounced, can be turned off), recovery drafts, atomic writes, refuse overwrite when the on-disk file changed (`SourceChanged`) | Never deletes data by itself |
-| Settings | Theme, language, autosave, fonts… stored locally | 0600, atomic writes |
+| Settings | Theme, language, autosave, fonts… stored locally | Atomic bounded writes; Unix 0600 files/0700 state dir, other-platform ACL hardening deferred |
 | Safety | Macros permanently off, external links not auto-fetched, no hidden network, core in its own process | Sandbox limits stated per OS |
 
 ## 4. Out of scope (decided)

@@ -47,7 +47,7 @@ The root window is PHO Docs' Start/Home surface. It stays available while docume
 |---|---|---|
 | ST-01 | Splash/loading | Brief root startup; no vendor artwork/logo; **P4a** simple PHO Docs shell, no fake progress |
 | ST-02 | Sign-in / first run | Not applicable local-first (no account); omitted with no cloud prompts |
-| ST-03 | Start Home with recent/pinned | **P4b2** local recent and pinned lists (persisted 0600 in private UI state, bounded 20, Open/Pin/Unpin) plus open-document list; no cloud/shared tab |
+| ST-03 | Start Home with recent/pinned | **P4b2** local recent and pinned lists (persisted privately (Unix 0600) in private UI state, bounded 20, Open/Pin/Unpin) plus open-document list; no cloud/shared tab |
 | ST-04 | New / Blank document | **P4a** real blank untitled document in per-user state; Save As required |
 | ST-05 | Template gallery | **P4b2** local sample gallery from bundled `sample/p0` regular files only; no online templates |
 | ST-06 | Template preview | **P4b2** local sample preview (name, format, bytes, local path); no remote access and no copy into user documents |
@@ -77,7 +77,7 @@ document editing surface until Back/File returns. The current implementation pre
 
 **Options subpages (local settings, BK-13):** **P4b2 implemented:** General, Display (ruler
 default), Save (truthful info), Language (UI language live + persisted), Keyboard and QAT
-(add/remove/reset, max 12), persisted under `<state>/pho-docs/ui/` 0700/0600 bounded files.
+(add/remove/reset, max 12), persisted under `<state>/pho-docs/ui/` (Unix 0700/0600 bounded files).
 Remaining **P4c**: Proofing (local dictionaries only, no network), Advanced
 (editing/display/compatibility), Customize Ribbon (toggle/hide tabs/groups), Trust Center (local
 security summary: macros always off, no active content/network; no vendor trust-center branding);
@@ -90,7 +90,7 @@ reason, never a fake toggle.
 |---|---|---|
 | ED-01 | Title bar / document name / save state | **P4a** per-window title `name — PHO Docs`, dirty `*`, Modified/Saved status; AutoSave state indicator deferred **P4c** |
 | ED-02 | AutoSave toggle/status | Local autosave/recovery exists; visible Saved/Modified and recovery dialog; AutoSave toggle/state indicator deferred **P4c**; no cloud AutoSave claim |
-| ED-03 | Quick Access Toolbar | **P4a** registry-driven Save/Undo/Redo; **P4b2** customization (add/remove actionable registry commands, reset, max 12, persisted 0600, applied to open windows) |
+| ED-03 | Quick Access Toolbar | **P4a** registry-driven Save/Undo/Redo; **P4b2** customization (add/remove actionable registry commands, reset, max 12, persisted privately (Unix 0600), applied to open windows) |
 | ED-04 | Search / Tell Me (command search) | **P4b2** command-search palette (QAT button or Alt+Q) driven by command registry (labels, shortcuts, disabled reasons; actionable commands execute; unmapped list commands truthful); canvas text Find remains Ctrl+F **P4a** and closes palette |
 | ED-05 | Ribbon tab strip | **P4a** File + tabs, key tips labels; contextual tabs appended when context exists; **P4b2** collapse/expand control and horizontal scroll overflow for narrow windows |
 | ED-06 | Ribbon command area | **P4a** tab→group→command rendering with truthful disabled reasons; all groups catalogued below |
@@ -281,7 +281,7 @@ any surfaced placeholder command is disabled with a P4c/out-of-scope reason.
    Ribbon collapse/expand and narrow-window overflow are **P4b2** (implemented, horizontal scroll
    for narrow windows, state tests).
 3. **Quick Access Toolbar:** Save/Undo/Redo registry commands near the title; customization
-   (add/remove/reset, persisted locally 0600, max 12) **P4b2** (implemented); no fake customization button.
+   (add/remove/reset, persisted locally privately (Unix 0600), max 12) **P4b2** (implemented); no fake customization button.
 4. **Key tips:** Alt toggles tab/command key tips; Escape cancels; **P4a** tab key tips work,
    command-level key tips **P4c**.
 5. **Command search / Tell Me:** **P4b2** palette (QAT button/Alt+Q) searches registry labels,
@@ -364,26 +364,33 @@ any surfaced placeholder command is disabled with a P4c/out-of-scope reason.
 ### P4 slice b2 — local shell/Start/Options (implemented, timeboxed local subset)
 - **Shell:** command-search palette (Alt+Q/QAT button; registry labels/localized labels/shortcuts/
   disabled reasons; actionable execution; Ctrl+F text find stays separate); QAT add/remove/reset
-  persisted 0600 with max 12; ribbon collapse/expand + horizontal scroll overflow; status zoom
-  slider 50–300% and Page Width/Fit Page/100% presets from real canvas size; characters and
+  persisted privately (Unix 0600) with max 12 actionable commands; ribbon collapse/expand + horizontal scroll overflow; status zoom
+  slider 50–300% (craft-ui SliderField) and Page Width/Fit Page/100% presets that remain selected
+  and refit from real canvas space after ruler/scrollbar layout; characters and
   AccessKit Text mode status when available.
-- **Start/Backstage:** persisted recent and pinned lists (max 20, Open/Pin/Unpin, 0600); local
+- **Start/Backstage:** persisted recent and pinned lists (max 20, Open/Pin/Unpin, Unix 0600); local
   sample gallery/preview from bundled `sample/p0` regular files only; Inspect Document summary;
   Properties and Version History disabled truthfully with P4c blocker; export-format truthful
   note; Options first local set (General/Display/Save/Language/Keyboard and QAT) with disabled
   remaining pages and reasons; startup applies saved language.
-- **Local persistence (`crates/ui-egui/src/state.rs`):** `<state>/pho-docs/ui/` 0700, files 0600
-  via atomic temp+rename, 16 KiB cap, symlink/oversize rejection, absolute no-`./..` paths only,
-  bounded lists/QAT; state directory paths excluded from recent lists.
+- **Local persistence (`crates/ui-egui/src/state.rs`):** `<state>/pho-docs/ui/` on Unix 0700,
+  files 0600 via atomic temp+rename (other platforms use the per-user state directory ACLs;
+  Windows ACL hardening is deferred and no 0600 claim is made there), 16 KiB cap, symlink/oversize
+  rejection and post-open device/inode verification, absolute no-`./..` paths without control/newline
+  characters (path whitespace preserved), bounded lists/QAT that fit the file budget; QAT accepts
+  actionable commands only and an explicit empty marker survives restart; state paths excluded from
+  recent lists.
 - **Deferred to P4c (split documented):** Version History snapshots, editable document properties,
   richer Print preview/page thumbnails, Styles manage/create/modify, Cover/Blank Page, Format
   Painter, Go To/selection count/proofing, AutoSave indicator, native pickers (no new dependency in
   this slice), full Font/Paragraph/Styles dialogs, page gaps/multi-page views, Columns/Breaks/
   Design presets, vertical ruler, Paste options/mini toolbar.
-- **Acceptance:** UI-crate tests for preferences/lists bounds/symlink/oversize/0600, QAT/search/
-  collapse/zoom state, options truthful enabled/disabled, local sample gallery, headless Options
-  render, no snapshot creation; cached-LO smoke remains green; no dependency added; R2 threat
-  check recorded in SECURITY.
+- **Acceptance:** UI-crate tests for preferences/lists bounds/symlink/oversize/Unix 0600, empty-QAT
+  sentinel, actionable-only QAT, path whitespace/control rejection and payload budget, save-error
+  rollback/status, recent-save status preservation, QAT/search/collapse/zoom state (Zoom In/Out
+  adjust without reset), options truthful enabled/disabled, local sample gallery (runtime/install
+  path candidates with build-tree fallback), headless Options render, no snapshot creation;
+  cached-LO smoke remains green; no dependency added; R2 threat check recorded in SECURITY.
 
 ### P4 slice c — References/Review/Mailings policy/Help/contextual/panes/dialogs
 - References/Review depth as LOK allows (TOC, footnote/endnote, comments, track changes, local

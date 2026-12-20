@@ -224,17 +224,17 @@ external behavioural context, never runtime input; (2) `crates/ui-egui/src/state
 under `<state>/pho-docs/ui/` with 0700 directory (rejecting non-directory/symlink), 0600 files
 created via create_new temp+`fsync`+atomic rename, 16 KiB content cap, symlink/non-regular/oversize
 read rejection, bounded recent/pinned 20 and QAT 12, validated absolute UTF-8 no-`./..` paths,
-and state-path exclusion from recent; Options supports only General/Display/Save/Language/
-Keyboard+QAT and leaves Proofing/Advanced/Customize Ribbon/Add-ins/Trust Center disabled with
-reasons; local sample gallery/preview only reads regular files (no symlink, ≤10 MiB) with
+and state-path exclusion from recent; on Unix the 0700/0600 modes are enforced, while other platforms rely on the per-user state directory ACLs (Windows ACL hardening is deferred; no 0600 claim there); path records preserve whitespace, reject control/newline/NUL characters, and save payloads stay inside the 16 KiB budget by dropping only trailing entries that do not fit; read opens verify the post-open device/inode against the pre-open regular-file check and reads never chmod the directory; QAT accepts actionable commands only and an explicit empty `qat=` marker distinguishes empty QAT from an old file; Options supports only General/Display/Save/Language/
+Keyboard+QAT, saves before committing in-memory changes (rollback + visible status on save error or unavailable state directory), and leaves Proofing/Advanced/Customize Ribbon/Add-ins/Trust Center disabled with reasons; local sample gallery/preview only reads regular files (no symlink, ≤10 MiB) with
 odt/docx/rtf/txt extensions under bundled `sample/p0` and never copies them; command search reads
 only static registry labels/shortcuts/reasons; no network, shell, unsafe, new dependency, remote
 picker or fake snapshot is added; (3) data safety: parse failures/oversize/symlink state fall back
-to defaults without following targets or overwriting the symlink target, preferences save
-atomically and bounded, language/ruler/QAT apply only to open windows without touching documents,
+to defaults without following targets or overwriting the symlink target, recent-save failures are
+preserved after a successful open, preferences save atomically and bounded with rollback on error,
+language/ruler/QAT apply only to open windows without touching documents,
 Properties/Version History remain disabled and create no files; (4) tests cover state roundtrip,
 0600/0700 permissions, invalid/duplicate/overflow values, oversize and symlink target preservation,
-recent/pinned filtering/bounds, options truthful enabled/disabled, UI state persistence/QAT/
+recent/pinned filtering/bounds/whitespace/control/payload budget, options truthful enabled/disabled, empty-QAT sentinel/actionable QAT/rollback, UI state persistence/QAT/
 recent/pinned/search/collapse/zoom/language/ruler, headless Options render, local sample gallery,
 no snapshot creation, and cached-LO smoke remains green (`BRIDGE LOK SMOKE PASS`); full
 `security-check.sh` passes (fmt/clippy/tests/MSRV/cargo-deny/C++ smoke). Update this section after every review and at the quarterly review.

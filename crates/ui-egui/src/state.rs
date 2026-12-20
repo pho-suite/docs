@@ -1,11 +1,12 @@
-//! Local-only UI persistence under `<state>/pho-docs/ui/` (private 0700 dir, 0600 files).
+//! Local-only UI persistence under `<state>/pho-docs/ui/` (on Unix: private 0700 dir, 0600 files;
+//! other platforms use the per-user state directory ACLs until platform ACL hardening lands).
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::commands::{CommandId, command_from_key, command_key, command_spec};
+use crate::commands::{CommandId, command_actionable, command_from_key, command_key};
 
 /// Local Options pages: first set is wired; unsupported pages stay disabled with reasons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,7 +85,7 @@ impl Default for UiPreferences {
 
 impl UiPreferences {
     pub(crate) fn add_qat(&mut self, id: CommandId) -> bool {
-        if self.qat.len() >= MAX_QAT || self.qat.contains(&id) || !command_spec(id).implemented {
+        if self.qat.len() >= MAX_QAT || self.qat.contains(&id) || !command_actionable(id) {
             return false;
         }
         self.qat.push(id);
@@ -128,10 +129,12 @@ fn ui_dir(state_root: &Path, create: bool) -> io::Result<PathBuf> {
     if !private_dir(&dir, create, "UI state path")? {
         return Ok(dir);
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+    if create {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+        }
     }
     Ok(dir)
 }
@@ -148,6 +151,13 @@ fn read_private(state_root: &Path, file: &str) -> io::Result<Option<String>> {
     }
     let file = File::open(&path)?;
     let opened = file.metadata()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if opened.dev() != meta.dev() || opened.ino() != meta.ino() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "UI state file was replaced while opening"));
+        }
+    }
     if !opened.is_file() || opened.len() > MAX_STATE_FILE_BYTES {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "UI state file changed while reading"));
     }
@@ -203,7 +213,7 @@ pub(crate) fn load_preferences(state_root: &Path) -> UiPreferences {
             "qat" => {
                 saw_qat = true;
                 if let Some(id) = command_from_key(value)
-                    && command_spec(id).implemented
+                    && command_actionable(id)
                     && !prefs.qat.contains(&id)
                     && prefs.qat.len() < MAX_QAT
                 {
@@ -223,19 +233,28 @@ pub(crate) fn save_preferences(state_root: &Path, prefs: &UiPreferences) -> Resu
     let mut text = String::new();
     text.push_str(&format!("language={}\n", prefs.language.as_deref().filter(|lang| matches!(*lang, "en" | "vi")).unwrap_or("system")));
     text.push_str(&format!("ruler_default={}\n", if prefs.ruler_default { 1 } else { 0 }));
+    let mut wrote_qat = false;
     for command in prefs.qat.iter().take(MAX_QAT) {
-        if command_spec(*command).implemented {
+        if command_actionable(*command) {
             text.push_str(&format!("qat={}\n", command_key(*command)));
+            wrote_qat = true;
         }
+    }
+    if !wrote_qat {
+        // Explicit empty marker distinguishes an intentionally empty QAT from an old file without QAT.
+        text.push_str("qat=\n");
     }
     write_private(state_root, "preferences.txt", &text).map_err(|error| error.to_string())
 }
 
 fn valid_absolute_path(path: &Path) -> bool {
-    if !path.is_absolute() || path.to_str().is_none() {
+    let Some(text) = path.to_str() else {
+        return false;
+    };
+    if !path.is_absolute() || text.is_empty() || path.as_os_str().len() > MAX_PATH_BYTES {
         return false;
     }
-    if path.as_os_str().len() > MAX_PATH_BYTES {
+    if text.contains(['\n', '\r', '\0']) {
         return false;
     }
     !path.components().any(|component| matches!(component, Component::CurDir | Component::ParentDir))
@@ -244,7 +263,7 @@ fn valid_absolute_path(path: &Path) -> bool {
 fn load_paths(state_root: &Path, file: &str, max: usize) -> Vec<PathBuf> {
     let Some(text) = read_private(state_root, file).ok().flatten() else { return Vec::new() };
     let mut paths: Vec<PathBuf> = Vec::new();
-    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+    for line in text.lines().filter(|line| !line.is_empty()) {
         let path = PathBuf::from(line);
         if valid_absolute_path(&path) && !paths.contains(&path) && paths.len() < max {
             paths.push(path);
@@ -256,10 +275,12 @@ fn load_paths(state_root: &Path, file: &str, max: usize) -> Vec<PathBuf> {
 fn save_paths(state_root: &Path, file: &str, paths: &[PathBuf]) -> Result<(), String> {
     let mut text = String::new();
     for path in paths.iter().filter(|path| valid_absolute_path(path)).take(MAX_RECENT) {
-        if let Some(line) = path.to_str() {
-            text.push_str(line);
-            text.push('\n');
+        let Some(line) = path.to_str() else { continue };
+        if text.len() + line.len() + 1 > MAX_STATE_FILE_BYTES as usize {
+            break;
         }
+        text.push_str(line);
+        text.push('\n');
     }
     write_private(state_root, file, &text).map_err(|error| error.to_string())
 }
@@ -304,13 +325,21 @@ mod tests {
         }
         assert_eq!(load_preferences(&state), prefs);
 
-        // Invalid entries are ignored and QAT is bounded.
-        fs::write(state.join("pho-docs/ui/preferences.txt"), "language=xx\nruler_default=1\nqat=Save\nqat=Unknown\nqat=Save\n")
+        // Explicitly empty QAT survives restart (sentinel line), not reloaded as default.
+        let empty_qat = UiPreferences { language: None, ruler_default: false, qat: Vec::new() };
+        save_preferences(&state, &empty_qat).unwrap_or_else(|error| panic!("save empty qat: {error}"));
+        assert!(fs::read_to_string(state.join("pho-docs/ui/preferences.txt")).unwrap_or_default().contains("qat=\n"));
+        assert_eq!(load_preferences(&state), empty_qat);
+        // Invalid/non-actionable entries are ignored and QAT is bounded.
+        fs::write(state.join("pho-docs/ui/preferences.txt"), "language=xx\nruler_default=1\nqat=Save\nqat=FontFamily\nqat=Unknown\nqat=Save\n")
             .unwrap_or_else(|e| panic!("{e}"));
         let parsed = load_preferences(&state);
         assert_eq!(parsed.language, None);
         assert!(parsed.ruler_default);
         assert_eq!(parsed.qat, vec![CommandId::Save]);
+        let mut added = UiPreferences::default();
+        assert!(!added.add_qat(CommandId::FontFamily), "combo/list commands cannot be QAT actions");
+        assert!(added.add_qat(CommandId::Italic));
 
         // Oversized state file is ignored, and a symlink is never followed.
         fs::write(state.join("pho-docs/ui/preferences.txt"), "a".repeat(MAX_STATE_FILE_BYTES as usize + 1)).unwrap_or_else(|e| panic!("{e}"));
@@ -375,6 +404,17 @@ mod tests {
         }
         save_pinned(&state, &pinned).unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(load_pinned(&state), pinned);
+        // Whitespace at path edges is preserved; record control characters are rejected.
+        let spaced = state.join("trailing space .odt");
+        let newline_path = PathBuf::from(format!("{}/bad\nname.odt", state.display()));
+        save_recent(&state, &[spaced.clone(), newline_path]).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(load_recent(&state), vec![spaced]);
+        // A long list stays inside the state file budget instead of failing every save.
+        let long: Vec<PathBuf> = (0..10).map(|index| state.join(format!("{}-{index}.odt", "x".repeat(3000)))).collect();
+        save_recent(&state, &long).unwrap_or_else(|error| panic!("long list: {error}"));
+        let loaded = load_recent(&state);
+        assert!(!loaded.is_empty() && loaded.len() < long.len());
+        assert!(fs::metadata(state.join("pho-docs/ui/recent.txt")).unwrap_or_else(|e| panic!("{e}")).len() <= MAX_STATE_FILE_BYTES);
         let _ = fs::remove_dir_all(state);
     }
 }

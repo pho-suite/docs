@@ -6,7 +6,7 @@
 | Document | Tiếng Việt | English | Read it for |
 |---|---|---|---|
 | Product | [PRODUCT.vi.md](PRODUCT.vi.md) | [PRODUCT.en.md](PRODUCT.en.md) | What the app is, planned features, out of scope, quality criteria |
-| UI plan | [UI-PLAN.vi.md](UI-PLAN.vi.md) | [UI-PLAN.en.md](UI-PLAN.en.md) | Clean-room Word-desktop parity blueprint: screens/states, command groups, panes/dialogs/views, UX behaviours, state matrix, P4a/b/c roadmap |
+| UI plan | [UI-PLAN.vi.md](UI-PLAN.vi.md) | [UI-PLAN.en.md](UI-PLAN.en.md) | Clean-room Word-desktop parity blueprint: screens/states, command groups, panes/dialogs/views, UX behaviours, state matrix, P4a/b1/b2/P4c roadmap and status |
 | Architecture | [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md) | [ARCHITECTURE.en.md](ARCHITECTURE.en.md) | Components, flows, storage, decisions A1–A8, tech debt |
 | Security | [SECURITY.vi.md](SECURITY.vi.md) | [SECURITY.en.md](SECURITY.en.md) | Threat model, security invariants, abuse cases |
 | Libraries | [LIBRARIES.vi.md](LIBRARIES.vi.md) | [LIBRARIES.en.md](LIBRARIES.en.md) | Pinned workspace libraries, pin rules, candidates |

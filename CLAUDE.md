@@ -54,8 +54,9 @@ DOCUMENT_SIZE_CHANGED geometry (margin bands only from nonzero RULER_UPDATE; no 
 and a C++ callback event mutex fixing an ASan callback/save race; RightPara/SpacePara2/SubScript/
 SuperScript/SpacePara115 now work reliably. P4 slice b2 local adds command search/Tell Me
 (Alt+Q/QAT button; registry/localized labels, shortcuts, disabled reasons; separated from Ctrl+F),
-QAT add/remove/reset persisted under private `<state>/pho-docs/ui/` state (0700 dir/0600 atomic
-files, 16 KiB cap, symlink/oversize rejection, bounded lists/QAT 12, absolute no-`./..` paths),
+QAT add/remove/reset persisted under private `<state>/pho-docs/ui/` state (on Unix 0700 dir/0600 atomic files; other platforms use state-directory ACLs with Windows
+ACL hardening deferred; 16 KiB cap, symlink/oversize rejection + post-open dev/inode check,
+bounded lists/QAT 12, actionable-only QAT, empty sentinel, absolute no-`./..` control-free paths),
 ribbon collapse/expand + narrow-window horizontal overflow, status zoom slider 50–300% and
 Page Width/Fit Page/100% presets from real canvas size, persisted recent/pinned lists (max 20)
 and language/ruler-default preferences, local sample gallery/preview from bundled `sample/p0`
@@ -90,8 +91,9 @@ Layout:
   gallery, Options first local set, ribbon tabs (Home/Insert/Layout/References/Review/View; Home
   formatting plus Insert Page Break/Table/Picture, Layout Orientation/Size, Home gaps, View
   panes/zoom/Ruler, blocked/planned commands disabled with reasons), Navigation Pane bounded
-  outline, Styles Pane, `state.rs` private local UI persistence (0700 dir, 0600 files, caps,
-  symlink rejection, validated absolute paths),
+  outline, Styles Pane, `state.rs` private local UI persistence (Unix 0700 dir/0600 files, caps,
+  symlink rejection, post-open dev/inode check, validated absolute paths; Windows ACL hardening
+  deferred),
   Insert Table/Picture dialogs, Find bar (Ctrl+F/H, focus-aware canvas gating, Escape
   closes/consumes), command search palette (Alt+Q), zoom slider/presets, AccessKit Text mode fallback,
   one eframe viewport per document tracked in `pho_window::WindowList`/`WindowMenu` (A7), tile

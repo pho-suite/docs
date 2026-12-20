@@ -264,7 +264,7 @@
 	Pages: {value}	Số trang: {value}
 	Pin	Ghim
 	Pinned	Đã ghim
-	Preferences and lists are stored only under the per-user state directory with private permissions (0700 directory, 0600 files, bounded size).	Tùy chọn và danh sách chỉ được lưu trong thư mục trạng thái của người dùng với quyền riêng (thư mục 0700, tệp 0600, dung lượng có giới hạn).
+	On Unix, preferences and lists are stored only under the per-user state directory with private permissions (0700 directory, 0600 files, bounded size); other platforms use the per-user state directory ACLs until platform hardening.	Trên Unix, tùy chọn và danh sách chỉ được lưu trong thư mục trạng thái của người dùng với quyền riêng (thư mục 0700, tệp 0600, dung lượng có giới hạn); nền tảng khác dùng ACL thư mục trạng thái của người dùng cho tới khi cứng hoá theo nền tảng.
 	Preview	Xem trước
 	Proofing	Kiểm tra chính tả
 	Proofing settings are planned for P4c.	Cài đặt kiểm tra chính tả dự kiến ở P4c.
@@ -292,9 +292,9 @@
 	Unpin	Bỏ ghim
 	Version History	Lịch sử phiên bản
 	Words: {value}	Từ: {value}
-	Zoom 50-300%	Thu phóng 50-300%
 	Zoom presets (Page Width, Fit Page, 100%) are on the status bar.	Các mức thu phóng đặt sẵn (Rộng trang, Vừa trang, 100%) nằm trên thanh trạng thái.
 	not reported	chưa báo cáo
 	running	đang chạy
 	stopped	đã dừng
 	{format}, {size} bytes — {path}	{format}, {size} byte — {path}
+	UI preferences cannot be saved: a private state directory is unavailable.	Không thể lưu tùy chọn giao diện: thư mục trạng thái riêng không khả dụng.

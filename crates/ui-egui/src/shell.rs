@@ -2,7 +2,7 @@
 //! engine dialogs. One document window owns one `Session`/core process (A4).
 
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use egui::{Align, Layout, RichText, Ui};
@@ -17,8 +17,8 @@ use pho_ui::style::Variant;
 use pho_window::{Document, WindowId, WindowList, WindowMenu};
 
 use crate::commands::{
-    Availability, CommandId, CommandState, backstage_availability, command_availability, command_spec, command_tooltip, consume_shortcut,
-    contextual_tabs, ribbon_groups, search_commands,
+    Availability, CommandId, CommandState, backstage_availability, command_actionable, command_availability, command_spec, command_tooltip,
+    consume_shortcut, contextual_tabs, ribbon_groups, search_commands,
 };
 use crate::document::{
     AUTOSAVE_DELAY, Alignment, BackstagePage, DocumentWindow, FONT_FAMILIES, HIGHLIGHTS, InsertPanel, LineSpacing, Notice, PageOrientation, PageSize,
@@ -200,23 +200,21 @@ impl Workspace {
         let session_id = self.next_session_id();
         let mut document = DocumentWindow::open(config, session_id, &absolute, Arc::clone(&self.prefs), self.file_root.clone())?;
         document.apply_default_preferences();
-        self.remember_recent(&absolute);
+        let recent_status = self.remember_recent(&absolute);
         let id = self.windows.open(document);
-        self.root_status = None;
+        self.root_status = recent_status.err();
         Ok(id)
     }
 
-    fn remember_recent(&mut self, path: &Path) {
-        let Some(root) = &self.file_root else { return };
+    fn remember_recent(&mut self, path: &Path) -> Result<(), String> {
+        let Some(root) = &self.file_root else { return Ok(()) };
         if path.starts_with(root.join("pho-docs")) {
-            return;
+            return Ok(());
         }
         self.recent.retain(|entry| entry != path);
         self.recent.insert(0, path.to_path_buf());
         self.recent.truncate(state::MAX_RECENT);
-        if let Err(error) = state::save_recent(root, &self.recent) {
-            self.root_status = Some(error);
-        }
+        state::save_recent(root, &self.recent)
     }
 
     fn toggle_pinned(&mut self, path: &Path) {
@@ -419,7 +417,7 @@ impl Workspace {
                     if samples.is_empty() {
                         ui.label(RichText::new(i18n::t("No local sample documents are available.")).color(tokens.text_secondary));
                     }
-                    for entry in &samples {
+                    for entry in samples {
                         ui.horizontal(|ui| {
                             ui.label(&entry.name);
                             ui.label(RichText::new(entry.format).color(tokens.text_secondary));
@@ -933,17 +931,18 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                     let actionable = toolbar_action_for_command(id).is_some();
                     match availability {
                         Availability::Disabled(reason) => {
-                            let response = ui.add_enabled(false, egui::Button::new(format!("{label} — {}", i18n::t("Unavailable"))));
-                            response.on_hover_text(reason);
+                            let label = format!("{label} — {}", i18n::t("Unavailable"));
+                            let response = ui.add_enabled_ui(false, |ui| button(ui, &label, Variant::GHOST));
+                            response.response.on_hover_text(reason);
                         }
                         Availability::Enabled if actionable => {
-                            if ui.selectable_label(false, label).on_hover_text(command_tooltip(id, state)).clicked() {
+                            if button(ui, &label, Variant::GHOST) {
                                 palette_action = toolbar_action_for_command(id);
                             }
                         }
                         Availability::Enabled => {
-                            let response = ui.add_enabled(false, egui::Button::new(label));
-                            response.on_hover_text(i18n::t("Choose this list command from the ribbon."));
+                            let response = ui.add_enabled_ui(false, |ui| button(ui, &label, Variant::GHOST));
+                            response.response.on_hover_text(i18n::t("Choose this list command from the ribbon."));
                         }
                     }
                 }
@@ -991,17 +990,20 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
             let percent = (document.zoom * 100.0).round() as i32;
             let percent_text = percent.to_string();
             ui.label(i18n::tf("Zoom {percent}%", &[("percent", &percent_text)]));
-            let slider = ui.add(
-                egui::Slider::new(&mut document.zoom, 0.5..=3.0)
-                    .show_value(false)
-                    .logarithmic(true)
-                    .text("")
-                    .handle_shape(egui::style::HandleShape::Circle),
-            );
-            let slider = slider.on_hover_text(i18n::t("Zoom 50-300%"));
-            if slider.changed() {
-                document.zoom_preset = None;
-                ui.ctx().request_repaint();
+            let zoom_field = pho_ui::form::SliderField::new(i18n::t("Zoom"), Bind::given(f64::from(document.zoom) * 100.0), 50.0..=300.0)
+                .step(1.0)
+                .layout(pho_ui::form::SliderFieldLayout::Inline)
+                .unit_kind(pho_ui::runtime::env::UnitKind::Percent)
+                .short(true)
+                .id_salt(("pho-docs-zoom", &document.session_id))
+                .show(ui);
+            if let Some(next) = zoom_field.value().copied() {
+                let next = (next / 100.0).clamp(0.5, 3.0) as f32;
+                if (next - document.zoom).abs() > 0.0005 {
+                    document.zoom = next;
+                    document.clear_zoom_preset();
+                    ui.ctx().request_repaint();
+                }
             }
             for (label, preset, active) in [
                 (i18n::t("Page Width"), Some(ZoomPreset::PageWidth), document.zoom_preset == Some(ZoomPreset::PageWidth)),
@@ -1010,7 +1012,10 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
             ] {
                 let variant = if active { Variant::PRIMARY } else { Variant::GHOST };
                 if button(ui, label, variant) {
-                    document.set_zoom_preset(preset);
+                    match preset {
+                        Some(preset) => document.set_zoom_preset(preset),
+                        None => document.reset_zoom(),
+                    }
                     ui.ctx().request_repaint();
                 }
             }
@@ -1234,8 +1239,11 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
     let mut options_status = document.status.clone();
     let mut ruler_change: Option<bool> = None;
     let options_ctx = ui.ctx().clone();
-    let (pinned_paths, recent_paths) =
-        document.file_root.as_deref().map(|root| (state::load_pinned(root), state::load_recent(root))).unwrap_or_default();
+    let (pinned_paths, recent_paths) = if page == BackstagePage::Recent {
+        document.file_root.as_deref().map(|root| (state::load_pinned(root), state::load_recent(root))).unwrap_or_default()
+    } else {
+        (Vec::new(), Vec::new())
+    };
 
     egui::CentralPanel::default().frame(egui::Frame::new().fill(tokens.surface)).show(ui, |ui| {
         ui.add_space(theme::spacing::XL);
@@ -1267,7 +1275,7 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
                 if samples.is_empty() {
                     ui.label(RichText::new(i18n::t("No local sample documents are available.")).color(tokens.text_secondary));
                 }
-                for entry in &samples {
+                for entry in samples {
                     ui.horizontal(|ui| {
                         ui.label(&entry.name);
                         ui.label(RichText::new(entry.format).color(tokens.text_secondary));
@@ -1483,13 +1491,48 @@ fn sample_entry(path: &Path) -> Option<SampleEntry> {
     Some(SampleEntry { path: path.to_path_buf(), name, format, bytes: meta.len() })
 }
 
-fn local_samples() -> Vec<SampleEntry> {
-    let Some(root) = Path::new(env!("CARGO_MANIFEST_DIR")).parent().and_then(Path::parent) else { return Vec::new() };
-    let dir = root.join("sample").join("p0");
-    let Ok(entries) = std::fs::read_dir(&dir) else { return Vec::new() };
-    let mut samples: Vec<SampleEntry> = entries.filter_map(|entry| entry.ok()).filter_map(|entry| sample_entry(&entry.path())).collect();
-    samples.sort_by(|a, b| a.name.cmp(&b.name));
-    samples
+fn sample_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(dir) = env_path("PHO_DOCS_SAMPLE_DIR") {
+        dirs.push(dir);
+    }
+    if let Some(file) = env_path("PHO_DOCS_SAMPLE")
+        && let Some(parent) = file.parent()
+    {
+        dirs.push(parent.to_path_buf());
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        for relative in ["sample/p0", "share/pho-docs/sample/p0", "../share/pho-docs/sample/p0", "../Resources/sample/p0"] {
+            dirs.push(dir.join(relative));
+        }
+    }
+    if let Some(root) = Path::new(env!("CARGO_MANIFEST_DIR")).parent().and_then(Path::parent) {
+        dirs.push(root.join("sample").join("p0"));
+    }
+    dirs
+}
+
+fn local_samples() -> &'static [SampleEntry] {
+    static SAMPLES: OnceLock<Vec<SampleEntry>> = OnceLock::new();
+    SAMPLES
+        .get_or_init(|| {
+            for dir in sample_dirs() {
+                let Ok(meta) = std::fs::symlink_metadata(&dir) else { continue };
+                if meta.file_type().is_symlink() || !meta.is_dir() {
+                    continue;
+                }
+                let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+                let mut samples: Vec<SampleEntry> = entries.filter_map(|entry| entry.ok()).filter_map(|entry| sample_entry(&entry.path())).collect();
+                if !samples.is_empty() {
+                    samples.sort_by(|a, b| a.name.cmp(&b.name));
+                    return samples;
+                }
+            }
+            Vec::new()
+        })
+        .as_slice()
 }
 
 fn sample_details(entry: &SampleEntry) -> String {
@@ -1510,13 +1553,15 @@ fn update_preferences(
     if next == *guard {
         return None;
     }
-    *guard = next.clone();
-    drop(guard);
-    if let Some(root) = file_root
-        && let Err(error) = state::save_preferences(root, &next)
-    {
+    let saved = match file_root {
+        Some(root) => state::save_preferences(root, &next),
+        None => Err(i18n::t("UI preferences cannot be saved: a private state directory is unavailable.").to_owned()),
+    };
+    if let Err(error) = saved {
         *status = Some(error);
+        return None;
     }
+    *guard = next.clone();
     Some(next)
 }
 
@@ -1564,6 +1609,9 @@ fn render_options_page(
         }
     });
     ui.separator();
+    if let Some(message) = status.as_deref() {
+        ui.label(RichText::new(message).color(tokens.text_secondary));
+    }
     if let Some(reason) = page.disabled_reason() {
         ui.label(RichText::new(reason).color(tokens.text_secondary));
         return;
@@ -1572,14 +1620,17 @@ fn render_options_page(
     match *page {
         OptionsPage::General => {
             ui.label(RichText::new(i18n::t("Local-first prototype: document processing runs through the bundled LibreOfficeKit core; no network access, accounts or automatic macros.")).color(tokens.text_secondary));
-            ui.label(RichText::new(i18n::t("Preferences and lists are stored only under the per-user state directory with private permissions (0700 directory, 0600 files, bounded size).")).color(tokens.text_secondary));
+            ui.label(RichText::new(i18n::t("On Unix, preferences and lists are stored only under the per-user state directory with private permissions (0700 directory, 0600 files, bounded size); other platforms use the per-user state directory ACLs until platform hardening.")).color(tokens.text_secondary));
         }
         OptionsPage::Display => {
-            let mut ruler_default = current.ruler_default;
-            if ui.checkbox(&mut ruler_default, i18n::t("Show ruler by default")).changed()
-                && update_preferences(prefs, file_root, status, |next| next.ruler_default = ruler_default).is_some()
-            {
-                on_ruler(ruler_default);
+            let ruler_default = current.ruler_default;
+            let shown = pho_ui::choice::Checkbox::new(Bind::given(ruler_default))
+                .label(i18n::t("Show ruler by default"))
+                .id_salt("pho-docs-ruler-default")
+                .show(ui);
+            let next = shown.value().copied().unwrap_or(ruler_default);
+            if next != ruler_default && update_preferences(prefs, file_root, status, |prefs| prefs.ruler_default = next).is_some() {
+                on_ruler(next);
             }
             ui.label(RichText::new(i18n::t("Zoom presets (Page Width, Fit Page, 100%) are on the status bar.")).color(tokens.text_secondary));
         }
@@ -1628,7 +1679,7 @@ fn render_options_page(
             );
             egui::ScrollArea::vertical().id_salt("pho-docs-options-qat-add").max_height(180.0).auto_shrink([false, true]).show(ui, |ui| {
                 for spec in crate::commands::COMMAND_SPECS {
-                    if !spec.implemented || current.qat.contains(&spec.id) || toolbar_action_for_command(spec.id).is_none() {
+                    if !spec.implemented || current.qat.contains(&spec.id) || !command_actionable(spec.id) {
                         continue;
                     }
                     let enabled = !at_limit;
@@ -1895,25 +1946,25 @@ fn apply_toolbar_action(document: &mut DocumentWindow, action: ToolbarAction, ct
         ToolbarAction::Style(style) => after_format(document, |d| d.apply_paragraph_style(style)),
         ToolbarAction::LineSpacing(spacing) => after_format(document, |d| d.apply_line_spacing(spacing)),
         ToolbarAction::ZoomOut => {
-            document.set_zoom_preset(None);
+            document.clear_zoom_preset();
             document.zoom = (document.zoom - 0.1).max(0.5);
             ctx.request_repaint();
         }
         ToolbarAction::ZoomIn => {
-            document.set_zoom_preset(None);
+            document.clear_zoom_preset();
             document.zoom = (document.zoom + 0.1).min(3.0);
             ctx.request_repaint();
         }
         ToolbarAction::ZoomReset => {
-            document.set_zoom_preset(None);
+            document.reset_zoom();
             ctx.request_repaint();
         }
         ToolbarAction::ZoomPageWidth => {
-            document.set_zoom_preset(Some(ZoomPreset::PageWidth));
+            document.set_zoom_preset(ZoomPreset::PageWidth);
             ctx.request_repaint();
         }
         ToolbarAction::ZoomPage => {
-            document.set_zoom_preset(Some(ZoomPreset::WholePage));
+            document.set_zoom_preset(ZoomPreset::WholePage);
             ctx.request_repaint();
         }
         ToolbarAction::DiscardDraft => {
@@ -2425,23 +2476,31 @@ fn render_ruler(document: &DocumentWindow, ui: &mut Ui) {
     }
 }
 
+fn preset_zoom(preset: ZoomPreset, page_width: f32, page_height: f32, available_width: f32, available_height: f32) -> f32 {
+    let usable_width = (available_width - theme::spacing::MD * 2.0).max(1.0);
+    let usable_height = (available_height - theme::spacing::MD * 2.0).max(1.0);
+    let width_zoom = usable_width / page_width.max(1.0);
+    let zoom = match preset {
+        ZoomPreset::PageWidth => width_zoom,
+        ZoomPreset::WholePage => width_zoom.min(usable_height / page_height.max(1.0)),
+    };
+    zoom.clamp(0.5, 3.0)
+}
+
 fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction> {
-    if let Some(preset) = document.zoom_preset {
-        let available = ui.available_size();
-        let page_width = document.document_width_px.max(1) as f32;
-        let page_height = document.document_height_px.max(1) as f32;
-        let width_zoom = (available.x - theme::spacing::MD * 2.0).max(1.0) / page_width;
-        let zoom = match preset {
-            ZoomPreset::PageWidth => width_zoom,
-            ZoomPreset::WholePage => width_zoom.min((available.y - theme::spacing::MD * 2.0).max(1.0) / page_height),
-        };
-        document.zoom = zoom.clamp(0.5, 3.0);
-        document.zoom_preset = None;
-    }
     let ctx = ui.ctx().clone();
     let mut doc_action: Option<DocAction> = None;
     if document.ruler_open {
         render_ruler(document, ui);
+    }
+    let available = ui.available_size();
+    let scroll = ui.spacing().scroll;
+    let bars = if scroll.floating { scroll.floating_allocated_width } else { scroll.bar_width + scroll.bar_outer_margin };
+    let fit_width = (available.x - bars).max(1.0);
+    let fit_height = (available.y - bars).max(1.0);
+    if let Some(preset) = document.zoom_preset {
+        document.zoom =
+            preset_zoom(preset, document.document_width_px.max(1) as f32, document.document_height_px.max(1) as f32, fit_width, fit_height);
     }
     egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
         let (extent_width, extent_height) = document.rendered_extent_px();
@@ -2811,9 +2870,8 @@ fn sample_document() -> Option<PathBuf> {
     if let Some(path) = env_path("PHO_DOCS_SAMPLE") {
         return Some(path);
     }
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let root = manifest.parent()?.parent()?;
-    Some(root.join("sample").join("p0").join("hello.odt"))
+    let samples = local_samples();
+    samples.iter().find(|entry| entry.name == "hello.odt").or_else(|| samples.first()).map(|entry| entry.path.clone())
 }
 
 fn open_error_notice(error: EngineError) -> Notice {
@@ -3683,9 +3741,19 @@ mod tests {
         document.toggle_ribbon();
         assert!(!document.ribbon_collapsed);
         document.zoom = 1.4;
-        document.set_zoom_preset(Some(ZoomPreset::PageWidth));
+        document.set_zoom_preset(ZoomPreset::PageWidth);
         assert_eq!(document.zoom_preset, Some(ZoomPreset::PageWidth));
         let ctx = egui::Context::default();
+        let _ = apply_toolbar_action(document, ToolbarAction::ZoomIn, &ctx);
+        assert!((document.zoom - 1.5).abs() < 0.001, "Zoom In must adjust from 140%, not reset to 100%");
+        assert_eq!(document.zoom_preset, None);
+        document.zoom = 0.6;
+        let _ = apply_toolbar_action(document, ToolbarAction::ZoomOut, &ctx);
+        assert!((document.zoom - 0.5).abs() < 0.001, "Zoom Out must adjust from 60%, not reset to 90%");
+        document.zoom = 0.5;
+        let _ = apply_toolbar_action(document, ToolbarAction::ZoomOut, &ctx);
+        assert!((document.zoom - 0.5).abs() < 0.001, "Zoom Out clamps at 50% without resetting");
+        assert!(preset_zoom(ZoomPreset::PageWidth, 800.0, 1000.0, 600.0, 400.0) < 1.0);
         let _ = apply_toolbar_action(document, ToolbarAction::ZoomReset, &ctx);
         assert_eq!(document.zoom, 1.0);
         assert_eq!(document.zoom_preset, None);
@@ -3704,6 +3772,31 @@ mod tests {
             Path::new(env!("CARGO_MANIFEST_DIR")).parent().and_then(Path::parent).unwrap_or_else(|| panic!("root")).join("sample").join("p0")
         )));
         assert!(samples.iter().all(|sample| sample.bytes > 0 && sample_details(sample).contains(sample.format)));
+
+        // Preference save failure rolls back and surfaces a status instead of silently diverging.
+        let failing_prefs = Arc::new(Mutex::new(UiPreferences::default()));
+        let mut failure_status = None;
+        let failed = update_preferences(&failing_prefs, None, &mut failure_status, |next| next.ruler_default = true);
+        assert!(failed.is_none());
+        assert!(!failing_prefs.lock().unwrap_or_else(|poison| poison.into_inner()).ruler_default);
+        assert!(failure_status.as_deref().is_some_and(|message| message.contains("cannot be saved")));
+        drop(workspace);
+    }
+
+    #[test]
+    fn p4b2_recent_save_error_is_reported_and_actionable_registry_matches_toolbar() {
+        for spec in crate::commands::COMMAND_SPECS {
+            assert_eq!(toolbar_action_for_command(spec.id).is_some(), command_actionable(spec.id), "actionable predicate diverges for {:?}", spec.id);
+        }
+        let dir = TestDir::new("p4b2-recent-error");
+        let state = dir.path().join("state");
+        fs::create_dir_all(state.join("pho-docs")).unwrap_or_else(|error| panic!("{error}"));
+        // A non-directory UI path makes the recent-list persistence fail while the document still opens.
+        fs::write(state.join("pho-docs/ui"), b"not a directory").unwrap_or_else(|error| panic!("{error}"));
+        let mut workspace = Workspace::new(None, Some(dir.config()));
+        let doc = dir.user_doc("recent-error.odt", source_bytes());
+        let _ = workspace.open_path(&doc).unwrap_or_else(|error| panic!("open: {error}"));
+        assert!(workspace.root_status.is_some(), "recent persistence failure must not be overwritten by open success");
         drop(workspace);
     }
 

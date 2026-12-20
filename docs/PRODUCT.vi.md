@@ -74,7 +74,7 @@ và smoke 3 OS.
 | View | Ruler, Navigation pane, Styles pane, chế độ xem | Pane Điều hướng (dàn ý chữ giới hạn) và Kiểu chạy; P4b1 Ruler dùng geometry cỡ trang thật (không sửa lề); thước dọc/chế độ xem khác để P4c |
 | In / PDF | Xem trước khi in, Export PDF | PDF tạo bởi lõi LibreOffice trong vùng state người dùng; hộp thoại máy in OS để sau |
 | Lưu & an toàn dữ liệu | Autosave (debounce, tắt được), recovery draft, ghi atomic, từ chối ghi đè khi file đĩa đổi (`SourceChanged`) | Không tự xoá dữ liệu |
-| Cài đặt | Theme, ngôn ngữ, autosave, font… lưu local | 0600, ghi atomic |
+| Cài đặt | Theme, ngôn ngữ, autosave, font… lưu local | Ghi atomic có giới hạn; Unix file 0600/dir state 0700, cứng hoá ACL nền tảng khác để sau |
 | An toàn | Macro tắt vĩnh viễn, external link không tự tải, không mạng ngầm, lõi tách tiến trình | Giới hạn sandbox ghi rõ theo OS |
 
 ## 4. Ngoài phạm vi (đã chốt)

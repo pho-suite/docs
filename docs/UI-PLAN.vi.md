@@ -42,7 +42,7 @@ Cửa sổ gốc là Start/Home của PHO Docs, vẫn mở khi có cửa sổ t�
 |---|---|---|
 | ST-01 | Splash/loading | Khởi động gốc ngắn; không artwork/logo vendor; **P4a** shell PHO Docs đơn giản, không progress giả |
 | ST-02 | Đăng nhập/first run | Không áp dụng local-first (không account); bỏ, không prompt cloud |
-| ST-03 | Start Home recent/pinned | **P4b2** danh sách recent và pinned local (lưu 0600 trong state UI riêng, tối đa 20, Open/Pin/Unpin) cùng danh sách tài liệu mở; không tab cloud/shared |
+| ST-03 | Start Home recent/pinned | **P4b2** danh sách recent và pinned local (lưu riêng tư (Unix 0600) trong state UI riêng, tối đa 20, Open/Pin/Unpin) cùng danh sách tài liệu mở; không tab cloud/shared |
 | ST-04 | New / tài liệu trống | **P4a** tài liệu trống untitled thật trong state người dùng; bắt buộc Save As |
 | ST-05 | Thư viện mẫu | **P4b2** gallery mẫu local từ file thường bundled `sample/p0`; không mẫu online |
 | ST-06 | Xem trước mẫu | **P4b2** preview mẫu local (tên, định dạng, byte, đường dẫn local); không remote, không copy vào tài liệu người dùng |
@@ -72,7 +72,7 @@ soạn thảo tới khi Back/File quay lại. Code hiện giữ đúng luồng n
 
 **Các trang con Options (BK-13):** **P4b2 đã làm:** General, Display (ruler mặc định), Save
 (thông tin trung thực), Language (đổi ngay + lưu bền), Keyboard và QAT (thêm/bỏ/reset, tối đa 12),
-lưu dưới `<state>/pho-docs/ui/` file 0700/0600 có giới hạn. Còn lại **P4c**: Proofing (chỉ từ
+lưu dưới `<state>/pho-docs/ui/` (Unix file 0700/0600 có giới hạn). Còn lại **P4c**: Proofing (chỉ từ
 điển local, không mạng), Advanced (editing/display/compatibility), Customize Ribbon (bật/ẩn
 tab/group), Trust Center (tóm tắt bảo mật local: macro luôn tắt, không active content/mạng; không
 branding vendor); Add-ins **ngoài phạm vi** disabled/rỗng kèm lý do. Trang chưa có disabled kèm lý
@@ -84,7 +84,7 @@ do, không toggle giả.
 |---|---|---|
 | ED-01 | Title bar / tên tài liệu / trạng thái lưu | **P4a** title theo cửa sổ `name — PHO Docs`, dấu `*` dirty, status Modified/Saved; chỉ báo AutoSave để **P4c** |
 | ED-02 | AutoSave toggle/trạng thái | Autosave/recovery local đã có; chỉ báo Saved/Saving/Modified/Recovery draft để **P4c**; không gọi AutoSave cloud |
-| ED-03 | Quick Access Toolbar | **P4a** Save/Undo/Redo từ registry; **P4b2** tuỳ biến (thêm/bỏ lệnh registry có thể chạy, reset, tối đa 12, lưu 0600, áp dụng cửa sổ đang mở) |
+| ED-03 | Quick Access Toolbar | **P4a** Save/Undo/Redo từ registry; **P4b2** tuỳ biến (thêm/bỏ lệnh registry có thể chạy, reset, tối đa 12, lưu riêng tư (Unix 0600), áp dụng cửa sổ đang mở) |
 | ED-04 | Search / Tell Me (command search) | **P4b2** palette (nút QAT hoặc Alt+Q) tìm lệnh từ registry (nhãn, nhãn dịch, phím tắt, lý do disabled; lệnh chạy được thì chạy; lệnh danh sách chưa map trung thực); Find chữ canvas vẫn Ctrl+F **P4a** và đóng palette |
 | ED-05 | Ribbon tab strip | **P4a** File + tab, key tip; contextual tab thêm khi có context; **P4b2** nút collapse/expand và cuộn ngang khi cửa sổ hẹp |
 | ED-06 | Ribbon command area | **P4a** render tab→group→command với lý do disabled trung thực; mọi group được catalog bên dưới |
@@ -273,7 +273,7 @@ placeholder nếu hiện đều disabled kèm lý do P4c/ngoài phạm vi.
    dialog chi tiết. Focus bàn phím và tên AccessKit đầy đủ. Collapse/expand + overflow cửa sổ hẹp
    **P4b2** (đã làm, cuộn ngang, test state).
 3. **Quick Access Toolbar:** lệnh registry Save/Undo/Redo gần title; tuỳ biến (thêm/bỏ/reset,
-   lưu local 0600, tối đa 12) **P4b2** (đã làm); chưa có nút tuỳ biến giả.
+   lưu local riêng tư (Unix 0600), tối đa 12) **P4b2** (đã làm); chưa có nút tuỳ biến giả.
 4. **Key tips:** Alt bật/tắt key tip tab/lệnh; Escape huỷ; **P4a** key tip tab chạy, key tip mức
    lệnh **P4c**.
 5. **Command search / Tell Me:** **P4b2** palette (nút QAT/Alt+Q) tìm nhãn registry, nhãn dịch,
@@ -353,26 +353,31 @@ placeholder nếu hiện đều disabled kèm lý do P4c/ngoài phạm vi.
 
 ### P4 slice b2 — shell/Start/Options local (đã làm, tập local trong timebox)
 - **Shell:** palette tìm lệnh (Alt+Q/nút QAT; nhãn registry/nhãn dịch/phím tắt/lý do disabled; lệnh
-  chạy được thì thực thi; Ctrl+F tìm chữ tách biệt); QAT thêm/bỏ/reset lưu 0600 tối đa 12; ribbon
-  collapse/expand + cuộn ngang; slider zoom trạng thái 50–300% và preset Page Width/Fit Page/100%
-  tính từ canvas thật; ký tự và trạng thái AccessKit Text mode khi có.
-- **Start/Backstage:** recent và pinned lưu bền (tối đa 20, Open/Pin/Unpin, 0600); gallery/preview
+  chạy được thì thực thi; Ctrl+F tìm chữ tách biệt); QAT thêm/bỏ/reset lưu riêng tư (Unix 0600) tối đa 12 lệnh hành động được; ribbon
+  collapse/expand + cuộn ngang; slider zoom trạng thái 50–300% (craft-ui SliderField) và preset Page Width/Fit Page/100% giữ
+  trạng thái chọn và tự fit lại từ vùng canvas thật sau bố cục ruler/scrollbar; ký tự và trạng thái AccessKit Text mode khi có.
+- **Start/Backstage:** recent và pinned lưu bền (tối đa 20, Open/Pin/Unpin, Unix 0600); gallery/preview
   mẫu local chỉ từ file thường `sample/p0`; Inspect tài liệu; Properties và Version History
   disabled trung thực kèm blocker P4c; ghi chú định dạng xuất; bộ Options local đầu tiên
   (General/Display/Save/Language/Keyboard và QAT) với các trang còn lại disabled kèm lý do; khởi
   động áp dụng ngôn ngữ đã lưu.
-- **Lưu local (`crates/ui-egui/src/state.rs`):** `<state>/pho-docs/ui/` 0700, file 0600 qua
-  temp+rename atomic, giới hạn 16 KiB, từ chối symlink/quá cỡ, chỉ đường dẫn tuyệt đối không
-  `./..`, danh sách/QAT có biên; đường dẫn thư mục state bị loại khỏi recent.
+- **Lưu local (`crates/ui-egui/src/state.rs`):** `<state>/pho-docs/ui/` trên Unix 0700, file
+  0600 qua temp+rename atomic (nền tảng khác dùng ACL thư mục trạng thái người dùng; cứng hoá ACL
+  Windows để sau, không claim 0600 ở đó), giới hạn 16 KiB, từ chối symlink/quá cỡ và kiểm lại
+  device/inode sau khi mở, chỉ đường dẫn tuyệt đối không `./..` và không ký tự điều khiển/xuống
+  dòng (giữ khoảng trắng trong path), danh sách/QAT có biên vừa ngân sách file; QAT chỉ nhận lệnh
+  hành động được và marker rỗng tường minh sống qua restart; đường dẫn state bị loại khỏi recent.
 - **Để P4c (tách rõ):** snapshot Version History, sửa properties tài liệu, Print preview/thumbnail
   trang phong phú hơn, quản lý/tạo/sửa Styles, Cover/Blank Page, Format Painter, Go To/đếm vùng
   chọn/proofing, chỉ báo AutoSave, native picker (không thêm dependency ở slice này), dialog
   Font/Paragraph/Styles đầy đủ, khoảng trang/multi-page, Columns/Breaks/Design presets, thước dọc,
   Paste options/mini toolbar.
-- **Nghiệm thu:** test crate UI cho preference/danh sách biên/symlink/quá cỡ/0600, trạng thái QAT/
-  search/collapse/zoom, Options enabled/disabled trung thực, gallery mẫu local, render Options
-  headless, không tạo snapshot; smoke LOK cache vẫn xanh; không thêm dependency; threat check R2
-  ghi trong SECURITY.
+- **Nghiệm thu:** test crate UI cho preference/danh sách biên/symlink/quá cỡ/Unix 0600, sentinel
+  QAT rỗng, QAT chỉ lệnh hành động được, từ chối control/khoảng trắng path và ngân sách payload,
+  rollback/lỗi lưu hiện status, giữ status lỗi lưu recent, trạng thái QAT/search/collapse/zoom
+  (Zoom In/Out chỉnh không reset), Options enabled/disabled trung thực, gallery mẫu local (ứng
+  viên đường dẫn runtime/install với fallback build tree), render Options headless, không tạo
+  snapshot; smoke LOK cache vẫn xanh; không thêm dependency; threat check R2 ghi trong SECURITY.
 
 ### P4 slice c — References/Review/chính sách Mailings/Help/contextual/pane/dialog
 - References/Review sâu theo LOK cho phép (TOC, footnote/endnote, comments, track changes,

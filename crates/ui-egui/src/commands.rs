@@ -263,6 +263,63 @@ pub(crate) fn command_from_key(key: &str) -> Option<CommandId> {
 pub(crate) fn command_spec(id: CommandId) -> &'static CommandSpec {
     COMMAND_SPECS.iter().find(|spec| spec.id == id).unwrap_or_else(|| panic!("missing command spec for {id:?}"))
 }
+/// Commands the shell can actually execute as a single action (not just list/combo entries).
+pub(crate) fn command_actionable(id: CommandId) -> bool {
+    matches!(
+        id,
+        CommandId::Save
+            | CommandId::SaveAs
+            | CommandId::Undo
+            | CommandId::Redo
+            | CommandId::Cut
+            | CommandId::Copy
+            | CommandId::Paste
+            | CommandId::SelectAll
+            | CommandId::Bold
+            | CommandId::Italic
+            | CommandId::Underline
+            | CommandId::Strikeout
+            | CommandId::GrowFont
+            | CommandId::ShrinkFont
+            | CommandId::AlignLeft
+            | CommandId::AlignCenter
+            | CommandId::AlignRight
+            | CommandId::AlignJustify
+            | CommandId::Bullet
+            | CommandId::Numbering
+            | CommandId::IndentIncrease
+            | CommandId::IndentDecrease
+            | CommandId::HangingIndent
+            | CommandId::ParagraphSpacingIncrease
+            | CommandId::ParagraphSpacingDecrease
+            | CommandId::SubScript
+            | CommandId::SuperScript
+            | CommandId::ClearFormatting
+            | CommandId::FormattingMarks
+            | CommandId::ZoomOut
+            | CommandId::ZoomIn
+            | CommandId::ZoomReset
+            | CommandId::ZoomPageWidth
+            | CommandId::ZoomPage
+            | CommandId::DiscardDraft
+            | CommandId::Find
+            | CommandId::Replace
+            | CommandId::NewBlank
+            | CommandId::PrintPreview
+            | CommandId::ToggleNavPane
+            | CommandId::ToggleStylesPane
+            | CommandId::InsertPagebreak
+            | CommandId::InsertTable
+            | CommandId::InsertPicture
+            | CommandId::OrientationLandscape
+            | CommandId::OrientationPortrait
+            | CommandId::PageSizeA4
+            | CommandId::PageSizeLetter
+            | CommandId::PageSizeA5
+            | CommandId::PageSizeLegal
+            | CommandId::Ruler
+    )
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CommandState {

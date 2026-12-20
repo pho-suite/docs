@@ -1153,11 +1153,17 @@ impl DocumentWindow {
         self.ribbon_collapsed = !self.ribbon_collapsed;
     }
 
-    pub(crate) fn set_zoom_preset(&mut self, preset: Option<ZoomPreset>) {
-        self.zoom_preset = preset;
-        if preset.is_none() {
-            self.zoom = 1.0;
-        }
+    pub(crate) fn set_zoom_preset(&mut self, preset: ZoomPreset) {
+        self.zoom_preset = Some(preset);
+    }
+
+    pub(crate) fn clear_zoom_preset(&mut self) {
+        self.zoom_preset = None;
+    }
+
+    pub(crate) fn reset_zoom(&mut self) {
+        self.zoom = 1.0;
+        self.zoom_preset = None;
     }
 
     pub(crate) fn open_insert_table(&mut self) {
