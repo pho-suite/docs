@@ -19,7 +19,7 @@ Rust libraries; what may be used later and under what conditions.
 | `pho-window` (package `craft-window`; feature `ui`) | craft-libs `39c7c75...` | A7: `policy::apply` frame policy and placement `Store::in_memory()` (runtime placement currently writes nothing); `WindowList`/`WindowMenu` and macOS `appkit` services are planned for later P1–P3, not enabled on Linux P1; hardened `restore::Store` waits for a new craft-libs rev (R3) |
 | `pho-behavior` (package `craft-behavior`) | transitive via `pho-ui`/`pho-window` | `IconId` and shared UI behaviour; direct declaration only when icons arrive |
 | `pho-svg` (package `craft-svg`), `pho-pdf` (package `craft-pdf`) | planned; not direct P1 dependencies | UI icon asset, PDF preview/print later (same craft-libs rev when added) |
-| `serde`, `serde_json` | resolved transitively; direct pin when IPC exists (P2) | IPC protocol |
+| `serde`, `serde_json` | `serde` 1 (derive), `serde_json` 1 (direct in P2 `crates/protocol`) | IPC JSON framing/messages |
 | LibreOffice/LOK | one pinned version (A3), MPL-2.0 | Processing core; bundled runtime by default (A2) |
 
 `pho-window` pulls the craft-libs crates `craft-atomic`, `craft-behavior`, `craft-host`,
@@ -31,8 +31,8 @@ craft-libs crates listed in this table are MIT OR Apache-2.0 (workspace default)
 crate in the suite shares that (e.g. `craft-http-url` is Apache-2.0 only) — check each crate in
 the SBOM.
 
-`Cargo.lock` (generated 2026-12-20) records 571 package entries (569 external + two workspace
-packages); `cargo deny check` (advisories, bans,
+`Cargo.lock` (updated 2026-12-20 for P2 slice 1) records 573 package entries (569 external + four
+workspace packages); `cargo deny check` (advisories, bans,
 licences, sources) passes with the scaffold `deny.toml` and no new licence exception. The
 workspace `[patch.crates-io]` mirrors the egui/winit fork revs; craft-libs crates used by P1 are
 pinned to the craft-libs rev above. Upstream `craft-*` crates are aliased `pho-*` in

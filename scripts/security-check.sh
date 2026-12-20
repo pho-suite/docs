@@ -4,6 +4,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 ./scripts/ui-check.sh
+./scripts/cpp-check.sh
 python3 -I scripts/check-msrv.py
 if ! command -v cargo-deny >/dev/null 2>&1; then
   echo 'cargo-deny is required: cargo install cargo-deny --locked' >&2
