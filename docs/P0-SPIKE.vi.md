@@ -12,9 +12,9 @@ lý của PHO Docs không, đo hiệu năng ban đầu và các phát hiện c�
 được ở chế độ nhúng qua `libreofficekit_hook_2`, với bốn định dạng mẫu ODT/DOCX/RTF/TXT, render
 tile, sửa văn bản (kể cả chữ Việt qua `ExtTextInput`), chọn/copy/paste, lưu ODT và xuất PDF, nhiều
 tài liệu trong một tiến trình. **Chưa phải Go đầy đủ:** các gate P0 còn mở — SBOM/legal review
-cuối cho tập 6 gói Linux tạm thời (mục 7; font policy A6 đã quyết: bundle font mã nguồn mở
-tương thích Office đã audit dưới OFL 1.1/Apache-2.0, không bao giờ bundle font Microsoft
-proprietary hay GPL/LGPL/AGPL; bị chặn, mục 7.1), kill/restart cầu nối core sản phẩm
+cuối (bị chặn; mục 7.1) cho tập 6 gói Linux tạm thời (mục 7; font policy A6 đã quyết: bundle
+font mã nguồn mở tương thích Office đã audit dưới OFL 1.1/Apache-2.0, không bao giờ bundle font
+Microsoft proprietary hay GPL/LGPL/AGPL), kill/restart cầu nối core sản phẩm
 (worker LOK spike độc lập đã kiểm ở mục 8), ghép Telex/VNI đầy đủ ở UI (mapping Unicode
 `postKeyEvent` đã kiểm ở mục 9), và khảo sát 3 OS chưa chạy. A7 đã quyết (`craft-window` cho
 chính sách khung/bookkeeping/khôi phục, cùng viewport eframe/winit), dự kiến cho P1–P3 và không kiểm
@@ -119,8 +119,8 @@ Số dưới đây đo trên bản giải nén đầy đủ 42 gói (baseline); 
 
 ## 5. Việc tiếp theo
 
-- **P0 còn mở:** SBOM/legal review cuối (gồm audit bundle font A6) cho tập 6 gói Linux tạm thời
-  (mục 7; bị chặn, mục 7.1), kill/restart cầu nối core sản phẩm (worker spike đã kiểm ở mục 8), khảo sát 3 OS
+- **P0 còn mở:** SBOM/legal review cuối (gồm audit font A6; bị chặn, mục 7.1) cho tập 6 gói
+  Linux tạm thời (mục 7), kill/restart cầu nối core sản phẩm (worker spike đã kiểm ở mục 8), khảo sát 3 OS
   (macOS/Windows chưa chạy). Seccomp mạng Linux đã kiểm (§10); tích hợp Landlock/filesystem
   và sandbox macOS/Windows thuộc P5.
 - **P1/P2/P3:** scaffold Rust theo `BUILD-PLAN`; nối `craft-window` (A7: chính sách khung ở P1,
@@ -234,19 +234,21 @@ bộ tác phẩm kết hợp (AGPL-3.0 chỉ đặt ra nếu sau này có dịch
 Tải lại tarball chính thức (SHA-256 khớp) và giải nén 6 gói. Artifact audit kỹ thuật cục bộ
 (không track, ngoài repo) nằm trong cache workspace `../.cache/pho-docs/libreoffice-26.8.3/audit/`
 tính từ gốc repo này (`inventory.json`, `elf.json`, `needed-resolution.txt`,
-`license-scan.json`, `debs-6.sha256`, `key-files.sha256`, `external/`). Inventory: 8.689 file /
-385.437.129 byte; 154 ELF (144 shared object, 10
-executable). Soname `NEEDED` duy nhất: 117 — 62 trong cây, 55 host (không có trong cây). Quét
-license text/JAR không thấy thành phần chỉ GPL hoặc chỉ AGPL trong tập này; 11 file
-ScriptForge/Access2Base là MPL-2.0 hoặc LGPL-3.0+ (chọn MPL-2.0).
+`license-scan-all.json`, `debs-6.sha256`, `key-files.sha256`, `external/`). Inventory: 8.689 file
+/ 385.437.129 byte; 154 ELF (144 shared object, 10 executable). Soname `NEEDED` duy nhất: 117 —
+62 trong cây, 55 host (không có trong cây). Quét license cả 8.535 file không phải ELF (gồm 22
+JAR) cùng kiểm tra chuỗi trong ELF không thấy thành phần chỉ GPL hoặc chỉ AGPL trong tập này;
+11 file ScriptForge/Access2Base là MPL-2.0 hoặc LGPL-3.0+ (chọn MPL-2.0).
 
 **Kết quả cổng: bị chặn — chưa sạch.** Quét cục bộ không phải SBOM nhà cung cấp hay ký duyệt
 pháp lý; các mục còn lại:
 
 - **Không có SBOM/component manifest tin cậy.** Tarball chỉ có 42 `.deb` + readme.
   `LICENSE`/`LICENSE.html` là bản đầy đủ (gồm font, dictionary, extension đã loại); `NOTICE` có
-  Apache Lucene và BeanShell không có trong tập này; `LICENSE` không có mục OpenSymbol. Thành
-  phần nhúng tĩnh không thể liệt kê đầy đủ từ binary đã strip (ví dụ xác nhận: trong
+  Apache Lucene không có trong tập này, và BeanShell — extension/engine bị loại nhưng 17 script
+  mẫu `.bsh` vẫn còn trong `share/Scripts/beanshell/` (kiểm header/notice của chúng; không vội
+  bỏ notice BeanShell); `LICENSE` không có mục OpenSymbol. Thành phần nhúng tĩnh không thể
+  liệt kê đầy đủ từ binary đã strip (ví dụ xác nhận: trong
   `libmergedlo.so` có libjpeg-turbo 3.1.0, libpng, libtiff, expat, libeot, Zstd, Hyphen,
   MyThes, Numbertext; OpenSSL 3.5.9 trong `libcurl.so.4`/`libldapbe2lo.so`/`libmysqlclo.so`;
   libcmis trong `libucpcmis1lo.so`). Cần source tag/build manifest của TDF hoặc SBOM thành phần,
@@ -262,20 +264,25 @@ pháp lý; các mục còn lại:
   license, và copyright Debian (libreoffice `4:26.8.3.1-3`) ghi `OpenSymbol.sfd` là MPL-2.0
   (một phần tài liệu Apache-2.0). A6 chỉ cho bundle font dưới OFL 1.1 hoặc Apache-2.0 → cần
   quyết định: loại/thay thế hoặc cho ngoại lệ tường minh; MPL-2.0 không thuộc A6. Chưa bundle
-  font tương thích Office OFL 1.1/Apache-2.0 đã audit nào; file release, license text và
-  checksum vẫn thiếu (bundle font P5).
+  font tương thích Office OFL 1.1/Apache-2.0 đã audit nào; gate P0 vẫn cần file font được chọn
+  kèm release, checksum và license text (hoặc quyết định phạm vi chỉ dùng font hệ thống); P5 chỉ
+  đóng gói các file đã ghim.
 - **Asset bên thứ ba trong help thiếu notice.** `help/flexsearch.compact.debug.js`
-  (FlexSearch 0.8.200, Apache-2.0), `help/prism.js` (PrismJS 1.28.0, MIT), `help/normalize.css`
-  (normalize.css 8.0.0, MIT), `help/paginathing.js` (Paginathing, MIT), `help/polyfills.js`
-  (polyfill jszhou MIT + snippet Larry Davis BSD) không có trong `LICENSE`/`NOTICE`. Thêm notice
-  hoặc bỏ `help` khỏi bundle; icon Colibre trong `help/media/icon-themes` là CC0
-  (`COPYING-ICONS`).
+  (FlexSearch 0.8.200, Apache-2.0), `help/prism.js` và `help/prism.css` (PrismJS 1.28.0, MIT),
+  `help/normalize.css` (normalize.css 8.0.0, MIT), `help/paginathing.js` (Paginathing, MIT),
+  `help/polyfills.js` (polyfill jszhou MIT; snippet Larry Davis BSD; thêm polyfill MDN
+  `String.prototype.startsWith`/`Element.prototype.matches` và snippet `Set`-iterator từ
+  StackOverflow không ghi license trong file — cần kiểm hoặc thay) không có trong
+  `LICENSE`/`NOTICE`. Thêm notice hoặc bỏ `help` khỏi bundle; icon Colibre trong
+  `help/media/icon-themes` là CC0 (`COPYING-ICONS`).
 - **Xung đột numbertext.** `share/numbertext/hr.sor`, `sh.sor`, `sr.sor` mang header CC-BY-SA
   3.0 + LGPL-3.0+, trong khi `LICENSE` ghi libnumbertext là BSD-3. Legal review phải chốt nhánh
   chọn, attribution/share-alike và nghĩa vụ nguồn.
-- **Chưa tạo deliverable.** `THIRD-PARTY-LICENSES.txt` đã lọc theo tập thật, source notice/offer
-  cho MPL/LGPL/CPL, Apache-2.0 `NOTICE` (bỏ Lucene/BeanShell) và ký duyệt pháp lý của con người.
-  Dữ liệu thiếu phải do TDF/legal cung cấp, không đoán.
+- **Chưa tạo deliverable.** `THIRD-PARTY-LICENSES.txt` đã lọc theo tập thật nhưng chưa tạo, bao
+  gồm mọi nhóm notice ở mục 7 (MPL, MPL-1.1, CPL, CC-BY-SA 3.0, BSD, ICU, MIT-style, OpenLDAP,
+  Apache-2.0 NOTICE, source offer LGPL), source notice/offer cho MPL/LGPL/CPL, Apache-2.0 `NOTICE`
+  (chỉ bỏ Lucene không có trong tập), và ký duyệt pháp lý của con người. Dữ liệu thiếu phải do
+  TDF/legal cung cấp, không đoán.
 
 ## 8. Kill/restart và supervisor spike (2026-12-18)
 
