@@ -109,9 +109,9 @@ threat-check ở [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md).
 `Session::import_image` validate regular/không symlink/không FIFO/≤10 MiB PNG/JPEG/GIF/BMP, copy
 vào session riêng dạng `image-N.ext`; schema `.uno:InsertGraphic` FileName validate đường dẫn ảnh
 session canonical; smoke kiểm ảnh nhúng ODT/PDF). Link/Hyperlink và Cover/Blank Page vẫn disabled
-có lý do (LOK chỉ có dialog tương tác / P4b2). Layout Orientation Portrait/Landscape (StyleApply
-PageStyles Standard/Landscape) và Size A4/A5/Letter/Legal (`AttributePageSize` PaperFormat 4/5/8/9
-schema chặt) kiểm bằng styles ODT và PDF MediaBox; lề/lệnh margin chỉ có dialog tương tác trong LOK
+có lý do (LOK chỉ có dialog tương tác / P4b2). Layout Orientation Portrait/Landscape (`.uno:Orientation` `isLandscape` boolean strict giữ cỡ
+giấy; UI track size/orientation và re-apply orientation sau khi đổi size) và Size
+A4/A5/Letter/Legal (`AttributePageSize` PaperFormat 4/5/8/9 schema chặt) kiểm bằng styles ODT và PDF MediaBox; lề/lệnh margin chỉ có dialog tương tác trong LOK
 ghim → disabled kèm blocker; Columns/Breaks/Hyphenation disabled P4c. Lỗ hổng Home: RightPara,
 Increment/DecrementIndent, HangingIndent, ParaspaceIncrease/Decrease, SpacePara115/2 (1.15/Double;
 đã có Single/1.5), SubScript/SuperScript, ResetAttributes xoá định dạng, ControlCodes dấu định dạng
@@ -121,8 +121,11 @@ thật từ `LOK_CALLBACK_DOCUMENT_SIZE_CHANGED` (cập nhật kích thước/ti
 `RULER_UPDATE` khác 0; không handle/kéo lề giả. C++ bridge bảo vệ vector callback dùng chung bằng
 mutex (sửa race callback/save thấy dưới ASan). Test: schema/ca âm cho mọi lệnh mới/đường dẫn ảnh,
 engine import_image symlink/FIFO/quá cỡ/sai đuôi/rỗng/trong state, UI hành động/dialog/layout/ruler/
-callback, smoke LOK cache bảng/ảnh/A4/Letter/landscape/portrait ODT+PDF/marker Home/Double spacing/
-ResetAttributes/ControlCodes. Blocker/nợ: Link, lề, cỡ chữ tuyệt đối, thụt đầu/phải, spacing trước/
+callback, smoke LOK cache bảng/ảnh/A4/A5/Letter/Legal landscape/portrait roundtrip (gồm
+Landscape→Letter/A5/Legal, Portrait→A5→Landscape→A5 giữ size, A5/Legal portrait) kiểm MediaBox
+ODT+PDF orientation/kích thước, marker Home/Double spacing/ResetAttributes/ControlCodes, chuyển
+tiếp event selection, validate đường dẫn ảnh trước/dọn ảnh khi InsertGraphic lỗi, Ruler clear/
+repaint. Blocker/nợ: Link, lề, cỡ chữ tuyệt đối, thụt đầu/phải, spacing trước/
 sau riêng, At least line spacing, native picker/Options/Info/Print phong phú/Styles manage P4b2,
 References/Review/view/pane/dialog P4c, không thêm dependency.
 

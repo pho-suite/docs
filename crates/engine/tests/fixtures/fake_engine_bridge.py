@@ -9,6 +9,7 @@ session_dir = None
 truncated_state = False
 selected_text = "fake"
 control_codes = False
+fail_insert_graphic = False
 args = sys.argv[1:]
 i = 0
 while i < len(args):
@@ -119,6 +120,13 @@ while True:
             send({"type": "callback", "kind": "LOK_CALLBACK_DOCUMENT_SIZE_CHANGED", "payload": "16408, 12808"}, kind=2)
         if command == ".uno:TestRulerUpdate":
             send({"type": "callback", "kind": "LOK_CALLBACK_RULER_UPDATE", "payload": "{ \"margin1\": 1440, \"margin2\": 1440, \"pageWidth\": 12240, \"unit\": \"inch\" }"}, kind=2)
+        if command == ".uno:TestRulerUpdateZero":
+            send({"type": "callback", "kind": "LOK_CALLBACK_RULER_UPDATE", "payload": "{ \"margin1\": 0, \"margin2\": 0, \"pageWidth\": 0, \"unit\": \"inch\" }"}, kind=2)
+        if command == ".uno:TestFailInsertGraphic":
+            fail_insert_graphic = True
+        if command == ".uno:InsertGraphic" and fail_insert_graphic:
+            send({"type": "error", "code": "insert_failed", "message": "forced test failure"})
+            continue
         if command in (".uno:SubScript", ".uno:SuperScript"):
             prop = command.split(":", 1)[1]
             send({"type": "callback", "kind": "LOK_CALLBACK_STATE_CHANGED", "payload": f".uno:{prop}=true"}, kind=2)

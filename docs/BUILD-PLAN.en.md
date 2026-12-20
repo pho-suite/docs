@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [BUILD-PLAN.vi.md](BUILD-PLAN.vi.md)
 
-**Updated:** 2026-12-21. **Status:** plan; P1 scaffold, P2 slices 1–3c and P3 slices a/b/c (Home editing ribbon/state sync/key tips/context menu/real word+zoom; keyboard selection modifiers, AccessKit Text mode fallback, Window menu/multi-path; Find/Replace and Linux-only handoff) P4 slice a (UI-PLAN, command registry/truthful UI, New blank document, Navigation/Styles panes, Page Break, PDF print preview) and P4 slice b1 (Insert Table/Picture, Layout Orientation/Size, Home gaps, Ruler from real page geometry) exist; P2 gate accepted with documented debt; P3 gate evidence recorded; P4b2/P4c planned.
+**Updated:** 2026-12-21. **Status:** plan; P1 scaffold, P2 slices 1–3c and P3 slices a/b/c (Home editing ribbon/state sync/key tips/context menu/real word+zoom; keyboard selection modifiers, AccessKit Text mode fallback, Window menu/multi-path; Find/Replace and Linux-only handoff) and P4 slice a (UI-PLAN, command registry/truthful UI, New blank document, Navigation/Styles panes, Page Break, PDF print preview) and P4 slice b1 (Insert Table/Picture, Layout Orientation/Size, Home gaps, Ruler from real page geometry) exist; P2 gate accepted with documented debt; P3 gate evidence recorded; P4b2/P4c planned.
 **P1 note (2026-12-20):** P1 scaffold work started while P0 is deferred with open final-review
 blockers (TDF SBOM/component manifest + human legal sign-off; see P0-SPIKE §7.1). P0 Go is not
 claimed. **P2 note (2026-12-20):** slices 1–2 (protocol, supervisor, bridge profile hardening,
@@ -115,7 +115,7 @@ engine `Session::import_image` validates regular/no-symlink/no-FIFO/≤10 MiB PN
 to private session as `image-N.ext`; strict `.uno:InsertGraphic` FileName schema validates canonical
 session image path; smoke verifies embedded ODT picture/PDF) work. Link/Hyperlink and Cover/Blank
 Page remain disabled with reasons (LOK interactive dialog only / P4b2). Layout Orientation
-Portrait/Landscape (StyleApply PageStyles Standard/Landscape) and Size A4/A5/Letter/Legal
+Portrait/Landscape (strict `.uno:Orientation` `isLandscape` boolean preserving paper size; UI tracks size/orientation and re-applies orientation after size changes) and Size A4/A5/Letter/Legal
 (`AttributePageSize` PaperFormat 4/5/8/9 strict schema) verified by ODT styles and PDF MediaBox;
 Margins/Margin commands are interactive-dialog only in pinned LOK → disabled with blocker;
 Columns/Breaks/Hyphenation disabled P4c. Home gaps: RightPara, Increment/DecrementIndent,
@@ -128,8 +128,11 @@ margin bands only from nonzero `RULER_UPDATE`; no fake margin handles/drag. C++ 
 the shared callback event vector with a mutex (fixes callback/save data race observed under ASan).
 Tests: schema/negative cases for all new commands/graphic paths, engine import_image
 symlink/FIFO/oversize/bad-ext/empty/inside-state, UI action/dialog/layout/ruler/callback tests, and
-cached-LO bridge smoke table/picture/A4/Letter/landscape/portrait ODT+PDF/Home markers/Double
-spacing/ResetAttributes/ControlCodes. Blockers/debt: Link, Margins, absolute font size, first/right
+cached-LO bridge smoke table/picture/A4/A5/Letter/Legal landscape/portrait roundtrips (including
+Landscape→Letter/A5/Legal, Portrait→A5→Landscape→A5 preserve size, A5/Legal portrait) with ODT+PDF
+MediaBox orientation/dimension checks, Home markers/Double spacing/ResetAttributes/ControlCodes,
+selection-event forwarding, image destination prevalidation/failed-InsertGraphic cleanup, and
+Ruler metrics clear/repaint checks. Blockers/debt: Link, Margins, absolute font size, first/right
 indent, separate before/after spacing, At least line spacing, native pickers/Options/Info/Print
 richer/Styles manage P4b2, References/Review/views/panes/dialogs P4c, no new dependency.
 

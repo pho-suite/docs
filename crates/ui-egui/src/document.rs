@@ -114,8 +114,8 @@ impl LineSpacing {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Single => i18n::t("Single"),
-            Self::OneAndFifteen => "1.15",
-            Self::OneAndHalf => "1.5",
+            Self::OneAndFifteen => i18n::t("1.15"),
+            Self::OneAndHalf => i18n::t("1.5"),
             Self::Double => i18n::t("Double"),
         }
     }
@@ -536,6 +536,9 @@ pub(crate) struct DocumentWindow {
     pub(crate) insert_panel: Option<InsertPanel>,
     pub(crate) ruler_open: bool,
     pub(crate) ruler_metrics: Option<RulerMetrics>,
+    pub(crate) page_size: Option<PageSize>,
+    pub(crate) page_orientation: PageOrientation,
+    pub(crate) repaint_requested: bool,
     pub(crate) recovery_draft_present: bool,
     pub(crate) selection_context: SelectionContext,
     pub(crate) activate_once: bool,
@@ -617,6 +620,9 @@ impl DocumentWindow {
             insert_panel: None,
             ruler_open: false,
             ruler_metrics: None,
+            page_size: None,
+            page_orientation: if width_px > height_px { PageOrientation::Landscape } else { PageOrientation::Portrait },
+            repaint_requested: false,
             recovery_draft_present: false,
             selection_context: SelectionContext::default(),
             activate_once: true,
@@ -727,12 +733,16 @@ impl DocumentWindow {
                     self.tiles.clear();
                     self.tile_truncated = false;
                     self.needs_paint = true;
+                    self.repaint_requested = true;
                 }
             }
-            if kind == "LOK_CALLBACK_RULER_UPDATE"
-                && let Some(metrics) = RulerMetrics::parse(&payload)
-            {
-                self.ruler_metrics = Some(metrics);
+            if kind == "LOK_CALLBACK_RULER_UPDATE" {
+                let next = RulerMetrics::parse(&payload);
+                if next != self.ruler_metrics {
+                    self.ruler_metrics = next;
+                    self.needs_paint = true;
+                    self.repaint_requested = true;
+                }
             }
             if kind.contains("INVALIDATE") || kind.contains("SELECTION") || kind.contains("DOCUMENT") || kind == "LOK_CALLBACK_STATE_CHANGED" {
                 self.needs_paint = true;
@@ -828,9 +838,16 @@ impl DocumentWindow {
         self.refresh_tiles()
     }
 
+    /// Reads the current selection and applies bridge events returned with the State reply.
+    fn read_selection(&mut self) -> Result<(String, bool), EngineError> {
+        let (selection, truncated, events) = self.session.selection_text_with_events()?;
+        self.apply_events(events);
+        Ok((selection, truncated))
+    }
+
     /// Reads the visible selection for OS Copy/Cut, rejecting an oversized/truncated selection.
     pub(crate) fn selected_text(&mut self) -> Result<Option<String>, EngineError> {
-        let (selection, truncated) = self.session.selection_text()?;
+        let (selection, truncated) = self.read_selection()?;
         if selection.is_empty() {
             return Ok(None);
         }
@@ -1014,30 +1031,28 @@ impl DocumentWindow {
     /// Clears direct character/paragraph formatting via LOK `ResetAttributes`.
     pub(crate) fn clear_formatting(&mut self) -> Result<(), EngineError> {
         self.send_command(".uno:ResetAttributes", None)?;
-        self.format.bold = false;
-        self.format.italic = false;
-        self.format.underline = false;
-        self.format.strikeout = false;
-        self.format.subscript = false;
-        self.format.superscript = false;
-        self.format.alignment = Alignment::Left;
-        self.format.line_spacing = LineSpacing::Single;
-        self.format.text_color = "Black";
-        self.format.highlight = "None";
+        let style = self.format.style;
+        let control_codes = self.format.control_codes;
+        self.format = FormatState { style, control_codes, ..FormatState::default() };
         Ok(())
     }
 
-    pub(crate) fn set_page_orientation(&mut self, orientation: PageOrientation) -> Result<(), EngineError> {
-        let (selection, _) = self.session.selection_text()?;
+    fn collapse_page_style_selection(&mut self) -> Result<(), EngineError> {
+        let (selection, _) = self.read_selection()?;
         if !selection.is_empty() {
             self.send_key(KeyEventKind::KeyInput, 0x0402, false, 0)?;
             self.send_key(KeyEventKind::KeyUp, 0x0402, false, 0)?;
         }
-        let style = match orientation {
-            PageOrientation::Portrait => "Standard",
-            PageOrientation::Landscape => "Landscape",
-        };
-        self.send_command(".uno:StyleApply", Some(style_apply_args(style, "PageStyles")))?;
+        Ok(())
+    }
+
+    /// Changes page orientation on the current page style via strict `.uno:Orientation`
+    /// `isLandscape` boolean, preserving the current paper size.
+    pub(crate) fn set_page_orientation(&mut self, orientation: PageOrientation) -> Result<(), EngineError> {
+        self.collapse_page_style_selection()?;
+        let landscape = orientation == PageOrientation::Landscape;
+        self.send_command(".uno:Orientation", Some(bool_args("isLandscape", landscape)))?;
+        self.page_orientation = orientation;
         self.status = Some(match orientation {
             PageOrientation::Portrait => i18n::t("Portrait orientation applied").to_owned(),
             PageOrientation::Landscape => i18n::t("Landscape orientation applied").to_owned(),
@@ -1045,9 +1060,14 @@ impl DocumentWindow {
         Ok(())
     }
 
+    /// Changes paper size and re-applies the tracked orientation so LOK cannot leave a
+    /// landscape-labelled style with portrait dimensions (or vice versa).
     pub(crate) fn set_page_size(&mut self, size: PageSize) -> Result<(), EngineError> {
+        self.collapse_page_style_selection()?;
         self.send_command(".uno:AttributePageSize", Some(paper_format_args(size.code())))?;
-        self.status = Some(i18n::tf("Page size set to {size}", &[("size", size.label())]));
+        self.page_size = Some(size);
+        self.send_command(".uno:Orientation", Some(bool_args("isLandscape", self.page_orientation == PageOrientation::Landscape)))?;
+        self.status = Some(i18n::tf("Page size set to {size}", &[("size", i18n::t(size.label()))]));
         Ok(())
     }
 
@@ -1077,12 +1097,26 @@ impl DocumentWindow {
     }
 
     pub(crate) fn insert_picture(&mut self, path: &Path) -> Result<(), EngineError> {
+        let session_dir = self.session.session_dir();
+        let Some(dir_text) = session_dir.to_str() else {
+            return Err(EngineError::InvalidDocument("image destination path is not UTF-8".into()));
+        };
+        if !session_dir.is_absolute() || dir_text.chars().any(|c| c.is_control() || c == '"' || c == '\\') {
+            return Err(EngineError::InvalidDocument("image destination path contains unsupported characters".into()));
+        }
         let imported = self.session.import_image(path)?;
-        let raw = imported.to_str().ok_or_else(|| EngineError::InvalidDocument("image path is not UTF-8".into()))?;
+        let Some(raw) = imported.to_str() else {
+            let _ = std::fs::remove_file(&imported);
+            return Err(EngineError::InvalidDocument("image path is not UTF-8".into()));
+        };
         if raw.chars().any(|c| c.is_control() || c == '"' || c == '\\') {
+            let _ = std::fs::remove_file(&imported);
             return Err(EngineError::InvalidDocument("image path contains unsupported characters".into()));
         }
-        self.send_command(".uno:InsertGraphic", Some(string_args("FileName", raw)))?;
+        if let Err(error) = self.send_command(".uno:InsertGraphic", Some(string_args("FileName", raw))) {
+            let _ = std::fs::remove_file(&imported);
+            return Err(error);
+        }
         self.status = Some(i18n::t("Picture inserted").to_owned());
         Ok(())
     }
@@ -1127,7 +1161,7 @@ impl DocumentWindow {
 
     /// Reads the current selection for search matching without the clipboard-copy 256 KiB cap.
     fn selection_for_search(&mut self) -> Result<Option<String>, EngineError> {
-        let (selection, truncated) = self.session.selection_text()?;
+        let (selection, truncated) = self.read_selection()?;
         if truncated || selection.is_empty() {
             return Ok(None);
         }
@@ -1175,7 +1209,7 @@ impl DocumentWindow {
     pub(crate) fn load_text_fallback(&mut self) -> Result<(), EngineError> {
         let restore_caret = self.caret_position;
         self.send_command(".uno:SelectAll", None)?;
-        let read = self.session.selection_text();
+        let read = self.read_selection();
         let collapse = self.send_key(KeyEventKind::KeyInput, 0x0402, false, 0).and_then(|_| self.send_key(KeyEventKind::KeyUp, 0x0402, false, 0));
         if let Some((x, y)) = restore_caret {
             let _ = self.send_mouse(MouseEventKind::ButtonDown, x, y, 1, 0, 0);
@@ -1460,7 +1494,7 @@ impl DocumentWindow {
     pub(crate) fn refresh_navigation_outline(&mut self) -> Result<(), EngineError> {
         let restore_caret = self.caret_position;
         self.send_command(".uno:SelectAll", None)?;
-        let read = self.session.selection_text();
+        let read = self.read_selection();
         let collapse = self.send_key(KeyEventKind::KeyInput, 0x0402, false, 0).and_then(|_| self.send_key(KeyEventKind::KeyUp, 0x0402, false, 0));
         if let Some((x, y)) = restore_caret {
             let _ = self.send_mouse(MouseEventKind::ButtonDown, x, y, 1, 0, 0);
@@ -1807,6 +1841,7 @@ mod tests {
         assert_eq!(metrics.margin1, 1440.0);
         assert_eq!(metrics.margin2, 720.0);
         assert!(RulerMetrics::parse("{ \"margin1\": 0, \"margin2\": 0, \"pageWidth\": 0 }").is_none());
+        assert!(RulerMetrics::parse("not-json").is_none());
     }
     #[test]
     fn outline_lines_are_trimmed_bounded_and_truncated() {

@@ -224,9 +224,10 @@ Shipped labels are original PHO Docs labels; parity names below identify behavio
   approved; tab omitted or disabled with reason, no fake ink.
 - **Design:** Themes, Document Formatting, Colors, Fonts, Paragraph Spacing, Watermark, Page
   Color, Page Borders — **P4b2/P4c** after verified LOK schemas; local presets only; disabled before.
-- **Layout:** **P4b1** Orientation Portrait/Landscape (StyleApply PageStyles Standard/Landscape)
-  and Size A4/A5/Letter/Legal (`AttributePageSize` authoritative PaperFormat allowlist 4/5/8/9)
-  with strict schemas and real ODT/PDF geometry smoke; Margins blocked (pinned LOK exposes only
+- **Layout:** **P4b1** Orientation Portrait/Landscape (`.uno:Orientation` strict `isLandscape`
+  boolean, preserving current paper size) and Size A4/A5/Letter/Legal (`AttributePageSize`
+  authoritative PaperFormat allowlist 4/5/8/9) with strict schemas, tracked size/orientation
+  re-applied across changes, and real ODT/PDF geometry smoke; Margins blocked (pinned LOK exposes only
   an interactive dialog) and disabled with reason; Columns/Breaks/Line Numbers/Hyphenation **P4c**
   disabled. Paragraph Indent/Spacing quick commands are **P4b1** (above); Arrange Position/Wrap/
   Bring Forward/Send Backward/Align/Group/Rotate **P4c** after object model; disabled before.
@@ -341,10 +342,13 @@ any surfaced placeholder command is disabled with a P4b/P4c reason.
   path (engine imports validated regular/no-symlink/no-FIFO/≤10 MiB image into the private session;
   strict `.uno:InsertGraphic` schema); Cover/Blank Page and Link/Hyperlink remain disabled with
   reasons (LOK blockers).
-- **Layout:** Orientation Portrait/Landscape via allowlisted `StyleApply PageStyles` pairs;
-  Size A4/A5/Letter/Legal via strict `AttributePageSize PaperFormat` schema; real ODT/PDF geometry
-  verified in cached-LO smoke; Margins disabled with blocker (interactive dialog only); Columns/
+- **Layout:** Orientation Portrait/Landscape via strict `.uno:Orientation` `isLandscape` schema
+  (preserves paper size; tracked size/orientation re-applied after size changes so LOK never
+  leaves mismatched dimensions/orientation); Size A4/A5/Letter/Legal via strict
+  `AttributePageSize PaperFormat` schema; real ODT/PDF geometry verified in cached-LO smoke; Margins disabled with blocker (interactive dialog only); Columns/
   Breaks/Line Numbers/Hyphenation disabled P4c.
+- **State event handling:** State-reply bridge events (STATE_CHANGED/geometry/RULER_UPDATE) are
+  applied instead of discarded during selection reads (Copy/Cut/Find/Navigation/orientation).
 - **Home gaps:** Right align, Increase/Decrease indent, Hanging indent, Increase/Decrease paragraph
   spacing (combined before/after), Single/1.15/1.5/Double line spacing, Subscript/Superscript,
   Clear formatting (`ResetAttributes`), Formatting marks (`ControlCodes` + callback); absolute font

@@ -816,6 +816,10 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         }
     });
 
+    if document.repaint_requested {
+        document.repaint_requested = false;
+        ui.ctx().request_repaint();
+    }
     run_autosave_if_due(document, ui);
     if let Some(action) = canvas_action {
         return Some(action);
@@ -2922,6 +2926,10 @@ mod tests {
         let image = dir.user_doc("pic.png", PNG);
         let bad_image = dir.user_doc("pic.svg", b"<svg/>");
         let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        assert!(!document.format.bold);
+        let selected = document.selected_text().unwrap_or_else(|error| panic!("selection: {error}"));
+        assert_eq!(selected.as_deref(), Some("fake"));
+        assert!(document.format.bold, "selection State reply callbacks must be applied");
         document.open_insert_table();
         assert!(matches!(&document.insert_panel, Some(InsertPanel::Table { rows, columns }) if rows == "2" && columns == "3"));
         document.close_insert_panel();
@@ -2934,14 +2942,31 @@ mod tests {
         document.insert_table(3, 2).unwrap_or_else(|error| panic!("table: {error}"));
         assert!(document.is_dirty());
         document.insert_picture(&image).unwrap_or_else(|error| panic!("picture: {error}"));
-        let imported = dir.path().join("state/pho-docs/session").join(&document.session_id).join("image-0.png");
+        let session_dir = dir.path().join("state/pho-docs/session").join(&document.session_id);
+        let imported = session_dir.join("image-0.png");
         assert_eq!(fs::read(&imported).unwrap_or_default(), PNG);
         assert!(matches!(document.insert_picture(&bad_image), Err(EngineError::InvalidDocument(_))));
+        document.send_command(".uno:TestFailInsertGraphic", None).unwrap_or_else(|error| panic!("fail flag: {error}"));
+        assert!(matches!(document.insert_picture(&image), Err(EngineError::Bridge { .. })));
+        let images: Vec<_> = fs::read_dir(&session_dir)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .filter_map(Result::ok)
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| name.starts_with("image-"))
+            .collect();
+        assert_eq!(images, vec!["image-0.png".to_owned()], "failed InsertGraphic cleans imported image");
         document.set_page_size(PageSize::A4).unwrap_or_else(|error| panic!("size: {error}"));
+        assert_eq!(document.page_size, Some(PageSize::A4));
         assert_eq!(document.status.as_deref(), Some("Page size set to A4"));
         document.set_page_orientation(PageOrientation::Landscape).unwrap_or_else(|error| panic!("orientation: {error}"));
+        assert_eq!(document.page_orientation, PageOrientation::Landscape);
         assert_eq!(document.status.as_deref(), Some("Landscape orientation applied"));
+        document.set_page_size(PageSize::Letter).unwrap_or_else(|error| panic!("size in landscape: {error}"));
+        assert_eq!(document.page_size, Some(PageSize::Letter));
+        assert_eq!(document.page_orientation, PageOrientation::Landscape);
         document.set_page_orientation(PageOrientation::Portrait).unwrap_or_else(|error| panic!("portrait: {error}"));
+        assert_eq!(document.page_orientation, PageOrientation::Portrait);
+        assert_eq!(document.page_size, Some(PageSize::Letter));
 
         document.set_alignment(Alignment::Right).unwrap_or_else(|error| panic!("align right: {error}"));
         assert_eq!(document.format.alignment, Alignment::Right);
@@ -2956,11 +2981,19 @@ mod tests {
         assert!(document.format.superscript && !document.format.subscript);
         document.apply_line_spacing(LineSpacing::Double).unwrap_or_else(|error| panic!("double: {error}"));
         assert_eq!(document.format.line_spacing, LineSpacing::Double);
+        document.apply_paragraph_style(ParagraphStyle::Heading1).unwrap_or_else(|error| panic!("style: {error}"));
+        document.set_font_name("STIXGeneral").unwrap_or_else(|error| panic!("font: {error}"));
+        document.toggle_numbering().unwrap_or_else(|error| panic!("numbering: {error}"));
+        document.toggle_bullet().unwrap_or_else(|error| panic!("bullet: {error}"));
+        document.toggle_formatting_marks().unwrap_or_else(|error| panic!("marks: {error}"));
+        assert!(document.format.control_codes && document.format.bullet && !document.format.numbering);
         document.clear_formatting().unwrap_or_else(|error| panic!("clear: {error}"));
         assert!(!document.format.bold && document.format.alignment == Alignment::Left && document.format.line_spacing == LineSpacing::Single);
         assert!(!document.format.subscript && !document.format.superscript);
-        document.toggle_formatting_marks().unwrap_or_else(|error| panic!("marks: {error}"));
-        assert!(document.format.control_codes);
+        assert_eq!(document.format.font_name, "Noto Sans");
+        assert!(!document.format.bullet && !document.format.numbering);
+        assert_eq!(document.format.style, ParagraphStyle::Heading1, "paragraph style is kept");
+        assert!(document.format.control_codes, "view toggle is kept");
         document.toggle_formatting_marks().unwrap_or_else(|error| panic!("marks off: {error}"));
         assert!(!document.format.control_codes);
 
@@ -2969,12 +3002,37 @@ mod tests {
         assert!(document.ruler_open);
         document.send_command(".uno:TestDocumentSize", None).unwrap_or_else(|error| panic!("size callback: {error}"));
         assert_eq!((document.document_width_px, document.document_height_px), (1094, 854));
+        document.repaint_requested = false;
         document.send_command(".uno:TestRulerUpdate", None).unwrap_or_else(|error| panic!("ruler callback: {error}"));
         let metrics = document.ruler_metrics.unwrap_or_else(|| panic!("ruler metrics"));
         assert_eq!((metrics.margin1, metrics.margin2, metrics.page_width), (1440.0, 1440.0, 12240.0));
+        assert!(document.repaint_requested);
+        document.repaint_requested = false;
+        document.send_command(".uno:TestRulerUpdateZero", None).unwrap_or_else(|error| panic!("ruler zero: {error}"));
+        assert!(document.ruler_metrics.is_none(), "zero ruler metrics clear stale margins");
+        assert!(document.repaint_requested);
         document.toggle_ruler();
         assert!(!document.ruler_open);
         drop(workspace);
+
+        let quoted = TestDir::new("image-path");
+        let mut quoted_config = quoted.config();
+        quoted_config.state_root = quoted.path().join("state\"quoted");
+        let mut quoted_workspace = Workspace::new(None, Some(quoted_config));
+        let quoted_doc = quoted.user_doc("quoted.odt", source_bytes());
+        let qid = quoted_workspace.open_path(&quoted_doc).unwrap_or_else(|error| panic!("open quoted: {error}"));
+        let qdoc = quoted_workspace.windows.get_mut(qid).unwrap_or_else(|| panic!("quoted window"));
+        let qpng = quoted.user_doc("pic.png", PNG);
+        assert!(matches!(qdoc.insert_picture(&qpng), Err(EngineError::InvalidDocument(_))));
+        let qsession = quoted.path().join("state\"quoted/pho-docs/session").join(&qdoc.session_id);
+        let images: Vec<_> = fs::read_dir(&qsession)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .filter_map(Result::ok)
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| name.starts_with("image-"))
+            .collect();
+        assert!(images.is_empty(), "destination path is validated before image import");
+        drop(quoted_workspace);
     }
 
     #[cfg(target_os = "linux")]

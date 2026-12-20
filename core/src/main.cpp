@@ -726,7 +726,8 @@ bool known_command(const std::string &command) {
         return true;
     return command == ".uno:Bold" || command == ".uno:Italic" || command == ".uno:Underline" || command == ".uno:Strikeout" ||
            command == ".uno:CharFontName" || command == ".uno:FontColor" || command == ".uno:CharBackColor" || command == ".uno:StyleApply" ||
-           command == ".uno:ExecuteSearch" || command == ".uno:InsertTable" || command == ".uno:InsertGraphic" || command == ".uno:AttributePageSize";
+           command == ".uno:ExecuteSearch" || command == ".uno:InsertTable" || command == ".uno:InsertGraphic" ||
+           command == ".uno:AttributePageSize" || command == ".uno:Orientation";
 }
 
 struct ArgSchema {
@@ -746,8 +747,8 @@ bool typed_arg(const std::string &args, const ArgSchema &schema, std::string &va
 
 bool is_allowed_style_apply(const std::string &args) {
     static const char *const kPairs[][2] = {
-        {"Standard", "ParagraphStyles"},  {"Title", "ParagraphStyles"},         {"Subtitle", "ParagraphStyles"}, {"Heading 1", "ParagraphStyles"},
-        {"Heading 2", "ParagraphStyles"}, {"Numbering 123", "NumberingStyles"}, {"Landscape", "PageStyles"},     {"Standard", "PageStyles"},
+        {"Standard", "ParagraphStyles"},  {"Title", "ParagraphStyles"},     {"Subtitle", "ParagraphStyles"},
+        {"Heading 1", "ParagraphStyles"}, {"Heading 2", "ParagraphStyles"}, {"Numbering 123", "NumberingStyles"},
     };
     for (const auto &pair : kPairs) {
         const std::string expected = "{\"Style\":{\"type\":\"string\",\"value\":\"" + std::string(pair[0]) +
@@ -976,6 +977,14 @@ bool check_command_args(const std::string &command, const std::map<std::string, 
     if (command == ".uno:AttributePageSize") {
         if (!parse_attribute_page_size_args(args)) {
             error = "page size arguments do not match the allowlist schema";
+            return false;
+        }
+        return true;
+    }
+    if (command == ".uno:Orientation") {
+        std::string value;
+        if (!typed_arg(args, ArgSchema{"isLandscape", "boolean"}, value) || (value != "true" && value != "false")) {
+            error = "orientation arguments do not match the allowlist schema";
             return false;
         }
         return true;

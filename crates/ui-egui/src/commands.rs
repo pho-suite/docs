@@ -242,7 +242,7 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
     CommandSpec { id: CommandId::ReviewComments, label: "Comments", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
     CommandSpec { id: CommandId::ReviewTrackChanges, label: "Track Changes", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
     CommandSpec { id: CommandId::Spelling, label: "Spelling", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
-    CommandSpec { id: CommandId::Ruler, label: "Ruler", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
+    CommandSpec { id: CommandId::Ruler, label: "Ruler", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
     CommandSpec { id: CommandId::TableDesign, label: "Table Design", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
     CommandSpec { id: CommandId::TableLayout, label: "Table Layout", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
     CommandSpec { id: CommandId::PictureFormat, label: "Picture Format", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },

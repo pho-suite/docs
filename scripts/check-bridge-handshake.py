@@ -383,7 +383,16 @@ def run_document_and_negative_tests(bridge, session):
     for bad_size in ("{}", '{"PaperFormat":{"type":"long","value":"0"}}', '{"PaperFormat":{"type":"long","value":"99"}}',
                      '{"PaperFormat":{"type":"string","value":"4"}}', '{"PaperFormat":{"type":"long","value":"4"},"Extra":{"type":"long","value":"1"}}'):
         expect_error(bridge, {"type": "command", "command": ".uno:AttributePageSize", "args": bad_size}, "invalid_args")
-    expect_error(bridge, {"type": "command", "command": ".uno:StyleApply", "args": '{"Style":{"type":"string","value":"Portrait"},"FamilyName":{"type":"string","value":"PageStyles"}}'}, "invalid_args")
+    for bad_page_style in ("Portrait", "Landscape", "Standard"):
+        expect_error(
+            bridge,
+            {"type": "command", "command": ".uno:StyleApply", "args": f'{{"Style":{{"type":"string","value":"{bad_page_style}"}},"FamilyName":{{"type":"string","value":"PageStyles"}}}}'},
+            "invalid_args",
+        )
+    for bad_orientation in ("{}", '{"isLandscape":{"type":"boolean","value":"maybe"}}', '{"isLandscape":{"type":"string","value":"true"}}',
+                            '{"IsLandscape":{"type":"boolean","value":"true"}}', '{"isLandscape":{"type":"boolean","value":"true"},"Extra":{"type":"long","value":"1"}}'):
+        expect_error(bridge, {"type": "command", "command": ".uno:Orientation", "args": bad_orientation}, "invalid_args")
+    expect_error(bridge, {"type": "command", "command": ".uno:Orientation"}, "invalid_args")
     # Invalid graphic arguments: missing, outside session, symlink, wrong name/extension, empty/oversized.
     (session / "image-bad.png").write_bytes(b"x")
     (session / "image-abc.png").write_bytes(b"x")
@@ -686,36 +695,52 @@ def run_p4b1_tests(bridge_bin, lo_program, session, tmp):
                 raise RuntimeError("PDF missing MediaBox")
             return float(m.group(1)), float(m.group(2))
 
-        # Layout: A4 size, landscape then back to Standard/portrait; verify ODT and PDF geometry.
-        cmd(".uno:AttributePageSize", '{"PaperFormat":{"type":"long","value":"4"}}')
-        a4 = odt_text("p4b1-a4.odt") if save("p4b1-a4.odt", "odt") else ""
-        if 'fo:page-width="8.2681in"' not in a4 or 'fo:page-height="11.6929in"' not in a4:
-            raise RuntimeError("A4 page size was not applied")
-        a4_w, a4_h = media_box(save("p4b1-a4.pdf", "pdf"))
-        if not (580 < a4_w < 610 and 825 < a4_h < 860):
-            raise RuntimeError(f"A4 PDF MediaBox unexpected: {a4_w}x{a4_h}")
-        cmd(".uno:StyleApply", '{"Style":{"type":"string","value":"Landscape"},"FamilyName":{"type":"string","value":"PageStyles"}}')
-        save("p4b1-landscape.odt", "odt")
-        land = odt_text("p4b1-landscape.odt")
-        if 'style:master-page-name="Landscape"' not in land or 'style:print-orientation="landscape"' not in land:
-            raise RuntimeError("Landscape page style was not applied")
-        land_w, land_h = media_box(save("p4b1-landscape.pdf", "pdf"))
-        if not (land_w > land_h and 825 < land_w < 860 and 580 < land_h < 610):
-            raise RuntimeError(f"Landscape PDF MediaBox unexpected: {land_w}x{land_h}")
-        cmd(".uno:StyleApply", '{"Style":{"type":"string","value":"Standard"},"FamilyName":{"type":"string","value":"PageStyles"}}')
-        save("p4b1-portrait.odt", "odt")
-        port = odt_text("p4b1-portrait.odt")
-        if 'style:master-page-name="Standard"' not in port:
-            raise RuntimeError("Portrait/Standard page style was not restored")
-        port_w, port_h = media_box(save("p4b1-portrait.pdf", "pdf"))
-        if not (port_w < port_h and 580 < port_w < 610 and 825 < port_h < 860):
-            raise RuntimeError(f"Portrait PDF MediaBox unexpected: {port_w}x{port_h}")
-        cmd(".uno:AttributePageSize", '{"PaperFormat":{"type":"long","value":"8"}}')
-        save("p4b1-letter.odt", "odt")
-        letter = odt_text("p4b1-letter.odt")
-        if 'fo:page-width="8.5in"' not in letter or 'fo:page-height="11in"' not in letter:
-            raise RuntimeError("Letter page size was not applied")
-        # Restore A4 for predictable subsequent checks? Letters and portrait already verified.
+        # Layout: paper size + strict .uno:Orientation isLandscape, preserving size across orientation.
+        def orientation(landscape):
+            cmd(".uno:Orientation", json.dumps({"isLandscape": {"type": "boolean", "value": "true" if landscape else "false"}}, separators=(",", ":")))
+
+        def set_size(code):
+            cmd(".uno:AttributePageSize", json.dumps({"PaperFormat": {"type": "long", "value": str(code)}}, separators=(",", ":")))
+
+        def expect_geometry(stem, landscape, width_in, height_in, pdf_w, pdf_h):
+            cmd_title = f"{stem}: "
+            save(stem + ".odt", "odt")
+            save(stem + ".pdf", "pdf")
+            xml = odt_text(stem + ".odt")
+            if f'fo:page-width="{width_in}"' not in xml or f'fo:page-height="{height_in}"' not in xml:
+                raise RuntimeError(cmd_title + f"ODT page size mismatch (want {width_in} x {height_in})")
+            wanted_orientation = 'style:print-orientation="landscape"' if landscape else 'style:print-orientation="portrait"'
+            # Both page layouts (if any) must agree with print-orientation entries; current layout uses requested orientation.
+            if wanted_orientation not in xml:
+                raise RuntimeError(cmd_title + f"ODT orientation mismatch: {wanted_orientation}")
+            w, h = media_box((session / (stem + ".pdf")).read_bytes())
+            if abs(w - pdf_w) > 1.5 or abs(h - pdf_h) > 1.5 or (w > h) != landscape:
+                raise RuntimeError(cmd_title + f"PDF MediaBox mismatch: got {w}x{h}, want {pdf_w}x{pdf_h} landscape={landscape}")
+
+        # A4 portrait -> A4 landscape -> change size while landscape -> A5/Legal -> back portrait.
+        set_size(4)
+        expect_geometry("p4b1-a4", False, "8.2681in", "11.6929in", 595.3, 841.9)
+        orientation(True)
+        expect_geometry("p4b1-a4-landscape", True, "11.6929in", "8.2681in", 841.9, 595.3)
+        set_size(8)
+        orientation(True)
+        expect_geometry("p4b1-letter-landscape", True, "11in", "8.5in", 792, 612)
+        set_size(5)
+        orientation(True)
+        expect_geometry("p4b1-a5-landscape", True, "8.2681in", "5.8272in", 595.3, 419.6)
+        set_size(9)
+        orientation(True)
+        expect_geometry("p4b1-legal-landscape", True, "14in", "8.5in", 1008, 612)
+        # Landscape -> portrait must keep Legal size; A5 size must persist across orientation toggles.
+        orientation(False)
+        expect_geometry("p4b1-legal-portrait", False, "8.5in", "14in", 612, 1008)
+        set_size(5)
+        orientation(False)
+        expect_geometry("p4b1-a5-portrait", False, "5.8272in", "8.2681in", 419.6, 595.3)
+        orientation(True)
+        expect_geometry("p4b1-a5-landscape-again", True, "8.2681in", "5.8272in", 595.3, 419.6)
+        orientation(False)
+        expect_geometry("p4b1-a5-portrait-again", False, "5.8272in", "8.2681in", 419.6, 595.3)
 
         # Home gaps: right align, indent, paragraph spacing, subscript, Double spacing, clear formatting, marks.
         cmd(".uno:SelectAll")

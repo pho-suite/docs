@@ -46,8 +46,8 @@ Break (`.uno:InsertPagebreak` no-arg allowlist) and PDF print preview in the per
 (OS printer dialog deferred). P4 slice b1 adds strict Insert Table (dialog rows×columns 1..20)
 and Insert Picture (engine `import_image` validates regular/no-symlink/no-FIFO/≤10 MiB image and
 copies to session; bridge validates canonical session path), Layout Orientation
-(Portrait/Landscape via StyleApply PageStyles) and Size (A4/A5/Letter/Legal via
-`AttributePageSize` PaperFormat), Home gaps (RightPara, increment/decrement/hanging indent,
+(Portrait/Landscape via strict `.uno:Orientation` `isLandscape` preserving paper size, re-applied
+with tracked size) and Size (A4/A5/Letter/Legal via `AttributePageSize` PaperFormat), Home gaps (RightPara, increment/decrement/hanging indent,
 paragraph spacing increase/decrease, 1.15/Double line spacing, SubScript/SuperScript,
 ResetAttributes clear formatting, ControlCodes formatting marks), Ruler from real LOK
 DOCUMENT_SIZE_CHANGED geometry (margin bands only from nonzero RULER_UPDATE; no fake handles),

@@ -528,13 +528,20 @@ impl Session {
         &self.config.state_root
     }
 
-    /// Returns the current visible text selection and whether the bridge truncated it.
-    pub fn selection_text(&mut self) -> Result<(String, bool), EngineError> {
+    /// Returns the current visible text selection, truncation flag and the bridge events (state
+    /// callbacks / geometry updates) that arrived with the State reply.
+    pub fn selection_text_with_events(&mut self) -> Result<(String, bool, Vec<BridgeEvent>), EngineError> {
         let reply = self.bridge_request(BridgeRequest::State)?;
         match reply.response {
-            BridgeResponse::State { selection, truncated } => Ok((selection, truncated)),
+            BridgeResponse::State { selection, truncated } => Ok((selection, truncated, reply.events)),
             other => Err(EngineError::InvalidReply(format!("unexpected state reply: {other:?}"))),
         }
+    }
+
+    /// Compatibility helper when callers only need the selection text.
+    pub fn selection_text(&mut self) -> Result<(String, bool), EngineError> {
+        let (selection, truncated, _events) = self.selection_text_with_events()?;
+        Ok((selection, truncated))
     }
 
     /// Replaces the session's source copy with freshly exported/saved bytes via a private temp file.

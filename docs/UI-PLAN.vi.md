@@ -217,9 +217,10 @@ hành vi tương đương.
   hoặc disabled kèm lý do, không ink giả.
 - **Design:** Themes, Document Formatting, Colors, Fonts, Paragraph Spacing, Watermark, Page
   Color, Page Borders — **P4b2/P4c** sau schema LOK kiểm; chỉ preset local; disabled trước.
-- **Layout:** **P4b1** Orientation Portrait/Landscape (StyleApply PageStyles Standard/Landscape)
-  và Size A4/A5/Letter/Legal (`AttributePageSize` allowlist PaperFormat 4/5/8/9) với schema chặt
-  + smoke hình học ODT/PDF thật; Margins blocked (LOK ghim chỉ có dialog tương tác) disabled kèm
+- **Layout:** **P4b1** Orientation Portrait/Landscape (`.uno:Orientation` strict `isLandscape`
+  boolean, giữ cỡ giấy hiện tại) và Size A4/A5/Letter/Legal (`AttributePageSize` allowlist
+  PaperFormat 4/5/8/9) với schema chặt, track size/orientation và re-apply khi đổi, smoke hình
+  học ODT/PDF thật; Margins blocked (LOK ghim chỉ có dialog tương tác) disabled kèm
   lý do; Columns/Breaks/Line Numbers/Hyphenation **P4c** disabled. Lệnh nhanh Paragraph Indent/
   Spacing là **P4b1** (trên); Arrange Position/Wrap/Bring Forward/Send Backward/Align/Group/Rotate
   **P4c** sau object model; disabled trước.
@@ -331,10 +332,13 @@ placeholder nếu hiện đều disabled kèm lý do P4b/P4c.
   dẫn local (engine import ảnh regular/không symlink/không FIFO/≤10 MiB đã validate vào session
   riêng; schema `.uno:InsertGraphic` chặt); Cover/Blank Page và Link/Hyperlink vẫn disabled kèm
   lý do (blocker LOK).
-- **Layout:** Orientation Portrait/Landscape qua cặp allowlist `StyleApply PageStyles`; Size
-  A4/A5/Letter/Legal qua schema chặt `AttributePageSize PaperFormat`; smoke LOK cache kiểm hình
-  học ODT/PDF thật; Margins disabled kèm blocker (chỉ dialog tương tác); Columns/Breaks/Line
+- **Layout:** Orientation Portrait/Landscape qua schema strict `.uno:Orientation` `isLandscape`
+  (giữ cỡ giấy; track size/orientation và re-apply sau đổi size để LOK không để kích thước/label
+  lệch); Size A4/A5/Letter/Legal qua schema chặt `AttributePageSize PaperFormat`; smoke LOK cache
+  kiểm hình học ODT/PDF thật; Margins disabled kèm blocker (chỉ dialog tương tác); Columns/Breaks/Line
   Numbers/Hyphenation disabled P4c.
+- **Xử lý event State:** event bridge kèm State reply (STATE_CHANGED/geometry/RULER_UPDATE) được
+  apply thay vì bỏ khi đọc selection (Copy/Cut/Find/Navigation/orientation).
 - **Lỗ hổng Home:** Align Right, Tăng/Giảm indent, Hanging indent, Tăng/Giảm khoảng cách đoạn
   (gộp trước/sau), line spacing Single/1.15/1.5/Double, Subscript/Superscript, Clear formatting
   (`ResetAttributes`), Formatting marks (`ControlCodes` + callback); cỡ chữ tuyệt đối, first-line/
