@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [SECURITY.vi.md](SECURITY.vi.md)
 
-**Updated:** 2026-12-20. **Status:** planned model; P1 UI scaffold and P2 slice 1 protocol/supervisor/bridge handshake exist; full document core not built yet. PHO Docs' threat model,
+**Updated:** 2026-12-20. **Status:** planned model; P1 UI scaffold and P2 slices 1–2 (protocol/supervisor/bridge profile config, allowlist, LOK open/tile/input/save) exist; Rust document engine/recovery/UI integration not built yet. PHO Docs' threat model,
 the invariants that must hold and the abuse-case groups to test. The working process is in
 [SECURE-SDLC.en.md](SECURE-SDLC.en.md); report bugs per [`SECURITY.md`](../SECURITY.md);
 architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
@@ -76,8 +76,9 @@ architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
    evict existing drafts; over cap refuses the new draft with a warning), recent ≤ 2 MiB,
    settings ≤ 1 MiB, session/temp ≤ 512 MiB per session and ≤ 1 GiB total, core memory ≤ 2 GiB
    initial on actual RSS (Linux cgroup `memory.max`/RSS monitor, Windows Job Object; `RLIMIT_AS` only as a generous fallback), per-file write cap (`RLIMIT_FSIZE`), with
-   **runtime** session-quota monitoring that kills the core and cleans up on overrun. File, IPC,
-   tile and bounded IPC queues/backpressure caps are settled in P2. Planned with the hardened
+   **runtime** session-quota monitoring that kills the core and cleans up on overrun. P2 slices
+   1–2 implement IPC frame/queue caps, tile/arg caps, session-directory-only files and the
+   hardened bridge profile; runtime session quotas remain planned. Planned with the hardened
    placement store (P1): `window.json` ≤ 64 KiB.
 9. Licence: PHO Docs code (Rust, C++, docs) is `MIT OR Apache-2.0` with no GPL/LGPL/AGPL linked;
    P0 audits LibreOffice + bundled component licences — exclude GPL components from the bundled
@@ -142,4 +143,8 @@ architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
 
 ## 5. Known improvements
 
-P1 UI scaffold exists; no document core yet. Update this section after every review and at the quarterly review.
+P1 UI scaffold and P2 bridge slices 1–2 exist. The bridge profile config disables macros, Python
+runtime, active content (OLE/DDE), OLE automation and file locking; `.uno:*` commands require the
+allowlist and arg schema; files are restricted to the session directory and tile/arg/frame caps
+are enforced. Rust open/save/atomic publish/`SourceChanged`/recovery and full UI integration remain
+to be built; update this section after every review and at the quarterly review.

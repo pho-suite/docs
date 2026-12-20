@@ -140,6 +140,15 @@ fn handshake_env_allowlist_and_profile_contract() {
     let profile_arg = argv[2].as_str().unwrap_or_else(|| panic!("{}", "profile argument"));
     assert!(profile_arg.starts_with("-env:UserInstallation=file://"), "{profile_arg}");
     assert!(profile_arg.ends_with("/pho-docs/lo-profile/session-1"), "{profile_arg}");
+    assert_eq!(argv[3], "--session-dir");
+    assert_eq!(argv[4], expected_session.to_string_lossy().as_ref());
+    let profile_config =
+        fs::read_to_string(expected_profile.join("user/registrymodifications.xcu")).unwrap_or_else(|error| panic!("{}: {error}", "profile config"));
+    for needle in
+        ["DisableMacrosExecution", "DisableActiveContent", "DisablePythonRuntime", "DisableOLEAutomation", "UseLocking", "UseDocumentOOoLockFile"]
+    {
+        assert!(profile_config.contains(needle), "profile config missing {needle}");
+    }
 
     let mode = fs::metadata(&expected_session).unwrap_or_else(|error| panic!("{}: {error}", "session meta")).permissions().mode() & 0o777;
     assert_eq!(mode, 0o700);

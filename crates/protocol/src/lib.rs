@@ -20,6 +20,40 @@ pub const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_QUEUE_FRAMES: usize = 64;
 /// Maximum queued payload bytes before backpressure/error.
 pub const MAX_QUEUE_BYTES: usize = 32 * 1024 * 1024;
+/// Maximum width/height of one tile in pixels.
+pub const MAX_TILE_DIMENSION: u32 = 1024;
+/// Maximum tile pixel payload in bytes (RGBA/BGRA).
+pub const MAX_TILE_BYTES: usize = 4 * 1024 * 1024;
+/// Maximum `.uno:*` argument JSON length in bytes.
+pub const MAX_COMMAND_ARGS_BYTES: usize = 4096;
+/// Maximum ext-text-input payload in bytes.
+pub const MAX_EXT_TEXT_BYTES: usize = 4096;
+/// Maximum session file name length in bytes.
+pub const MAX_FILE_NAME_BYTES: usize = 128;
+
+/// Validates tile dimensions/count caps and returns the required byte length.
+pub fn validate_tile_size(width: u32, height: u32) -> Result<usize, ProtocolError> {
+    if width == 0 || height == 0 || width > MAX_TILE_DIMENSION || height > MAX_TILE_DIMENSION {
+        return Err(ProtocolError::InvalidTile { width, height });
+    }
+    let pixels = usize::try_from(width).ok().and_then(|w| usize::try_from(height).ok().and_then(|h| w.checked_mul(h)));
+    let bytes = pixels.and_then(|pixels| pixels.checked_mul(4));
+    match bytes {
+        Some(bytes) if bytes <= MAX_TILE_BYTES => Ok(bytes),
+        _ => Err(ProtocolError::InvalidTile { width, height }),
+    }
+}
+
+/// Validates a relative file name accepted by the bridge session.
+pub fn validate_file_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_FILE_NAME_BYTES
+        && name != "."
+        && name != ".."
+        && !name.contains("..")
+        && !name.starts_with('.')
+        && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+}
 
 /// Payload kind of a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,6 +141,7 @@ pub enum ProtocolError {
     Truncated { expected: usize, read: usize },
     Json(serde_json::Error),
     QueueFull { frames: usize, bytes: usize },
+    InvalidTile { width: u32, height: u32 },
 }
 
 impl fmt::Display for ProtocolError {
@@ -120,6 +155,7 @@ impl fmt::Display for ProtocolError {
             Self::Truncated { expected, read } => write!(f, "truncated frame: expected {expected} bytes, got {read}"),
             Self::Json(error) => write!(f, "malformed json payload: {error}"),
             Self::QueueFull { frames, bytes } => write!(f, "bounded queue full ({frames} frames, {bytes} bytes)"),
+            Self::InvalidTile { width, height } => write!(f, "invalid or oversized tile {width}x{height}"),
         }
     }
 }
@@ -198,11 +234,75 @@ pub fn write_frame<W: Write>(writer: &mut W, frame: &Frame) -> Result<(), Protoc
     Ok(())
 }
 
-/// Handshake request from the Rust supervisor to the C++ bridge.
+/// Key event direction for [`BridgeRequest::Key`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyEventKind {
+    KeyInput,
+    KeyUp,
+}
+
+/// Mouse event kind for [`BridgeRequest::Mouse`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MouseEventKind {
+    ButtonDown,
+    ButtonUp,
+    Move,
+}
+
+/// Ext text input event kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExtTextInputKind {
+    Input,
+    End,
+}
+
+/// Request from the Rust supervisor to the C++ bridge.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum BridgeRequest {
-    Hello { protocol: u16, client: String },
+    Hello {
+        protocol: u16,
+        client: String,
+    },
+    Open {
+        name: String,
+    },
+    PaintTile {
+        width: u32,
+        height: u32,
+        x_twips: i32,
+        y_twips: i32,
+    },
+    Key {
+        event: KeyEventKind,
+        char_code: u32,
+        key_code: u32,
+    },
+    Mouse {
+        event: MouseEventKind,
+        x: i32,
+        y: i32,
+        count: i32,
+        button: i32,
+        modifiers: i32,
+    },
+    ExtTextInput {
+        event: ExtTextInputKind,
+        text: String,
+    },
+    Command {
+        command: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        args: Option<String>,
+    },
+    State,
+    Save {
+        name: String,
+        format: String,
+    },
     Shutdown,
 }
 
@@ -212,11 +312,23 @@ impl BridgeRequest {
     }
 }
 
-/// Handshake or command reply from the C++ bridge.
+/// Asynchronous callback forwarded as a [`FrameKind::State`] JSON frame.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum BridgeEvent {
+    Callback { kind: String, payload: String },
+}
+
+/// Reply from the C++ bridge.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum BridgeResponse {
     Hello { protocol: u16, product: String, version: String, build_id: String, lok_ready: bool },
+    DocumentOpened { width_twips: i64, height_twips: i64, tile_mode: i32 },
+    Tile { width: u32, height: u32, tile_mode: i32, byte_len: u32 },
+    Accepted { operation: String },
+    State { selection: String },
+    Saved { name: String, format: String, bytes: u64 },
     Bye,
     Error { code: String, message: String },
 }
@@ -340,6 +452,45 @@ mod tests {
         let frame = Frame { kind: FrameKind::Bytes, payload: too_big };
         let mut sink = Cursor::new(Vec::new());
         assert!(matches!(write_frame(&mut sink, &frame), Err(ProtocolError::FrameTooLarge { .. })));
+    }
+
+    #[test]
+    fn tile_size_caps_and_overflow_are_rejected() {
+        assert_eq!(validate_tile_size(512, 512).ok(), Some(512 * 512 * 4));
+        assert!(matches!(validate_tile_size(0, 512), Err(ProtocolError::InvalidTile { .. })));
+        assert!(matches!(validate_tile_size(2048, 512), Err(ProtocolError::InvalidTile { .. })));
+        assert!(matches!(validate_tile_size(u32::MAX, u32::MAX), Err(ProtocolError::InvalidTile { .. })));
+        assert_eq!(validate_tile_size(1024, 1024).ok(), Some(4 * 1024 * 1024));
+    }
+
+    #[test]
+    fn new_bridge_messages_roundtrip_and_file_names_are_lexical() {
+        let requests = [
+            BridgeRequest::Open { name: "source.odt".into() },
+            BridgeRequest::PaintTile { width: 256, height: 256, x_twips: 0, y_twips: 0 },
+            BridgeRequest::Key { event: KeyEventKind::KeyInput, char_code: 88, key_code: 0 },
+            BridgeRequest::Mouse { event: MouseEventKind::Move, x: 10, y: 20, count: 1, button: 1, modifiers: 0 },
+            BridgeRequest::ExtTextInput { event: ExtTextInputKind::Input, text: "xin chào".into() },
+            BridgeRequest::Command { command: ".uno:Bold".into(), args: Some("{\"Bold\":{\"type\":\"boolean\",\"value\":\"true\"}}".into()) },
+            BridgeRequest::State,
+            BridgeRequest::Save { name: "saved.pdf".into(), format: "pdf".into() },
+        ];
+        for request in requests {
+            let frame = Frame::json(&request).unwrap_or_else(|error| panic!("encode: {error}"));
+            let decoded: BridgeRequest = frame.decode_json().unwrap_or_else(|error| panic!("decode: {error}"));
+            assert_eq!(decoded, request);
+        }
+        let response = BridgeResponse::Tile { width: 256, height: 256, tile_mode: 1, byte_len: 256 * 256 * 4 };
+        let frame = Frame::json(&response).unwrap_or_else(|error| panic!("encode: {error}"));
+        assert_eq!(frame.decode_json::<BridgeResponse>().unwrap_or_else(|error| panic!("decode: {error}")), response);
+        let event = BridgeEvent::Callback { kind: "LOK_CALLBACK_STATE_CHANGED".into(), payload: "{}".into() };
+        let frame = Frame::state(&event).unwrap_or_else(|error| panic!("encode event: {error}"));
+        assert_eq!(frame.decode_state::<BridgeEvent>().unwrap_or_else(|error| panic!("decode event: {error}")), event);
+        assert!(validate_file_name("source.odt"));
+        assert!(!validate_file_name("../source.odt"));
+        assert!(!validate_file_name("a/b.odt"));
+        assert!(!validate_file_name(".hidden"));
+        assert!(!validate_file_name(""));
     }
 
     #[test]

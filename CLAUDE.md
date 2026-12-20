@@ -17,8 +17,9 @@ you depart from a SHOULD, say so and why in the PR.
 
 **PHO Docs** is a word processor prototype for PHO Suite: **LibreOffice** is the processing core,
 the UI/UX is written in **Rust**, and the layout and behaviour follow **Microsoft Office**
-(clean-room). P0 spike results, the P1 Rust scaffold and the P2 slice 1 protocol/supervisor/C++ bridge
-handshake exist; the full LibreOffice document core is not connected yet. P0's final SBOM/legal review is deferred with its two blockers open (TDF SBOM/component
+(clean-room). P0 spike results, the P1 Rust scaffold and the P2 bridge slices 1–2 (protocol, supervisor, C++
+profile/allowlist, LOK open/tile/input/save) exist; the Rust document engine and UI integration
+are not connected yet. P0's final SBOM/legal review is deferred with its two blockers open (TDF SBOM/component
 manifest + human legal sign-off; see [`docs/P0-SPIKE.en.md`](docs/P0-SPIKE.en.md) §7.1); P0 Go is
 not claimed. The documentation map is [`docs/README.md`](docs/README.md); the quality and security
 process is [`docs/SECURE-SDLC.vi.md`](docs/SECURE-SDLC.vi.md)
@@ -34,15 +35,18 @@ Layout:
   (hardened placement `Store` is an upstream craft-libs R3 prerequisite; never call `Store::at`
   until then).
 - `crates/protocol` — R2 length-prefixed IPC framing (`json`/`state`/`bytes`), caps and bounded
-  queues; `crates/core` — R2 supervisor for the C++ bridge (argv no shell, env allowlist,
-  per-session dirs/profile URL, handshake, process-group kill/timeout/restart).
-- `core/` — C++20 `pho-docs-core` LibreOfficeKit bridge skeleton (`core/src/main.cpp`); builds
-  against cached LOK headers via `PHO_DOCS_LOK_HEADERS`/`PHO_DOCS_LO_PROGRAM` and the CMake flag
+  queues, tile/msg validation; `crates/core` — R2 supervisor for the C++ bridge (argv no shell,
+  env allowlist, per-session dirs/profile URL, per-instance `registrymodifications.xcu` profile
+  hardening, handshake, process-group kill/timeout/restart).
+- `core/` — C++20 `pho-docs-core` LibreOfficeKit bridge (`core/src/main.cpp`): opens only session
+  files, forwards bounded tiles/state/callbacks, input and `postWindowExtTextInputEvent`,
+  validates the `.uno:*` allowlist + arg schema, and saves/exports under the session dir; built
+  against cached LOK headers via `PHO_DOCS_LOK_HEADERS`/`PHO_DOCS_LO_PROGRAM` and CMake
   `-DLOK_HEADERS=...`.
 - `scripts/` — `ui-check.sh` (raw-colour guard, i18n catalog checks, fmt, clippy, tests),
-  `cpp-check.sh` (C++ ASan/UBSan build, clang-format, clang-tidy, bridge handshake smoke),
-  `security-check.sh` (`ui-check.sh` + `cpp-check.sh` + MSRV check + `cargo deny check`),
-  `check-i18n.py`, `check-msrv.py`, `check-bridge-handshake.py`.
+  `cpp-check.sh` (C++ ASan/UBSan build, clang-format, clang-tidy, LOK open/tile/input/save/PDF
+  smoke with negative cases), `security-check.sh` (`ui-check.sh` + `cpp-check.sh` + MSRV check +
+  `cargo deny check`), `check-i18n.py`, `check-msrv.py`, `check-bridge-handshake.py`.
 - `spike/p0-lok/` and `sample/p0/` — P0 LOK probes, glyph fixtures and original sample documents.
 - `docs/` — product, architecture, security, libraries, build plan, Secure SDLC, P0 spike, SBOM
   request and feature names.
@@ -89,7 +93,7 @@ Code rules and checks for the scaffold:
 - P1 shell has no document core and no LibreOfficeKit integration. The P2 slice 1 supervisor
   passes `SAL_NON_APPLICATION_FONT_USE=1` and
   `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf` (A6), pins `HOME`/`TMP*`/`XDG_*` to the
-  session dir, passes the explicit `-env:UserInstallation=file://…` profile URL and keeps
-  placement in memory until the hardened `Store` rev lands; follow the file/process invariants in
-  `docs/SECURITY.*`. The C++ bridge must validate the `.uno:*` allowlist and arg schema inside the
-  bridge before any command reaches LOK.
+  session dir, passes the explicit `-env:UserInstallation=file://…` profile URL, writes the
+  hardened profile config and keeps placement in memory until the hardened `Store` rev lands;
+  follow the file/process invariants in `docs/SECURITY.*`. The C++ bridge validates the `.uno:*`
+  allowlist and arg schema before any command reaches LOK and writes only under the session dir.

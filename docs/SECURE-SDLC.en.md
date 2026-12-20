@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md)
 
-**Updated:** 2026-12-20. **Status:** process in effect; P1 Rust scaffold and its mechanical gates
+**Updated:** 2026-12-20. **Status:** process in effect; P1 Rust scaffold, P2 bridge slices and the mechanical gates
 (`scripts/ui-check.sh`, `scripts/security-check.sh`, `cargo deny check`) exist; the C++ bridge and
 document core gates are added with P2. How PHO Docs ensures
 quality and security for every change, whether written by a human or an agent.
@@ -59,7 +59,7 @@ R2 paths in this repo: `crates/protocol/`, `crates/core/`, `core/` (C++ bridge),
 ### 3.4. Verification
 - Mechanical gates: `scripts/security-check.sh` bundles `scripts/ui-check.sh` (raw-colour guard,
   i18n checks, fmt, clippy `-D warnings`, tests), `scripts/cpp-check.sh` (CMake C++ build with
-  ASan/UBSan, clang-format, clang-tidy and bridge handshake smoke), the MSRV check and
+  ASan/UBSan, clang-format, clang-tidy and LOK bridge smoke with negative cases), the MSRV check and
   `cargo deny check` (licence/advisory/source). CI runs the same script; provisioning
   `clang-tidy`/`clang-format`, LOK headers and the cached LibreOffice runtime in the CI workflow is
   a separate R3 change.

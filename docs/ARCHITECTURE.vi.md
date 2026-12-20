@@ -2,7 +2,7 @@
 
 **English:** [ARCHITECTURE.en.md](ARCHITECTURE.en.md)
 
-**Cập nhật:** 2026-12-20. **Trạng thái:** kiến trúc dự kiến; đã có scaffold UI P1 và P2 slice 1 (IPC protocol, core supervisor, C++ bridge handshake); chưa có đầy đủ lõi tài liệu. Thành phần, luồng dữ
+**Cập nhật:** 2026-12-20. **Trạng thái:** kiến trúc dự kiến; đã có scaffold UI P1 và P2 slice 1–2 (IPC protocol, core supervisor, C++ bridge profile config/allowlist/LOK open-tile-input-save); chưa tích hợp engine tài liệu/UI đầy đủ. Thành phần, luồng dữ
 liệu, lưu trữ, bảo mật và bảng quyết định. Phạm vi sản phẩm ở [PRODUCT.vi.md](PRODUCT.vi.md); quy
 trình ở [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md); threat model chi tiết ở
 [SECURITY.vi.md](SECURITY.vi.md); thư viện ở [LIBRARIES.vi.md](LIBRARIES.vi.md); kế hoạch ở
@@ -57,7 +57,7 @@ crates/
 - **Mô hình cửa sổ:** mỗi tài liệu một cửa sổ native kiểu Office, tạo bằng viewport eframe/winit;
   `craft-window` cung cấp chính sách titlebar/khung, bookkeeping `WindowList`/`WindowMenu`, menu
   native macOS và khôi phục vị trí (A7; nó không tạo cửa sổ). Một supervisor core dùng chung hay
-  một core mỗi tài liệu chốt ở P2 (A4); P0 thử nhiều tài liệu trong một tiến trình LOK.
+  một core mỗi tài liệu (A4 duyệt 2026-12-20); P0 thử nhiều tài liệu trong một tiến trình LOK.
 - **Command catalog:** mọi hành động UI (ribbon, phím tắt, menu, test) là một engine command id
   trong `engine::commands`. Id sửa/định dạng tài liệu ánh xạ sang lệnh `.uno:*` trong allowlist
   của cầu nối; hành động app/file (New, Open, Save, Save As, Print, Export PDF, Options, zoom,
@@ -217,23 +217,23 @@ thoát.
 | A1 | LOK nhúng qua tiến trình cầu nối C++ `pho-docs-core`, IPC stdio | Bố cục/sửa thật của LibreOffice; crash không giết UI; Rust không `unsafe`; không mở cổng. Duyệt 2026-12-17 |
 | A2 | Đóng gói runtime LibreOffice làm mặc định; chỉ nhận bản hệ thống khi khớp phiên bản ghim và qua kiểm tra đường dẫn/toàn vẹn | Nhất quán 3 OS, cài là chạy, ghim phiên bản. Duyệt 2026-12-17 |
 | A3 | Ghim một phiên bản LibreOffice/LOK; handshake từ chối lệch | ABI/hành vi ổn định, một ma trận test; nâng cấp là PR R3 riêng. Duyệt 2026-12-17 |
-| A4 | Mỗi tài liệu một cửa sổ native kiểu Office; chốt dùng chung một core hay mỗi tài liệu ở P2 | Giống Office, đặt song song/2 màn hình được. Duyệt 2026-12-17 |
+| A4 | Mỗi tài liệu một cửa sổ native kiểu Office; **một tiến trình `pho-docs-core` cho mỗi cửa sổ tài liệu mở** (session/profile/supervisor riêng); chỉ xem lại pool nếu đo lường biện minh | Giống Office, cô lập crash theo tài liệu, vòng đời đơn giản; chấp nhận đánh đổi RSS/khởi động ở P2. Chốt lựa chọn core 2026-12-20 |
 | A5 | Mã PHO Docs cấp phép `MIT OR Apache-2.0`; không link GPL/LGPL/AGPL vào mã dự án; runtime LibreOffice đóng gói theo audit P0 (loại GPL, LGPL link động + notice + nguồn, MPL/CPL/CC-BY-SA/BSD/ICU/Apache/OpenLDAP notices per P0-SPIKE §7) | Khớp PHO Typeset, craft-libs và egui; dùng được LibreOffice MPL-2.0; giữ linh hoạt license. Duyệt 2026-12-17 |
 | A6 | PHO Docs dùng **chỉ font bundle đã audit dưới OFL 1.1 hoặc Apache-2.0**; LibreOffice chạy application-font-only qua `SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`, nên không dùng cũng không reject font hệ thống; opt-in dùng font hệ thống sau này là quyết định riêng. Font baseline cache P0 (đóng gói P5): Noto Sans Symbols 2/Symbols/Math, Noto Sans, STIXGeneral (OFL 1.1, license text/copyright/reserved name/release + checksum); font tương thích Office thêm sau (Selawik, Carlito, Liberation 2.x, Caladea) phải OFL 1.1/Apache-2.0 đã audit. Không bao giờ font Microsoft proprietary hay GPL/LGPL/AGPL (gói `libobasis26.8-ooofonts` bị loại) | Rendering deterministic, phân phối hợp pháp trên mọi OS không phụ thuộc font hệ thống; tránh nghĩa vụ font proprietary/copyleft. Sửa/duyệt 2026-12-20 (thay bản fallback font hệ thống 2026-12-18) |
 | A7 | Dùng `craft-window` song song với viewport eframe/winit cho một cửa sổ native mỗi tài liệu: chính sách titlebar/khung (`ui`), bookkeeping `WindowList`/`WindowMenu`, menu native macOS (`appkit`), khôi phục vị trí; không phải API tạo cửa sổ | Khớp A4 và PHO Typeset; có sẵn bookkeeping đa cửa sổ, Window menu và restore, không phải tự dựng lại; cửa sổ native vẫn do viewport eframe/winit tạo. Duyệt 2026-12-18 |
 
-### Đề xuất A4 (P2, chưa duyệt)
+### Quyết định A4 (duyệt 2026-12-20)
 
-**Khuyến nghị:** dùng **một tiến trình `pho-docs-core` cho mỗi cửa sổ tài liệu đang mở** làm mặc
-định P2 (mỗi session tài liệu có LOK process, profile và supervisor riêng). Đánh đổi:
+**Đã duyệt:** dùng **một tiến trình `pho-docs-core` cho mỗi cửa sổ tài liệu đang mở** (mỗi
+session tài liệu có LOK process, profile và supervisor riêng). Đánh đổi được chấp nhận:
 - **Lợi:** crash/treo một tài liệu không kéo các tài liệu khác; chỉ restart session đó; mỗi cửa sổ
   có profile/session và chủ vòng đời riêng; timeout/kill đơn giản, không cần khóa state chéo.
 - **Hại:** mỗi process nạp runtime LibreOffice riêng (RSS cao hơn dùng chung) và thêm độ trễ mở
   tài liệu (P0 đo init nguội ~1,1 s; cần đo lại trên UI). Chia sẻ clipboard/export giữa tài liệu
   vẫn qua Rust trung gian.
 - **Xem lại:** chỉ dùng chung/pool core nếu đo P2 cho thấy chi phí bộ nhớ/khởi động không chấp
-  nhận được và vẫn giữ được cô lập crash. Đây là đề xuất; A4 vẫn mở tới khi người duyệt.
+  nhận được và vẫn giữ được cô lập crash.
 
 ## 8. Nợ kỹ thuật
 
-Đã có scaffold UI P1; chưa có lõi tài liệu. Ghi nợ kỹ thuật và giới hạn đã biết từ P0 trở đi.
+Đã có scaffold UI P1 và các slice bridge P2; chưa tích hợp engine tài liệu/autosave/recovery/UI. Ghi nợ kỹ thuật và giới hạn đã biết từ P0 trở đi.

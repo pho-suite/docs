@@ -2,7 +2,7 @@
 
 **English:** [SECURE-SDLC.en.md](SECURE-SDLC.en.md)
 
-**Cập nhật:** 2026-12-20. **Trạng thái:** quy trình đang áp dụng; scaffold Rust P1 và các gate máy
+**Cập nhật:** 2026-12-20. **Trạng thái:** quy trình đang áp dụng; scaffold Rust P1, các slice bridge P2 và gate máy
 móc (`scripts/ui-check.sh`, `scripts/security-check.sh`, `cargo deny check`) đã có; gate cầu nối
 C++ và lõi tài liệu được thêm ở P2. Cách PHO Docs đảm bảo chất lượng và bảo mật cho mọi thay đổi,
 dù do người hay agent viết.
@@ -56,7 +56,7 @@ dù do người hay agent viết.
 ### 3.4. Verification
 - Gate máy móc: `scripts/security-check.sh` gồm `scripts/ui-check.sh` (chặn màu raw, kiểm i18n,
   fmt, clippy `-D warnings`, test), `scripts/cpp-check.sh` (build C++ CMake + ASan/UBSan,
-  clang-format, clang-tidy và smoke handshake cầu nối), kiểm MSRV và `cargo deny check`
+  clang-format, clang-tidy và smoke LOK cầu nối kèm negative case), kiểm MSRV và `cargo deny check`
   (license/advisory/source). CI chạy cùng script đó; việc cấp `clang-tidy`/`clang-format`, header
   LOK và runtime LibreOffice trong workflow CI là thay đổi R3 riêng.
 - Đụng lõi tài liệu: chạy smoke mở–sửa–lưu–xuất PDF trên tài liệu mẫu gốc (`sample/*`), ghi rõ
