@@ -2,7 +2,7 @@
 
 **English:** [UI-PLAN.en.md](UI-PLAN.en.md)
 
-**Cập nhật:** 2026-12-21. **Trạng thái:** blueprint + nền tảng P4 slice a. Trạng thái code ở
+**Cập nhật:** 2026-12-21. **Trạng thái:** blueprint + nền tảng P4a/P4b1/P4b2 shell/Start/Options local. Trạng thái code ở
 [BUILD-PLAN.vi.md](BUILD-PLAN.vi.md), quyết định ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md),
 ranh giới sản phẩm ở [PRODUCT.vi.md](PRODUCT.vi.md).
 
@@ -26,9 +26,9 @@ về hành vi/cấu trúc, không phải tài sản:
 - **Quy tắc UI trung thực:** mọi lệnh trong tab/group/context menu/pane hoặc đã nối backend và bật,
   hoặc disabled kèm tooltip lý do (hoặc ẩn khi cả năng lực không có). Không máy in giả, cloud sync
   giả, đếm match giả, macro giả, AI giả hay control im lặng không làm gì. Lệnh dự kiến ghi rõ lý do
-  P4b/P4c/sau.
+  P4c/sau hoặc blocker.
 
-Chú giải: **P4a/P4b1** đã làm trong lịch sử slice; **disabled** placeholder trung thực kèm lý do; **P4b2/P4c/sau**
+Chú giải: **P4a/P4b1/P4b2 local** đã làm trong lịch sử slice; **disabled** placeholder trung thực kèm lý do; **P4c/sau**
 dự kiến; **tương đương local** đã làm với thích ứng local-first; **ngoài phạm vi** disabled/ẩn tới
 khi có quyết định mở scope riêng.
 
@@ -42,11 +42,11 @@ Cửa sổ gốc là Start/Home của PHO Docs, vẫn mở khi có cửa sổ t�
 |---|---|---|
 | ST-01 | Splash/loading | Khởi động gốc ngắn; không artwork/logo vendor; **P4a** shell PHO Docs đơn giản, không progress giả |
 | ST-02 | Đăng nhập/first run | Không áp dụng local-first (không account); bỏ, không prompt cloud |
-| ST-03 | Start Home recent/pinned | Danh sách tài liệu mở local (window menu); Pinned local **P4b**; không tab cloud/shared |
+| ST-03 | Start Home recent/pinned | **P4b2** danh sách recent và pinned local (lưu 0600 trong state UI riêng, tối đa 20, Open/Pin/Unpin) cùng danh sách tài liệu mở; không tab cloud/shared |
 | ST-04 | New / tài liệu trống | **P4a** tài liệu trống untitled thật trong state người dùng; bắt buộc Save As |
-| ST-05 | Thư viện mẫu | File mẫu local (`sample/p0`) làm điểm bắt đầu; gallery mẫu local **P4b**; không mẫu online |
-| ST-06 | Xem trước mẫu | Tương đương local **P4b**; không truy cập mẫu remote |
-| ST-07 | Open (local) | **P4a** nhập đường dẫn tuyệt đối; native file picker **P4b** nếu có đường an toàn không thêm dependency; cloud bỏ/disabled |
+| ST-05 | Thư viện mẫu | **P4b2** gallery mẫu local từ file thường bundled `sample/p0`; không mẫu online |
+| ST-06 | Xem trước mẫu | **P4b2** preview mẫu local (tên, định dạng, byte, đường dẫn local); không remote, không copy vào tài liệu người dùng |
+| ST-07 | Open (local) | **P4a/P4b2** nhập đường dẫn tuyệt đối; native file picker để **P4c** (cần đường không dependency riêng hoặc quyết định R3); cloud bỏ/disabled |
 | ST-08 | Khôi phục tài liệu | **P4a** đã có draft recovery Restore/Discard/Keep và breaker crash-loop; chỉ local |
 
 ### 2.2 Backstage (File) — BK-01..13
@@ -57,46 +57,46 @@ soạn thảo tới khi Back/File quay lại. Code hiện giữ đúng luồng n
 | ID nghiên cứu | Trang Backstage | Hành vi PHO Docs và slice |
 |---|---|---|
 | BK-01 | Home | **P4a** tổng quan local, Back về tài liệu, Open/New nhanh; không recent cloud |
-| BK-02 | New | **P4a** Blank document (Open sample nằm ở Home/Open); gallery mẫu **P4b**; không mẫu online |
-| BK-03 | Open | **P4a** đường dẫn tuyệt đối local; danh sách Recent; Browse/native picker **P4b**; cloud bỏ/disabled |
-| BK-04 | Info | **P4a** tên/đường dẫn/Modified/Saved; **P4b** Properties local (title/author/subject/tags), Inspect summary, Version History snapshot local; Protect/mã hoá local **P4c** hoặc disabled kèm lý do |
+| BK-02 | New | **P4a** Blank document; **P4b2** gallery/preview mẫu local ở Home/New và Backstage New; không mẫu online |
+| BK-03 | Open | **P4a/P4b2** đường dẫn tuyệt đối local và danh sách recent/pinned lưu bền; Browse/native picker để **P4c**; cloud bỏ/disabled |
+| BK-04 | Info | **P4a** tên/đường dẫn/Modified/Saved; **P4b2** Inspect tài liệu local (tên, vị trí, cỡ trang, trang/từ khi LOK báo, trạng thái core); Properties (title/author/subject/tags) disabled kèm blocker vì LOK ghim không có API metadata; Version History snapshot để **P4c**; Protect/mã hoá **P4c**/disabled kèm lý do |
 | BK-05 | Save | **P4a** lưu vào đường gốc; untitled chuyển Save As; giữ từ chối SourceChanged |
-| BK-06 | Save As | **P4a** đường đích tuyệt đối được kiểm, ODT/DOCX/RTF/TXT theo đuôi; native picker **P4b** |
-| BK-07 | Print | **P4a (một phần)** trang Print đầy đủ với tạo PDF preview, đường dẫn/state preview, link Export PDF; copy/range/printer/driver controls disabled kèm lý do; **P4b** preview/pages sâu hơn; hộp thoại máy in OS **P4c/để sau** (blocker ghi rõ, không máy in giả) |
+| BK-06 | Save As | **P4a** đường đích tuyệt đối được kiểm, ODT/DOCX/RTF/TXT theo đuôi; native picker để **P4c** |
+| BK-07 | Print | **P4a (một phần)** trang Print đầy đủ với tạo PDF preview, đường dẫn/state preview, link Export PDF; copy/range/printer/driver controls disabled kèm lý do; **P4b2** ghi chú định dạng xuất (PDF đã hỗ trợ); thumbnail/trang preview sâu hơn để **P4c**; hộp thoại máy in OS **P4c/để sau** (blocker ghi rõ, không máy in giả) |
 | BK-08 | Share | **P4a (disabled)** local-first: không share/link cloud; ẩn/disabled kèm lý do; Save As/Export là tương đương local |
-| BK-09 | Export | **P4a** Export PDF có kiểm đường dẫn; **P4b** lựa chọn/tuỳ chọn định dạng xuất; không upload |
+| BK-09 | Export | **P4a** Export PDF có kiểm đường dẫn; **P4b2** ghi chú trung thực (PDF đã hỗ trợ, định dạng/tuỳ chọn khác để **P4c**); không upload |
 | BK-10 | Close | **P4a** luồng đóng dirty Save/Discard/Cancel hiện có; Save của untitled chuyển Save As |
 | BK-11 | Account | Ngoài phạm vi local-first: **disabled/ẩn** kèm lý do; không đăng nhập/subscription/account cloud |
 | BK-12 | Feedback | **P4a (disabled)** local-first: không gửi feedback qua mạng; disabled kèm lý do (diagnostics opt-in sau là quyết định riêng) |
-| BK-13 | Options | **P4a (disabled)** cả trang Options disabled trong điều hướng kèm lý do tới khi có UI settings local; các trang con bên dưới |
+| BK-13 | Options | **P4b2** Options bật với bộ local đầu tiên: General, Display (ruler mặc định), Save (thông tin trung thực), Language (đổi ngay + lưu bền), Keyboard và QAT (thêm/bỏ lưu bền, tối đa 12); Proofing, Advanced, Customize Ribbon, Add-ins, Trust Center disabled kèm lý do trung thực (**P4c** hoặc ngoài phạm vi) |
 
-**Các trang con Options (BK-13, settings local dự kiến):** General (startup/theme/UI), Display
-(formatting marks/print), Proofing (chỉ từ điển local, không mạng), Save (format mặc định/khoảng
-autosave local), Language (ngôn ngữ UI và ngôn ngữ soạn local), Advanced (editing/display/
-compatibility), Customize Ribbon (bật/ẩn tab/group), Quick Access Toolbar (chọn lệnh), Add-ins
-(**ngoài phạm vi**: disabled/rỗng kèm lý do), Trust Center (tóm tắt bảo mật local: macro luôn tắt,
-không active content/mạng; không branding trust-center vendor). Các trang làm ở P4b/P4c lưu local
-0600; trang chưa có disabled kèm lý do, không toggle giả.
+**Các trang con Options (BK-13):** **P4b2 đã làm:** General, Display (ruler mặc định), Save
+(thông tin trung thực), Language (đổi ngay + lưu bền), Keyboard và QAT (thêm/bỏ/reset, tối đa 12),
+lưu dưới `<state>/pho-docs/ui/` file 0700/0600 có giới hạn. Còn lại **P4c**: Proofing (chỉ từ
+điển local, không mạng), Advanced (editing/display/compatibility), Customize Ribbon (bật/ẩn
+tab/group), Trust Center (tóm tắt bảo mật local: macro luôn tắt, không active content/mạng; không
+branding vendor); Add-ins **ngoài phạm vi** disabled/rỗng kèm lý do. Trang chưa có disabled kèm lý
+do, không toggle giả.
 
 ### 2.3 Giải phẫu Editor — ED-01..16
 
 | ID nghiên cứu | Thành phần | Hành vi PHO Docs và slice |
 |---|---|---|
-| ED-01 | Title bar / tên tài liệu / trạng thái lưu | **P4a** title theo cửa sổ `name — PHO Docs`, dấu `*` dirty, status Modified/Saved; chỉ báo AutoSave **P4b** |
-| ED-02 | AutoSave toggle/trạng thái | Autosave/recovery local đã có; chỉ báo Saved/Saving/Modified/Recovery draft **P4b**; không gọi AutoSave cloud |
-| ED-03 | Quick Access Toolbar | **P4a** Save/Undo/Redo từ registry; tuỳ biến **P4b** (danh sách lưu local) |
-| ED-04 | Search / Tell Me (command search) | **P4b** palette tìm lệnh từ registry (nhãn, phím tắt, lý do disabled); Find chữ trên canvas vẫn Ctrl+F **P4a** |
-| ED-05 | Ribbon tab strip | **P4a** File + tab, key tip; contextual tab thêm khi có context; collapse/expand + overflow thích ứng **P4b** |
+| ED-01 | Title bar / tên tài liệu / trạng thái lưu | **P4a** title theo cửa sổ `name — PHO Docs`, dấu `*` dirty, status Modified/Saved; chỉ báo AutoSave để **P4c** |
+| ED-02 | AutoSave toggle/trạng thái | Autosave/recovery local đã có; chỉ báo Saved/Saving/Modified/Recovery draft để **P4c**; không gọi AutoSave cloud |
+| ED-03 | Quick Access Toolbar | **P4a** Save/Undo/Redo từ registry; **P4b2** tuỳ biến (thêm/bỏ lệnh registry có thể chạy, reset, tối đa 12, lưu 0600, áp dụng cửa sổ đang mở) |
+| ED-04 | Search / Tell Me (command search) | **P4b2** palette (nút QAT hoặc Alt+Q) tìm lệnh từ registry (nhãn, nhãn dịch, phím tắt, lý do disabled; lệnh chạy được thì chạy; lệnh danh sách chưa map trung thực); Find chữ canvas vẫn Ctrl+F **P4a** và đóng palette |
+| ED-05 | Ribbon tab strip | **P4a** File + tab, key tip; contextual tab thêm khi có context; **P4b2** nút collapse/expand và cuộn ngang khi cửa sổ hẹp |
 | ED-06 | Ribbon command area | **P4a** render tab→group→command với lý do disabled trung thực; mọi group được catalog bên dưới |
-| ED-07 | Canvas/trang tài liệu | **P4a** tile canvas (cap 12 tile); **P4b1** hình học trang cập nhật từ LOK DOCUMENT_SIZE_CHANGED khi đổi cỡ/hướng; **P4b2** khoảng trang/multi-page; **P4c** chế độ nhiều trang |
-| ED-08 | Caret/vùng chọn/object handles | **P4a** relay caret/vùng chọn chữ; chọn đối tượng/handle **P4b/P4c** theo state LOK; không handle giả |
+| ED-07 | Canvas/trang tài liệu | **P4a** tile canvas (cap 12 tile); **P4b1** hình học trang cập nhật từ LOK DOCUMENT_SIZE_CHANGED khi đổi cỡ/hướng; **P4c** khoảng trang/multi-page và chế độ nhiều trang |
+| ED-08 | Caret/vùng chọn/object handles | **P4a** relay caret/vùng chọn chữ; chọn đối tượng/handle **P4c** theo state LOK; không handle giả |
 | ED-09 | Thước ngang | **P4b1** View > Ruler vẽ vạch inch từ hình học cỡ trang thật (DOCUMENT_SIZE_CHANGED) với dải lề chỉ khi RULER_UPDATE báo pageWidth khác 0; kéo margin/indent không khả dụng (LOK ghim trả ruler metrics 0; disabled lý do, không handle giả) |
-| ED-10 | Thước dọc | **P4b2/P4c** toggle tuỳ chọn; disabled kèm lý do tới khi làm |
+| ED-10 | Thước dọc | **P4c** toggle tuỳ chọn; disabled kèm lý do tới khi làm |
 | ED-11 | Dock navigation/task pane | **P4a** Navigation Pane trái, Styles Pane phải; comments/pane khác **P4c** |
-| ED-12 | Scroll bar | **P4a** scroll canvas; điều hướng trang **P4b** |
-| ED-13 | Status bar | **P4a** status local, đếm trang/từ (khi LOK phát), đổi ngôn ngữ, dirty; **P4b** đếm vùng chọn/proofing/accessibility |
-| ED-14 | View shortcuts | **P4b/P4c** nút chế độ xem khi views tồn tại; Print Layout mặc định |
-| ED-15 | Zoom slider / fit | **P4a** zoom in/out/reset qua Home/View/status; **P4b** slider và preset Page Width/Page/100% |
+| ED-12 | Scroll bar | **P4a** scroll canvas; điều hướng trang để **P4c** |
+| ED-13 | Status bar | **P4a** status local, đếm trang/từ (khi LOK phát), đổi ngôn ngữ, dirty; **P4b2** ký tự (khi LOK phát), chỉ báo/toggle AccessKit Text mode, ngôn ngữ lưu bền; đếm vùng chọn/proofing để **P4c** vì LOK ghim không phát |
+| ED-14 | View shortcuts | **P4c** nút chế độ xem khi views tồn tại; Print Layout mặc định |
+| ED-15 | Zoom slider / fit | **P4a** zoom in/out/reset qua Home/View/status; **P4b2** slider trạng thái 50–300% và preset Page Width/Fit Page/100% tính từ kích thước canvas thật |
 | ED-16 | Hiện diện cộng tác | Collab real-time ngoài phạm vi; chỉ đa cửa sổ/window menu local; cloud presence **disabled/ẩn** kèm lý do |
 
 ### 2.4 Tab Ribbon và contextual tab
@@ -113,18 +113,18 @@ tới khi có cả phát hiện lẫn backend lệnh.
   Developer vẫn ẩn/disabled kèm lý do tới P4b2/P4c. Contextual tab (Table Design/Layout, Picture
   Format) đã mô hình nhưng chưa hoạt động tới khi LOK phơi callback chọn đối tượng; Shape/Chart/
   Header/Equation dự kiến cùng hook.
-- **P4b** phải hỗ trợ collapse/expand và overflow group, giữ truy cập bàn phím.
+- Collapse/expand và overflow group **P4b2** (cuộn ngang cửa sổ hẹp), giữ truy cập bàn phím.
 
 ### 2.5 Pane — PN-01..14
 
 | Pane | Mục đích / parity | Kế hoạch PHO Docs |
 |---|---|---|
-| PN-01 Navigation Pane | Search/headings/pages/results | **P4a** dàn ý chữ chỉ đọc giới hạn (SelectAll+State ≤256 KiB, thu gọn/khôi phục caret, Refresh, không nhảy tiêu đề giả); pages/tìm từ khoá **P4b/P4c** khi LOK state cho phép |
+| PN-01 Navigation Pane | Search/headings/pages/results | **P4a** dàn ý chữ chỉ đọc giới hạn (SelectAll+State ≤256 KiB, thu gọn/khôi phục caret, Refresh, không nhảy tiêu đề giả); pages/tìm từ khoá **P4c** khi LOK state cho phép |
 | PN-02 Editor Pane | Gợi ý proofing/style | **P4c** proofing local nếu có backend; không có thì disabled lý do; không AI cloud |
 | PN-03 Comments Pane | Nhận xét review | **P4c** comment local nếu LOK API kiểm chứng; Share/mention cloud ngoài phạm vi |
 | PN-04 Reviewing Pane | Danh sách tracked changes | **P4c** nếu LOK cho list/schema; không thì placeholder disabled |
 | PN-05 Clipboard Pane | Lịch sử clipboard | **P4c** lịch sử local trong phiên (opt-in, giới hạn, không snoop OS) |
-| PN-06 Styles Pane | Áp/quản lý style | **P4a** áp kiểu đoạn dựng sẵn trong allowlist; quản lý/tạo/sửa **P4b** |
+| PN-06 Styles Pane | Áp/quản lý style | **P4a** áp kiểu đoạn dựng sẵn trong allowlist; quản lý/tạo/sửa để **P4c** (LOK ghim thiếu callback/tạo style) |
 | PN-07 Selection Pane | Danh sách đối tượng/hiện-ẩn/thứ tự | **P4c** khi có object model; disabled trước |
 | PN-08 Format Picture Pane | Định dạng ảnh | **P4c** sau backend Picture; contextual Picture Format disabled tới lúc đó |
 | PN-09 Format Shape Pane | Định dạng shape/text box | **P4c** sau backend shape; disabled |
@@ -145,14 +145,14 @@ tại launcher kèm lý do, không stub âm thầm không làm gì.
 
 | Nhóm | Dialog/menu tham chiếu | Kế hoạch PHO Docs |
 |---|---|---|
-| Chữ/đoạn | Font, Paragraph, Tabs, Borders and Shading, Bullets and Numbering, Styles/Modify Style | **P4b1**: control nhanh Font/Paragraph (cỡ chữ blocked, first/right indent blocked); sửa dialog Font/Paragraph/Styles đầy đủ **P4b2**; Tabs/Borders/Shading/Numbering **P4c**; launcher disabled tới lúc đó |
+| Chữ/đoạn | Font, Paragraph, Tabs, Borders and Shading, Bullets and Numbering, Styles/Modify Style | **P4b1**: control nhanh Font/Paragraph (cỡ chữ blocked, first/right indent blocked); sửa dialog Font/Paragraph/Styles đầy đủ để **P4c**; Tabs/Borders/Shading/Numbering **P4c**; launcher disabled tới lúc đó |
 | Trang/layout | Page Setup (Margins/Paper/Layout), Columns, Breaks, Line Numbers, Hyphenation, Position, Wrap Text, Arrange/Align/Group | **P4b1**: Orientation (Portrait/Landscape) và cỡ trang (A4/A5/Letter/Legal) qua schema LOK chặt; Margins blocked (chỉ dialog tương tác) disabled kèm lý do; Columns/Breaks/Line Numbers/Hyphenation/Arrange **P4c** disabled |
-| Chèn/đối tượng | Insert Table grid/dialog, Picture picker, Link/Hyperlink, Bookmark/Cross-reference, Caption, Footnote/Endnote, Equation/Symbol, Text Box/WordArt/Object | **P4b1**: dialog Chèn bảng (hàng×cột 1..20 schema chặt) và Chèn ảnh đường dẫn local (validate regular/không symlink/≤10 MiB, copy vào session, schema chặt); Link/Hyperlink blocked do LOK chỉ có dialog tương tác, disabled kèm lý do; Cover/Blank Page dự kiến P4b2 disabled; Footnote/Endnote/Symbol **P4c**; object/Equation sau/P4c |
-| Review/tài liệu | Find/Replace/Go To, Word Count, Spelling/Grammar/Editor, Accessibility Checker, Compare/Combine, Restrict Editing, Manage Sources/Citation, Bibliography | Find/Replace **P4a** find bar; Go To/Word Count chi tiết **P4b2**; spell/checker/compare/restrict/citations **P4c**; disabled trước |
-| File/hệ thống | Open/Save/Save As picker, Printer Properties, Options/customize ribbon/QAT | Đường dẫn Backstage **P4a**; native picker/Options **P4b2**; Printer Properties **P4c/OS để sau** (disabled lý do, không driver giả) |
+| Chèn/đối tượng | Insert Table grid/dialog, Picture picker, Link/Hyperlink, Bookmark/Cross-reference, Caption, Footnote/Endnote, Equation/Symbol, Text Box/WordArt/Object | **P4b1**: dialog Chèn bảng (hàng×cột 1..20 schema chặt) và Chèn ảnh đường dẫn local (validate regular/không symlink/≤10 MiB, copy vào session, schema chặt); Link/Hyperlink blocked do LOK chỉ có dialog tương tác, disabled kèm lý do; Cover/Blank Page dự kiến P4c disabled; Footnote/Endnote/Symbol **P4c**; object/Equation sau/P4c |
+| Review/tài liệu | Find/Replace/Go To, Word Count, Spelling/Grammar/Editor, Accessibility Checker, Compare/Combine, Restrict Editing, Manage Sources/Citation, Bibliography | Find/Replace **P4a** find bar; Go To/Word Count chi tiết **P4c**; spell/checker/compare/restrict/citations **P4c**; disabled trước |
+| File/hệ thống | Open/Save/Save As picker, Printer Properties, Options/customize ribbon/QAT | Đường dẫn Backstage **P4a**; native picker **P4c** và bộ Options local đầu **P4b2**; Printer Properties **P4c/OS để sau** (disabled lý do, không driver giả) |
 
 Dropdown/context menu cùng quy tắc: context menu clipboard chuột phải canvas chạy **P4a**; Paste
-options/mini toolbar/formatting marks menu/ruler context **P4b/P4c** kèm test.
+options/mini toolbar/formatting marks menu/ruler context **P4c** kèm test (Formatting marks đã ở P4b1).
 
 ### 2.7 View — VW-01..09
 
@@ -175,7 +175,7 @@ options/mini toolbar/formatting marks menu/ruler context **P4b/P4c** kèm test.
   quyền cloud giả.
 - **Track Changes / Comments:** UI hiện chỉ placeholder disabled tới khi schema LOK chứng minh trong
   smoke cache; **P4c**. Không giả comment/track-changes local.
-- **Version History:** tương đương snapshot local nếu làm (**P4b/P4c**); version history cloud ngoài
+- **Version History:** tương đương snapshot local để **P4c**; version history cloud ngoài
   phạm vi/disabled.
 - **Share:** share cloud ngoài phạm vi; Export/Save As là tương đương local **P4a**.
 - **Offline/xung đột:** từ chối `SourceChanged`, draft recovery và thông báo lỗi là mô hình xung
@@ -191,19 +191,19 @@ hành vi tương đương.
 
 | Group | Lệnh tương đương | Kế hoạch / trạng thái P4a |
 |---|---|---|
-| Clipboard | Paste, Cut, Copy, Format Painter, Paste options | Paste/Cut/Copy **P4a**; Paste options (chỉ text thuần; sanitizer HTML/RTF cần backend R3) **P4b2/P4c disabled**; Format Painter **P4b2 disabled** |
-| Font | Font family, cỡ tuyệt đối, Grow/Shrink, Bold/Italic/Underline/Strikethrough, Subscript/Superscript, Text Effects, Highlight, Font Color, clear formatting | Family (5 bundle), Grow/Shrink, B/I/U/S, Subscript/Superscript, Highlight kể cả xoá, màu chữ, Clear formatting (`ResetAttributes`) **P4b1**; cỡ tuyệt đối disabled kèm blocker (LOK ghim `FontHeight` no-op); Text Effects **P4b2** disabled |
-| Paragraph | Bullets, Multilevel list, Numbering, Align Left/Center/Right/Justify, Indent first/hanging/left/right, Line spacing, Paragraph spacing before/after, Borders, Shading, Sort, Formatting marks | **P4b1**: Align Left/Center/Right/Justify, thêm Bullets/Numbering, Tăng/Giảm thụt lề trái, Hanging Indent, line spacing Single/1.15/1.5/Double, Tăng/Giảm khoảng cách đoạn (gộp trước/sau), Formatting marks (`ControlCodes`); first-line và right indent disabled kèm blocker; multilevel/borders/shading/sort **P4b2/P4c** |
-| Styles | Styles gallery, Styles Pane, quản lý/sửa style | Normal/Title/Subtitle/Heading 1/Heading 2 + Styles Pane **P4a**; quản lý/tạo/sửa + gallery local lớn hơn **P4b2** |
-| Editing | Find, Replace, Go To, Select All/Select objects | Find/Replace bar, Select All **P4a**; Go To/Select objects **P4b2/P4c** |
+| Clipboard | Paste, Cut, Copy, Format Painter, Paste options | Paste/Cut/Copy **P4a**; Paste options (chỉ text thuần; sanitizer HTML/RTF cần backend R3) **P4c disabled**; Format Painter **P4c disabled** |
+| Font | Font family, cỡ tuyệt đối, Grow/Shrink, Bold/Italic/Underline/Strikethrough, Subscript/Superscript, Text Effects, Highlight, Font Color, clear formatting | Family (5 bundle), Grow/Shrink, B/I/U/S, Subscript/Superscript, Highlight kể cả xoá, màu chữ, Clear formatting (`ResetAttributes`) **P4b1**; cỡ tuyệt đối disabled kèm blocker (LOK ghim `FontHeight` no-op); Text Effects **P4c** disabled |
+| Paragraph | Bullets, Multilevel list, Numbering, Align Left/Center/Right/Justify, Indent first/hanging/left/right, Line spacing, Paragraph spacing before/after, Borders, Shading, Sort, Formatting marks | **P4b1**: Align Left/Center/Right/Justify, thêm Bullets/Numbering, Tăng/Giảm thụt lề trái, Hanging Indent, line spacing Single/1.15/1.5/Double, Tăng/Giảm khoảng cách đoạn (gộp trước/sau), Formatting marks (`ControlCodes`); first-line và right indent disabled kèm blocker; multilevel/borders/shading/sort **P4c** |
+| Styles | Styles gallery, Styles Pane, quản lý/sửa style | Normal/Title/Subtitle/Heading 1/Heading 2 + Styles Pane **P4a**; quản lý/tạo/sửa + gallery local lớn hơn để **P4c** |
+| Editing | Find, Replace, Go To, Select All/Select objects | Find/Replace bar, Select All **P4a**; Go To/Select objects **P4c** |
 | Undo/Redo/Zoom | Undo, Redo, zoom controls | **P4a** |
 
 ### 3.2 Insert
 
 | Group | Lệnh tương đương | Kế hoạch / trạng thái P4a |
 |---|---|---|
-| Pages | Cover Page, Blank Page, Page Break | Page Break **P4a** (allowlist strict không-args); Cover/Blank Page **P4b2 disabled** |
-| Tables | Insert Table, Draw Table, Quick Tables | Dialog Chèn bảng hàng×cột 1..20 schema chặt **P4b1** (ODT kiểm); Draw/Quick Tables **P4b2/P4c** disabled |
+| Pages | Cover Page, Blank Page, Page Break | Page Break **P4a** (allowlist strict không-args); Cover/Blank Page **P4c disabled** |
+| Tables | Insert Table, Draw Table, Quick Tables | Dialog Chèn bảng hàng×cột 1..20 schema chặt **P4b1** (ODT kiểm); Draw/Quick Tables **P4c** disabled |
 | Illustrations | Pictures, Shapes, Icons, SmartArt, Charts, Screenshot | Chèn ảnh đường dẫn local validate/copy session ≤10 MiB schema chặt **P4b1** (ODT nhúng kiểm); Shapes/Icons/Charts/Screenshot **P4c/sau** disabled |
 | Links | Link/Hyperlink, Bookmark, Cross-reference | Link/Hyperlink blocked do LOK ghim chỉ có dialog tương tác, disabled kèm lý do (đã thử InsertHyperlink/HyperlinkDialog/SetHyperlink không có schema phi tương tác); Bookmark/Cross-reference **P4c** disabled |
 | Comments | New Comment | **P4c** (chỉ local; mention cloud ngoài phạm vi) |
@@ -216,7 +216,7 @@ hành vi tương đương.
 - **Draw:** pen/highlighter/eraser/lasso ngoài phạm vi tới khi có hạ tầng touch/ink riêng; tab ẩn
   hoặc disabled kèm lý do, không ink giả.
 - **Design:** Themes, Document Formatting, Colors, Fonts, Paragraph Spacing, Watermark, Page
-  Color, Page Borders — **P4b2/P4c** sau schema LOK kiểm; chỉ preset local; disabled trước.
+  Color, Page Borders — **P4c** sau schema LOK kiểm; chỉ preset local; disabled trước.
 - **Layout:** **P4b1** Orientation Portrait/Landscape (`.uno:Orientation` strict `isLandscape`
   boolean, giữ cỡ giấy hiện tại) và Size A4/A5/Letter/Legal (`AttributePageSize` allowlist
   PaperFormat 4/5/8/9) với schema chặt, track size/orientation và re-apply khi đổi, smoke hình
@@ -241,7 +241,7 @@ hành vi tương đương.
   Gridlines, Zoom, Page Width/100%/Multiple Pages, New Window, Arrange All, Split, Side-by-Side,
   Switch Windows. **P4a** Navigation/Styles pane + zoom; **P4b1** Ruler toggle với hình học cỡ
   trang thật (sửa lề blocked/không khả dụng); New Window/đa cửa sổ đã hỗ trợ; Gridlines/Page Width/
-  views/arrange **P4b2/P4c**, placeholder disabled khi hiển thị.
+  views/arrange **P4c**, placeholder disabled khi hiển thị; zoom Page Width chạy **P4b2**.
 - **Help:** phím tắt local/giới thiệu/chẩn đoán **P4c**; không link hỗ trợ/trợ giúp mạng;
   disabled/ẩn kèm lý do tới khi có nội dung local.
 - **Developer (ẩn mặc định):** Macros/VBA/XML mapping/controls — **ngoài phạm vi** (macro luôn tắt
@@ -263,7 +263,7 @@ tồn tại:
 - **Equation tools:** dự kiến **sau/P4c** nếu làm chèn phương trình local.
 
 Tới khi có cả phát hiện context lẫn backend, hook được test nhưng tab không hoạt động và lệnh
-placeholder nếu hiện đều disabled kèm lý do P4b/P4c.
+placeholder nếu hiện đều disabled kèm lý do P4c/ngoài phạm vi.
 
 ## 4. Hành vi UX và quy tắc tương tác
 
@@ -271,15 +271,15 @@ placeholder nếu hiện đều disabled kèm lý do P4b/P4c.
    Back/Escape/File quay lại tab trước; cửa sổ tài liệu vẫn mở.
 2. **Cấu trúc Ribbon:** tab trên cùng, group có caption, nút/combo; dialog launcher nhỏ ở group mở
    dialog chi tiết. Focus bàn phím và tên AccessKit đầy đủ. Collapse/expand + overflow cửa sổ hẹp
-   **P4b** có test state (P4a chiều cao cố định, group wrap).
-3. **Quick Access Toolbar:** lệnh registry Save/Undo/Redo gần title; tuỳ biến (thêm/bỏ/sắp xếp,
-   lưu local) **P4b**; chưa có nút tuỳ biến giả.
+   **P4b2** (đã làm, cuộn ngang, test state).
+3. **Quick Access Toolbar:** lệnh registry Save/Undo/Redo gần title; tuỳ biến (thêm/bỏ/reset,
+   lưu local 0600, tối đa 12) **P4b2** (đã làm); chưa có nút tuỳ biến giả.
 4. **Key tips:** Alt bật/tắt key tip tab/lệnh; Escape huỷ; **P4a** key tip tab chạy, key tip mức
-   lệnh **P4b**.
-5. **Command search / Tell Me:** **P4b** palette tìm nhãn registry, phím tắt và lý do disabled;
-   không tìm web/trợ giúp mạng.
+   lệnh **P4c**.
+5. **Command search / Tell Me:** **P4b2** palette (nút QAT/Alt+Q) tìm nhãn registry, nhãn dịch,
+   phím tắt và lý do disabled; không tìm web/trợ giúp mạng.
 6. **Context menu và mini toolbar:** context menu clipboard chuột phải canvas **P4a**; Paste options
-   và mini toolbar vùng chọn **P4b/P4c** với kiểm backend trung thực.
+   và mini toolbar vùng chọn **P4c** với kiểm backend trung thực.
 7. **Formatting marks và ruler:** **P4b1** toggle Formatting marks qua `.uno:ControlCodes` đã kiểm
    với state callback; **P4b1** thước ngang vẽ từ width/hình học trang thật qua LOK
    DOCUMENT_SIZE_CHANGED (dải lề chỉ khi RULER_UPDATE khác 0); kéo lề/indent và thước dọc vẫn
@@ -289,8 +289,8 @@ placeholder nếu hiện đều disabled kèm lý do P4b/P4c.
    ràng, không mỗi frame).
 9. **Dialog/dropdown:** dialog modal craft-ui cho lựa chọn phức tạp/phá huỷ; kiểm trước khi thực
    hiện; Escape/Cancel không đổi dữ liệu; lỗi báo thông báo rõ và không publish dở dang.
-10. **Title bar/AutoSave/Start:** title theo cửa sổ có dấu dirty, trạng thái autosave local **P4b**,
-    cửa sổ Start gốc vẫn mở cho New/Open/Recent/mẫu.
+10. **Title bar/AutoSave/Start:** title theo cửa sổ có dấu dirty, trạng thái autosave local để **P4c**,
+    cửa sổ Start gốc vẫn mở cho New/Open/Recent/Pinned/mẫu local.
 11. **Trạng thái trung thực:** lệnh disabled có tooltip lý do; tính năng cloud/account/add-in/macro/
     AI không hỗ trợ không mô phỏng; print preview báo đường PDF thật hoặc lỗi.
 
@@ -298,10 +298,10 @@ placeholder nếu hiện đều disabled kèm lý do P4b/P4c.
 
 | Nhóm | Trạng thái | Hành vi PHO Docs mong đợi |
 |---|---|---|
-| Cửa sổ | Maximized/restored/hẹp | Panel vẫn truy cập được; ribbon group wrap; collapse/overflow **P4b**; pane cạnh giữ chiều rộng không đè canvas |
+| Cửa sổ | Maximized/restored/hẹp | Panel vẫn truy cập được; ribbon group wrap; collapse/overflow **P4b2**; pane cạnh giữ chiều rộng không đè canvas |
 | Tài liệu | Trống/ngắn/rất dài | Seed trống mở sạch; dàn ý nav giới hạn ≤256 KiB/100 dòng/80 ký tự; cap tile canvas báo trung thực |
 | Vùng chọn | Chữ / bảng / ảnh / shape | Sửa chữ **P4a**; contextual tab chỉ khi context đúng và lệnh đã làm; không thì disabled lý do |
-| Lưu | Saved/Modified/Saving/offline/conflict | Modified/Saved **P4a**; autosave/recovery local **P4b**; SourceChanged chặn ghi đè, báo và giữ draft |
+| Lưu | Saved/Modified/Saving/offline/conflict | Modified/Saved **P4a**; autosave/recovery local để **P4c**; SourceChanged chặn ghi đè, báo và giữ draft |
 | Quyền | Viewing/Reviewing/Editing/protected | Chỉ editing/view local; quyền/protected cloud disabled lý do; protect local **P4c** nếu kiểm chứng |
 | Review | Track changes on/off, lọc markup | Placeholder disabled tới khi schema review LOK kiểm (**P4c**); không markup giả |
 | Theme | Light/dark/system | Chỉ token theme; kiểm contrast cả hai mode; raw-colour guard xanh |
@@ -351,15 +351,28 @@ placeholder nếu hiện đều disabled kèm lý do P4b/P4c.
   phủ symlink/FIFO/quá cỡ/đuôi/sai rỗng/trong state; test UI phủ dialog/thao tác/layout/ruler; không
   thêm dependency.
 
-### P4 slice b2 — Home/Insert/Layout/Design/Print cơ bản (dự kiến)
-- Home: đủ Clipboard (Paste options/chính sách text thuần), cỡ chữ tuyệt đối nếu tìm được lệnh LOK
-  an toàn (hiện blocked), Text Effects, quản lý Styles, Editing Go To, tuỳ biến QAT, command
-  search/Tell Me; native path picker; trang Options local (General/Display/Save/Language/Advanced/
-  Customize Ribbon/QAT) lưu local; trạng thái AutoSave; Start recent/pinned/templates; Info local
-  Properties/Inspect/snapshot version; Print preview/pages phong phú hơn.
-- Layout Columns/Breaks/Line Numbers/Hyphenation; Design preset local chỉ khi kiểm; ribbon
-  collapse/overflow, mini toolbar/Paste options, thước dọc nếu LOK phơi margins, Bookmark/
-  Cross-reference; Link/Margins vẫn blocked trừ khi LOK phơi schema phi tương tác.
+### P4 slice b2 — shell/Start/Options local (đã làm, tập local trong timebox)
+- **Shell:** palette tìm lệnh (Alt+Q/nút QAT; nhãn registry/nhãn dịch/phím tắt/lý do disabled; lệnh
+  chạy được thì thực thi; Ctrl+F tìm chữ tách biệt); QAT thêm/bỏ/reset lưu 0600 tối đa 12; ribbon
+  collapse/expand + cuộn ngang; slider zoom trạng thái 50–300% và preset Page Width/Fit Page/100%
+  tính từ canvas thật; ký tự và trạng thái AccessKit Text mode khi có.
+- **Start/Backstage:** recent và pinned lưu bền (tối đa 20, Open/Pin/Unpin, 0600); gallery/preview
+  mẫu local chỉ từ file thường `sample/p0`; Inspect tài liệu; Properties và Version History
+  disabled trung thực kèm blocker P4c; ghi chú định dạng xuất; bộ Options local đầu tiên
+  (General/Display/Save/Language/Keyboard và QAT) với các trang còn lại disabled kèm lý do; khởi
+  động áp dụng ngôn ngữ đã lưu.
+- **Lưu local (`crates/ui-egui/src/state.rs`):** `<state>/pho-docs/ui/` 0700, file 0600 qua
+  temp+rename atomic, giới hạn 16 KiB, từ chối symlink/quá cỡ, chỉ đường dẫn tuyệt đối không
+  `./..`, danh sách/QAT có biên; đường dẫn thư mục state bị loại khỏi recent.
+- **Để P4c (tách rõ):** snapshot Version History, sửa properties tài liệu, Print preview/thumbnail
+  trang phong phú hơn, quản lý/tạo/sửa Styles, Cover/Blank Page, Format Painter, Go To/đếm vùng
+  chọn/proofing, chỉ báo AutoSave, native picker (không thêm dependency ở slice này), dialog
+  Font/Paragraph/Styles đầy đủ, khoảng trang/multi-page, Columns/Breaks/Design presets, thước dọc,
+  Paste options/mini toolbar.
+- **Nghiệm thu:** test crate UI cho preference/danh sách biên/symlink/quá cỡ/0600, trạng thái QAT/
+  search/collapse/zoom, Options enabled/disabled trung thực, gallery mẫu local, render Options
+  headless, không tạo snapshot; smoke LOK cache vẫn xanh; không thêm dependency; threat check R2
+  ghi trong SECURITY.
 
 ### P4 slice c — References/Review/chính sách Mailings/Help/contextual/pane/dialog
 - References/Review sâu theo LOK cho phép (TOC, footnote/endnote, comments, track changes,
@@ -374,7 +387,7 @@ placeholder nếu hiện đều disabled kèm lý do P4b/P4c.
 
 ### Ánh xạ Phase của nghiên cứu
 - **Phase A (Core Editor):** nền tảng P4a + New/Styles/Navigation/Page Break/Print preview; hoàn
-  tất P4b (đủ Home/Insert/Layout cơ bản, print preview, status/zoom, QAT/search).
+  tất P4b2 local (Home/Insert/Layout cơ bản, print preview, status/zoom, QAT/search).
 - **Phase B (Professional Writing):** P4c (References, TOC, footnote, caption/citation nơi local;
   comments/track changes/compare nếu kiểm; accessibility checker; bảng nâng cao).
 - **Phase C (Advanced Platform):** để sau/ngoài phạm vi local-first: Mail Merge nguồn ngoài,
@@ -388,20 +401,24 @@ placeholder nếu hiện đều disabled kèm lý do P4b/P4c.
   translation/image online, add-ins, macros/VBA, AI/Copilot. Đây là mục **disabled hoặc bỏ kèm lý
   do**, không mô phỏng.
 
-## 7. Giới hạn và blocker P4b1 hiện tại
+## 7. Giới hạn và blocker P4b2 hiện tại
 
 - LOK ghim không phơi callback nhảy tiêu đề/chọn đối tượng ở đây: Navigation Pane là dàn ý chữ
-  chỉ đọc giới hạn; contextual tab không hoạt động/disabled tới P4b/P4c.
+  chỉ đọc giới hạn; contextual tab không hoạt động/disabled tới P4c.
 - Hộp thoại/dispatch máy in OS chưa nối (không gọi shell/spooler); Print tạo PDF preview thật
   trong vùng state người dùng và chỉ tới Export PDF/in từ OS.
-- P4b1 đã làm chèn Bảng/Ảnh, Orientation/Size, lỗ hổng Home và Ruler cỡ trang thật. Vẫn
-  blocked/disabled kèm lý do trung thực: **lề trang** (LOK ghim chỉ có điều khiển lề qua dialog
+- P4b1 đã làm chèn Bảng/Ảnh, Orientation/Size, lỗ hổng Home và Ruler cỡ trang thật; P4b2 local
+  thêm command search, lưu bền QAT/recent/pinned/ngôn ngữ/ruler mặc định, collapse/overflow
+  ribbon, slider/preset zoom, gallery/preview mẫu local, Inspect tài liệu và các trang Options đầu.
+  Vẫn blocked/disabled kèm lý do trung thực: **lề trang** (LOK ghim chỉ có điều khiển lề qua dialog
   tương tác), **Link/Hyperlink** (LOK ghim chỉ có dialog tương tác, không có schema chèn phi
-  tương tác sau khi thử InsertHyperlink/HyperlinkDialog/SetHyperlink), **cỡ chữ tuyệt đối**
-  (FontHeight no-op/crash trước đây), **thụt đầu dòng/thụt phải** (lệnh no-op trên LOK ghim),
-  **spacing before/after riêng** và **line spacing At least** (chỉ có ParaspaceIncrease/Decrease
-  gộp và Single/1.15/1.5/Double), Cover/Blank Page (P4b2), chiều sâu Design/References/Review/
-  View, pane/dialog/view khác (P4b2/P4c).
+  tương tác sau khi thử InsertHyperlink/HyperlinkDialog/SetHyperlink), **properties tài liệu**
+  (LOK ghim không có API metadata), **cỡ chữ tuyệt đối** (FontHeight no-op/crash trước đây),
+  **thụt đầu dòng/thụt phải** (lệnh no-op trên LOK ghim), **spacing before/after riêng** và
+  **line spacing At least** (chỉ có ParaspaceIncrease/Decrease gộp và Single/1.15/1.5/Double),
+  đếm vùng chọn/proofing (LOK ghim không phát). Cover/Blank Page, Format Painter, snapshot Version
+  History, quản lý Styles, Print preview sâu hơn, Go To, khoảng trang/multi-page, chiều sâu
+  Design/References/Review/View và pane/dialog/view khác để P4c.
 - Placement restore (`Store::in_memory()`), clipboard HTML/RTF giàu định dạng, handoff ngoài Linux
   vẫn để sau như ghi ở ARCHITECTURE §8; blocker P0 vẫn để sau (không claim P0 Go).
 - Đường mở/Save As/Export và handoff từ chối thư mục state của app (`<state>/pho-docs` và

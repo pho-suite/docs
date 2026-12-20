@@ -52,12 +52,23 @@ paragraph spacing increase/decrease, 1.15/Double line spacing, SubScript/SuperSc
 ResetAttributes clear formatting, ControlCodes formatting marks), Ruler from real LOK
 DOCUMENT_SIZE_CHANGED geometry (margin bands only from nonzero RULER_UPDATE; no fake handles),
 and a C++ callback event mutex fixing an ASan callback/save race; RightPara/SpacePara2/SubScript/
-SuperScript/SpacePara115 now work reliably. Remaining debt/blockers: placement restore
-(`Store::in_memory`, upstream R3), blocked LOK dialog-only page Margins and Link/Hyperlink,
-absolute FontHeight, first-line/right indent, separate paragraph before/after spacing and At
-least line spacing, Design/References/Review/View depth, P4b2 native pickers/Options/Info/Print
-richer/Styles manage, richer panes/views, rich HTML/RTF clipboard (R3 backend), style/list
-callbacks not emitted by pinned LOK, list removal, non-Linux handoff, and 3-OS smoke. P0's final SBOM/legal review is deferred with its two
+SuperScript/SpacePara115 now work reliably. P4 slice b2 local adds command search/Tell Me
+(Alt+Q/QAT button; registry/localized labels, shortcuts, disabled reasons; separated from Ctrl+F),
+QAT add/remove/reset persisted under private `<state>/pho-docs/ui/` state (0700 dir/0600 atomic
+files, 16 KiB cap, symlink/oversize rejection, bounded lists/QAT 12, absolute no-`./..` paths),
+ribbon collapse/expand + narrow-window horizontal overflow, status zoom slider 50–300% and
+Page Width/Fit Page/100% presets from real canvas size, persisted recent/pinned lists (max 20)
+and language/ruler-default preferences, local sample gallery/preview from bundled `sample/p0`
+regular files only, Inspect Document summary, truthful disabled Properties/Version History, and
+Options first local set (General/Display/Save/Language/Keyboard+QAT) with remaining pages
+disabled with reasons. Remaining debt/blockers: placement restore
+(`Store::in_memory`, upstream R3), blocked LOK dialog-only page Margins, Link/Hyperlink and
+document metadata Properties, absolute FontHeight, first-line/right indent, separate paragraph
+before/after spacing and At least line spacing, Design/References/Review/View depth, P4c
+Version History snapshots/Styles manage/richer Print preview/Cover/Blank/Format Painter/native
+pickers/Font-Paragraph-Styles dialogs/page gaps-multi-page views, richer panes/views, rich
+HTML/RTF clipboard (R3 backend), style/list callbacks not emitted by pinned LOK, selection
+count/proofing status not emitted, list removal, non-Linux handoff, and 3-OS smoke. P0's final SBOM/legal review is deferred with its two
 blockers open (TDF SBOM/component manifest + human legal sign-off; see
 [`docs/P0-SPIKE.en.md`](docs/P0-SPIKE.en.md) §7.1); P0 Go is not claimed. The documentation map is
 [`docs/README.md`](docs/README.md); the quality and security process is
@@ -73,15 +84,18 @@ Layout:
   (not Typeset layout/components): `document.rs` owns one engine `Session` per document window
   (A4) with tile grid/BGRA→RGBA conversion, text/IME/key/mouse relay and allowlisted commands;
   `shell.rs` provides the Office-style shell — Backstage (File) as main navigation (Home/New/Open/
-  Recent/Info/Save/Save As/Print/Export PDF/Options; Options disabled truthfully), command registry
-  in `commands.rs` for QAT/ribbon/Backstage metadata, shortcuts, availability/reasons and
-  contextual hook, ribbon tabs (Home/Insert/Layout/References/Review/View; Home formatting plus
-  Insert Page Break/Table/Picture, Layout Orientation/Size, Home gaps, View panes/zoom/Ruler,
-  blocked/planned commands disabled with reasons), Navigation Pane bounded outline, Styles Pane,
+  Recent/Info/Save/Save As/Print/Export PDF/Options), command registry in `commands.rs` for
+  QAT/ribbon/Backstage metadata, search, shortcuts, availability/reasons and contextual hook,
+  QAT customization/search, ribbon collapse/overflow, persisted recent/pinned and local sample
+  gallery, Options first local set, ribbon tabs (Home/Insert/Layout/References/Review/View; Home
+  formatting plus Insert Page Break/Table/Picture, Layout Orientation/Size, Home gaps, View
+  panes/zoom/Ruler, blocked/planned commands disabled with reasons), Navigation Pane bounded
+  outline, Styles Pane, `state.rs` private local UI persistence (0700 dir, 0600 files, caps,
+  symlink rejection, validated absolute paths),
   Insert Table/Picture dialogs, Find bar (Ctrl+F/H, focus-aware canvas gating, Escape
-  closes/consumes), AccessKit Text mode fallback,
+  closes/consumes), command search palette (Alt+Q), zoom slider/presets, AccessKit Text mode fallback,
   one eframe viewport per document tracked in `pho_window::WindowList`/`WindowMenu` (A7), tile
-  canvas, status bar (status/page/words/zoom/language/dirty), dirty close confirmation, craft-ui
+  canvas, status bar (status/page/words/characters/zoom slider+presets/language/dirty), dirty close confirmation, craft-ui
   `Alert`/`Dialog` notices; `craft-theme` tokens and `craft-i18n` en/vi; `Store::in_memory()`
   only (hardened placement `Store` is upstream craft-libs R3 prerequisite; never call `Store::at`
   until then). Copy/Cut use engine selection + craft-ui OS clipboard offer, Paste uses
@@ -94,11 +108,13 @@ Layout:
   not read/accepted (plain text only; `.uno:Paste` remains disallowed, so no HTML/RTF enters the
   document; a sanitized rich path needs an R3 clipboard backend and negative tests); selection copy
   refuses ≥256 KiB selections rather than truncating; RemoveBullets/DefaultNumbering and
-  absolute FontHeight are not exposed (LOK crash/no effect); page Margins and Link/Hyperlink are
-  blocked (pinned LOK interactive-dialog only), first-line/right indent and separate before/after
-  paragraph spacing/At least line spacing remain disabled blockers; Core wheel callback race fixed
-  with mutex; Design/References/Review depth, OS printer dialog, richer panes/views and non-Linux
-  handoff remain deferred (see `docs/UI-PLAN.en.md`).
+  absolute FontHeight are not exposed (LOK crash/no effect); page Margins, Link/Hyperlink and
+  document metadata Properties are blocked (pinned LOK interactive-dialog only/no metadata API),
+  first-line/right indent and separate before/after paragraph spacing/At least line spacing remain
+  disabled blockers; Core wheel callback race fixed with mutex; P4c deferred items include local
+  Version History snapshots, richer Print preview, Styles manage, Cover/Blank Page, Format Painter,
+  native pickers, full Font/Paragraph/Styles dialogs, selection count/proofing, Design/References/
+  Review depth, OS printer dialog, richer panes/views and non-Linux handoff (see `docs/UI-PLAN.en.md`).
 - `crates/protocol` — R2 length-prefixed IPC framing (`json`/`state`/`bytes`), caps and bounded
   queues, tile/msg validation; `crates/core` — R2 supervisor for the C++ bridge (argv no shell,
   env allowlist, per-session dirs/profile URL, per-instance `registrymodifications.xcu` profile

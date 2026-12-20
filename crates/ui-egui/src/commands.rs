@@ -50,6 +50,8 @@ pub(crate) enum CommandId {
     ZoomOut,
     ZoomIn,
     ZoomReset,
+    ZoomPageWidth,
+    ZoomPage,
     DiscardDraft,
     Find,
     Replace,
@@ -217,6 +219,8 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
     CommandSpec { id: CommandId::ZoomOut, label: "Zoom out", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
     CommandSpec { id: CommandId::ZoomIn, label: "Zoom in", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
     CommandSpec { id: CommandId::ZoomReset, label: "Reset zoom", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
+    CommandSpec { id: CommandId::ZoomPageWidth, label: "Page Width", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
+    CommandSpec { id: CommandId::ZoomPage, label: "Fit Page", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
     CommandSpec { id: CommandId::DiscardDraft, label: "Discard recovery draft", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
     CommandSpec { id: CommandId::Find, label: "Find", shortcuts: &[CTRL_F], implemented: true, requires_core: true },
     CommandSpec { id: CommandId::Replace, label: "Replace", shortcuts: &[CTRL_H], implemented: true, requires_core: true },
@@ -247,6 +251,14 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
     CommandSpec { id: CommandId::TableLayout, label: "Table Layout", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
     CommandSpec { id: CommandId::PictureFormat, label: "Picture Format", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
 ];
+
+pub(crate) fn command_key(id: CommandId) -> String {
+    format!("{id:?}")
+}
+
+pub(crate) fn command_from_key(key: &str) -> Option<CommandId> {
+    COMMAND_SPECS.iter().find(|spec| format!("{:?}", spec.id) == key).map(|spec| spec.id)
+}
 
 pub(crate) fn command_spec(id: CommandId) -> &'static CommandSpec {
     COMMAND_SPECS.iter().find(|spec| spec.id == id).unwrap_or_else(|| panic!("missing command spec for {id:?}"))
@@ -294,7 +306,7 @@ pub(crate) fn command_availability(id: CommandId, state: CommandState) -> Availa
                 i18n::t("Page margins are disabled: pinned LibreOfficeKit exposes margin controls only through an interactive dialog.")
             }
             CommandId::InsertCoverPage | CommandId::InsertBlankPage | CommandId::FormatPainter => {
-                i18n::t("This command is planned for P4b2 and is not wired yet.")
+                i18n::t("This command is planned for P4c and is not wired yet.")
             }
             _ => i18n::t("This command is not implemented yet (planned for P4c or later)."),
         };
@@ -313,7 +325,6 @@ pub(crate) fn command_availability(id: CommandId, state: CommandState) -> Availa
 pub(crate) fn backstage_availability(page: crate::document::BackstagePage, state: CommandState) -> Availability {
     use crate::document::BackstagePage;
     match page {
-        BackstagePage::Options => Availability::Disabled(i18n::t("Options are not available in this prototype yet.")),
         BackstagePage::Save | BackstagePage::SaveAs | BackstagePage::Print | BackstagePage::ExportPdf if state.core_crashed => {
             Availability::Disabled(i18n::t("The document core is stopped; close or reopen the document before using this command."))
         }
@@ -453,14 +464,40 @@ pub(crate) const RIBBON_GROUPS: &[RibbonGroup] = &[
         commands: &[CommandId::ReviewComments, CommandId::ReviewTrackChanges, CommandId::Spelling],
     },
     RibbonGroup { tab: RibbonTab::View, label: "Show", commands: &[CommandId::ToggleNavPane, CommandId::ToggleStylesPane, CommandId::Ruler] },
-    RibbonGroup { tab: RibbonTab::View, label: "Zoom", commands: &[CommandId::ZoomOut, CommandId::ZoomIn, CommandId::ZoomReset] },
+    RibbonGroup {
+        tab: RibbonTab::View,
+        label: "Zoom",
+        commands: &[CommandId::ZoomOut, CommandId::ZoomIn, CommandId::ZoomReset, CommandId::ZoomPageWidth, CommandId::ZoomPage],
+    },
 ];
 
 pub(crate) fn ribbon_groups(tab: RibbonTab) -> impl Iterator<Item = &'static RibbonGroup> {
     RIBBON_GROUPS.iter().filter(move |group| group.tab == tab)
 }
 
-pub(crate) const QAT_COMMANDS: &[CommandId] = &[CommandId::Save, CommandId::Undo, CommandId::Redo];
+/// Case-insensitive command search across registry labels, localized labels and shortcut names.
+pub(crate) fn search_commands(query: &str) -> Vec<CommandId> {
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    COMMAND_SPECS
+        .iter()
+        .filter(|spec| {
+            let label = spec.label.to_lowercase();
+            let localized = i18n::t(spec.label).to_lowercase();
+            let shortcut = spec.shortcuts.iter().any(|shortcut| shortcut.label().to_lowercase().contains(&needle));
+            let state =
+                CommandState { core_crashed: false, untitled: false, has_recovery_draft: false, selection_context: SelectionContext::default() };
+            let reason = match command_availability(spec.id, state) {
+                Availability::Disabled(reason) => reason.to_lowercase(),
+                Availability::Enabled => String::new(),
+            };
+            label.contains(&needle) || localized.contains(&needle) || shortcut || reason.contains(&needle)
+        })
+        .map(|spec| spec.id)
+        .collect()
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SelectionContext {
@@ -515,8 +552,8 @@ mod tests {
                 let _ = command_spec(*command);
             }
         }
-        for command in QAT_COMMANDS {
-            let _ = command_spec(*command);
+        for command in [CommandId::Save, CommandId::Undo, CommandId::Redo] {
+            let _ = command_spec(command);
         }
         for tab in RibbonTab::ALL {
             assert!(ribbon_groups(tab).next().is_some(), "tab {tab:?} has no registry groups");
@@ -554,6 +591,8 @@ mod tests {
             CommandId::PageSizeA4,
             CommandId::PageSizeLetter,
             CommandId::Ruler,
+            CommandId::ZoomPageWidth,
+            CommandId::ZoomPage,
         ] {
             assert_eq!(command_availability(id, state), Availability::Enabled, "{id:?}");
         }
@@ -563,9 +602,9 @@ mod tests {
             (CommandId::RightIndent, "indents"),
             (CommandId::InsertLink, "Hyperlink"),
             (CommandId::PageMargins, "margins"),
-            (CommandId::InsertCoverPage, "P4b2"),
-            (CommandId::InsertBlankPage, "P4b2"),
-            (CommandId::FormatPainter, "P4b2"),
+            (CommandId::InsertCoverPage, "P4c"),
+            (CommandId::InsertBlankPage, "P4c"),
+            (CommandId::FormatPainter, "P4c"),
             (CommandId::InsertToc, "P4c"),
             (CommandId::ReviewComments, "P4c"),
             (CommandId::TableDesign, "P4c"),
@@ -576,10 +615,7 @@ mod tests {
         assert!(matches!(command_availability(CommandId::DiscardDraft, state), Availability::Disabled(reason) if reason.contains("recovery")));
         let with_draft = CommandState { has_recovery_draft: true, ..state };
         assert_eq!(command_availability(CommandId::DiscardDraft, with_draft), Availability::Enabled);
-        assert!(matches!(
-            backstage_availability(crate::document::BackstagePage::Options, state),
-            Availability::Disabled(reason) if reason.contains("Options")
-        ));
+        assert_eq!(backstage_availability(crate::document::BackstagePage::Options, state), Availability::Enabled);
         assert_eq!(backstage_availability(crate::document::BackstagePage::New, state), Availability::Enabled);
         assert_eq!(backstage_availability(crate::document::BackstagePage::Print, state), Availability::Enabled);
 
@@ -613,6 +649,18 @@ mod tests {
             assert!(!shortcut.label().is_empty());
         }
         assert!(command_tooltip(CommandId::Save, state()).contains("Ctrl+S"));
+    }
+
+    #[test]
+    fn command_search_matches_labels_shortcuts_and_disabled_commands() {
+        let save = search_commands("save");
+        assert!(save.contains(&CommandId::Save) && save.contains(&CommandId::SaveAs), "{save:?}");
+        assert!(search_commands("ctrl+f").contains(&CommandId::Find));
+        assert!(search_commands("Ctrl+Shift+S").contains(&CommandId::SaveAs));
+        assert!(search_commands("hyperlink").contains(&CommandId::InsertLink), "disabled command searchable");
+        assert!(search_commands("insert link").is_empty() || search_commands("link").contains(&CommandId::InsertLink));
+        assert!(search_commands("  ").is_empty());
+        assert!(search_commands("zzz-no-command").is_empty());
     }
 
     #[test]

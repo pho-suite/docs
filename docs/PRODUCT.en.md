@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [PRODUCT.vi.md](PRODUCT.vi.md)
 
-**Updated:** 2026-12-21. **Status:** plan/prototype; P1 scaffold, P2 slices 1–3c and P3 slice a (Home editing ribbon/state sync/key tips/context menu/real zoom+word controls) and P3 slice b (keyboard selection modifiers, AccessKit Text mode fallback, Window menu, multi-path startup) and P3 slice c (Find/Replace via `.uno:ExecuteSearch`, Linux-only handoff channel) and P4 slice a (clean-room UI plan, command registry/truthful disabled placeholders, New blank document, Navigation/Styles panes, Insert Page Break, PDF print preview) and P4 slice b1 (Insert Table dialog + validated local Picture import, Orientation/Size real geometry, Ruler from LOK page geometry, Home right-align/indentation/paragraph+line spacing/sub-superscript/clear formatting/formatting marks) exist; Link/Margins and P4b2/P4c remain disabled/planned with blockers. This file says what PHO Docs *is*,
+**Updated:** 2026-12-21. **Status:** plan/prototype; P1 scaffold, P2 slices 1–3c and P3 slice a (Home editing ribbon/state sync/key tips/context menu/real zoom+word controls) and P3 slice b (keyboard selection modifiers, AccessKit Text mode fallback, Window menu, multi-path startup) and P3 slice c (Find/Replace via `.uno:ExecuteSearch`, Linux-only handoff channel) and P4 slice a (clean-room UI plan, command registry/truthful disabled placeholders, New blank document, Navigation/Styles panes, Insert Page Break, PDF print preview) and P4 slice b1 (Insert Table dialog + validated local Picture import, Orientation/Size real geometry, Ruler from LOK page geometry, Home right-align/indentation/paragraph+line spacing/sub-superscript/clear formatting/formatting marks) and P4 slice b2 local (command palette, persisted QAT/recent/pinned/language/ruler default, ribbon collapse/overflow, zoom slider/presets, local sample gallery/preview, Inspect summary, Options first set) exist; Link/Margins/properties/snapshots and P4c remain disabled/planned with blockers. This file says what PHO Docs *is*,
 *what users will be able to do* and *what it deliberately does not do*. The build plan is in
 [BUILD-PLAN.en.md](BUILD-PLAN.en.md); architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md);
 the UI parity blueprint is in [UI-PLAN.en.md](UI-PLAN.en.md), and the process is in
@@ -32,25 +32,30 @@ ribbon/contextual tabs, panes, dialogs, views, command groups, UX behaviour, sta
 P4a/b/c roadmap) is [UI-PLAN.en.md](UI-PLAN.en.md); local-first cloud/account/add-in/macro/AI
 surfaces are disabled with reasons or replaced by local equivalents, never simulated.
 
-Current prototype (P4b1): a clean-room Word-desktop-parity shell with a command registry and
+Current prototype (P4b2 local): a clean-room Word-desktop-parity shell with a command registry and
 truthful disabled states, Backstage (File) as main navigation (Home/New/Open/Recent/Info/Save/
-Save As/Print/Export PDF/Options; Options disabled with reason), Quick Access Toolbar,
-registry-driven ribbons (Home, Insert, Layout, References, Review, View; Draw/Design/Mailings/
-Help remain planned/disabled), Navigation/Styles panes, New blank untitled document, Find/Replace,
-PDF print preview, Insert Page Break/Table/Picture, Layout Orientation/Size, Home formatting gaps
-and a Ruler from real page-size callbacks. Known blockers stay disabled with reasons: Hyperlink,
-page Margins, absolute font size, first-line/right indent, Cover/Blank Page. One native window per
-document, tile canvas + text/IME/key/mouse relay, Save/Save As/Export PDF, dirty close with
-Save/Discard/Cancel, SourceChanged/recovery/core-crash notices, status bar, OS text Copy/Cut/Paste
-(plain text only, caps), recovery Restore/Discard/Keep, automatic restart with the 2-crash breaker,
-and UTF-8 TXT save/export exist. Deferred: rich HTML/RTF clipboard (`.uno:Paste` disallowed),
-async engine calls, native pickers/Options pages (P4b2), advanced References/Review/views (P4c),
-non-Linux handoff and 3-OS smoke.
+Save As/Print/Export PDF/Options), command search (Alt+Q/QAT button), Quick Access Toolbar with
+persisted add/remove/reset, ribbon collapse and narrow-window scroll overflow, status zoom slider
+and Page Width/Fit Page/100% presets, registry-driven ribbons (Home, Insert, Layout, References,
+Review, View; Draw/Design/Mailings/Help remain planned/disabled), Navigation/Styles panes, New
+blank untitled document, local sample gallery/preview (bundled `sample/p0` only), persisted
+recent/pinned lists, Inspect Document summary, Find/Replace, PDF print preview, Insert Page
+Break/Table/Picture, Layout Orientation/Size, Home formatting gaps, Ruler from real page-size
+callbacks and Options first set (General/Display/Save/Language/Keyboard+QAT; other pages disabled
+with reasons). Known blockers stay disabled with reasons: Hyperlink, page Margins, document
+Properties (no pinned-LOK metadata API), absolute font size, first-line/right indent, Cover/Blank
+Page, Version History snapshots (P4c). One native window per document, tile canvas + text/IME/
+key/mouse relay, Save/Save As/Export PDF, dirty close with Save/Discard/Cancel, SourceChanged/
+recovery/core-crash notices, status bar, OS text Copy/Cut/Paste (plain text only, caps), recovery
+Restore/Discard/Keep, automatic restart with the 2-crash breaker, and UTF-8 TXT save/export exist.
+Deferred: rich HTML/RTF clipboard (`.uno:Paste` disallowed), async engine calls, native pickers
+(P4c; no new dependency in P4b2), advanced References/Review/views (P4c), non-Linux handoff and
+3-OS smoke.
 
 1. **Backstage (File):** New, Open, Recent, Info, Save, Save As, Print, Export PDF, Options —
    the main File navigation layer. New opens a blank untitled document (Save As required), Open/
    Save/Save As/Export PDF work, Print generates a real PDF preview (OS printer dialog deferred),
-   and Options is disabled with a reason until implemented.
+   and Options is enabled for the local first set; unsupported pages are disabled with reasons.
 2. **Document window** (one window per document, Office-style): Quick Access Toolbar, ribbon tabs
    Home, Insert, Layout, References, Mailings (later), Review, View; contextual tabs (Table,
    Picture); status bar (page, word count, language, zoom, dirty); Navigation pane, Comments/Track
@@ -63,11 +68,11 @@ non-Linux handoff and 3-OS smoke.
 | Documents | Open/create/save ODT (native); import/export DOCX, RTF, TXT; recent; multiple windows | Formats supported by LibreOffice; DOCX roundtrip checked with original sample documents |
 | Editing | English/Vietnamese typing (IME), selection/caret, undo/redo, clipboard, find/replace, zoom | Canvas renders tiles from the LibreOffice core |
 | Formatting (Home) | Font, size, B/I/U/strikethrough, text colour, highlight, alignment, lists, styles gallery, line spacing; two-way toggle sync | P4b1: right align, increase/decrease indent, hanging indent, paragraph spacing increase/decrease, Single/1.15/1.5/Double line spacing, Subscript/Superscript, Clear formatting, Formatting marks; absolute size/first-line/right indent disabled with blockers; every command goes through the command catalog → `.uno:*` |
-| Insert | Table, image, link, page break, header/footer, symbols | P4b1: Table dialog (rows×columns 1..20) and validated local Picture import (regular/no-symlink/no-FIFO/≤10 MiB copied into session) work; Page Break works; Cover/Blank Page disabled P4b2; Link/Hyperlink blocked by LOK interactive-only dialog (disabled reason); images are never fetched from the network |
+| Insert | Table, image, link, page break, header/footer, symbols | P4b1: Table dialog (rows×columns 1..20) and validated local Picture import (regular/no-symlink/no-FIFO/≤10 MiB copied into session) work; Page Break works; Cover/Blank Page disabled P4c; Link/Hyperlink blocked by LOK interactive-only dialog (disabled reason); images are never fetched from the network |
 | Layout | Margins, orientation, page size, columns | P4b1: Orientation Portrait/Landscape and page size A4/A5/Letter/Legal change real ODT/PDF geometry; page Margins blocked (LOK dialog-only) and disabled with reason; columns/breaks/hyphenation disabled P4c |
 | References | Table of contents (TOC), footnote/endnote | — |
 | Review | Spelling, track changes, comments | As supported by LOK; confirmed in P0 |
-| View | Rulers, Navigation pane, Styles pane, views | Navigation (bounded text outline) and Styles panes work; P4b1 Ruler toggle uses real page-size geometry (margin editing unavailable); vertical ruler and extra views deferred P4b2/c |
+| View | Rulers, Navigation pane, Styles pane, views | Navigation (bounded text outline) and Styles panes work; P4b1 Ruler toggle uses real page-size geometry (margin editing unavailable); vertical ruler and extra views deferred P4c |
 | Print / PDF | Print preview, Export PDF | PDF produced by the LibreOffice core into the per-user state area; OS printer dialog deferred |
 | Saving & data safety | Autosave (debounced, can be turned off), recovery drafts, atomic writes, refuse overwrite when the on-disk file changed (`SourceChanged`) | Never deletes data by itself |
 | Settings | Theme, language, autosave, fonts… stored locally | 0600, atomic writes |

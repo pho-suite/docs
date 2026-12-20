@@ -1,0 +1,380 @@
+//! Local-only UI persistence under `<state>/pho-docs/ui/` (private 0700 dir, 0600 files).
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::path::{Component, Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::commands::{CommandId, command_from_key, command_key, command_spec};
+
+/// Local Options pages: first set is wired; unsupported pages stay disabled with reasons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OptionsPage {
+    General,
+    Display,
+    Save,
+    Language,
+    Keyboard,
+    Proofing,
+    Advanced,
+    CustomizeRibbon,
+    AddIns,
+    TrustCenter,
+}
+
+impl OptionsPage {
+    pub(crate) const ALL: [OptionsPage; 10] = [
+        OptionsPage::General,
+        OptionsPage::Display,
+        OptionsPage::Save,
+        OptionsPage::Language,
+        OptionsPage::Keyboard,
+        OptionsPage::Proofing,
+        OptionsPage::Advanced,
+        OptionsPage::CustomizeRibbon,
+        OptionsPage::AddIns,
+        OptionsPage::TrustCenter,
+    ];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::General => crate::i18n::t("General"),
+            Self::Display => crate::i18n::t("Display"),
+            Self::Save => crate::i18n::t("Save"),
+            Self::Language => crate::i18n::t("Language"),
+            Self::Keyboard => crate::i18n::t("Keyboard and QAT"),
+            Self::Proofing => crate::i18n::t("Proofing"),
+            Self::Advanced => crate::i18n::t("Advanced"),
+            Self::CustomizeRibbon => crate::i18n::t("Customize Ribbon"),
+            Self::AddIns => crate::i18n::t("Add-ins"),
+            Self::TrustCenter => crate::i18n::t("Trust Center"),
+        }
+    }
+
+    pub(crate) fn disabled_reason(self) -> Option<&'static str> {
+        match self {
+            Self::General | Self::Display | Self::Save | Self::Language | Self::Keyboard => None,
+            Self::Proofing => Some(crate::i18n::t("Proofing settings are planned for P4c.")),
+            Self::Advanced => Some(crate::i18n::t("Advanced settings are planned for P4c.")),
+            Self::CustomizeRibbon => Some(crate::i18n::t("Ribbon customization is planned for P4c.")),
+            Self::AddIns => Some(crate::i18n::t("Add-ins are disabled in this local-first prototype.")),
+            Self::TrustCenter => Some(crate::i18n::t("Trust Center settings are planned for P4c.")),
+        }
+    }
+}
+
+pub(crate) const MAX_STATE_FILE_BYTES: u64 = 16 * 1024;
+pub(crate) const MAX_RECENT: usize = 20;
+pub(crate) const MAX_PINNED: usize = 20;
+pub(crate) const MAX_QAT: usize = 12;
+const MAX_PATH_BYTES: usize = 4096;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct UiPreferences {
+    pub(crate) language: Option<String>,
+    pub(crate) ruler_default: bool,
+    pub(crate) qat: Vec<CommandId>,
+}
+
+impl Default for UiPreferences {
+    fn default() -> Self {
+        Self { language: None, ruler_default: false, qat: vec![CommandId::Save, CommandId::Undo, CommandId::Redo] }
+    }
+}
+
+impl UiPreferences {
+    pub(crate) fn add_qat(&mut self, id: CommandId) -> bool {
+        if self.qat.len() >= MAX_QAT || self.qat.contains(&id) || !command_spec(id).implemented {
+            return false;
+        }
+        self.qat.push(id);
+        true
+    }
+
+    pub(crate) fn remove_qat(&mut self, id: CommandId) -> bool {
+        let before = self.qat.len();
+        self.qat.retain(|command| *command != id);
+        self.qat.len() != before
+    }
+}
+
+fn private_dir(path: &Path, create: bool, label: &str) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_dir() && !meta.file_type().is_symlink() => Ok(true),
+        Ok(_) => Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{label} is not a real directory"))),
+        Err(error) if error.kind() == io::ErrorKind::NotFound && !create => Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            fs::create_dir(path)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+            }
+            Ok(true)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn ui_dir(state_root: &Path, create: bool) -> io::Result<PathBuf> {
+    let base = state_root.join("pho-docs");
+    let dir = base.join("ui");
+    if !private_dir(state_root, create, "state root")? {
+        return Ok(dir);
+    }
+    if !private_dir(&base, create, "UI state base")? {
+        return Ok(dir);
+    }
+    if !private_dir(&dir, create, "UI state path")? {
+        return Ok(dir);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(dir)
+}
+
+fn read_private(state_root: &Path, file: &str) -> io::Result<Option<String>> {
+    let path = ui_dir(state_root, false)?.join(file);
+    let meta = match fs::symlink_metadata(&path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > MAX_STATE_FILE_BYTES {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "UI state file is not a private regular file"));
+    }
+    let file = File::open(&path)?;
+    let opened = file.metadata()?;
+    if !opened.is_file() || opened.len() > MAX_STATE_FILE_BYTES {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "UI state file changed while reading"));
+    }
+    let mut text = String::new();
+    file.take(MAX_STATE_FILE_BYTES + 1).read_to_string(&mut text)?;
+    if text.len() as u64 > MAX_STATE_FILE_BYTES {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "UI state file exceeds cap"));
+    }
+    Ok(Some(text))
+}
+
+fn write_private(state_root: &Path, file: &str, contents: &str) -> io::Result<()> {
+    if contents.len() as u64 > MAX_STATE_FILE_BYTES {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "UI state content exceeds cap"));
+    }
+    let dir = ui_dir(state_root, true)?;
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_nanos());
+    let temp = dir.join(format!(".{file}-{}-{nanos}.tmp", std::process::id()));
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut handle = options.open(&temp)?;
+    let result = (|| -> io::Result<()> {
+        handle.write_all(contents.as_bytes())?;
+        handle.sync_all()?;
+        drop(handle);
+        fs::rename(&temp, dir.join(file))?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
+pub(crate) fn load_preferences(state_root: &Path) -> UiPreferences {
+    let Some(text) = read_private(state_root, "preferences.txt").ok().flatten() else {
+        return UiPreferences::default();
+    };
+    let mut prefs = UiPreferences { language: None, ruler_default: false, qat: Vec::new() };
+    let mut saw_qat = false;
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once('=') else { continue };
+        match key {
+            "language" => {
+                prefs.language = matches!(value, "en" | "vi").then(|| value.to_owned());
+            }
+            "ruler_default" => prefs.ruler_default = value == "1",
+            "qat" => {
+                saw_qat = true;
+                if let Some(id) = command_from_key(value)
+                    && command_spec(id).implemented
+                    && !prefs.qat.contains(&id)
+                    && prefs.qat.len() < MAX_QAT
+                {
+                    prefs.qat.push(id);
+                }
+            }
+            _ => {}
+        }
+    }
+    if !saw_qat {
+        prefs.qat = UiPreferences::default().qat;
+    }
+    prefs
+}
+
+pub(crate) fn save_preferences(state_root: &Path, prefs: &UiPreferences) -> Result<(), String> {
+    let mut text = String::new();
+    text.push_str(&format!("language={}\n", prefs.language.as_deref().filter(|lang| matches!(*lang, "en" | "vi")).unwrap_or("system")));
+    text.push_str(&format!("ruler_default={}\n", if prefs.ruler_default { 1 } else { 0 }));
+    for command in prefs.qat.iter().take(MAX_QAT) {
+        if command_spec(*command).implemented {
+            text.push_str(&format!("qat={}\n", command_key(*command)));
+        }
+    }
+    write_private(state_root, "preferences.txt", &text).map_err(|error| error.to_string())
+}
+
+fn valid_absolute_path(path: &Path) -> bool {
+    if !path.is_absolute() || path.to_str().is_none() {
+        return false;
+    }
+    if path.as_os_str().len() > MAX_PATH_BYTES {
+        return false;
+    }
+    !path.components().any(|component| matches!(component, Component::CurDir | Component::ParentDir))
+}
+
+fn load_paths(state_root: &Path, file: &str, max: usize) -> Vec<PathBuf> {
+    let Some(text) = read_private(state_root, file).ok().flatten() else { return Vec::new() };
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        let path = PathBuf::from(line);
+        if valid_absolute_path(&path) && !paths.contains(&path) && paths.len() < max {
+            paths.push(path);
+        }
+    }
+    paths
+}
+
+fn save_paths(state_root: &Path, file: &str, paths: &[PathBuf]) -> Result<(), String> {
+    let mut text = String::new();
+    for path in paths.iter().filter(|path| valid_absolute_path(path)).take(MAX_RECENT) {
+        if let Some(line) = path.to_str() {
+            text.push_str(line);
+            text.push('\n');
+        }
+    }
+    write_private(state_root, file, &text).map_err(|error| error.to_string())
+}
+
+pub(crate) fn load_recent(state_root: &Path) -> Vec<PathBuf> {
+    load_paths(state_root, "recent.txt", MAX_RECENT)
+}
+
+pub(crate) fn save_recent(state_root: &Path, paths: &[PathBuf]) -> Result<(), String> {
+    save_paths(state_root, "recent.txt", paths)
+}
+
+pub(crate) fn load_pinned(state_root: &Path) -> Vec<PathBuf> {
+    load_paths(state_root, "pinned.txt", MAX_PINNED)
+}
+
+pub(crate) fn save_pinned(state_root: &Path, paths: &[PathBuf]) -> Result<(), String> {
+    save_paths(state_root, "pinned.txt", paths)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_state(name: &str) -> PathBuf {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_nanos());
+        let dir = std::env::temp_dir().join(format!("pho-docs-ui-state-{name}-{}-{nanos}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap_or_else(|error| panic!("{error}"));
+        dir
+    }
+
+    #[test]
+    fn preferences_roundtrip_private_permissions_and_validation() {
+        let state = temp_state("prefs");
+        let prefs = UiPreferences { language: Some("vi".into()), ruler_default: true, qat: vec![CommandId::Bold, CommandId::Save] };
+        save_preferences(&state, &prefs).unwrap_or_else(|error| panic!("save: {error}"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(state.join("pho-docs/ui")).unwrap_or_else(|e| panic!("{e}")).permissions().mode() & 0o777, 0o700);
+            assert_eq!(fs::metadata(state.join("pho-docs/ui/preferences.txt")).unwrap_or_else(|e| panic!("{e}")).permissions().mode() & 0o777, 0o600);
+        }
+        assert_eq!(load_preferences(&state), prefs);
+
+        // Invalid entries are ignored and QAT is bounded.
+        fs::write(state.join("pho-docs/ui/preferences.txt"), "language=xx\nruler_default=1\nqat=Save\nqat=Unknown\nqat=Save\n")
+            .unwrap_or_else(|e| panic!("{e}"));
+        let parsed = load_preferences(&state);
+        assert_eq!(parsed.language, None);
+        assert!(parsed.ruler_default);
+        assert_eq!(parsed.qat, vec![CommandId::Save]);
+
+        // Oversized state file is ignored, and a symlink is never followed.
+        fs::write(state.join("pho-docs/ui/preferences.txt"), "a".repeat(MAX_STATE_FILE_BYTES as usize + 1)).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(load_preferences(&state), UiPreferences::default());
+        let target = state.join("outside.txt");
+        fs::write(&target, "language=vi\nqat=Save\n").unwrap_or_else(|e| panic!("{e}"));
+        let link = state.join("pho-docs/ui/preferences.txt");
+        fs::remove_file(&link).unwrap_or_else(|e| panic!("{e}"));
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, &link).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(load_preferences(&state), UiPreferences::default());
+        // Atomic write replaces the symlink entry, not its target.
+        save_preferences(&state, &prefs).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(fs::read_to_string(&target).unwrap_or_default(), "language=vi\nqat=Save\n");
+        assert_eq!(load_preferences(&state), prefs);
+        // Symlinked UI base/state ancestor is rejected, never followed or overwritten.
+        let other = temp_state("prefs-parent");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            fs::remove_dir_all(state.join("pho-docs")).unwrap_or_else(|e| panic!("{e}"));
+            symlink(&other, state.join("pho-docs")).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(load_preferences(&state), UiPreferences::default());
+            assert!(save_preferences(&state, &prefs).is_err());
+            assert!(!other.join("ui").exists());
+        }
+        let _ = fs::remove_dir_all(state);
+        let _ = fs::remove_dir_all(other);
+    }
+
+    #[test]
+    fn options_pages_are_truthful_about_supported_first_set() {
+        let enabled: Vec<_> = OptionsPage::ALL.iter().copied().filter(|page| page.disabled_reason().is_none()).collect();
+        assert_eq!(enabled, vec![OptionsPage::General, OptionsPage::Display, OptionsPage::Save, OptionsPage::Language, OptionsPage::Keyboard]);
+        for page in [OptionsPage::Proofing, OptionsPage::Advanced, OptionsPage::CustomizeRibbon, OptionsPage::AddIns, OptionsPage::TrustCenter] {
+            assert!(page.disabled_reason().is_some_and(|reason| !reason.is_empty()), "{page:?}");
+        }
+    }
+
+    #[test]
+    fn recent_and_pinned_lists_filter_invalid_paths_and_are_bounded() {
+        let state = temp_state("paths");
+        let valid_a = state.join("a.odt");
+        let valid_b = state.join("b.odt");
+        fs::create_dir_all(state.join("pho-docs/ui")).unwrap_or_else(|error| panic!("{error}"));
+        fs::write(
+            state.join("pho-docs/ui/pinned.txt"),
+            format!("{}\nrelative.odt\n{}\n{}\n{}\n", valid_a.display(), valid_b.display(), valid_a.display(), valid_b.display()),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let pinned = load_pinned(&state);
+        assert_eq!(pinned, vec![valid_a.clone(), valid_b.clone()]);
+        let many: Vec<PathBuf> = (0..30).map(|index| state.join(format!("doc-{index}.odt"))).collect();
+        save_recent(&state, &many).unwrap_or_else(|error| panic!("{error}"));
+        let loaded = load_recent(&state);
+        assert_eq!(loaded.len(), MAX_RECENT);
+        assert_eq!(loaded.first(), Some(&many[0]));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(state.join("pho-docs/ui/recent.txt")).unwrap_or_else(|e| panic!("{e}")).permissions().mode() & 0o777, 0o600);
+        }
+        save_pinned(&state, &pinned).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(load_pinned(&state), pinned);
+        let _ = fs::remove_dir_all(state);
+    }
+}
