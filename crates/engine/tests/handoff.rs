@@ -120,6 +120,19 @@ fn rejects_oversized_malformed_traversal_symlink_and_wrong_mode() {
     assert!(matches!(send_handoff(&state, std::slice::from_ref(&link)), Err(HandoffError::UnsafePath(_))));
     let inside = state.join("pho-docs").join("inside.odt");
     assert!(matches!(send_handoff(&state, &[inside]), Err(HandoffError::UnsafePath(_))));
+    let seed_dir = state.join("pho-docs-new");
+    fs::create_dir_all(&seed_dir).unwrap_or_else(|e| panic!("{e}"));
+    fs::set_permissions(&seed_dir, fs::Permissions::from_mode(0o700)).unwrap_or_else(|e| panic!("{e}"));
+    let seed = seed_dir.join("Untitled-1.rtf");
+    fs::write(&seed, b"{\rtf1}").unwrap_or_else(|e| panic!("{e}"));
+    assert!(matches!(send_handoff(&state, std::slice::from_ref(&seed)), Err(HandoffError::UnsafePath(_))));
+    let raw = encode_handoff(&HandoffRequest { protocol: 1, client: "test".into(), paths: vec![seed.to_string_lossy().into_owned()] })
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mut stream = UnixStream::connect(&socket).unwrap_or_else(|e| panic!("{e}"));
+    stream.write_all(&raw).unwrap_or_else(|e| panic!("{e}"));
+    drop(stream);
+    let events = wait_poll(&mut server);
+    assert!(events.iter().any(|event| event.error.as_deref().is_some_and(|msg| msg.contains("state directory"))), "{events:?}");
     let missing = temp.path().join("missing.odt");
     assert!(matches!(send_handoff(&state, &[missing]), Err(HandoffError::UnsafePath(_))));
     assert!(matches!(send_handoff(&state, &[]), Err(HandoffError::InvalidData(_))));

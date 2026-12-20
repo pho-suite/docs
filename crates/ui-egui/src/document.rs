@@ -434,6 +434,7 @@ pub(crate) struct DocumentWindow {
     pub(crate) nav_truncated: bool,
     pub(crate) print_preview: Option<PathBuf>,
     pub(crate) untitled_seed: Option<PathBuf>,
+    pub(crate) recovery_draft_present: bool,
     pub(crate) selection_context: SelectionContext,
     pub(crate) activate_once: bool,
     pub(crate) last_title: Option<String>,
@@ -442,7 +443,19 @@ pub(crate) struct DocumentWindow {
 impl DocumentWindow {
     /// Opens the file through the engine and paints the initial tile grid.
     pub(crate) fn open(config: EngineConfig, session_id: String, path: &Path) -> Result<Self, EngineError> {
-        let mut session = Session::open(config, session_id.clone(), path)?;
+        let session = Session::open(config, session_id.clone(), path)?;
+        Self::from_session(session, session_id)
+    }
+
+    /// Opens an engine-created New blank seed as an untitled document.
+    pub(crate) fn open_seed(config: EngineConfig, session_id: String, seed: &Path, serial: u64) -> Result<Self, EngineError> {
+        let session = Session::open_seed(config, session_id.clone(), seed)?;
+        let mut document = Self::from_session(session, session_id)?;
+        document.mark_untitled(seed.to_path_buf(), serial);
+        Ok(document)
+    }
+
+    fn from_session(mut session: Session, session_id: String) -> Result<Self, EngineError> {
         let info = session.document_info().clone();
         let (width_px, height_px) = match (pixels_for_twips(info.width_twips), pixels_for_twips(info.height_twips)) {
             (Ok(width), Ok(height)) => (width, height),
@@ -499,6 +512,7 @@ impl DocumentWindow {
             nav_truncated: false,
             print_preview: None,
             untitled_seed: None,
+            recovery_draft_present: false,
             selection_context: SelectionContext::default(),
             activate_once: true,
             last_title: None,
@@ -508,6 +522,7 @@ impl DocumentWindow {
             return Err(error);
         }
         document.recovery_dialog = document.session.recovery_draft_exists();
+        document.recovery_draft_present = document.recovery_dialog;
         Ok(document)
     }
 
@@ -520,7 +535,11 @@ impl DocumentWindow {
     }
 
     pub(crate) fn recovery_draft_exists(&self) -> bool {
-        self.session.recovery_draft_exists()
+        self.recovery_draft_present
+    }
+
+    pub(crate) fn state_area_root(&self) -> &Path {
+        self.session.state_root()
     }
 
     /// Document title shown by the window manager and Window menu; `*` marks unsaved edits.
@@ -719,6 +738,7 @@ impl DocumentWindow {
             return Err(EngineError::InvalidDocument("no recovery draft is available".into()));
         }
         self.recovery_dialog = false;
+        self.recovery_draft_present = true;
         self.last_edit = None;
         self.core_crashed = false;
         self.refresh_geometry()?;
@@ -729,6 +749,7 @@ impl DocumentWindow {
     pub(crate) fn discard_recovery_draft(&mut self) -> Result<(), EngineError> {
         self.session.discard_draft()?;
         self.recovery_dialog = false;
+        self.recovery_draft_present = false;
         self.status = Some(i18n::t("Recovery draft discarded").to_owned());
         Ok(())
     }
@@ -1003,7 +1024,9 @@ impl DocumentWindow {
             CommandResult::Saved(saved) => {
                 self.path = saved.clone();
                 self.name = saved.file_name().and_then(|name| name.to_str()).unwrap_or("Untitled").to_owned();
-                if let Some(seed) = self.untitled_seed.take() {
+                if self.untitled_seed.as_deref() != Some(saved.as_path())
+                    && let Some(seed) = self.untitled_seed.take()
+                {
                     let _ = std::fs::remove_file(seed);
                 }
                 self.after_save(&saved);
@@ -1015,6 +1038,7 @@ impl DocumentWindow {
 
     fn after_save(&mut self, _path: &Path) {
         self.last_edit = None;
+        self.recovery_draft_present = false;
         self.action_panel = None;
         self.close_dialog = false;
         self.needs_paint = true;
@@ -1045,6 +1069,9 @@ impl DocumentWindow {
         match self.session.autosave() {
             Ok(saved) => {
                 self.last_edit = None;
+                if saved {
+                    self.recovery_draft_present = true;
+                }
                 Ok(saved)
             }
             Err(error) => {
@@ -1057,6 +1084,7 @@ impl DocumentWindow {
     pub(crate) fn discard_draft(&mut self) -> Result<(), EngineError> {
         let result = self.session.discard_draft();
         if result.is_ok() {
+            self.recovery_draft_present = false;
             self.status = Some(i18n::t("Recovery draft discarded").to_owned());
         }
         result
@@ -1066,11 +1094,13 @@ impl DocumentWindow {
     pub(crate) fn handle_error(&mut self, error: EngineError) -> Notice {
         let notice = match &error {
             EngineError::SourceChanged => {
-                if let Err(recovery_error) = self.session.autosave()
-                    && matches!(recovery_error, EngineError::Core(_) | EngineError::Protocol(_) | EngineError::InvalidReply(_))
-                {
-                    self.core_crashed = true;
-                    let _ = self.session.record_core_crash();
+                match self.session.autosave() {
+                    Ok(true) => self.recovery_draft_present = true,
+                    Err(EngineError::Core(_) | EngineError::Protocol(_) | EngineError::InvalidReply(_)) => {
+                        self.core_crashed = true;
+                        let _ = self.session.record_core_crash();
+                    }
+                    Ok(false) | Err(_) => {}
                 }
                 Notice {
                     title: i18n::t("Source file changed").to_owned(),

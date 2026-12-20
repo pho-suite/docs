@@ -59,6 +59,9 @@ mod tests {
         assert!(I18N.check_all().is_empty());
         assert!(set_language("vi"));
         assert_eq!(t("File"), "Tệp");
+        assert_eq!(t("Table Design"), "Thiết kế bảng");
+        assert_eq!(t("Table Layout"), "Bố cục bảng");
+        assert_eq!(t("Picture Format"), "Định dạng ảnh");
         assert_eq!(tf("Page {page} of {count}", &[("page", "2"), ("count", "9")]), "Trang 2/9");
         assert!(set_language("en"));
         assert_eq!(t("File"), "File");

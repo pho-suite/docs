@@ -61,7 +61,7 @@ document editing surface until Back/File returns. The current implementation pre
 | Research ID | Backstage page | PHO Docs behaviour and slice |
 |---|---|---|
 | BK-01 | Home | **P4a** local overview, Back to document, quick Open/New; no cloud recents |
-| BK-02 | New | **P4a** Blank document (+ local sample); template gallery **P4b**; no online templates |
+| BK-02 | New | **P4a** Blank document (Open sample lives on Home/Open); template gallery **P4b**; no online templates |
 | BK-03 | Open | **P4a** local absolute path; Recent list; Browse/native picker **P4b**; cloud locations disabled/omitted |
 | BK-04 | Info | **P4a** name/path/Modified/Saved; **P4b** local Properties (title/author/subject/tags), Inspect Document summary, local Version History snapshots; Protect/encrypt local **P4c** or disabled with reason |
 | BK-05 | Save | **P4a** save to original path; untitled routes to Save As; SourceChanged refusal preserved |
@@ -378,3 +378,6 @@ any surfaced placeholder command is disabled with a P4b/P4c reason.
   shown yet; see roadmap.
 - Placement restore (`Store::in_memory()`), rich HTML/RTF clipboard, non-Linux handoff remain
   deferred as recorded in ARCHITECTURE §8; P0 blockers stay deferred (no P0 Go).
+- User open/Save As/Export and handoff paths reject the app state directories (`<state>/pho-docs`
+  and `<state>/pho-docs-new`), so a seed can never be overwritten/deleted through Save As; the
+  shared state root keeps its existing mode and relative config roots resolve to absolute paths.

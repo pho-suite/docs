@@ -162,14 +162,23 @@ impl Workspace {
         WindowMenu::new(&self.windows, |_, doc| Document { key: doc.session_id.clone(), name: doc.name.clone(), dirty: doc.is_dirty() })
     }
 
+    fn config_for_open(&self) -> Result<EngineConfig, EngineError> {
+        match &self.config_override {
+            Some(config) => Ok(config.clone()),
+            None => resolve_config(),
+        }
+    }
+
+    fn next_session_id(&mut self) -> String {
+        let id = format!("pho-docs-{}-{}", std::process::id(), self.next_session);
+        self.next_session = self.next_session.saturating_add(1);
+        id
+    }
+
     fn open_path(&mut self, path: &Path) -> Result<WindowId, EngineError> {
         let absolute = absolute_path(path)?;
-        let config = match &self.config_override {
-            Some(config) => config.clone(),
-            None => resolve_config()?,
-        };
-        let session_id = format!("pho-docs-{}-{}", std::process::id(), self.next_session);
-        self.next_session = self.next_session.saturating_add(1);
+        let config = self.config_for_open()?;
+        let session_id = self.next_session_id();
         let document = DocumentWindow::open(config, session_id, &absolute)?;
         let id = self.windows.open(document);
         self.root_status = None;
@@ -177,30 +186,30 @@ impl Workspace {
     }
 
     fn open_blank(&mut self) -> Result<WindowId, EngineError> {
-        let state = match &self.config_override {
-            Some(config) => config.state_root.clone(),
-            None => state_root()?,
-        };
-        let mut last_error = None;
-        for _ in 0..16 {
+        let config = self.config_for_open()?;
+        let state = pho_docs_engine::resolve_state_root(&config.state_root)?;
+        loop {
             let serial = self.next_untitled;
-            self.next_untitled = self.next_untitled.saturating_add(1);
+            self.next_untitled = serial.checked_add(1).ok_or_else(|| EngineError::InvalidDocument("new-document serial overflow".into()))?;
             match pho_docs_engine::create_blank_document(&state, serial) {
                 Ok(seed) => {
-                    let id = self.open_path(&seed)?;
-                    if let Some(document) = self.windows.get_mut(id) {
-                        document.mark_untitled(seed, serial);
+                    let session_id = self.next_session_id();
+                    match DocumentWindow::open_seed(config.clone(), session_id, &seed, serial) {
+                        Ok(document) => {
+                            let id = self.windows.open(document);
+                            self.root_status = Some(i18n::t("New blank document").to_owned());
+                            return Ok(id);
+                        }
+                        Err(error) => {
+                            let _ = std::fs::remove_file(&seed);
+                            return Err(error);
+                        }
                     }
-                    self.root_status = Some(i18n::t("New blank document").to_owned());
-                    return Ok(id);
                 }
-                Err(EngineError::Io(error)) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                    last_error = Some(EngineError::Io(error));
-                }
+                Err(EngineError::Io(error)) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(error) => return Err(error),
             }
         }
-        Err(last_error.unwrap_or_else(|| EngineError::InvalidDocument("could not allocate a blank document seed".into())))
     }
 
     fn open_input(&mut self) {
@@ -451,38 +460,42 @@ impl Workspace {
             });
         }
         for (id, action) in actions {
-            match action {
-                DocAction::Close => self.close_window(ctx, id),
-                DocAction::OpenPath(path) => match self.open_path(&path) {
-                    Ok(_) => {}
-                    Err(error) => {
-                        if let Some(document) = self.windows.get_mut(id) {
-                            show_open_error(document, error);
-                        }
-                    }
-                },
-                DocAction::NewBlank => {
-                    if let Err(error) = self.open_blank() {
-                        self.root_dialog = Some(open_error_notice(error));
-                    }
-                    ctx.request_repaint();
-                }
-                DocAction::Focus(target) => {
-                    let viewport = self.windows.get_mut(target).map(|document| {
-                        document.activate_once = false;
-                        document.viewport_id
-                    });
-                    if let Some(viewport) = viewport {
-                        self.windows.focus(target);
-                        ctx.send_viewport_cmd_to(viewport, egui::ViewportCommand::Focus);
-                    }
-                }
-            }
+            self.apply_doc_action(ctx, id, action);
         }
         if self.exit_requested && self.windows.is_empty() {
             self.exit_requested = false;
             self.exit_focus_sent = false;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    fn apply_doc_action(&mut self, ctx: &egui::Context, id: WindowId, action: DocAction) {
+        match action {
+            DocAction::Close => self.close_window(ctx, id),
+            DocAction::OpenPath(path) => match self.open_path(&path) {
+                Ok(_) => {}
+                Err(error) => {
+                    if let Some(document) = self.windows.get_mut(id) {
+                        show_open_error(document, error);
+                    }
+                }
+            },
+            DocAction::NewBlank => {
+                if let Err(error) = self.open_blank() {
+                    self.root_dialog = Some(open_error_notice(error));
+                }
+                ctx.request_repaint();
+            }
+            DocAction::Focus(target) => {
+                let viewport = self.windows.get_mut(target).map(|document| {
+                    document.activate_once = false;
+                    document.viewport_id
+                });
+                if let Some(viewport) = viewport {
+                    self.windows.focus(target);
+                    ctx.send_viewport_cmd_to(viewport, egui::ViewportCommand::Focus);
+                }
+            }
         }
     }
 
@@ -662,7 +675,8 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
             let state = CommandState::for_document(document);
             for tab in &contextual {
                 let reason = command_tooltip(tab.commands[0], state);
-                let response = ui.add_enabled_ui(false, |ui| button(ui, tab.label, Variant::GHOST));
+                let label = i18n::t(tab.label);
+                let response = ui.add_enabled_ui(false, |ui| button(ui, label, Variant::GHOST));
                 response.response.on_hover_text(reason);
             }
         });
@@ -779,15 +793,19 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         return Some(close);
     }
 
+    let mut canvas_action: Option<DocAction> = None;
     egui::CentralPanel::default().frame(egui::Frame::new().fill(tokens.surface)).show(ui, |ui| {
         if document.text_fallback {
             render_text_fallback(document, ui);
         } else {
-            render_canvas(document, ui);
+            canvas_action = render_canvas(document, ui);
         }
     });
 
     run_autosave_if_due(document, ui);
+    if let Some(action) = canvas_action {
+        return Some(action);
+    }
     if let Some(target) = window_focus {
         return Some(DocAction::Focus(target));
     }
@@ -1022,16 +1040,9 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
                 );
                 ui.add_space(theme::spacing::MD);
                 if button(ui, i18n::t("Generate PDF preview"), Variant::PRIMARY) {
-                    match state_root() {
-                        Ok(root) => {
-                            let preview = root.join(format!("print-preview-{}.pdf", document.session_id));
-                            if let Err(error) = document.generate_print_preview(&preview) {
-                                document.handle_error(error);
-                            }
-                        }
-                        Err(error) => {
-                            document.handle_error(error);
-                        }
+                    let preview = document.state_area_root().join(format!("print-preview-{}.pdf", document.session_id));
+                    if let Err(error) = document.generate_print_preview(&preview) {
+                        document.handle_error(error);
                     }
                 }
                 if button(ui, i18n::t("Export PDF…"), Variant::GHOST) {
@@ -1636,8 +1647,9 @@ fn render_text_fallback(document: &mut DocumentWindow, ui: &mut Ui) {
     });
 }
 
-fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) {
+fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction> {
     let ctx = ui.ctx().clone();
+    let mut doc_action: Option<DocAction> = None;
     egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
         let (extent_width, extent_height) = document.rendered_extent_px();
         let size = egui::vec2(extent_width as f32 * document.zoom, extent_height as f32 * document.zoom).max(egui::vec2(1.0, 1.0));
@@ -1646,7 +1658,7 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) {
 
         let blocked = document.close_dialog || document.dialog.is_some() || document.action_panel.is_some();
         if !blocked {
-            process_canvas_input(document, ui, rect);
+            doc_action = process_canvas_input(document, ui, rect);
         }
 
         let painter = ui.painter_at(rect);
@@ -1681,19 +1693,20 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) {
             }
         });
         if let Some(action) = menu_action {
-            let _ = apply_toolbar_action(document, action, &ctx);
+            let result = apply_toolbar_action(document, action, &ctx);
+            if result.is_some() {
+                doc_action = result;
+            }
         }
     });
+    doc_action
 }
 
-fn process_canvas_input(document: &mut DocumentWindow, ui: &mut Ui, rect: egui::Rect) {
+fn process_canvas_input(document: &mut DocumentWindow, ui: &mut Ui, rect: egui::Rect) -> Option<DocAction> {
     let events = ui.input(|input| input.events.clone());
     let shortcut = ui.input_mut(|input| crate::commands::SHORTCUT_COMMANDS.iter().copied().find(|command| consume_shortcut(input, *command)));
     if let Some(command) = shortcut {
-        if let Some(action) = toolbar_action_for_command(command) {
-            let _ = apply_toolbar_action(document, action, ui.ctx());
-        }
-        return;
+        return toolbar_action_for_command(command).and_then(|action| apply_toolbar_action(document, action, ui.ctx()));
     }
 
     for event in events {
@@ -1739,7 +1752,7 @@ fn process_canvas_input(document: &mut DocumentWindow, ui: &mut Ui, rect: egui::
         };
         if let Err(error) = result {
             document.handle_error(error);
-            return;
+            return None;
         }
     }
     if ui.input(|input| input.pointer.primary_down())
@@ -1750,10 +1763,11 @@ fn process_canvas_input(document: &mut DocumentWindow, ui: &mut Ui, rect: egui::
         let modifiers = mouse_modifiers(ui.input(|input| input.modifiers));
         if let Err(error) = document.send_mouse(MouseEventKind::Move, x, y, 1, 0, modifiers) {
             document.handle_error(error);
-            return;
+            return None;
         }
     }
     paint_if_needed(document);
+    None
 }
 
 /// While Find is open, canvas shortcuts/pointer keep working; only typed key/text/IME/paste
@@ -2228,6 +2242,12 @@ mod tests {
             assert!(!document.core_crashed);
             assert!(document.is_dirty());
             assert!(document.recovery_draft_exists());
+            let command_state = crate::commands::CommandState::for_document(document);
+            assert!(command_state.has_recovery_draft);
+            assert_eq!(
+                crate::commands::command_availability(crate::commands::CommandId::DiscardDraft, command_state),
+                crate::commands::Availability::Enabled
+            );
             assert!(!document.tiles.is_empty());
             document.save().unwrap_or_else(|error| panic!("save restored draft: {error}"));
             assert!(!document.recovery_draft_exists());
@@ -2262,6 +2282,12 @@ mod tests {
             assert!(document.autosave_if_due(Instant::now()).unwrap_or_else(|error| panic!("autosave 2: {error}")));
             document.discard_recovery_draft().unwrap_or_else(|error| panic!("discard dialog: {error}"));
             assert!(!document.recovery_draft_exists());
+            let command_state = crate::commands::CommandState::for_document(document);
+            assert!(!command_state.has_recovery_draft);
+            assert!(matches!(
+                crate::commands::command_availability(crate::commands::CommandId::DiscardDraft, command_state),
+                crate::commands::Availability::Disabled(_)
+            ));
         }
     }
     #[test]
@@ -2497,31 +2523,160 @@ mod tests {
         let dir = TestDir::new("new-blank");
         let mut workspace = Workspace::new(None, Some(dir.config()));
         let id = workspace.open_blank().unwrap_or_else(|error| panic!("blank: {error}"));
-        let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
-        assert!(document.is_untitled());
-        assert_eq!(document.name, "Untitled-1");
-        let seed = document.untitled_seed.clone().unwrap_or_else(|| panic!("untitled seed"));
-        assert_eq!(seed.file_name().and_then(|name| name.to_str()), Some("Untitled-1.rtf"));
-        assert!(seed.starts_with(dir.path().join("state").join("pho-docs-new")));
-        assert!(seed.exists());
-        assert_eq!(
-            fs::metadata(seed.parent().unwrap_or_else(|| panic!("parent"))).unwrap_or_else(|e| panic!("{e}")).permissions().mode() & 0o777,
-            0o700
-        );
-        assert_eq!(fs::metadata(&seed).unwrap_or_else(|e| panic!("{e}")).permissions().mode() & 0o777, 0o600);
-        assert!(fs::read(&seed).unwrap_or_default().starts_with(b"{\\rtf1"));
-        assert!(document.suggested_path(crate::document::PathPanelKind::SaveAs).ends_with("Untitled-1.odt"));
-        assert!(matches!(document.save(), Err(EngineError::InvalidDocument(_))), "new blank must use Save As");
-        document.insert_text("hello").unwrap_or_else(|error| panic!("edit: {error}"));
-        assert!(document.is_dirty());
+        let second_id = workspace.open_blank().unwrap_or_else(|error| panic!("second blank: {error}"));
+        let second_seed = {
+            let second = workspace.windows.get(second_id).unwrap_or_else(|| panic!("second window"));
+            assert!(second.is_untitled());
+            assert_eq!(second.name, "Untitled-2");
+            let seed = second.untitled_seed.clone().unwrap_or_else(|| panic!("second seed"));
+            assert_eq!(seed.file_name().and_then(|name| name.to_str()), Some("Untitled-2.rtf"));
+            assert!(seed.exists());
+            seed
+        };
+        let seed = {
+            let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+            assert!(document.is_untitled());
+            assert_eq!(document.name, "Untitled-1");
+            let seed = document.untitled_seed.clone().unwrap_or_else(|| panic!("untitled seed"));
+            assert_eq!(seed.file_name().and_then(|name| name.to_str()), Some("Untitled-1.rtf"));
+            assert!(seed.starts_with(dir.path().join("state").join("pho-docs-new")));
+            assert!(seed.exists());
+            assert_eq!(
+                fs::metadata(seed.parent().unwrap_or_else(|| panic!("parent"))).unwrap_or_else(|e| panic!("{e}")).permissions().mode() & 0o777,
+                0o700
+            );
+            assert_eq!(fs::metadata(&seed).unwrap_or_else(|e| panic!("{e}")).permissions().mode() & 0o777, 0o600);
+            assert!(fs::read(&seed).unwrap_or_default().starts_with(b"{\\rtf1"));
+            assert!(document.suggested_path(crate::document::PathPanelKind::SaveAs).ends_with("Untitled-1.odt"));
+            assert!(matches!(document.save(), Err(EngineError::InvalidDocument(_))), "new blank must use Save As");
+            seed
+        };
+        let second_before = fs::read(&second_seed).unwrap_or_default();
         let destination = dir.path().join("saved-new.odt");
-        document.save_as(&destination).unwrap_or_else(|error| panic!("save as: {error}"));
-        assert!(!document.is_untitled());
-        assert_eq!(document.name, "saved-new.odt");
-        assert_eq!(document.destination_display(), destination.to_string_lossy());
-        assert!(destination.is_file());
-        assert!(!seed.exists(), "untitled seed is removed after Save As");
-        assert!(!document.is_dirty());
+        {
+            let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+            document.insert_text("hello").unwrap_or_else(|error| panic!("edit: {error}"));
+            assert!(document.is_dirty());
+            assert!(matches!(document.save_as(&second_seed), Err(EngineError::UnsafePath(_))), "cannot overwrite another window's seed");
+            assert!(matches!(document.save_as(&seed), Err(EngineError::UnsafePath(_))), "cannot Save As onto the seed itself");
+            assert_eq!(fs::read(&second_seed).unwrap_or_default(), second_before);
+            assert!(seed.exists() && second_seed.exists());
+            document.save_as(&destination).unwrap_or_else(|error| panic!("save as: {error}"));
+            assert!(!document.is_untitled());
+            assert_eq!(document.name, "saved-new.odt");
+            assert_eq!(document.destination_display(), destination.to_string_lossy());
+            assert!(destination.is_file());
+            assert!(!seed.exists(), "untitled seed is removed after Save As");
+            assert!(!document.is_dirty());
+        }
+        let second = workspace.windows.get(second_id).unwrap_or_else(|| panic!("second window"));
+        assert!(second.is_untitled());
+        assert!(second_seed.exists());
+        drop(workspace);
+    }
+
+    #[test]
+    fn blank_new_scan_skips_existing_seeds_and_cleans_up_on_open_error() {
+        let dir = TestDir::new("new-scan");
+        let config = dir.config();
+        let seed_dir = config.state_root.join("pho-docs-new");
+        fs::create_dir_all(&seed_dir).unwrap_or_else(|e| panic!("{e}"));
+        for serial in 1..=20 {
+            fs::write(seed_dir.join(format!("Untitled-{serial}.rtf")), b"stale").unwrap_or_else(|e| panic!("{e}"));
+        }
+        let mut workspace = Workspace::new(None, Some(config.clone()));
+        let id = workspace.open_blank().unwrap_or_else(|error| panic!("blank after 20 seeds: {error}"));
+        let document = workspace.windows.get(id).unwrap_or_else(|| panic!("window"));
+        assert_eq!(document.name, "Untitled-21");
+        assert_eq!(document.untitled_seed.as_deref().and_then(|path| path.file_name()).and_then(|name| name.to_str()), Some("Untitled-21.rtf"));
+        drop(workspace);
+        for serial in 1..=20 {
+            assert!(seed_dir.join(format!("Untitled-{serial}.rtf")).is_file(), "pre-existing seeds are not deleted");
+        }
+        assert!(!seed_dir.join("Untitled-21.rtf").exists());
+
+        let missing_dir = TestDir::new("new-error");
+        let mut broken = missing_dir.config();
+        broken.bridge = missing_dir.path().join("missing-bridge");
+        let mut workspace = Workspace::new(None, Some(broken));
+        assert!(workspace.open_blank().is_err(), "missing bridge must fail");
+        let created = missing_dir.path().join("state").join("pho-docs-new");
+        let leftovers: Vec<_> = fs::read_dir(&created).map(|entries| entries.filter_map(Result::ok).collect()).unwrap_or_default();
+        assert!(leftovers.is_empty(), "failed open must not leave an orphan seed: {leftovers:?}");
+    }
+
+    #[test]
+    fn relative_config_state_root_is_absolute_for_seed_and_preview() {
+        let dir = TestDir::new("relative-root");
+        let unique = dir.path().file_name().and_then(|name| name.to_str()).unwrap_or("state").to_owned();
+        let relative = Path::new("target").join(unique);
+        let cwd = std::env::current_dir().unwrap_or_else(|error| panic!("{error}"));
+        let expected = cwd.join(&relative);
+        let mut config = dir.config();
+        config.state_root = relative;
+        let mut workspace = Workspace::new(None, Some(config));
+        let id = workspace.open_blank().unwrap_or_else(|error| panic!("relative blank: {error}"));
+        let seed = {
+            let document = workspace.windows.get(id).unwrap_or_else(|| panic!("window"));
+            let seed = document.untitled_seed.clone().unwrap_or_else(|| panic!("seed"));
+            assert!(seed.is_absolute());
+            assert!(seed.starts_with(expected.join("pho-docs-new")));
+            assert_eq!(document.state_area_root(), expected.as_path());
+            seed
+        };
+        let preview = workspace.windows.get(id).unwrap_or_else(|| panic!("window")).state_area_root().join("print-preview-relative.pdf");
+        document_check_preview(&mut workspace, id, &preview);
+        assert!(preview.is_absolute());
+        drop(workspace);
+        assert!(!preview.exists());
+        assert!(!seed.exists());
+        let _ = fs::remove_dir_all(&expected);
+    }
+
+    fn document_check_preview(workspace: &mut Workspace, id: WindowId, preview: &Path) {
+        let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        document.generate_print_preview(preview).unwrap_or_else(|error| panic!("preview: {error}"));
+        assert!(preview.is_file());
+    }
+
+    #[test]
+    fn ctrl_n_shortcut_opens_a_new_blank_window_through_workspace_action() {
+        let dir = TestDir::new("ctrl-n");
+        let mut workspace = Workspace::new(None, Some(dir.config()));
+        let path = dir.user_doc("doc.odt", source_bytes());
+        let id = workspace.open_path(&path).unwrap_or_else(|error| panic!("open: {error}"));
+        assert_eq!(workspace.windows.len(), 1);
+        let ctx = egui::Context::default();
+        ctx.set_fonts(egui::FontDefinitions::empty());
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 700.0))),
+            events: vec![egui::Event::Key {
+                key: egui::Key::N,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            }],
+            ..Default::default()
+        };
+        let mut action = None;
+        let mut output = ctx.run_ui(input, |ui| {
+            let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+            let rect = ui.max_rect();
+            action = process_canvas_input(document, ui, rect);
+        });
+        output.textures_delta.clear();
+        assert_eq!(action, Some(DocAction::NewBlank), "Ctrl+N must propagate NewBlank from the canvas shortcut");
+        workspace.apply_doc_action(&ctx, id, action.unwrap_or_else(|| panic!("action")));
+        assert_eq!(workspace.windows.len(), 2, "Ctrl+N opens a real new blank window");
+        let blank = workspace
+            .windows
+            .iter()
+            .find_map(|(window_id, document)| (window_id != id).then_some(document))
+            .unwrap_or_else(|| panic!("blank window"));
+        assert!(blank.is_untitled());
+        assert_eq!(blank.name, "Untitled-1");
+        assert!(blank.untitled_seed.as_ref().is_some_and(|seed| seed.is_file()));
         drop(workspace);
     }
 

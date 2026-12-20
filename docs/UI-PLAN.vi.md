@@ -57,7 +57,7 @@ soạn thảo tới khi Back/File quay lại. Code hiện giữ đúng luồng n
 | ID nghiên cứu | Trang Backstage | Hành vi PHO Docs và slice |
 |---|---|---|
 | BK-01 | Home | **P4a** tổng quan local, Back về tài liệu, Open/New nhanh; không recent cloud |
-| BK-02 | New | **P4a** Blank document (+ mẫu local); gallery mẫu **P4b**; không mẫu online |
+| BK-02 | New | **P4a** Blank document (Open sample nằm ở Home/Open); gallery mẫu **P4b**; không mẫu online |
 | BK-03 | Open | **P4a** đường dẫn tuyệt đối local; danh sách Recent; Browse/native picker **P4b**; cloud bỏ/disabled |
 | BK-04 | Info | **P4a** tên/đường dẫn/Modified/Saved; **P4b** Properties local (title/author/subject/tags), Inspect summary, Version History snapshot local; Protect/mã hoá local **P4c** hoặc disabled kèm lý do |
 | BK-05 | Save | **P4a** lưu vào đường gốc; untitled chuyển Save As; giữ từ chối SourceChanged |
@@ -367,3 +367,6 @@ placeholder nếu hiện đều disabled kèm lý do P4b/P4c.
   pane/dialog và view khác vẫn disabled placeholder kèm lý do hoặc chưa hiển thị; xem lộ trình.
 - Placement restore (`Store::in_memory()`), clipboard HTML/RTF giàu định dạng, handoff ngoài Linux
   vẫn để sau như ghi ở ARCHITECTURE §8; blocker P0 vẫn để sau (không claim P0 Go).
+- Đường mở/Save As/Export và handoff từ chối thư mục state của app (`<state>/pho-docs` và
+  `<state>/pho-docs-new`) để seed không bị ghi đè/xoá qua Save As; state root dùng chung giữ nguyên
+  mode hiện có và state root tương đối trong config được resolve thành tuyệt đối.

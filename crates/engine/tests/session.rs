@@ -245,16 +245,15 @@ fn txt_save_utf8_and_permissions_preserved_on_overwrite() {
 fn blank_document_seed_is_private_and_new() {
     let dir = TestDir::new("blank");
     let state = dir.path().join("state");
+    fs::create_dir_all(&state).unwrap_or_else(|error| panic!("{error}"));
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o755)).unwrap_or_else(|error| panic!("{error}"));
     let path = pho_docs_engine::create_blank_document(&state, 1).unwrap_or_else(|error| panic!("blank: {error}"));
     let parent = path.parent().unwrap_or_else(|| panic!("parent"));
     assert_eq!(path.file_name().and_then(|name| name.to_str()), Some("Untitled-1.rtf"));
     assert!(fs::read(&path).unwrap_or_default().starts_with(b"{\\rtf1"));
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(fs::metadata(parent).unwrap_or_else(|e| panic!("{e}")).permissions().mode() & 0o777, 0o700);
-        assert_eq!(fs::metadata(&path).unwrap_or_else(|e| panic!("{e}")).permissions().mode() & 0o777, 0o600);
-    }
+    assert_eq!(fs::metadata(&state).unwrap_or_else(|e| panic!("{e}")).permissions().mode() & 0o777, 0o755, "shared state root mode must not change");
+    assert_eq!(fs::metadata(parent).unwrap_or_else(|e| panic!("{e}")).permissions().mode() & 0o777, 0o700);
+    assert_eq!(fs::metadata(&path).unwrap_or_else(|e| panic!("{e}")).permissions().mode() & 0o777, 0o600);
     assert!(
         matches!(pho_docs_engine::create_blank_document(&state, 1), Err(EngineError::Io(error)) if error.kind() == std::io::ErrorKind::AlreadyExists)
     );
@@ -262,6 +261,28 @@ fn blank_document_seed_is_private_and_new() {
     symlink(&state, &link).unwrap_or_else(|error| panic!("symlink: {error}"));
     let error = pho_docs_engine::create_blank_document(&link, 2).err().unwrap_or_else(|| panic!("symlink state must fail"));
     assert!(matches!(error, EngineError::Io(_) | EngineError::UnsafePath(_)), "{error}");
+
+    let resolved = pho_docs_engine::resolve_state_root(Path::new("relative-state")).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(resolved, std::env::current_dir().unwrap_or_else(|error| panic!("{error}")).join("relative-state"));
+    assert!(matches!(pho_docs_engine::resolve_state_root(Path::new("../escape")), Err(EngineError::UnsafePath(_))));
+    assert!(matches!(pho_docs_engine::resolve_state_root(&state.join("x/../y")), Err(EngineError::UnsafePath(_))));
+
+    // Seed paths are blocked for user open/Save As (including another window's seed) and cannot be overwritten/deleted.
+    let mut config = dir.config();
+    config.state_root = state.clone();
+    assert!(matches!(Session::open(config.clone(), "sess-open-seed", &path), Err(EngineError::UnsafePath(_))));
+    let other_seed = pho_docs_engine::create_blank_document(&state, 2).unwrap_or_else(|error| panic!("{error}"));
+    let doc = dir.user_doc("doc.odt", source_bytes());
+    let mut session = Session::open(config.clone(), "sess-save-seed", &doc).unwrap_or_else(|error| panic!("open: {error}"));
+    let original = fs::read(&other_seed).unwrap_or_default();
+    assert!(matches!(session.save_as(&other_seed), Err(EngineError::UnsafePath(_))));
+    assert!(matches!(session.save_as(&path), Err(EngineError::UnsafePath(_))));
+    assert_eq!(fs::read(&other_seed).unwrap_or_default(), original, "another seed must stay untouched");
+    assert!(path.is_file());
+    let mut own = Session::open_seed(config, "sess-open-own-seed", &path).unwrap_or_else(|error| panic!("open seed: {error}"));
+    assert_eq!(own.state_root(), state.as_path());
+    assert!(matches!(own.save(), Err(EngineError::UnsafePath(_))), "engine save must refuse seed overwrite");
+    assert!(path.is_file());
 }
 
 #[test]
