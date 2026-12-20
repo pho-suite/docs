@@ -15,7 +15,10 @@ use pho_ui::shell::embed::CloseDecision;
 use pho_ui::style::Variant;
 use pho_window::{Document, WindowId, WindowList, WindowMenu};
 
-use crate::document::{AUTOSAVE_DELAY, BackstagePage, DocumentWindow, Notice, PathPanelKind, RibbonTab, TWIPS_PER_PIXEL, key_edits, lok_key_code};
+use crate::document::{
+    AUTOSAVE_DELAY, Alignment, BackstagePage, DocumentWindow, FONT_FAMILIES, HIGHLIGHTS, LineSpacing, Notice, ParagraphStyle, PathPanelKind,
+    RibbonTab, TEXT_COLORS, TWIPS_PER_PIXEL, key_edits, lok_key_code,
+};
 use crate::i18n;
 use crate::theme;
 
@@ -392,8 +395,20 @@ enum ToolbarAction {
     Bold,
     Italic,
     Underline,
+    Strikeout,
+    GrowFont,
+    ShrinkFont,
+    FontName(&'static str),
+    FontColor(&'static str, i64),
+    Highlight(&'static str, i64),
+    Align(Alignment),
+    Bullet,
+    Numbering,
+    Style(ParagraphStyle),
+    LineSpacing(LineSpacing),
     ZoomOut,
     ZoomIn,
+    ZoomReset,
     DiscardDraft,
 }
 
@@ -459,75 +474,30 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     // Ribbon tab row: File opens Backstage; other tabs select the ribbon.
     egui::Panel::top(("pho-docs-doc-tabs", &document.session_id)).exact_size(theme::size::TAB_BAR).show_separator_line(true).show(ui, |ui| {
         ui.horizontal_centered(|ui| {
-            if button(ui, i18n::t("File"), Variant::GHOST) {
+            let file_label = if document.key_tips { format!("{} [F]", i18n::t("File")) } else { i18n::t("File").to_owned() };
+            if button(ui, &file_label, Variant::GHOST) {
                 backstage_request = Some(BackstagePage::Home);
             }
             for tab in RibbonTab::ALL {
                 let variant = if tab == active_tab { Variant::PRIMARY } else { Variant::GHOST };
-                if button(ui, tab.label(), variant) {
+                let label = if document.key_tips { format!("{} [{}]", tab.label(), tab_key(tab)) } else { tab.label().to_owned() };
+                if button(ui, &label, variant) {
                     tab_request = Some(tab);
                 }
             }
         });
     });
 
-    // Ribbon body: Home carries the working prototype commands; other tabs are frames for P3/P4.
+    // Ribbon body: Home is the working Office-style editing ribbon; other tabs are frames for P3b/P4.
     egui::Panel::top(("pho-docs-doc-ribbon", &document.session_id)).exact_size(theme::size::RIBBON).show_separator_line(true).show(ui, |ui| {
         ui.add_space(theme::spacing::XS);
         match active_tab {
-            RibbonTab::Home => {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(i18n::t("Home")).strong().color(tokens.text_primary));
-                    if button(ui, i18n::t("Bold"), Variant::GHOST) {
-                        toolbar = Some(ToolbarAction::Bold);
-                    }
-                    if button(ui, i18n::t("Italic"), Variant::GHOST) {
-                        toolbar = Some(ToolbarAction::Italic);
-                    }
-                    if button(ui, i18n::t("Underline"), Variant::GHOST) {
-                        toolbar = Some(ToolbarAction::Underline);
-                    }
-                    ui.separator();
-                    if button(ui, i18n::t("Cut"), Variant::GHOST) {
-                        toolbar = Some(ToolbarAction::Cut);
-                    }
-                    if button(ui, i18n::t("Copy"), Variant::GHOST) {
-                        toolbar = Some(ToolbarAction::Copy);
-                    }
-                    if button(ui, i18n::t("Paste"), Variant::GHOST) {
-                        toolbar = Some(ToolbarAction::Paste);
-                    }
-                    if button(ui, i18n::t("Select All"), Variant::GHOST) {
-                        toolbar = Some(ToolbarAction::SelectAll);
-                    }
-                    ui.separator();
-                    if button(ui, i18n::t("Undo"), Variant::GHOST) {
-                        toolbar = Some(ToolbarAction::Undo);
-                    }
-                    if button(ui, i18n::t("Redo"), Variant::GHOST) {
-                        toolbar = Some(ToolbarAction::Redo);
-                    }
-                    ui.separator();
-                    if button(ui, i18n::t("Zoom out"), Variant::GHOST) {
-                        toolbar = Some(ToolbarAction::ZoomOut);
-                    }
-                    let percent = (document.zoom * 100.0).round() as i32;
-                    let percent_text = percent.to_string();
-                    ui.label(i18n::tf("Zoom {percent}%", &[("percent", &percent_text)]));
-                    if button(ui, i18n::t("Zoom in"), Variant::GHOST) {
-                        toolbar = Some(ToolbarAction::ZoomIn);
-                    }
-                    if document.recovery_draft_exists() && button(ui, i18n::t("Discard recovery draft"), Variant::GHOST) {
-                        toolbar = Some(ToolbarAction::DiscardDraft);
-                    }
-                });
-                ui.label(RichText::new(i18n::t("Full ribbon commands and contextual tabs are planned for P3/P4.")).color(tokens.text_secondary));
-            }
+            RibbonTab::Home => home_ribbon(document, ui, &mut toolbar),
             tab => {
                 ui.label(RichText::new(tab.label()).strong().color(tokens.text_primary));
                 ui.label(
                     RichText::new(i18n::tf(
-                        "The {tab} ribbon is planned for P3/P4. Home has the working prototype commands.",
+                        "The {tab} ribbon is planned for P3b/P4. Home has the working editing commands.",
                         &[("tab", tab.label())],
                     ))
                     .color(tokens.text_secondary),
@@ -556,19 +526,28 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         return None;
     }
 
-    // Status bar: status, page, words, zoom, language and dirty state.
+    // Status bar: status, real LOK page/word callbacks, real zoom controls, language and dirty state.
     egui::Panel::bottom(("pho-docs-doc-status", &document.session_id)).exact_size(theme::size::STATUS_BAR).show_separator_line(true).show(ui, |ui| {
         ui.horizontal_centered(|ui| {
             let status = document.status.clone().unwrap_or_else(|| i18n::t("Ready").to_owned());
             ui.label(status);
             ui.separator();
-            ui.label(i18n::tf("Page {page} of {count}", &[("page", "1"), ("count", "1")]));
+            let page = document.page_number.map_or_else(|| "—".to_owned(), |page| page.to_string());
+            ui.label(i18n::tf("Page {page}", &[("page", &page)]));
             ui.separator();
-            ui.label(i18n::t("Words: —"));
+            let words = document.word_count.map_or_else(|| "—".to_owned(), |words| words.to_string());
+            ui.label(i18n::tf("Words: {count}", &[("count", &words)]));
             ui.separator();
             let percent = (document.zoom * 100.0).round() as i32;
             let percent_text = percent.to_string();
             ui.label(i18n::tf("Zoom {percent}%", &[("percent", &percent_text)]));
+            let reset = Button::new("100%").variant(Variant::GHOST).size(ControlSize::Sm).show(ui);
+            let reset_clicked = reset.clicked();
+            reset.response.on_hover_text(i18n::t("Reset zoom"));
+            if reset_clicked {
+                document.zoom = 1.0;
+                ui.ctx().request_repaint();
+            }
             ui.separator();
             let language = i18n::language();
             let next_language = if language == "vi" { "en" } else { "vi" };
@@ -867,15 +846,30 @@ fn apply_toolbar_action(document: &mut DocumentWindow, action: ToolbarAction, ct
             ctx.send_viewport_cmd_to(document.viewport_id, egui::ViewportCommand::RequestPaste);
         }
         ToolbarAction::SelectAll => run_command(document, ".uno:SelectAll", None),
-        ToolbarAction::Bold => run_command(document, ".uno:Bold", Some(bool_args("Bold", true))),
-        ToolbarAction::Italic => run_command(document, ".uno:Italic", Some(bool_args("Italic", true))),
-        ToolbarAction::Underline => run_command(document, ".uno:Underline", Some(bool_args("Underline", true))),
+        ToolbarAction::Bold => after_format(document, |d| d.toggle_bold()),
+        ToolbarAction::Italic => after_format(document, |d| d.toggle_italic()),
+        ToolbarAction::Underline => after_format(document, |d| d.toggle_underline()),
+        ToolbarAction::Strikeout => after_format(document, |d| d.toggle_strikeout()),
+        ToolbarAction::GrowFont => after_format(document, |d| d.grow_font()),
+        ToolbarAction::ShrinkFont => after_format(document, |d| d.shrink_font()),
+        ToolbarAction::FontName(name) => after_format(document, |d| d.set_font_name(name)),
+        ToolbarAction::FontColor(label, value) => after_format(document, |d| d.set_font_color(label, value)),
+        ToolbarAction::Highlight(label, value) => after_format(document, |d| d.set_highlight(label, value)),
+        ToolbarAction::Align(alignment) => after_format(document, |d| d.set_alignment(alignment)),
+        ToolbarAction::Bullet => after_format(document, |d| d.toggle_bullet()),
+        ToolbarAction::Numbering => after_format(document, |d| d.toggle_numbering()),
+        ToolbarAction::Style(style) => after_format(document, |d| d.apply_paragraph_style(style)),
+        ToolbarAction::LineSpacing(spacing) => after_format(document, |d| d.apply_line_spacing(spacing)),
         ToolbarAction::ZoomOut => {
             document.zoom = (document.zoom - 0.1).max(0.5);
             ctx.request_repaint();
         }
         ToolbarAction::ZoomIn => {
             document.zoom = (document.zoom + 0.1).min(3.0);
+            ctx.request_repaint();
+        }
+        ToolbarAction::ZoomReset => {
+            document.zoom = 1.0;
             ctx.request_repaint();
         }
         ToolbarAction::DiscardDraft => {
@@ -895,10 +889,6 @@ fn run_command(document: &mut DocumentWindow, command: &str, args: Option<String
     }
 }
 
-fn bool_args(property: &str, value: bool) -> String {
-    format!("{{\"{property}\":{{\"type\":\"boolean\",\"value\":\"{value}\"}}}}")
-}
-
 fn paint_if_needed(document: &mut DocumentWindow) {
     if document.needs_paint
         && !document.core_crashed
@@ -906,6 +896,157 @@ fn paint_if_needed(document: &mut DocumentWindow) {
     {
         document.handle_error(error);
     }
+}
+
+fn after_format(document: &mut DocumentWindow, change: impl FnOnce(&mut DocumentWindow) -> Result<(), EngineError>) {
+    if let Err(error) = change(document) {
+        document.handle_error(error);
+    } else {
+        paint_if_needed(document);
+    }
+}
+
+fn tab_key(tab: RibbonTab) -> char {
+    match tab {
+        RibbonTab::Home => 'H',
+        RibbonTab::Insert => 'I',
+        RibbonTab::Layout => 'L',
+        RibbonTab::References => 'R',
+        RibbonTab::Review => 'E',
+        RibbonTab::View => 'V',
+    }
+}
+
+fn toggled(ui: &mut Ui, label: &str, active: bool) -> bool {
+    button(ui, label, if active { Variant::PRIMARY } else { Variant::GHOST })
+}
+
+fn home_ribbon(document: &mut DocumentWindow, ui: &mut Ui, toolbar: &mut Option<ToolbarAction>) {
+    let tokens = theme::tokens(ui);
+    // Row 1: font family, relative size, character toggles, colours.
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(i18n::t("Font")).color(tokens.text_secondary));
+        egui::ComboBox::from_id_salt(("pho-docs-font-family", &document.session_id)).selected_text(document.format.font_name).show_ui(ui, |ui| {
+            for font in FONT_FAMILIES {
+                if ui.selectable_label(document.format.font_name == font, font).clicked() {
+                    *toolbar = Some(ToolbarAction::FontName(font));
+                }
+            }
+        });
+        if button(ui, i18n::t("Increase font size"), Variant::GHOST) {
+            *toolbar = Some(ToolbarAction::GrowFont);
+        }
+        if button(ui, i18n::t("Decrease font size"), Variant::GHOST) {
+            *toolbar = Some(ToolbarAction::ShrinkFont);
+        }
+        ui.separator();
+        if toggled(ui, i18n::t("Bold"), document.format.bold) {
+            *toolbar = Some(ToolbarAction::Bold);
+        }
+        if toggled(ui, i18n::t("Italic"), document.format.italic) {
+            *toolbar = Some(ToolbarAction::Italic);
+        }
+        if toggled(ui, i18n::t("Underline"), document.format.underline) {
+            *toolbar = Some(ToolbarAction::Underline);
+        }
+        if toggled(ui, i18n::t("Strikethrough"), document.format.strikeout) {
+            *toolbar = Some(ToolbarAction::Strikeout);
+        }
+        ui.separator();
+        ui.label(RichText::new(i18n::t("Text colour")).color(tokens.text_secondary));
+        egui::ComboBox::from_id_salt(("pho-docs-text-color", &document.session_id)).selected_text(i18n::t(document.format.text_color)).show_ui(
+            ui,
+            |ui| {
+                for (label, value) in TEXT_COLORS {
+                    if ui.selectable_label(document.format.text_color == label, i18n::t(label)).clicked() {
+                        *toolbar = Some(ToolbarAction::FontColor(label, value));
+                    }
+                }
+            },
+        );
+        ui.label(RichText::new(i18n::t("Highlight")).color(tokens.text_secondary));
+        egui::ComboBox::from_id_salt(("pho-docs-highlight", &document.session_id)).selected_text(i18n::t(document.format.highlight)).show_ui(
+            ui,
+            |ui| {
+                for (label, value) in HIGHLIGHTS {
+                    if ui.selectable_label(document.format.highlight == label, i18n::t(label)).clicked() {
+                        *toolbar = Some(ToolbarAction::Highlight(label, value));
+                    }
+                }
+            },
+        );
+    });
+    // Row 2: paragraph alignment, lists, styles gallery, line spacing and clipboard/undo/zoom.
+    ui.horizontal_wrapped(|ui| {
+        for alignment in [Alignment::Left, Alignment::Center, Alignment::Justify] {
+            if toggled(ui, alignment.label(), document.format.alignment == alignment) {
+                *toolbar = Some(ToolbarAction::Align(alignment));
+            }
+        }
+        ui.separator();
+        if button(ui, i18n::t("Bullets"), Variant::GHOST) {
+            *toolbar = Some(ToolbarAction::Bullet);
+        }
+        if button(ui, i18n::t("Numbering"), Variant::GHOST) {
+            *toolbar = Some(ToolbarAction::Numbering);
+        }
+        ui.separator();
+        ui.label(RichText::new(i18n::t("Styles")).color(tokens.text_secondary));
+        egui::ComboBox::from_id_salt(("pho-docs-style", &document.session_id)).selected_text(document.format.style.label()).show_ui(ui, |ui| {
+            for style in ParagraphStyle::ALL {
+                if ui.selectable_label(document.format.style == style, style.label()).clicked() {
+                    *toolbar = Some(ToolbarAction::Style(style));
+                }
+            }
+        });
+        ui.label(RichText::new(i18n::t("Line spacing")).color(tokens.text_secondary));
+        egui::ComboBox::from_id_salt(("pho-docs-line-spacing", &document.session_id)).selected_text(document.format.line_spacing.label()).show_ui(
+            ui,
+            |ui| {
+                for spacing in LineSpacing::ALL {
+                    if ui.selectable_label(document.format.line_spacing == spacing, spacing.label()).clicked() {
+                        *toolbar = Some(ToolbarAction::LineSpacing(spacing));
+                    }
+                }
+            },
+        );
+        ui.separator();
+        if button(ui, i18n::t("Cut"), Variant::GHOST) {
+            *toolbar = Some(ToolbarAction::Cut);
+        }
+        if button(ui, i18n::t("Copy"), Variant::GHOST) {
+            *toolbar = Some(ToolbarAction::Copy);
+        }
+        if button(ui, i18n::t("Paste"), Variant::GHOST) {
+            *toolbar = Some(ToolbarAction::Paste);
+        }
+        if button(ui, i18n::t("Select All"), Variant::GHOST) {
+            *toolbar = Some(ToolbarAction::SelectAll);
+        }
+        ui.separator();
+        if button(ui, i18n::t("Undo"), Variant::GHOST) {
+            *toolbar = Some(ToolbarAction::Undo);
+        }
+        if button(ui, i18n::t("Redo"), Variant::GHOST) {
+            *toolbar = Some(ToolbarAction::Redo);
+        }
+        ui.separator();
+        if button(ui, i18n::t("Zoom out"), Variant::GHOST) {
+            *toolbar = Some(ToolbarAction::ZoomOut);
+        }
+        let percent = (document.zoom * 100.0).round() as i32;
+        let percent_text = percent.to_string();
+        ui.label(i18n::tf("Zoom {percent}%", &[("percent", &percent_text)]));
+        if button(ui, i18n::t("Zoom in"), Variant::GHOST) {
+            *toolbar = Some(ToolbarAction::ZoomIn);
+        }
+        if button(ui, i18n::t("Reset zoom"), Variant::GHOST) {
+            *toolbar = Some(ToolbarAction::ZoomReset);
+        }
+        if document.recovery_draft_exists() && button(ui, i18n::t("Discard recovery draft"), Variant::GHOST) {
+            *toolbar = Some(ToolbarAction::DiscardDraft);
+        }
+    });
 }
 
 fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) {
@@ -935,6 +1076,25 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) {
         }
         if response.clicked() {
             response.request_focus();
+        }
+        let mut menu_action: Option<ToolbarAction> = None;
+        response.context_menu(|ui| {
+            ui.label(RichText::new(i18n::t("Clipboard")).strong());
+            if button(ui, i18n::t("Cut"), Variant::GHOST) {
+                menu_action = Some(ToolbarAction::Cut);
+            }
+            if button(ui, i18n::t("Copy"), Variant::GHOST) {
+                menu_action = Some(ToolbarAction::Copy);
+            }
+            if button(ui, i18n::t("Paste"), Variant::GHOST) {
+                menu_action = Some(ToolbarAction::Paste);
+            }
+            if button(ui, i18n::t("Select All"), Variant::GHOST) {
+                menu_action = Some(ToolbarAction::SelectAll);
+            }
+        });
+        if let Some(action) = menu_action {
+            let _ = apply_toolbar_action(document, action, &ctx);
         }
     });
 }
@@ -973,6 +1133,23 @@ fn process_canvas_input(document: &mut DocumentWindow, ui: &mut Ui, rect: egui::
     }
 
     for event in events {
+        if let egui::Event::Key { key, pressed: true, modifiers, .. } = &event {
+            if matches!(key, egui::Key::AltLeft | egui::Key::AltRight) {
+                document.toggle_key_tips();
+                ui.ctx().request_repaint();
+                continue;
+            }
+            if document.key_tips && modifiers.alt && key_tip_action(document, *key) {
+                document.key_tips = false;
+                ui.ctx().request_repaint();
+                continue;
+            }
+            if document.key_tips && matches!(key, egui::Key::Escape) {
+                document.key_tips = false;
+                ui.ctx().request_repaint();
+                continue;
+            }
+        }
         let result = match event {
             egui::Event::Text(text) if !text.is_empty() => document.insert_text(&text),
             egui::Event::Ime(egui::ImeEvent::Commit(text)) => document.insert_text(&text),
@@ -1010,6 +1187,20 @@ fn process_canvas_input(document: &mut DocumentWindow, ui: &mut Ui, rect: egui::
         }
     }
     paint_if_needed(document);
+}
+
+fn key_tip_action(document: &mut DocumentWindow, key: egui::Key) -> bool {
+    match key {
+        egui::Key::F => document.open_backstage(BackstagePage::Home),
+        egui::Key::H => document.active_tab = RibbonTab::Home,
+        egui::Key::I => document.active_tab = RibbonTab::Insert,
+        egui::Key::L => document.active_tab = RibbonTab::Layout,
+        egui::Key::R => document.active_tab = RibbonTab::References,
+        egui::Key::E => document.active_tab = RibbonTab::Review,
+        egui::Key::V => document.active_tab = RibbonTab::View,
+        _ => return false,
+    }
+    true
 }
 
 fn twips_from_pos(origin: egui::Pos2, pos: egui::Pos2, zoom: f32) -> (i32, i32) {
@@ -1242,6 +1433,8 @@ mod tests {
 
     use pho_docs_engine::EngineError;
     use pho_docs_protocol::{KeyEventKind, MouseEventKind, ProtocolError};
+
+    use crate::document::{bool_args, long_args};
 
     use super::*;
 
@@ -1476,5 +1669,66 @@ mod tests {
             document.discard_recovery_draft().unwrap_or_else(|error| panic!("discard dialog: {error}"));
             assert!(!document.recovery_draft_exists());
         }
+    }
+    #[test]
+    fn format_state_callbacks_toggles_word_count_and_key_tips() {
+        let dir = TestDir::new("format");
+        let mut workspace = Workspace::new(None, Some(dir.config()));
+        let path = dir.user_doc("format.odt", source_bytes());
+        let id = workspace.open_path(&path).unwrap_or_else(|error| panic!("open: {error}"));
+        let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        assert_eq!(document.format, crate::document::FormatState::default());
+        assert_eq!(document.word_count, None);
+
+        document.toggle_bold().unwrap_or_else(|error| panic!("bold: {error}"));
+        assert!(document.format.bold);
+        document.toggle_bold().unwrap_or_else(|error| panic!("bold off: {error}"));
+        assert!(!document.format.bold);
+        // LOK state callbacks drive the same toggle state (two-way sync).
+        document.send_command(".uno:Bold", Some(bool_args("Bold", true))).unwrap_or_else(|error| panic!("bold callback: {error}"));
+        assert!(document.format.bold);
+        document.send_command(".uno:Italic", Some(bool_args("Italic", true))).unwrap_or_else(|error| panic!("italic callback: {error}"));
+        assert!(document.format.italic);
+        document.toggle_strikeout().unwrap_or_else(|error| panic!("strike: {error}"));
+        assert!(document.format.strikeout);
+        document.set_font_name("Noto Sans Math").unwrap_or_else(|error| panic!("font: {error}"));
+        assert_eq!(document.format.font_name, "Noto Sans Math");
+        document.set_font_color("Red", 0xFF0000).unwrap_or_else(|error| panic!("color: {error}"));
+        assert_eq!(document.format.text_color, "Red");
+        document.set_highlight("Yellow", 0xFFFF00).unwrap_or_else(|error| panic!("highlight: {error}"));
+        assert_eq!(document.format.highlight, "Yellow");
+        document.grow_font().unwrap_or_else(|error| panic!("grow: {error}"));
+        document.shrink_font().unwrap_or_else(|error| panic!("shrink: {error}"));
+        document.set_alignment(Alignment::Center).unwrap_or_else(|error| panic!("align: {error}"));
+        assert_eq!(document.format.alignment, Alignment::Center);
+        document.toggle_bullet().unwrap_or_else(|error| panic!("bullet: {error}"));
+        assert!(document.format.bullet);
+        document.apply_paragraph_style(ParagraphStyle::Heading1).unwrap_or_else(|error| panic!("style: {error}"));
+        assert_eq!(document.format.style, ParagraphStyle::Heading1);
+        document.apply_line_spacing(LineSpacing::OneAndHalf).unwrap_or_else(|error| panic!("spacing: {error}"));
+        assert_eq!(document.format.line_spacing, LineSpacing::OneAndHalf);
+        document.toggle_numbering().unwrap_or_else(|error| panic!("numbering: {error}"));
+        assert!(document.format.numbering);
+        assert!(!document.format.bullet);
+        document.send_command(".uno:FontColor", Some(long_args("FontColor", 0xFF0000))).unwrap_or_else(|error| panic!("color callback: {error}"));
+        assert_eq!(document.format.text_color, "Red");
+        document
+            .send_command(".uno:CharBackColor", Some(long_args("CharBackColor", -1)))
+            .unwrap_or_else(|error| panic!("highlight clear callback: {error}"));
+        assert_eq!(document.format.highlight, "None");
+        document.send_command(".uno:FontColor", Some(long_args("FontColor", 0xFF0000))).unwrap_or_else(|error| panic!("color dirty: {error}"));
+        assert!(document.is_dirty());
+
+        document.send_command(".uno:SelectAll", None).unwrap_or_else(|error| panic!("select all: {error}"));
+        assert_eq!(document.word_count, Some(17));
+        assert_eq!(document.char_count, Some(114));
+        assert_eq!(document.page_number, Some(1));
+
+        assert!(!document.key_tips);
+        document.toggle_key_tips();
+        assert!(document.key_tips);
+        assert_eq!(tab_key(RibbonTab::References), 'R');
+        assert!(key_tip_action(document, egui::Key::I));
+        assert_eq!(document.active_tab, RibbonTab::Insert);
     }
 }

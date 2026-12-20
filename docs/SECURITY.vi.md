@@ -2,7 +2,7 @@
 
 **English:** [SECURITY.en.md](SECURITY.en.md)
 
-**Cập nhật:** 2026-12-20. **Trạng thái:** mô hình kèm nguyên mẫu P2 slice 3c; đã có scaffold UI P1 và P2 slice 1–3c (protocol, supervisor, bridge, Rust engine safe open/save/recovery/restart, vertical slice UI đa cửa sổ + tile canvas + clipboard văn bản). Threat model của PHO
+**Cập nhật:** 2026-12-20. **Trạng thái:** mô hình kèm nguyên mẫu P3 slice a; đã có scaffold UI P1, P2 slice 1–3c và P3 slice a (ribbon Home, schema `.uno:*` chặt, đồng bộ callback, key tip/context menu/đếm từ+zoom thật). Threat model của PHO
 Docs, các bất biến phải giữ và nhóm abuse case để test. Quy trình làm việc ở
 [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md); báo lỗi bảo mật ở [`SECURITY.md`](../SECURITY.md) (tiếng
 Anh); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).
@@ -148,7 +148,7 @@ Anh); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).
 
 ## 5. Việc cần cải thiện đã biết
 
-Đã có scaffold UI P1 và P2 slice 1–3c. Profile config của bridge tắt macro, Python runtime,
+Đã có scaffold UI P1, P2 slice 1–3c và P3 slice a. P3 slice a giữ allowlist `.uno:*` chặt: lệnh không args từ chối mọi args; boolean chỉ đúng true/false; CharFontName.FamilyName chỉ [A-Za-z0-9 ._-]{1,128}; màu thập phân 0..=16777215 (CharBackColor thêm -1 để xoá); StyleApply whitelist chính xác cặp ParagraphStyles/NumberingStyles; các lệnh crash hoặc bị bỏ qua trong smoke LOK ghim (RightPara, SpacePara2, RemoveBullets, SpacePara115, DefaultNumbering, FontHeight tuyệt đối) bị loại. UI parse state callback cho toggle hai chiều và đếm từ/trang; payload lạ bị bỏ. Test âm bao sai kiểu, ký tự font xấu, màu vượt range, args trên lệnh không args và lệnh cấm; smoke bridge so baseline với ODT/PDF: Bold/Italic/Underline/Strikeout, font STIXGeneral, màu đỏ/vàng, xoá highlight bằng -1, căn giữa, giãn 150%, Grow, style Title/Standard, list bullet/số (Numbering 123). Giới hạn P3a: chọn Shift+mũi tên/Home/End, text fallback AccessKit, smoke cửa sổ thứ hai/restore và handoff là P3b. Profile config của bridge tắt macro, Python runtime,
 active content (OLE/DDE), OLE automation và file locking; lệnh `.uno:*` phải qua allowlist và
 arg schema; file bị giới hạn trong session dir và cap tile/arg/frame được thực thi. `crates/engine`
 thực thi open-first copy không follow symlink, baseline identity+hash, từ chối `SourceChanged`,

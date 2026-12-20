@@ -92,6 +92,62 @@ while True:
             raise SystemExit(9)
         if command == ".uno:TestStateTruncated":
             truncated_state = True
+        if command in (".uno:Bold", ".uno:Italic", ".uno:Underline", ".uno:Strikeout"):
+            prop = command.split(":", 1)[1]
+            value = "true"
+            raw = message.get("args")
+            if isinstance(raw, str):
+                try:
+                    value = json.loads(raw).get(prop, {}).get("value", "true")
+                except Exception:
+                    value = "true"
+            send({"type": "callback", "kind": "LOK_CALLBACK_STATE_CHANGED", "payload": f".uno:{prop}={value}"}, kind=2)
+        elif command == ".uno:CharFontName":
+            raw = message.get("args")
+            value = "Noto Sans"
+            if isinstance(raw, str):
+                try:
+                    value = json.loads(raw).get("CharFontName.FamilyName", {}).get("value", value)
+                except Exception:
+                    pass
+            send({"type": "callback", "kind": "LOK_CALLBACK_STATE_CHANGED", "payload": f".uno:CharFontName={value}"}, kind=2)
+        elif command == ".uno:FontColor":
+            raw = message.get("args")
+            value = "0"
+            if isinstance(raw, str):
+                try:
+                    value = json.loads(raw).get("FontColor", {}).get("value", value)
+                except Exception:
+                    pass
+            send({"type": "callback", "kind": "LOK_CALLBACK_STATE_CHANGED", "payload": f".uno:FontColor={value}"}, kind=2)
+        elif command == ".uno:CharBackColor":
+            raw = message.get("args")
+            value = "-1"
+            if isinstance(raw, str):
+                try:
+                    value = json.loads(raw).get("CharBackColor", {}).get("value", value)
+                except Exception:
+                    pass
+            send({"type": "callback", "kind": "LOK_CALLBACK_STATE_CHANGED", "payload": f".uno:CharBackColor={value}"}, kind=2)
+        elif command == ".uno:StyleApply":
+            raw = message.get("args")
+            value = ""
+            if isinstance(raw, str):
+                try:
+                    value = json.loads(raw).get("Style", {}).get("value", "")
+                except Exception:
+                    pass
+            if value:
+                send({"type": "callback", "kind": "LOK_CALLBACK_STATE_CHANGED", "payload": f".uno:StyleApply={value}"}, kind=2)
+        elif command in (".uno:SpacePara1", ".uno:SpacePara15"):
+            prop = command.split(":", 1)[1]
+            send({"type": "callback", "kind": "LOK_CALLBACK_STATE_CHANGED", "payload": f".uno:{prop}=true"}, kind=2)
+        elif command in (".uno:LeftPara", ".uno:CenterPara", ".uno:RightPara", ".uno:JustifyPara"):
+            prop = command.split(":", 1)[1]
+            send({"type": "callback", "kind": "LOK_CALLBACK_STATE_CHANGED", "payload": f".uno:{prop}=true"}, kind=2)
+        elif command == ".uno:SelectAll":
+            send({"type": "callback", "kind": "LOK_CALLBACK_STATE_CHANGED", "payload": ".uno:StateWordCount=17 words, 114 characters"}, kind=2)
+            send({"type": "callback", "kind": "LOK_CALLBACK_STATE_CHANGED", "payload": ".uno:StatePageNumber=1"}, kind=2)
         send({"type": "accepted", "operation": "command"})
     elif mtype == "state":
         send({"type": "callback", "kind": "LOK_CALLBACK_STATE_CHANGED", "payload": ".uno:Bold=true"}, kind=2)
