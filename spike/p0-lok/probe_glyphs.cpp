@@ -27,12 +27,15 @@ std::string fileUrl(const std::string& path) {
     }
     return out;
 }
-long countPainted(const std::vector<unsigned char>& buf) {
-    if (buf.size() < 4) return 0;
-    const unsigned char bg0 = buf[0], bg1 = buf[1], bg2 = buf[2];
+long countContent(const std::vector<unsigned char>& buf) {
+    // ponytail: fixture white page + black margin; count antialiased content pixels only.
+    // Upgrade to a blank-page baseline if fixtures gain coloured/photo backgrounds.
     long n = 0;
-    for (size_t i = 0; i + 3 < buf.size(); i += 4)
-        if (buf[i] != bg0 || buf[i + 1] != bg1 || buf[i + 2] != bg2) ++n;
+    for (size_t i = 0; i + 3 < buf.size(); i += 4) {
+        const bool black = !buf[i] && !buf[i + 1] && !buf[i + 2];
+        const bool white = buf[i] == 255 && buf[i + 1] == 255 && buf[i + 2] == 255;
+        if (!black && !white) ++n;
+    }
     return n;
 }
 }
@@ -79,7 +82,7 @@ int main(int argc, char** argv) {
     const int pxW = 880, pxH = 1120;
     std::vector<unsigned char> buf(static_cast<size_t>(pxW) * pxH * 4, 0);
     doc->pClass->paintTile(doc, buf.data(), pxW, pxH, 0, 0, pxW * 15, pxH * 15);
-    long nonzero = countPainted(buf);
+    long content = countContent(buf);
     std::string ppm = outDir + "/glyphs-tile.ppm";
     std::ofstream f(ppm, std::ios::binary);
     if (!f) {
@@ -103,19 +106,7 @@ int main(int argc, char** argv) {
         office->pClass->destroy(office);
         return 1;
     }
-    std::fprintf(stderr, "PAINT nonzero_px=%ld ppm=%s\n", nonzero, ppm.c_str());
-
-    if (doc->pClass->postUnoCommand) doc->pClass->postUnoCommand(doc, ".uno:SelectAll", nullptr, false);
-    if (doc->pClass->getTextSelection) {
-        char* used = nullptr;
-        char* text = doc->pClass->getTextSelection(doc, "text/plain;charset=utf-8", &used);
-        if (text) {
-            std::string sel(text);
-            std::fprintf(stderr, "SELECTION bytes=%zu\n", sel.size());
-            if (office->pClass->freeError) office->pClass->freeError(text);
-        }
-        if (used && office->pClass->freeError) office->pClass->freeError(used);
-    }
+    std::fprintf(stderr, "PAINT content_px=%ld ppm=%s\n", content, ppm.c_str());
 
     std::string copy = outDir + "/glyphs-copy.odt";
     int odtOk = doc->pClass->saveAs(doc, fileUrl(copy).c_str(), "odt", nullptr);
@@ -125,5 +116,5 @@ int main(int argc, char** argv) {
 
     doc->pClass->destroy(doc);
     office->pClass->destroy(office);
-    return (nonzero > 0 && odtOk && pdfOk) ? 0 : 1;
+    return (content > 0 && odtOk && pdfOk) ? 0 : 1;
 }

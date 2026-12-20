@@ -74,8 +74,9 @@ for this file.
 ## 5. Fonts (A6, revised 2026-12-20)
 
 PHO Docs uses **only audited bundled fonts under OFL 1.1 or Apache-2.0**; LibreOffice runs
-application-font-only with `SAL_NON_APPLICATION_FONT_USE=1` + `pho-fonts.conf` (system fonts are
-neither used nor rejected; opting into system fonts later is a separate decision). Bundled now:
+application-font-only with `SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf` (system fonts are
+neither used nor rejected; opting into system fonts later is a separate decision). Cached for
+the P0 spike baseline (untracked cache, not shipped in this repo); P5 must bundle them:
 Noto Sans Symbols 2 v2.008, Noto Sans Symbols v2.003, Noto Sans Math v3.000, Noto Sans v2.015
 (official notofonts releases) and STIXGeneral v1.1.0 (STIX archive) — OFL 1.1, unmodified,
 with licence texts, copyright notices, reserved-name compliance, pinned release + checksum.

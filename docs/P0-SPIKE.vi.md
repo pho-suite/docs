@@ -14,7 +14,7 @@ tile, sửa văn bản (kể cả chữ Việt qua `ExtTextInput`), chọn/copy/
 tài liệu trong một tiến trình. **Chưa phải Go đầy đủ:** các gate P0 còn mở — SBOM/legal review
 cuối (bị chặn; mục 7.1–7.2: chưa có SBOM/ký duyệt legal, còn notice help/numbertext; blocker
 glyph 2B đã giải quyết bằng A6 sửa 2026-12-20: chỉ font bundle, application-font-only qua
-`SAL_NON_APPLICATION_FONT_USE=1` + `pho-fonts.conf`, không dùng hay reject font hệ thống;
+`SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`, không dùng hay reject font hệ thống;
 MariaDB connector và OpenSymbol đã bỏ ở baseline stripped) cho tập 6 gói Linux tạm thời (mục 7;
 A6 sửa 2026-12-20: chỉ font bundle đã audit OFL 1.1/Apache-2.0, không bao giờ font Microsoft
 proprietary hay GPL/LGPL/AGPL),
@@ -229,7 +229,7 @@ bộ tác phẩm kết hợp (AGPL-3.0 chỉ đặt ra nếu sau này có dịch
   hoặc Apache-2.0**; LibreOffice chạy application-font-only với
   `SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`,
   nên font hệ thống không được dùng cũng không bị reject; opt-in font hệ thống sau này là quyết
-  định riêng. Đã bundle: Noto Sans Symbols 2 v2.008, Noto Sans Symbols v2.003, Noto Sans Math
+  định riêng. Baseline cache P0: Noto Sans Symbols 2 v2.008, Noto Sans Symbols v2.003, Noto Sans Math
   v3.000, Noto Sans v2.015 và STIXGeneral v1.1.0 (OFL 1.1). Bổ sung kiểu Office sau này (Selawik
   OFL 1.1, Carlito OFL 1.1, Liberation 2.x OFL 1.1, Caladea với release ghim khớp license) cần
   license text/copyright notice/tuân thủ reserved name và release + checksum. Không bao giờ font
@@ -279,7 +279,7 @@ pháp lý; các mục còn lại:
   (một phần tài liệu Apache-2.0). A6 chỉ cho bundle font dưới OFL 1.1 hoặc Apache-2.0; quyết
   định 2A bỏ font (loại OpenSymbol khỏi notice/source); quyết định 2B thêm 5 font OFL 1.1
   nguyên bản (Noto Sans Symbols 2/Symbols/Math, Noto Sans, STIXGeneral) kèm license/reserved
-  name và `pho-fonts.conf`; A6 sửa 2026-12-20 chạy LibreOffice application-font-only qua
+  name và `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`; A6 sửa 2026-12-20 chạy LibreOffice application-font-only qua
   `SAL_NON_APPLICATION_FONT_USE=1` — test glyph PASS (mục 7.2). Gồm 5 font/OFL notice; loại
   OpenSymbol.
 - **Asset bên thứ ba trong help thiếu notice.** `help/flexsearch.compact.debug.js`
@@ -356,7 +356,7 @@ nạp được).
   `STATE_CHANGED` và a11y focused paragraph. (Input async của `probe2` phụ thuộc timing: một lần
   chạy không pump bỏ sót lưu IME/Bold; lần chạy mới có cả hai.)
 - Chạy lại `lok_spike`/`probe2`/`probe3` với env/config A6 cuối
-  (`SAL_NON_APPLICATION_FONT_USE=1` + `pho-fonts.conf`): đều exit 0, output đã lưu đã kiểm
+  (`SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`): đều exit 0, output đã lưu đã kiểm
   (`audit-stripped/apponly2-*.log`, `out-apponly2-*`).
 
 **Kiểm chứng 2A — fail (lịch sử, 2026-12-20):** fallback font hệ thống trên `glyphs.odt` mất
@@ -364,7 +364,7 @@ nạp được).
 duyệt font/config 2B và A6 sửa application-font-only.
 
 **Kiểm chứng 2B — PASS dưới A6 sửa (2026-12-20):**
-- Config cuối `pho-fonts.conf` + `SAL_NON_APPLICATION_FONT_USE=1`: LibreOffice dùng chỉ font
+- Config cuối `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf` + `SAL_NON_APPLICATION_FONT_USE=1`: LibreOffice dùng chỉ font
   application/bundle; font hệ thống không được dùng hay reject (`FONTCONFIG_FILE` vẫn include
   `/etc/fonts/fonts.conf`; config không có `rejectfont`). PDF chỉ nhúng STIXGeneral/Noto.
 - `glyphs.odt`: `check_glyphs.py` PASS đủ 82 ký tự non-ASCII, 7 chuỗi đoạn đúng thứ tự, 2 dấu

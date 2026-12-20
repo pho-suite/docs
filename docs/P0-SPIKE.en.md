@@ -15,7 +15,7 @@ selection/copy/paste, ODT save and PDF export, and multiple documents in one pro
 full Go yet:** P0 gates remain open — final SBOM/legal review (blocked; §7.1–§7.2: no supplier
 SBOM/legal sign-off, help/numbertext notices remain; 2B glyph blocker resolved by revised A6
 2026-12-20: bundled fonts only, application-font-only via `SAL_NON_APPLICATION_FONT_USE=1` +
-`pho-fonts.conf`, no system fonts used or rejected; MariaDB connector and OpenSymbol removed
+`FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`, no system fonts used or rejected; MariaDB connector and OpenSymbol removed
 in the stripped baseline) for the provisional 6-package Linux set (§7; A6 revised 2026-12-20:
 only audited bundled OFL 1.1/Apache-2.0 fonts, never Microsoft proprietary or GPL/LGPL/AGPL
 fonts), product core
@@ -244,7 +244,7 @@ Checked the official 42-package tarball and tried a minimal Writer + LOK set:
   OFL 1.1 or Apache-2.0**; LibreOffice runs application-font-only with
   `SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`,
   so system fonts are neither used nor rejected; opting into system fonts later is a separate
-  decision. Bundled: Noto Sans Symbols 2 v2.008, Noto Sans Symbols v2.003, Noto Sans Math
+  decision. P0 cached baseline: Noto Sans Symbols 2 v2.008, Noto Sans Symbols v2.003, Noto Sans Math
   v3.000, Noto Sans v2.015 and STIXGeneral v1.1.0 (OFL 1.1). Future Office-compatible
   additions (Selawik OFL 1.1, Carlito OFL 1.1, Liberation 2.x OFL 1.1, Caladea with pinned
   release matching licence) need licence texts/copyright notices/reserved-name compliance and
@@ -297,7 +297,7 @@ these items remain:
   as MPL-2.0 (some Apache-2.0 material). A6 permits bundled fonts only under OFL 1.1 or
   Apache-2.0; decision 2A removes the font (exclude OpenSymbol from notices/source); decision 2B
   adds five unmodified OFL 1.1 fonts (Noto Sans Symbols 2/Symbols/Math, Noto Sans, STIXGeneral)
-  with licences/reserved names + `pho-fonts.conf`; revised A6 (2026-12-20) runs LibreOffice
+  with licences/reserved names + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`; revised A6 (2026-12-20) runs LibreOffice
   application-font-only via `SAL_NON_APPLICATION_FONT_USE=1` — glyph tests PASS (§7.2). Include
   the five fonts/OFL notices; exclude OpenSymbol.
 - **Help third-party assets lack notices.** `help/flexsearch.compact.debug.js` (FlexSearch
@@ -374,7 +374,7 @@ component registration).
   `STATE_CHANGED` callbacks and a11y focused paragraph. (`probe2` async input is timing-sensitive:
   one unpumped run missed the IME/Bold saves; a fresh run produced both.)
 - Re-ran `lok_spike`/`probe2`/`probe3` with the final A6 env/config
-  (`SAL_NON_APPLICATION_FONT_USE=1` + `pho-fonts.conf`): all exit 0, saved outputs verified
+  (`SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`): all exit 0, saved outputs verified
   (`audit-stripped/apponly2-*.log`, `out-apponly2-*`).
 
 **2A validation — historical failure (2026-12-20):** system-font fallback on `glyphs.odt` missed
@@ -382,7 +382,7 @@ component registration).
 45/45. That led to 2B fonts/config and the revised A6 application-font-only rule.
 
 **2B validation — PASS under revised A6 (2026-12-20):**
-- Final config `pho-fonts.conf` + `SAL_NON_APPLICATION_FONT_USE=1`: LibreOffice uses only
+- Final config `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf` + `SAL_NON_APPLICATION_FONT_USE=1`: LibreOffice uses only
   application/bundled fonts; system fonts are not used or rejected (`FONTCONFIG_FILE` still
   includes `/etc/fonts/fonts.conf`; config has no `rejectfont`). PDF embeds only STIXGeneral/Noto.
 - `glyphs.odt`: `check_glyphs.py` PASS all 82 non-ASCII characters, 7 paragraph sequences
