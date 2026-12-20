@@ -25,12 +25,79 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Check dependency MSRVs (all platforms)
         run: python3 -I scripts/check-msrv.py
-      - name: Linux window dependencies
+      - name: Linux window and C++/LOK dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libgtk-3-dev libxkbcommon-dev libwayland-dev \
-            libx11-dev libxi-dev libgl1-mesa-dev
+          sudo apt-get install -y pkg-config cmake clang-format clang-tidy \
+            libgtk-3-dev libxkbcommon-dev libwayland-dev libx11-dev libxi-dev \
+            libgl1-mesa-dev libnss3 libnspr4 libcairo2 libglib2.0-0 libxext6 \
+            libxrender1 libcups2 libdbus-1-3 libfontconfig1 libfreetype6 libkrb5-3 \
+            libsm6 libice6 libxinerama1 libxrandr2 libxfixes3 libxcursor1
+      - name: Cache pinned LibreOffice 26.8.3.1 runtime + LOK headers
+        id: lo-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/pho-docs-lo-cache
+          key: lo-26.8.3.1-e7cd3538-headers-v1
+      - name: Download and verify pinned LibreOffice + LOK headers
+        if: steps.lo-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          CACHE="$HOME/pho-docs-lo-cache"
+          DL="$RUNNER_TEMP/pho-docs-lo-download"
+          mkdir -p "$CACHE" "$DL"
+          TARBALL="$DL/LibreOffice_26.8.3_Linux_x86-64_deb.tar.gz"
+          curl -fsSL --retry 3 -o "$TARBALL" \
+            https://download.documentfoundation.org/libreoffice/stable/26.8.3/deb/x86_64/LibreOffice_26.8.3_Linux_x86-64_deb.tar.gz
+          echo "e7cd3538e85818ff9dd9bb65386769fde927011242aace5a144989f4000dcabf  $TARBALL" | sha256sum -c -
+          mkdir -p "$DL/extract"
+          tar -xzf "$TARBALL" -C "$DL/extract"
+          DEBS="$DL/extract/LibreOffice_26.8.3.1_Linux_x86-64_deb/DEBS"
+          LO_ROOT="$CACHE/lo-root"
+          mkdir -p "$LO_ROOT"
+          for deb in \
+            libobasis26.8-core_26.8.3.1-1_amd64.deb \
+            libobasis26.8-en-us_26.8.3.1-1_amd64.deb \
+            libobasis26.8-libreofficekit-data_26.8.3.1-1_amd64.deb \
+            libobasis26.8-writer_26.8.3.1-1_amd64.deb \
+            libreoffice26.8_26.8.3.1-1_amd64.deb \
+            libreoffice26.8-ure_26.8.3.1-1_amd64.deb; do
+            dpkg-deb -x "$DEBS/$deb" "$LO_ROOT"
+          done
+          mkdir -p "$LO_ROOT/opt/libreoffice26.8/share/fonts"
+          cat > "$LO_ROOT/opt/libreoffice26.8/share/fonts/pho-fonts.conf" <<'FONTCFG'
+          <?xml version="1.0"?>
+          <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+          <fontconfig>
+            <include ignore_missing="yes">/etc/fonts/fonts.conf</include>
+          </fontconfig>
+          FONTCFG
+          mkdir -p "$CACHE/lok-headers/LibreOfficeKit"
+          for header in LibreOfficeKit.h LibreOfficeKitEnums.h LibreOfficeKitInit.h LibreOfficeKitTypes.h; do
+            curl -fsSL --retry 3 \
+              "https://raw.githubusercontent.com/LibreOffice/core/libreoffice-26.8.3.1/include/LibreOfficeKit/$header" \
+              -o "$CACHE/lok-headers/LibreOfficeKit/$header"
+          done
+          (cd "$CACHE/lok-headers" && sha256sum -c <<'SUMS'
+          a3847b35aa4c10fa40324f7e941200868854418b039cef4a81b53c457a5f0a52  LibreOfficeKit/LibreOfficeKitEnums.h
+          b64561b8b1a19c7d06d91d52c821c68cf2fcbf0206d1cf0b742b4b0889c8cae4  LibreOfficeKit/LibreOfficeKit.h
+          8c31a6d734081d7e55ce9b7de25bf65474b6e348c1f378331c68cde6c90067a2  LibreOfficeKit/LibreOfficeKitInit.h
+          62534a5f692c327b0be1b6c0331ca160347e815f6f702cf3faf6a5cea44d6464  LibreOfficeKit/LibreOfficeKitTypes.h
+          SUMS
+          )
+          rm -rf "$DL"
+      - name: Export pinned LibreOffice cache paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          CACHE="$HOME/pho-docs-lo-cache"
+          test -x "$CACHE/lo-root/opt/libreoffice26.8/program/libmergedlo.so"
+          test -f "$CACHE/lo-root/opt/libreoffice26.8/share/fonts/pho-fonts.conf"
+          echo "c26bba443113346b1116cae5db5eebe6552e29799f74bd5f8866b2e3cacfa5d7  $CACHE/lo-root/opt/libreoffice26.8/program/libmergedlo.so" | sha256sum -c -
+          echo "PHO_DOCS_LOK_HEADERS=$CACHE/lok-headers" >> "$GITHUB_ENV"
+          echo "PHO_DOCS_LO_PROGRAM=$CACHE/lo-root/opt/libreoffice26.8/program" >> "$GITHUB_ENV"
       - name: Install cargo-deny
         run: cargo install cargo-deny --locked
-      - name: Security gate (UI checks + MSRV + cargo deny)
+      - name: Security gate (UI/C++ checks + MSRV + cargo deny)
         run: ./scripts/security-check.sh
