@@ -2,11 +2,16 @@
 """Smoke-test the C++ bridge skeleton handshake against a local LibreOffice program dir."""
 import json
 import os
+import selectors
 import struct
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
+
+DEADLINE_SECONDS = 20.0
 
 
 def send(proc, obj):
@@ -15,15 +20,32 @@ def send(proc, obj):
     proc.stdin.flush()
 
 
-def recv(proc):
-    header = proc.stdout.read(4)
-    if len(header) != 4:
-        raise RuntimeError(f"bridge closed before header (rc={proc.poll()}, stderr={proc.stderr.read().decode(errors='replace')[:500]})")
+def read_exact(fd, count, deadline):
+    data = b""
+    with selectors.DefaultSelector() as selector:
+        selector.register(fd, selectors.EVENT_READ)
+        while len(data) < count:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("bridge reply timed out")
+            if not selector.select(remaining):
+                raise TimeoutError("bridge reply timed out")
+            chunk = os.read(fd, count - len(data))
+            if not chunk:
+                raise RuntimeError("bridge closed before reply")
+            data += chunk
+    return data
+
+
+def recv(proc, stderr_buf, deadline):
+    header = read_exact(proc.stdout.fileno(), 4, deadline)
     length = struct.unpack(">I", header)[0]
-    body = proc.stdout.read(length)
-    if len(body) != length or body[0] != 1:
-        raise RuntimeError("invalid bridge frame")
-    return json.loads(body[1:])
+    if length == 0 or length > 16 * 1024 * 1024:
+        raise RuntimeError(f"invalid frame length {length}")
+    body = read_exact(proc.stdout.fileno(), length, deadline)
+    if body[0] != 1:
+        raise RuntimeError("invalid frame kind")
+    return json.loads(body[1:]), b"".join(stderr_buf)
 
 
 def main():
@@ -54,21 +76,25 @@ def main():
             stderr=subprocess.PIPE,
             env=env,
         )
+        stderr_buf = []
+        drain = threading.Thread(target=lambda: stderr_buf.append(proc.stderr.read()), daemon=True)
+        drain.start()
+        deadline = time.monotonic() + DEADLINE_SECONDS
         try:
             send(proc, {"type": "hello", "protocol": 1, "client": "pho-docs-smoke/0.1.0"})
-            reply = recv(proc)
+            reply, stderr = recv(proc, stderr_buf, deadline)
             if reply.get("type") != "hello" or reply.get("protocol") != 1 or reply.get("lok_ready") is not True:
-                raise RuntimeError(f"unexpected hello: {reply}")
+                raise RuntimeError(f"unexpected hello: {reply} stderr={stderr.decode(errors='replace')[:500]}")
             if not reply.get("build_id") or not reply.get("product"):
                 raise RuntimeError(f"missing identity fields: {reply}")
             send(proc, {"type": "shutdown"})
-            bye = recv(proc)
+            bye, stderr = recv(proc, stderr_buf, deadline)
             if bye.get("type") != "bye":
                 raise RuntimeError(f"unexpected bye: {bye}")
             proc.stdin.close()
-            rc = proc.wait(timeout=10)
+            rc = proc.wait(timeout=max(1.0, deadline - time.monotonic()))
             if rc != 0:
-                raise RuntimeError(f"bridge exited {rc}: {proc.stderr.read().decode(errors='replace')[:1000]}")
+                raise RuntimeError(f"bridge exited {rc}: {stderr.decode(errors='replace')[:1000]}")
             print(f"BRIDGE HANDSHAKE PASS: {reply['product']} {reply['version']} build={reply['build_id'][:12]}…")
             return 0
         except Exception as error:

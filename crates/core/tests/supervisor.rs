@@ -39,6 +39,9 @@ impl TestDir {
     fn config(&self, fixture: &str) -> CoreConfig {
         let lo_program = self.0.join("lo/program");
         fs::create_dir_all(&lo_program).unwrap_or_else(|error| panic!("{}: {error}", "lo program dir"));
+        let fonts = self.0.join("lo/share/fonts");
+        fs::create_dir_all(&fonts).unwrap_or_else(|error| panic!("{}: {error}", "lo fonts dir"));
+        fs::write(fonts.join("pho-fonts.conf"), b"<fontconfig/>\n").unwrap_or_else(|error| panic!("{}: {error}", "fontconfig"));
         let mut config = CoreConfig::new(self.bridge(fixture), lo_program, self.0.join("state"), "session-1");
         config.timeout = Duration::from_secs(2);
         config
@@ -51,10 +54,22 @@ impl Drop for TestDir {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn process_alive(pid: u32) -> bool {
     let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else { return false };
     let state = stat.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().next());
     !matches!(state, Some("Z") | Some("X"))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn process_alive(pid: u32) -> bool {
+    std::process::Command::new("/bin/kill")
+        .arg("-0")
+        .arg(pid.to_string())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 fn wait_dead(pid: u32) -> bool {
@@ -89,8 +104,8 @@ fn handshake_env_allowlist_and_profile_contract() {
     let dir = TestDir::new("env");
     let mut config = dir.config("fake_bridge_ok.py");
     config.timeout = Duration::from_secs(2);
-    let expected_session = session_dir(&config.state_root, &config.session_id);
-    let expected_profile = profile_dir(&config.state_root, &config.session_id);
+    let expected_session = session_dir(&config.state_root, &config.session_id).unwrap_or_else(|error| panic!("session dir: {error}"));
+    let expected_profile = profile_dir(&config.state_root, &config.session_id).unwrap_or_else(|error| panic!("profile dir: {error}"));
     let expected_font = config.lo_program.parent().map(|p| p.join("share/fonts/pho-fonts.conf")).unwrap_or_else(|| panic!("lo prefix"));
 
     let mut supervisor = Supervisor::new(config.clone());
@@ -249,4 +264,15 @@ fn ensure_running_restarts_after_bridge_crash() {
         .parse()
         .unwrap_or_else(|error| panic!("pid2 parse: {error}"));
     assert_ne!(first_pid, second_pid);
+}
+
+#[test]
+fn missing_fontconfig_is_rejected() {
+    let dir = TestDir::new("nofont");
+    let mut config = dir.config("fake_bridge_ok.py");
+    let fontconfig = dir.path().join("lo/share/fonts/pho-fonts.conf");
+    fs::remove_file(&fontconfig).unwrap_or_else(|error| panic!("remove fontconfig: {error}"));
+    let error = pho_docs_core::CoreSession::start(&config).err().unwrap_or_else(|| panic!("missing fontconfig must fail"));
+    assert!(matches!(error, CoreError::Config(_)), "{error}");
+    config.timeout = Duration::from_secs(1);
 }

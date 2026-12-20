@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Length-prefixed IPC framing between the Rust supervisor and the C++ LOK bridge.
 //!
 //! Wire format: 4-byte big-endian length (kind byte + payload, bounded by [`MAX_FRAME_BYTES`]),

@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! Supervisor for the C++ `pho-docs-core` LibreOfficeKit bridge.
 //!
 //! The supervisor owns the child process group, builds a scrubbed allowlist environment,
@@ -143,6 +144,7 @@ pub struct CoreSession {
     reader: Option<JoinHandle<()>>,
     info: BridgeInfo,
     timeout: Duration,
+    terminated: bool,
 }
 
 impl CoreSession {
@@ -153,7 +155,7 @@ impl CoreSession {
         let paths = PreparedPaths::create(config)?;
         let profile_arg = format!("-env:UserInstallation={}", file_url(&paths.profile_dir)?);
         let fontconfig = paths.fontconfig_file()?;
-        let mut command = Command::new(&config.bridge);
+        let mut command = Command::new(&paths.bridge);
         command
             .arg("--lo-program")
             .arg(&paths.lo_program)
@@ -185,7 +187,9 @@ impl CoreSession {
         let pid = child.id();
         let stdin = child.stdin.take().ok_or_else(|| CoreError::Config("bridge stdin unavailable".into()))?;
         let stdout = child.stdout.take().ok_or_else(|| CoreError::Config("bridge stdout unavailable".into()))?;
-        let (sender, incoming) = mpsc::channel();
+        // Bounded queue: a flooding bridge blocks its own reader thread at the cap instead of
+        // growing supervisor memory without limit.
+        let (sender, incoming) = mpsc::sync_channel(8);
         let reader = thread::spawn(move || {
             let mut stdout = stdout;
             loop {
@@ -214,6 +218,7 @@ impl CoreSession {
             reader: Some(reader),
             info: BridgeInfo { protocol: 0, product: String::new(), version: String::new(), build_id: String::new(), lok_ready: false },
             timeout: config.timeout,
+            terminated: false,
         };
         if let Err(error) = session.handshake(config.timeout) {
             session.terminate();
@@ -261,7 +266,14 @@ impl CoreSession {
     }
 
     pub fn is_running(&mut self) -> Result<bool, CoreError> {
-        Ok(self.child.try_wait()?.is_none())
+        if self.child.try_wait()?.is_some() {
+            self.terminated = true;
+            if let Some(reader) = self.reader.take() {
+                drop(reader);
+            }
+            return Ok(false);
+        }
+        Ok(true)
     }
 
     /// Sends SIGTERM/SIGKILL to the whole process group, then reaps the direct child.
@@ -271,13 +283,19 @@ impl CoreSession {
     }
 
     /// Best-effort process-group termination; returns whether the group signal was delivered.
+    /// Idempotent: after the child is reaped, Drop never signals the old PID/PGID again.
     fn terminate(&mut self) -> bool {
+        if self.terminated {
+            return true;
+        }
+        self.terminated = true;
         self.stdin.take();
         let delivered = signal_group(self.pid, "KILL");
         let direct = self.child.kill().is_ok();
         let _ = self.child.wait();
+        // Never block on a descendant that escaped the process group while holding stdout open.
         if let Some(reader) = self.reader.take() {
-            let _ = reader.join();
+            drop(reader);
         }
         delivered || direct
     }
@@ -287,14 +305,17 @@ impl CoreSession {
         let result = self.send(&Frame::json(&BridgeRequest::Shutdown)?);
         if result.is_ok() {
             match self.recv_timeout(self.timeout) {
-                Ok(Some(frame)) if frame.kind == FrameKind::Json => {
-                    if let Ok(response) = frame.decode_json::<BridgeResponse>()
-                        && response != BridgeResponse::Bye
-                    {
+                Ok(Some(frame)) if frame.kind == FrameKind::Json => match frame.decode_json::<BridgeResponse>() {
+                    Ok(BridgeResponse::Bye) => {}
+                    Ok(other) => {
                         let _ = self.terminate();
-                        return Err(CoreError::HandshakeRejected(format!("unexpected shutdown reply: {response:?}")));
+                        return Err(CoreError::HandshakeRejected(format!("unexpected shutdown reply: {other:?}")));
                     }
-                }
+                    Err(error) => {
+                        let _ = self.terminate();
+                        return Err(error.into());
+                    }
+                },
                 Ok(Some(_)) => {
                     let _ = self.terminate();
                     return Err(CoreError::HandshakeRejected("shutdown reply is not JSON".into()));
@@ -386,6 +407,7 @@ impl Supervisor {
 }
 
 struct PreparedPaths {
+    bridge: PathBuf,
     session_dir: PathBuf,
     profile_dir: PathBuf,
     lo_program: PathBuf,
@@ -394,7 +416,8 @@ struct PreparedPaths {
 impl PreparedPaths {
     fn create(config: &CoreConfig) -> Result<Self, CoreError> {
         validate_session_id(&config.session_id)?;
-        validate_bridge(&config.bridge)?;
+        let bridge = absolute(&config.bridge)?;
+        validate_bridge(&bridge)?;
         if config.lo_program.as_os_str().is_empty() {
             return Err(CoreError::Config("lo_program is empty".into()));
         }
@@ -409,12 +432,17 @@ impl PreparedPaths {
         for sub in ["xdg-cache", "xdg-config", "xdg-data"] {
             create_private_dir(&session_dir.join(sub))?;
         }
-        Ok(Self { session_dir, profile_dir, lo_program })
+        Ok(Self { bridge, session_dir, profile_dir, lo_program })
     }
 
     fn fontconfig_file(&self) -> Result<PathBuf, CoreError> {
         let prefix = self.lo_program.parent().ok_or_else(|| CoreError::Config("lo_program has no parent prefix".into()))?;
-        Ok(prefix.join("share/fonts/pho-fonts.conf"))
+        let path = prefix.join("share/fonts/pho-fonts.conf");
+        let metadata = fs::symlink_metadata(&path).map_err(|error| CoreError::Config(format!("{}: {error}", path.display())))?;
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
+            return Err(CoreError::Config(format!("{} is not a regular file", path.display())));
+        }
+        Ok(path)
     }
 }
 
@@ -505,18 +533,20 @@ fn signal_group(_pid: u32, _signal: &str) -> bool {
 }
 
 /// Returns the per-session directory path for a state root and opaque session id.
-pub fn session_dir(state_root: &Path, session_id: &str) -> PathBuf {
-    state_root.join("pho-docs").join("session").join(session_id)
+pub fn session_dir(state_root: &Path, session_id: &str) -> Result<PathBuf, CoreError> {
+    validate_session_id(session_id)?;
+    Ok(state_root.join("pho-docs").join("session").join(session_id))
 }
 
 /// Returns the per-instance LibreOffice profile path.
-pub fn profile_dir(state_root: &Path, session_id: &str) -> PathBuf {
-    state_root.join("pho-docs").join("lo-profile").join(session_id)
+pub fn profile_dir(state_root: &Path, session_id: &str) -> Result<PathBuf, CoreError> {
+    validate_session_id(session_id)?;
+    Ok(state_root.join("pho-docs").join("lo-profile").join(session_id))
 }
 
 /// Formats the `-env:UserInstallation` argument/URL for the profile path.
 pub fn user_installation_arg(state_root: &Path, session_id: &str) -> Result<OsString, CoreError> {
-    let url = file_url(&profile_dir(state_root, session_id))?;
+    let url = file_url(&profile_dir(state_root, session_id)?)?;
     Ok(OsString::from(format!("-env:UserInstallation={url}")))
 }
 
@@ -567,6 +597,7 @@ mod tests {
     #[test]
     fn user_installation_argument_uses_file_url() {
         let arg = user_installation_arg(Path::new("/tmp/state root"), "s1").unwrap_or_else(|error| panic!("arg: {error}"));
+        assert!(user_installation_arg(Path::new("/tmp/state root"), "../s1").is_err());
         assert_eq!(arg, OsString::from("-env:UserInstallation=file:///tmp/state%20root/pho-docs/lo-profile/s1"));
     }
 }

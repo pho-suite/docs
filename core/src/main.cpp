@@ -103,10 +103,15 @@ std::string escape_json(const std::string &value) {
     return out;
 }
 
+struct JsonScalar {
+    std::string text;
+    bool is_number = false;
+};
+
 class JsonParser {
   public:
     explicit JsonParser(const std::string &text) : text_(text) {}
-    bool parse_flat_object(std::map<std::string, std::string> &out) {
+    bool parse_flat_object(std::map<std::string, JsonScalar> &out) {
         skip_ws();
         if (!consume('{'))
             return false;
@@ -123,9 +128,10 @@ class JsonParser {
                 return false;
             skip_ws();
             std::string value;
-            if (!parse_scalar(value))
+            bool is_number = false;
+            if (!parse_scalar(value, is_number))
                 return false;
-            out[key] = value;
+            out[key] = JsonScalar{value, is_number};
             skip_ws();
             if (consume('}'))
                 return at_end();
@@ -153,7 +159,8 @@ class JsonParser {
         }
         return false;
     }
-    bool parse_scalar(std::string &out) {
+    bool parse_scalar(std::string &out, bool &is_number) {
+        is_number = false;
         if (pos_ >= text_.size())
             return false;
         const char c = text_[pos_];
@@ -174,8 +181,10 @@ class JsonParser {
             out = "null";
             return true;
         }
-        if (c == '-' || (c >= '0' && c <= '9'))
+        if (c == '-' || (c >= '0' && c <= '9')) {
+            is_number = true;
             return parse_number(out);
+        }
         return false;
     }
     bool parse_string(std::string &out) {
@@ -217,18 +226,20 @@ class JsonParser {
                 out.push_back('\t');
                 break;
             case 'u': {
-                if (pos_ + 4 > text_.size())
+                unsigned int codepoint = 0;
+                if (!parse_hex4(codepoint))
                     return false;
-                for (int i = 0; i < 4; ++i) {
-                    const char hex = text_[pos_ + static_cast<std::size_t>(i)];
-                    const bool digit = hex >= '0' && hex <= '9';
-                    const bool lower = hex >= 'a' && hex <= 'f';
-                    const bool upper = hex >= 'A' && hex <= 'F';
-                    if (!digit && !lower && !upper)
+                if (codepoint >= 0xD800 && codepoint <= 0xDBFF) {
+                    if (!consume('\\') || !consume('u'))
                         return false;
+                    unsigned int low = 0;
+                    if (!parse_hex4(low) || low < 0xDC00 || low > 0xDFFF)
+                        return false;
+                    codepoint = 0x10000 + ((codepoint - 0xD800) << 10) + (low - 0xDC00);
+                } else if (codepoint >= 0xDC00 && codepoint <= 0xDFFF) {
+                    return false;
                 }
-                pos_ += 4;
-                out.push_back('?');
+                append_utf8(out, codepoint);
                 break;
             }
             default:
@@ -236,6 +247,43 @@ class JsonParser {
             }
         }
         return false;
+    }
+    bool parse_hex4(unsigned int &codepoint) {
+        if (pos_ + 4 > text_.size())
+            return false;
+        codepoint = 0;
+        for (int i = 0; i < 4; ++i) {
+            const char hex = text_[pos_ + static_cast<std::size_t>(i)];
+            unsigned int value = 0;
+            if (hex >= '0' && hex <= '9')
+                value = static_cast<unsigned int>(hex - '0');
+            else if (hex >= 'a' && hex <= 'f')
+                value = static_cast<unsigned int>(hex - 'a') + 10u;
+            else if (hex >= 'A' && hex <= 'F')
+                value = static_cast<unsigned int>(hex - 'A') + 10u;
+            else
+                return false;
+            codepoint = (codepoint << 4) | value;
+        }
+        pos_ += 4;
+        return true;
+    }
+    static void append_utf8(std::string &out, unsigned int codepoint) {
+        if (codepoint <= 0x7F) {
+            out.push_back(static_cast<char>(codepoint));
+        } else if (codepoint <= 0x7FF) {
+            out.push_back(static_cast<char>(0xC0u | (codepoint >> 6)));
+            out.push_back(static_cast<char>(0x80u | (codepoint & 0x3Fu)));
+        } else if (codepoint <= 0xFFFF) {
+            out.push_back(static_cast<char>(0xE0u | (codepoint >> 12)));
+            out.push_back(static_cast<char>(0x80u | ((codepoint >> 6) & 0x3Fu)));
+            out.push_back(static_cast<char>(0x80u | (codepoint & 0x3Fu)));
+        } else {
+            out.push_back(static_cast<char>(0xF0u | (codepoint >> 18)));
+            out.push_back(static_cast<char>(0x80u | ((codepoint >> 12) & 0x3Fu)));
+            out.push_back(static_cast<char>(0x80u | ((codepoint >> 6) & 0x3Fu)));
+            out.push_back(static_cast<char>(0x80u | (codepoint & 0x3Fu)));
+        }
     }
     bool parse_number(std::string &out) {
         const std::size_t start = pos_;
@@ -282,20 +330,24 @@ LokDetails lok_details(const char *raw) {
     LokDetails details;
     if (raw == nullptr)
         return details;
-    std::map<std::string, std::string> values;
+    std::map<std::string, JsonScalar> values;
     const std::string text(raw);
     JsonParser parser(text);
     if (!parser.parse_flat_object(values))
         return details;
-    if (values.contains("ProductName") && !values["ProductName"].empty())
-        details.product = values["ProductName"];
+    const auto value = [&](const char *key) -> std::string {
+        const auto it = values.find(key);
+        return it == values.end() ? std::string() : it->second.text;
+    };
+    if (!value("ProductName").empty())
+        details.product = value("ProductName");
     if (values.contains("ProductVersion")) {
-        details.version = values["ProductVersion"];
+        details.version = value("ProductVersion");
         if (values.contains("ProductExtension"))
-            details.version += values["ProductExtension"];
+            details.version += value("ProductExtension");
     }
-    if (values.contains("BuildId") && !values["BuildId"].empty())
-        details.build_id = values["BuildId"];
+    if (!value("BuildId").empty())
+        details.build_id = value("BuildId");
     return details;
 }
 
@@ -351,7 +403,7 @@ int main(int argc, char **argv) {
         }
         if (eof)
             break;
-        std::map<std::string, std::string> request;
+        std::map<std::string, JsonScalar> request;
         JsonParser parser(payload);
         if (!parser.parse_flat_object(request)) {
             (void)send_error("bad_json", "request must be a flat JSON object");
@@ -364,9 +416,9 @@ int main(int argc, char **argv) {
             exit_code = 1;
             break;
         }
-        if (type->second == "hello") {
+        if (type->second.text == "hello") {
             const auto protocol = request.find("protocol");
-            if (protocol == request.end() || protocol->second != std::to_string(kProtocolVersion)) {
+            if (protocol == request.end() || !protocol->second.is_number || protocol->second.text != std::to_string(kProtocolVersion)) {
                 (void)send_error("protocol_mismatch", "unsupported protocol version");
                 exit_code = 1;
                 break;
@@ -378,7 +430,11 @@ int main(int argc, char **argv) {
                 exit_code = 1;
                 break;
             }
-        } else if (type->second == "shutdown") {
+        } else if (type->second.text == "shutdown") {
+            if (office->pClass->destroy != nullptr) {
+                office->pClass->destroy(office);
+                office = nullptr;
+            }
             if (!write_frame("{\"type\":\"bye\"}"))
                 exit_code = 1;
             break;
@@ -388,7 +444,7 @@ int main(int argc, char **argv) {
             break;
         }
     }
-    if (office->pClass->destroy != nullptr)
+    if (office != nullptr && office->pClass->destroy != nullptr)
         office->pClass->destroy(office);
     return exit_code;
 }
