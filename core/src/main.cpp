@@ -527,7 +527,7 @@ bool copy_validated_document(const CopyRequest &request, CopyResult &result) {
         error_message = "session file cannot be opened safely";
         return false;
     }
-    struct stat status {};
+    struct stat status = {};
     if (::fstat(input, &status) != 0 || !S_ISREG(status.st_mode)) {
         ::close(input);
         error_code = "file_not_regular";
