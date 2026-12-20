@@ -35,7 +35,7 @@ macOS/Windows để P5.
 - Header LibreOfficeKit lấy từ tag `libreoffice-26.8.3.1` (`include/LibreOfficeKit/*.h`), biên
   dịch với `-DLOK_USE_UNSTABLE_API`; mã spike ở `spike/p0-lok/` (`lok_spike.cpp`, `probe2.cpp`,
   `probe3.cpp`, `lok_worker.cpp`, `supervisor_spike.py`, `probe_keys.cpp`, `probe_sandbox.cpp`,
-  `probe_glyphs.cpp` cùng `glyphs.odt`/`glyphs-focused.odt`).
+  `probe_glyphs.cpp` cùng `check_glyphs.py` và `glyphs.odt`/`glyphs-focused.odt`).
 - Tiến trình chạy với env rút gọn: `PATH`, `LANG`/`LC_ALL`/`LC_CTYPE`, `TZ`; `HOME`, `TMPDIR`,
   `TEMP`, `TMP`, `XDG_CACHE_HOME`/`XDG_CONFIG_HOME`/`XDG_DATA_HOME`/`XDG_STATE_HOME` trỏ vào thư
   mục session; profile truyền tường minh bằng URL file `file:///tmp/pho-docs-p0/session/run1/profile/run1`.
@@ -111,8 +111,9 @@ Số dưới đây đo trên bản giải nén đầy đủ 42 gói (baseline); 
   trong runtime đóng gói (LGPL chỉ được link động kèm notice + nguồn; MPL-2.0 cần thông báo
   nguồn), **không thể đóng gói nguyên tarball**; cần chọn tập gói tối thiểu, loại extension và
   Python core; sau đó đáp ứng A5 trên các script và thư viện còn lại ở mục 7 — LGPL dynamic-link
-  + notice + source (loại bỏ hoặc relink connector MariaDB liên kết tĩnh), notice MPL/MPL-1.1/
-  CPL/CC-BY-SA 3.0/BSD/ICU/MIT-style/OpenLDAP và thông báo nguồn MPL/CPL, Apache-2.0 NOTICE — và hoàn tất
+  + notice + source (quyết định 1A loại connector MariaDB liên kết tĩnh, mục 7.2; không relink),
+  notice MPL/MPL-1.1/CPL/CC-BY-SA 3.0/BSD/ICU/MIT-style/OpenLDAP và thông báo nguồn MPL/CPL,
+  Apache-2.0 NOTICE — và hoàn tất
   SBOM/legal review cuối cho tập 6 gói Linux tạm thời làm gate đóng P0. Font policy A6 cho phép
   bundle font mã nguồn mở tương thích Office đã audit (OFL 1.1/Apache-2.0) nhưng không bao giờ bundle font Microsoft proprietary hay GPL/LGPL/AGPL.
 - **Sandbox:** seccomp chặn mạng không cần đặc quyền chạy được trên host Linux này và LOK vẫn
@@ -139,7 +140,7 @@ Giữ **`MIT OR Apache-2.0`** (A5) cho mã PHO Docs; không chuyển dự án sa
 LibreOffice chính thức đầy đủ không được bundle nguyên trạng; tập 6 gói Linux tạm thời được
 thử tạm thời ở mục 7 (chỉ chốt sau SBOM/legal review mục 7 và repackage P5), và gate đóng P0 yêu
 cầu SBOM/legal review cuối với các nghĩa vụ ghi ở đó (LGPL dynamic-link + notice + nguồn;
-loại/relink connector MariaDB liên kết tĩnh; notice và source notice
+quyết định 1A loại connector MariaDB tĩnh, mục 7.2 — không relink; notice và source notice
 MPL/MPL-1.1/CPL/CC-BY-SA/Apache/BSD/ICU). Font policy A6 cho phép bundle font mã nguồn mở tương
 thích Office đã audit (OFL 1.1/Apache-2.0) và không bao giờ font Microsoft proprietary hay
 GPL/LGPL/AGPL. Chỉ xem lại quyết định license nếu audit
@@ -209,9 +210,9 @@ bộ tác phẩm kết hợp (AGPL-3.0 chỉ đặt ra nếu sau này có dịch
     Liên kết tĩnh trong `libmergedlo.so`: Hyphen (`hnj_hyphen_*`, ba giấy phép GPL-2.0/LGPL-2.1/
     MPL-1.1 → chọn **MPL-1.1**, không GPL/LGPL vì LGPL tĩnh không đạt A5) và MyThes (BSD-3).
     MariaDB Connector/C **được liên kết tĩnh vào `program/libmysqlclo.so`** (không có NEEDED
-    `libmariadb`) theo LGPL-2.1, không đạt điều kiện dynamic-link của A5: gate đóng P0 yêu cầu
-    hoặc bỏ connector này khỏi bundle Writer (ưu tiên; Writer không cần nó), hoặc ship
-    `libmariadb` động kèm relink/source offer LGPL-2.1. Tất cả cần notice (gồm MIT-style/OpenLDAP
+    `libmariadb`) theo LGPL-2.1, không đạt điều kiện dynamic-link của A5: quyết định 1A
+    (2026-12-20) loại connector và đăng ký MySQL SDBC khỏi bundle đã chọn (mục 7.2; không còn
+    relink) và loại khỏi notice/source. Tất cả cần notice (gồm MIT-style/OpenLDAP
     và CC-BY-SA 3.0 attribution/share-alike cho numbertext), thông báo nguồn MPL/MPL-1.1/CPL,
     Apache-2.0 NOTICE, source offer LGPL nếu áp dụng và SBOM/legal review.
   - Các gói bị loại chủ yếu để giảm kích thước/bề mặt tấn công (extensions, `pyuno`/Python
@@ -307,8 +308,11 @@ Cây đã chọn: `../.cache/pho-docs/libreoffice-26.8.3/minimal-root-stripped/`
 Audit bản stripped (`audit-stripped/`): 8.687 file / 378.974.592 byte; 153 ELF (143 shared
 object, 10 executable); 117 soname `NEEDED` duy nhất (62 trong cây, 55 host). Không còn file
 `libmysqlclo.so`, entry `NEEDED`, service hay registry reference; log `readelf`/`ldd`/grep ở
-`audit-stripped/stripped-checks.log`. Binary LO chung vẫn còn chuỗi chết `MysqlCDriver`/
-MariaDB UI và `LICENSE`/`LICENSE.html` vẫn nhắc MariaDB (chỉ là tài liệu).
+`audit-stripped/stripped-checks.log`. Binary LO chung vẫn còn chuỗi ID driver
+`sdbc:mysql:mysqlc` (`libdbalo.so`, `libdbaxmllo.so`, `libmergedlo.so`, `libmysql_jdbclo.so`)
+và ba file `share/config/soffice.cfg/dbaccess/ui/*mysql*.ui`/`specialjdbcconnectionpage.ui`
+có nhãn MariaDB; `LICENSE`/`LICENSE.html` vẫn nhắc MariaDB (không còn driver/component đăng ký
+nạp được).
 
 **Kiểm chứng 1A — đạt trên cây stripped:**
 - `lok_spike` exit 0: ODT/DOCX/RTF/TXT load, paint, lưu ODT, xuất PDF, clipboard và đa tài liệu;
@@ -322,20 +326,23 @@ MariaDB UI và `LICENSE`/`LICENSE.html` vẫn nhắc MariaDB (chỉ là tài li�
 **Kiểm chứng 2A — FAIL (blocker), đề xuất 2B:**
 - Test: `spike/p0-lok/probe_glyphs.cpp` + `glyphs.odt` (bullet, numbering, arrow, symbol, list
   marker ①–⑩, span kiểu OpenSymbol, list bullet/numbered), render tile + xuất PDF.
+  `spike/p0-lok/check_glyphs.py <source.odt> <glyphs.pdf>` so mọi ký tự non-ASCII của nguồn với
+  text layer PDF: **exit 1**, thiếu ① (U+2460), ② (U+2461), ③ (U+2462).
 - Kết quả: bullet, numbering, arrow, symbol thường và list bullet/numbered render/xuất được;
-  dòng trộn "Symbols C" mất ① ② ③ (U+2460–U+2462 không có trong `pdftotext`, trống trong
-  tile/PDF) và đẩy lệch glyph phía sau; một số symbol rơi sang emoji màu (NotoColorEmoji)/
-  Webdings/Baekmuk-Dotum thay vì font chữ đơn sắc. `glyphs-focused.odt` tách từng dòng vẫn
-  render đủ glyph, nên đây là lỗi fallback/layout khi trộn dòng; cây gốc cũng thiếu ①–③ (thêm
-  ☐☒✗✘), nên việc bỏ font không phải nguyên nhân duy nhất, nhưng bảo đảm "font hệ thống
-  fallback không mất glyph" của 2A không đạt trên host này.
+  dòng trộn "Symbols C" mất ① ② ③ (không có trong `pdftotext`, trống trong tile/PDF) và đẩy
+  lệch glyph phía sau; một số symbol rơi sang emoji màu (NotoColorEmoji)/Webdings/Baekmuk-Dotum
+  thay vì font chữ đơn sắc. `glyphs-focused.odt` ngắn hơn (chỉ 45 ký tự non-ASCII của chính nó,
+  không có đủ Symbol B/C hay list item) pass checker (`audit-stripped/out-glyphs-focused/`,
+  `probe_glyphs_focused.log`), nên đây là lỗi fallback/layout khi trộn dòng; cây gốc cũng thiếu
+  ①–③ (thêm ☐☒✗✘), nên việc bỏ font không phải nguyên nhân duy nhất, nhưng bảo đảm "font hệ
+  thống fallback không mất glyph" của 2A không đạt trên host này.
 - **Cần quyết định (không tự đổi): đề xuất 2B** — bundle font OFL 1.1/Apache-2.0 đã audit có
   phủ symbol rộng (vd Noto Sans + Noto Sans Symbols 2, ghim release + checksum, license
   text/copyright/tuân thủ reserved name) và map fallback OpenSymbol sang chúng, hoặc ngoại lệ A6
   tường minh cho OpenSymbol; chạy lại test glyph. Fallback glyph 2A vẫn là blocker P0 tới khi
   quyết định.
 - Bằng chứng: `audit-stripped/out-glyphs2/{glyphs.pdf,glyphs-tile.ppm,glyphs-copy.odt}` và
-  `probe_glyphs2.log`; baseline `audit/out-glyphs-orig/`.
+  `probe_glyphs2.log`, `glyph-check.log`; baseline `audit/out-glyphs-orig/`.
 
 ## 8. Kill/restart và supervisor spike (2026-12-18)
 

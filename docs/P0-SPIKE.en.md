@@ -35,7 +35,7 @@ macOS/Windows sandbox checks remain P5 work.
 - LibreOfficeKit headers from tag `libreoffice-26.8.3.1` (`include/LibreOfficeKit/*.h`), compiled
   with `-DLOK_USE_UNSTABLE_API`; spike code in `spike/p0-lok/` (`lok_spike.cpp`, `probe2.cpp`,
   `probe3.cpp`, `lok_worker.cpp`, `supervisor_spike.py`, `probe_keys.cpp`, `probe_sandbox.cpp`,
-  `probe_glyphs.cpp` with `glyphs.odt`/`glyphs-focused.odt`).
+  `probe_glyphs.cpp` with `check_glyphs.py` and `glyphs.odt`/`glyphs-focused.odt`).
 - Process ran with the minimal env: `PATH`, `LANG`/`LC_ALL`/`LC_CTYPE`, `TZ`; `HOME`, `TMPDIR`,
   `TEMP`, `TMP`, `XDG_CACHE_HOME`/`XDG_CONFIG_HOME`/`XDG_DATA_HOME`/`XDG_STATE_HOME` pointed into
   the session dir; profile passed explicitly as file URL
@@ -116,9 +116,9 @@ run is in §7.
   A5 excludes **GPL** components from the bundled runtime (LGPL only with dynamic link + notice +
   source; MPL-2.0 needs the source notice), **the full tarball cannot be bundled**; select a
   minimal package set; drop extensions and the Python core; then satisfy A5 across the remaining
-  scripts and libraries recorded in §7 — LGPL dynamic-link + notice + source (strip or relink the
-  statically linked MariaDB connector), MPL/MPL-1.1/CPL/CC-BY-SA 3.0/MIT-style/OpenLDAP/BSD/ICU
-  notices and MPL/CPL source notices, Apache-2.0 NOTICE — and complete the final SBOM/legal
+  scripts and libraries recorded in §7 — LGPL dynamic-link + notice + source (decision 1A removes
+  the statically linked MariaDB connector, §7.2; no relink planned), MPL/MPL-1.1/CPL/CC-BY-SA
+  3.0/MIT-style/OpenLDAP/BSD/ICU notices and MPL/CPL source notices, Apache-2.0 NOTICE — and complete the final SBOM/legal
   review for the provisional Linux 6-package set as the P0 exit gate. Font policy A6 allows
   bundling audited open-source Office-compatible fonts (Selawik/Carlito/Caladea/Liberation-class
   OFL 1.1/Apache-2.0) but never Microsoft proprietary or GPL/LGPL/AGPL fonts.
@@ -149,8 +149,8 @@ PHO Docs code stays **`MIT OR Apache-2.0`** (A5); the project is not switching t
 full official LibreOffice tarball is not bundled as-is; the provisional 6-package Linux set is
 trialled provisionally in §7 (selection locked only after the §7 SBOM/legal review and P5
 repackaging) and the P0 exit gate requires its final SBOM/legal review with the obligations
-recorded there (LGPL dynamic-link + notice + source; strip or relink the static MariaDB
-connector; MPL/MPL-1.1/CPL/CC-BY-SA/Apache/BSD/ICU notices and source notices). Font policy A6
+recorded there (LGPL dynamic-link + notice + source; decision 1A removes the static MariaDB
+connector, §7.2 — no relink; MPL/MPL-1.1/CPL/CC-BY-SA/Apache/BSD/ICU notices and source notices). Font policy A6
 allows bundling audited open-source Office-compatible fonts (Selawik/Carlito/Caladea/Liberation
 OFL 1.1/Apache-2.0) and never Microsoft proprietary or GPL/LGPL/AGPL fonts. Revisit
 the licence decision only if the audit shows core/writer cannot work without a GPL/AGPL
@@ -223,9 +223,9 @@ Checked the official 42-package tarball and tried a minimal Writer + LOK set:
     GPL-2.0/LGPL-2.1/MPL-1.1 tri-licence → take **MPL-1.1**, not GPL/LGPL because static LGPL
     fails A5) and MyThes (BSD-3). MariaDB Connector/C is **statically compiled into
     `program/libmysqlclo.so`** (no `libmariadb` NEEDED entry) under LGPL-2.1, which does not meet
-    A5's dynamic-link condition: the P0 exit gate requires either stripping this connector from
-    the Writer bundle (preferred; Writer does not need it) or shipping a dynamic `libmariadb`
-    with an LGPL-2.1 relink/source offer. All need the resulting notices (including
+    A5's dynamic-link condition: decision 1A (2026-12-20) removes this connector and its MySQL
+    SDBC registration from the curated bundle (§7.2; no relink planned) and excludes it from
+    notices/source. All need the resulting notices (including
     MIT-style/OpenLDAP notices and CC-BY-SA 3.0 attribution/share-alike for numbertext),
     MPL/MPL-1.1/CPL source notices, Apache-2.0 NOTICE, LGPL source offer where applicable, and
     SBOM/legal review.
@@ -247,7 +247,8 @@ Checked the official 42-package tarball and tried a minimal Writer + LOK set:
   (excluding removed MariaDB Connector/C and OpenSymbol), legal review as the P0 exit gate. This
   6-package set is the Linux baseline (provisional); P5 repeats the component/licence audit for
   the macOS/Windows packages after the 3-OS survey, and re-audits the repackaged Linux bundle
-  (stripped/relinked MariaDB, bundled or declared host libraries, selected A6 fonts); re-audit
+  (MariaDB connector removed by 1A, bundled or declared host libraries, selected A6/2B fonts);
+  re-audit
   whenever the package set changes.
 
 ### 7.1. SBOM/legal review — blocked (2026-12-20)
@@ -324,8 +325,11 @@ Curated tree: `../.cache/pho-docs/libreoffice-26.8.3/minimal-root-stripped/` (or
 Stripped audit (`audit-stripped/`): 8,687 files / 378,974,592 bytes; 153 ELF (143 shared objects,
 10 executables); 117 unique `NEEDED` sonames (62 in-tree, 55 host). No `libmysqlclo.so` file,
 `NEEDED` entry, service or registry reference; `readelf`/`ldd`/grep log in
-`audit-stripped/stripped-checks.log`. Generic LO binaries still contain dead `MysqlCDriver`/
-MariaDB UI strings and `LICENSE`/`LICENSE.html` still mention MariaDB (docs only).
+`audit-stripped/stripped-checks.log`. Generic LO binaries still contain `sdbc:mysql:mysqlc`
+driver-ID strings (`libdbalo.so`, `libdbaxmllo.so`, `libmergedlo.so`, `libmysql_jdbclo.so`) and
+three `share/config/soffice.cfg/dbaccess/ui/*mysql*.ui`/`specialjdbcconnectionpage.ui` files
+contain MariaDB labels; `LICENSE`/`LICENSE.html` still mention MariaDB (no loadable driver or
+component registration).
 
 **1A validation — pass on the stripped tree:**
 - `lok_spike` exit 0: ODT/DOCX/RTF/TXT load, paint, save ODT, PDF export, clipboard and
@@ -339,21 +343,25 @@ MariaDB UI strings and `LICENSE`/`LICENSE.html` still mention MariaDB (docs only
 **2A validation — FAIL (blocker), propose 2B:**
 - Test: `spike/p0-lok/probe_glyphs.cpp` + `glyphs.odt` (bullets, numbering, arrows, symbols,
   enclosed list markers ①–⑩, an OpenSymbol-styled span, bullet/numbered lists), render tile +
-  PDF export.
+  PDF export. `spike/p0-lok/check_glyphs.py <source.odt> <glyphs.pdf>` compares every non-ASCII
+  source character with the PDF text layer: **exit 1**, missing ① (U+2460), ② (U+2461), ③
+  (U+2462).
 - Result: bullets, numbering, arrows, common symbols and bullet/numbered lists render/export;
-  the mixed "Symbols C" line drops ① ② ③ (U+2460–U+2462 absent from `pdftotext`, blank in
-  tile/PDF) and repositions trailing glyphs; some symbols fall back to colored emoji
-  (NotoColorEmoji)/Webdings/Baekmuk-Dotum rather than monochrome text faces. Isolated per-line
-  `glyphs-focused.odt` renders all glyphs, so it is a system fallback/layout failure triggered by
-  the mixed line; the original tree also missed ①–③ (plus ☐☒✗✘), so removal is not the sole
-  cause, but 2A's "system fonts fallback without missing glyphs" guarantee is not met here.
+  the mixed "Symbols C" line drops ① ② ③ (absent from `pdftotext`, blank in tile/PDF) and
+  repositions trailing glyphs; some symbols fall back to colored emoji
+  (NotoColorEmoji)/Webdings/Baekmuk-Dotum rather than monochrome text faces. The shorter
+  per-line `glyphs-focused.odt` (its own 45 non-ASCII characters only, without all Symbols B/C
+  or list items) passes the checker (`audit-stripped/out-glyphs-focused/`,
+  `probe_glyphs_focused.log`), so this is a fallback/layout failure triggered by the mixed line;
+  the original tree also missed ①–③ (plus ☐☒✗✘), so removal is not the sole cause, but 2A's
+  "system fonts fallback without missing glyphs" guarantee is not met here.
 - **Decision needed (not changed here): propose 2B** — bundle audited OFL 1.1/Apache-2.0 font(s)
   with broad symbol coverage (e.g. Noto Sans + Noto Sans Symbols 2, pinned release + checksum,
   licence texts/copyright/reserved-name compliance) and map OpenSymbol fallback to them, or an
   explicit A6 exception for OpenSymbol; re-run glyph test. 2A glyph fallback stays a P0 blocker
   until decided.
 - Evidence: `audit-stripped/out-glyphs2/{glyphs.pdf,glyphs-tile.ppm,glyphs-copy.odt}` and
-  `probe_glyphs2.log`; baseline `audit/out-glyphs-orig/`.
+  `probe_glyphs2.log`, `glyph-check.log`; baseline `audit/out-glyphs-orig/`.
 
 ## 8. Kill/restart and supervisor spike (2026-12-18)
 
