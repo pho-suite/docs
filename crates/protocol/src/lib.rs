@@ -325,14 +325,42 @@ pub enum BridgeEvent {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum BridgeResponse {
-    Hello { protocol: u16, product: String, version: String, build_id: String, lok_ready: bool },
-    DocumentOpened { width_twips: i64, height_twips: i64, tile_mode: i32 },
-    Tile { width: u32, height: u32, tile_mode: i32, byte_len: u32 },
-    Accepted { operation: String },
-    State { selection: String },
-    Saved { name: String, format: String, bytes: u64 },
+    Hello {
+        protocol: u16,
+        product: String,
+        version: String,
+        build_id: String,
+        lok_ready: bool,
+    },
+    DocumentOpened {
+        width_twips: i64,
+        height_twips: i64,
+        tile_mode: i32,
+    },
+    Tile {
+        width: u32,
+        height: u32,
+        tile_mode: i32,
+        byte_len: u32,
+    },
+    Accepted {
+        operation: String,
+    },
+    State {
+        selection: String,
+        #[serde(default)]
+        truncated: bool,
+    },
+    Saved {
+        name: String,
+        format: String,
+        bytes: u64,
+    },
     Bye,
-    Error { code: String, message: String },
+    Error {
+        code: String,
+        message: String,
+    },
 }
 
 /// Bounded FIFO of frames used between producer and consumer threads.

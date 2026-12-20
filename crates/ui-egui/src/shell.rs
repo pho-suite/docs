@@ -1397,6 +1397,9 @@ mod tests {
         assert!(!document.is_dirty());
         document.finish_clipboard_command(true).unwrap_or_else(|error| panic!("cut: {error}"));
         assert!(document.is_dirty());
+        document.send_command(".uno:TestStateTruncated", None).unwrap_or_else(|error| panic!("truncated-state setup: {error}"));
+        let truncated = document.selected_text().err().unwrap_or_else(|| panic!("truncated selection must refuse copy"));
+        assert!(matches!(truncated, EngineError::InvalidDocument(_)), "{truncated}");
         document.paste_clipboard_text("xin chào").unwrap_or_else(|error| panic!("paste: {error}"));
         let too_large = "x".repeat(crate::document::MAX_CLIPBOARD_TEXT_BYTES + 1);
         let error = document.paste_clipboard_text(&too_large).err().unwrap_or_else(|| panic!("oversized paste must fail"));

@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 session_dir = None
+truncated_state = False
 args = sys.argv[1:]
 i = 0
 while i < len(args):
@@ -86,12 +87,15 @@ while True:
     elif mtype == "mouse":
         send({"type": "accepted", "operation": "mouse"})
     elif mtype == "command":
-        if message.get("command") == ".uno:TestCrash":
+        command = message.get("command")
+        if command == ".uno:TestCrash":
             raise SystemExit(9)
+        if command == ".uno:TestStateTruncated":
+            truncated_state = True
         send({"type": "accepted", "operation": "command"})
     elif mtype == "state":
         send({"type": "callback", "kind": "LOK_CALLBACK_STATE_CHANGED", "payload": ".uno:Bold=true"}, kind=2)
-        send({"type": "state", "selection": "fake"})
+        send({"type": "state", "selection": "fake", "truncated": truncated_state})
     elif mtype == "shutdown":
         send({"type": "bye"})
         break

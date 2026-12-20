@@ -1065,18 +1065,22 @@ int main(int argc, char **argv) {
                 continue;
             }
             std::string selection;
+            bool truncated = false;
             if (state.doc->pClass->getTextSelection != nullptr) {
                 char *used = nullptr;
                 char *text = state.doc->pClass->getTextSelection(state.doc, "text/plain;charset=utf-8", &used);
                 if (text != nullptr) {
+                    const std::size_t raw_len = strnlen(text, kMaxSelectionBytes + 4);
                     selection = bounded_prefix(text, kMaxSelectionBytes);
+                    truncated = raw_len > kMaxSelectionBytes || selection.size() < raw_len;
                     if (office->pClass->freeError != nullptr)
                         office->pClass->freeError(text);
                 }
                 if (used != nullptr && office->pClass->freeError != nullptr)
                     office->pClass->freeError(used);
             }
-            if (!flush_events() || !send_json("{\"type\":\"state\",\"selection\":\"" + escape_json(selection) + "\"}"))
+            if (!flush_events() || !send_json("{\"type\":\"state\",\"selection\":\"" + escape_json(selection) +
+                                              "\",\"truncated\":" + (truncated ? "true" : "false") + "}"))
                 exit_code = 1;
             if (exit_code != 0)
                 break;

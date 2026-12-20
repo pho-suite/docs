@@ -381,11 +381,11 @@ impl Session {
         format!("pho-docs-export-{serial}.{format}")
     }
 
-    /// Returns the current visible text selection (bounded by the bridge's selection cap).
-    pub fn selection_text(&mut self) -> Result<String, EngineError> {
+    /// Returns the current visible text selection and whether the bridge truncated it.
+    pub fn selection_text(&mut self) -> Result<(String, bool), EngineError> {
         let reply = self.bridge_request(BridgeRequest::State)?;
         match reply.response {
-            BridgeResponse::State { selection } => Ok(selection),
+            BridgeResponse::State { selection, truncated } => Ok((selection, truncated)),
             other => Err(EngineError::InvalidReply(format!("unexpected state reply: {other:?}"))),
         }
     }
@@ -505,7 +505,9 @@ impl Session {
             return Err(EngineError::SourceChanged);
         }
         self.write_destination(&destination, &bytes, Some(&self.baseline))?;
-        self.store_session_source(format, &bytes)?;
+        if let Err(error) = self.store_session_source(format, &bytes) {
+            eprintln!("pho-docs: destination saved, session copy refresh failed: {error}");
+        }
         self.baseline = baseline_for_path(&destination, self.config.max_document_bytes)?;
         self.dirty = false;
         self.recovery.clear_draft(&self.recovery_key)?;
@@ -540,7 +542,9 @@ impl Session {
             return Err(EngineError::SourceChanged);
         }
         self.write_destination(&destination, &bytes, baseline.as_ref())?;
-        self.store_session_source(format, &bytes)?;
+        if let Err(error) = self.store_session_source(format, &bytes) {
+            eprintln!("pho-docs: destination saved, session copy refresh failed: {error}");
+        }
         let old_key = self.recovery_key.clone();
         self.destination = destination.clone();
         self.recovery_key = RecoveryStore::key_for_path(&destination);

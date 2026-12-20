@@ -276,7 +276,7 @@ def run_document_and_negative_tests(bridge, session):
     if not any(kind in seen for kind in ("LOK_CALLBACK_INVALIDATE_VISIBLE_CURSOR", "LOK_CALLBACK_TEXT_SELECTION", "LOK_CALLBACK_TEXT_SELECTION_START", "LOK_CALLBACK_TEXT_SELECTION_END")):
         raise RuntimeError(f"expected caret/selection callback, got {seen}")
     reply, _, _ = bridge.request({"type": "state"})
-    if reply.get("type") != "state":
+    if reply.get("type") != "state" or "truncated" not in reply:
         raise RuntimeError(f"state failed: {reply}")
 
     reply, _, _ = bridge.request({"type": "save", "name": "edited.odt", "format": "odt"})

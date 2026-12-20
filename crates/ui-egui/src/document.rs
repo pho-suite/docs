@@ -357,11 +357,11 @@ impl DocumentWindow {
 
     /// Reads the visible selection for OS Copy/Cut, rejecting an oversized/truncated selection.
     pub(crate) fn selected_text(&mut self) -> Result<Option<String>, EngineError> {
-        let selection = self.session.selection_text()?;
+        let (selection, truncated) = self.session.selection_text()?;
         if selection.is_empty() {
             return Ok(None);
         }
-        if selection.len() >= MAX_SELECTION_BYTES {
+        if truncated || selection.len() >= MAX_SELECTION_BYTES {
             return Err(EngineError::InvalidDocument("selection is too large to copy safely".into()));
         }
         Ok(Some(selection))
