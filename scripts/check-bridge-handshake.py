@@ -231,6 +231,32 @@ def run_document_and_negative_tests(bridge, session):
     )
     expect_error(bridge, {"type": "command", "command": ".uno:Bold", "args": "x" * 5000}, "invalid_args")
     expect_error(bridge, {"type": "command", "command": ".uno:SelectAll", "args": "{}"}, "invalid_args")
+    expect_error(bridge, {"type": "command", "command": ".uno:DefaultBullet", "args": "{}"}, "invalid_args")
+    expect_error(bridge, {"type": "command", "command": ".uno:RemoveBullets"}, "command_not_allowed")
+    expect_error(bridge, {"type": "command", "command": ".uno:Grow", "args": "{}"}, "invalid_args")
+    expect_error(bridge, {"type": "command", "command": ".uno:Strikeout"}, "invalid_args")
+    expect_error(
+        bridge,
+        {"type": "command", "command": ".uno:CharFontName", "args": '{"CharFontName":{"type":"string","value":"bad\"name"}}'},
+        "invalid_args",
+    )
+    expect_error(
+        bridge,
+        {"type": "command", "command": ".uno:CharFontName", "args": '{"CharFontName":{"type":"long","value":"12"}}'},
+        "invalid_args",
+    )
+    expect_error(
+        bridge,
+        {"type": "command", "command": ".uno:FontColor", "args": '{"FontColor":{"type":"long","value":"16777216"}}'},
+        "invalid_args",
+    )
+    expect_error(
+        bridge,
+        {"type": "command", "command": ".uno:CharBackColor", "args": '{"CharBackColor":{"type":"string","value":"yellow"}}'},
+        "invalid_args",
+    )
+    expect_error(bridge, {"type": "command", "command": ".uno:RightPara"}, "command_not_allowed")
+    expect_error(bridge, {"type": "command", "command": ".uno:FontHeight", "args": "{}"}, "command_not_allowed")
     expect_error(bridge, {"type": "command"}, "invalid_command")
 
     # malformed JSON request frame is rejected without killing the bridge
@@ -298,6 +324,68 @@ def run_document_and_negative_tests(bridge, session):
     txt = txt_bytes.decode("utf-8")
     if "xin chào" not in txt:
         raise RuntimeError(f"saved TXT missing IME text: {txt[:120]!r}")
+
+    reply, _, _ = bridge.request({"type": "command", "command": ".uno:SelectAll"})
+    if reply.get("type") != "accepted":
+        raise RuntimeError(f"style select-all failed: {reply}")
+    reply, _, _ = bridge.request({"type": "command", "command": ".uno:Heading1ParaStyle"})
+    if reply.get("type") != "accepted":
+        raise RuntimeError(f"Heading1 style failed: {reply}")
+    reply, _, _ = bridge.request({"type": "save", "name": "styled.odt", "format": "odt"})
+    if reply.get("type") != "saved":
+        raise RuntimeError(f"save styled.odt failed: {reply}")
+    with zipfile.ZipFile(session / "styled.odt") as odt:
+        styled_xml = "".join(odt.read(name).decode("utf-8") for name in ("content.xml", "styles.xml"))
+        if "Heading_20_1" not in styled_xml:
+            raise RuntimeError("Heading1ParaStyle was not applied")
+
+    # Home ribbon formatting commands on the selected text; save ODT/PDF and inspect styles.
+    def cmd(command, args=None):
+        req = {"type": "command", "command": command}
+        if args is not None:
+            req["args"] = args
+        reply, _, _ = bridge.request(req)
+        if reply.get("type") != "accepted":
+            raise RuntimeError(f"format command {command} failed: {reply}")
+
+    cmd(".uno:SelectAll")
+    cmd(".uno:Bold", '{"Bold":{"type":"boolean","value":"true"}}')
+    cmd(".uno:Italic", '{"Italic":{"type":"boolean","value":"true"}}')
+    cmd(".uno:Underline", '{"Underline":{"type":"boolean","value":"true"}}')
+    cmd(".uno:Strikeout", '{"Strikeout":{"type":"boolean","value":"true"}}')
+    cmd(".uno:CharFontName", '{"CharFontName":{"type":"string","value":"Noto Sans"}}')
+    cmd(".uno:FontColor", '{"FontColor":{"type":"long","value":"16711680"}}')
+    cmd(".uno:CharBackColor", '{"CharBackColor":{"type":"long","value":"16776960"}}')
+    cmd(".uno:CenterPara")
+    cmd(".uno:SpacePara15")
+    cmd(".uno:Grow")
+    reply, _, _ = bridge.request({"type": "save", "name": "formatted.odt", "format": "odt"})
+    if reply.get("type") != "saved" or reply.get("bytes", 0) <= 0:
+        raise RuntimeError(f"save formatted.odt failed: {reply}")
+    reply, _, _ = bridge.request({"type": "save", "name": "formatted.pdf", "format": "pdf"})
+    if reply.get("type") != "saved" or reply.get("bytes", 0) <= 0:
+        raise RuntimeError(f"save formatted.pdf failed: {reply}")
+    with zipfile.ZipFile(session / "formatted.odt") as odt:
+        xml = odt.read("content.xml").decode("utf-8")
+    lowered = xml.lower()
+    for marker in ("bold", "italic", "underline", "line-through", "noto sans", "#ff0000", "#ffff00", "center", "line-height"):
+        if marker not in lowered:
+            raise RuntimeError(f"formatted ODT is missing {marker!r}")
+    import re as _re
+    sizes = sorted(set(_re.findall(r'font-size="([^"]+)"', xml)))
+    if not any(size not in ("12pt", "18pt") for size in sizes):
+        raise RuntimeError(f"Grow did not change font size in formatted ODT: {sizes}")
+    if (session / "formatted.pdf").read_bytes()[:5] != b"%PDF-":
+        raise RuntimeError("formatted PDF has no %PDF- header")
+
+    cmd(".uno:SelectAll")
+    cmd(".uno:DefaultBullet")
+    reply, _, _ = bridge.request({"type": "save", "name": "bullet.odt", "format": "odt"})
+    if reply.get("type") != "saved":
+        raise RuntimeError(f"save bullet.odt failed: {reply}")
+    with zipfile.ZipFile(session / "bullet.odt") as odt:
+        if "<text:list" not in odt.read("content.xml").decode("utf-8"):
+            raise RuntimeError("DefaultBullet did not create a text:list")
     bridge.shutdown()
 
 

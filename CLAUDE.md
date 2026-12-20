@@ -21,10 +21,14 @@ the UI/UX is written in **Rust**, and the layout and behaviour follow **Microsof
 profile/allowlist, LOK open/tile/input/save, Rust engine safe open/save/recovery/restart, and the
 Office-style UI multi-window + tile canvas + text clipboard vertical slice) exist. P2 slice 3c
 adds OS text Copy/Cut/Paste, recovery-draft restore/discard, automatic core restart with the
-2-crash breaker and UTF-8 TXT save/export. The document window still paints a capped tile grid,
-relays input/IME and allowlisted commands, and is synchronous; rich HTML/RTF clipboard is not
-read/accepted (plain text only; a rich sanitizer needs a clipboard backend/R3 dependency), real
-page counts, full ribbon and 3-OS smoke remain deferred. P0's final SBOM/legal review is deferred with its two blockers open (TDF SBOM/component
+2-crash breaker and UTF-8 TXT save/export. P3 slice a wires the Home editing ribbon (bundled
+font families, Grow/Shrink size, B/I/U/Strikeout, text colour/highlight, Left/Center/Justify,
+bullet/numbering add, Normal/Heading 1, Single/1.15 spacing), two-way state callbacks, Alt key
+tips, right-click clipboard menu, real zoom reset/in/out and LOK word/page callbacks when emitted.
+Still a prototype: LOK RightPara/SpacePara2/RemoveBullets/Title/Subtitle/Heading2/absolute
+FontHeight crashed or were ignored in smoke so are not exposed; Shift+arrow/Home/End selection,
+text fallback AccessKit, restore/second-window smoke and handoff channel are P3b; rich HTML/RTF
+clipboard needs an R3 backend; full other ribbon tabs and 3-OS smoke remain deferred. P0's final SBOM/legal review is deferred with its two blockers open (TDF SBOM/component
 manifest + human legal sign-off; see [`docs/P0-SPIKE.en.md`](docs/P0-SPIKE.en.md) §7.1); P0 Go is
 not claimed. The documentation map is [`docs/README.md`](docs/README.md); the quality and security
 process is [`docs/SECURE-SDLC.vi.md`](docs/SECURE-SDLC.vi.md)
@@ -53,8 +57,12 @@ Layout:
   tile grid (12 tiles, page 1/1 label, words shown as em dash), synchronous engine calls, rich
   HTML/RTF clipboard is not read/accepted (plain text only; `.uno:Paste` remains disallowed, so no
   HTML/RTF enters the document; a sanitized rich path needs an R3 clipboard backend and negative
-  tests), selection copy refuses ≥ 256 KiB selections rather than truncating; full ribbon
-  commands, real word/page counts, navigation panes and 3-OS smoke are later P3/P5.
+  tests), selection copy refuses ≥ 256 KiB selections rather than truncating; page/words show —
+  until LOK state callbacks; P3 slice a Home ribbon/toggles/key tips/context menu/zoom real
+  controls, while RightPara/SpacePara2/RemoveBullets/Title/Subtitle/Heading2/absolute FontHeight
+  are not exposed (LOK crash/no effect in smoke); Shift+arrow/Home/End selection, text fallback
+  AccessKit, restore/second-window smoke and handoff are P3b; other ribbon tabs/navigation panes
+  and 3-OS smoke are P3b/P5.
 - `crates/protocol` — R2 length-prefixed IPC framing (`json`/`state`/`bytes`), caps and bounded
   queues, tile/msg validation; `crates/core` — R2 supervisor for the C++ bridge (argv no shell,
   env allowlist, per-session dirs/profile URL, per-instance `registrymodifications.xcu` profile

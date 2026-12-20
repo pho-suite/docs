@@ -43,6 +43,157 @@ impl RenderedTile {
     }
 }
 
+/// Paragraph alignment tracked for Home ribbon toggles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Alignment {
+    Left,
+    Center,
+    Justify,
+}
+
+impl Alignment {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Left => i18n::t("Left"),
+            Self::Center => i18n::t("Center"),
+            Self::Justify => i18n::t("Justify"),
+        }
+    }
+    pub(crate) fn command(self) -> &'static str {
+        match self {
+            Self::Left => ".uno:LeftPara",
+            Self::Center => ".uno:CenterPara",
+            Self::Justify => ".uno:JustifyPara",
+        }
+    }
+}
+
+/// Minimal paragraph-style gallery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ParagraphStyle {
+    Normal,
+    Heading1,
+}
+
+impl ParagraphStyle {
+    pub(crate) const ALL: [ParagraphStyle; 2] = [ParagraphStyle::Normal, ParagraphStyle::Heading1];
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Normal => i18n::t("Normal"),
+            Self::Heading1 => i18n::t("Heading 1"),
+        }
+    }
+    pub(crate) fn command(self) -> &'static str {
+        match self {
+            Self::Normal => ".uno:TextBodyParaStyle",
+            Self::Heading1 => ".uno:Heading1ParaStyle",
+        }
+    }
+}
+
+/// Line-spacing presets exposed in the Home ribbon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LineSpacing {
+    Single,
+    OneAndHalf,
+}
+
+impl LineSpacing {
+    pub(crate) const ALL: [LineSpacing; 2] = [LineSpacing::Single, LineSpacing::OneAndHalf];
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Single => i18n::t("Single"),
+            Self::OneAndHalf => "1.15",
+        }
+    }
+    pub(crate) fn command(self) -> &'static str {
+        match self {
+            Self::Single => ".uno:SpacePara1",
+            Self::OneAndHalf => ".uno:SpacePara15",
+        }
+    }
+}
+
+/// Two-way ribbon state derived from LOK state callbacks and optimistic UI updates.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FormatState {
+    pub(crate) bold: bool,
+    pub(crate) italic: bool,
+    pub(crate) underline: bool,
+    pub(crate) strikeout: bool,
+    pub(crate) font_name: &'static str,
+    pub(crate) alignment: Alignment,
+    pub(crate) bullet: bool,
+    pub(crate) numbering: bool,
+    pub(crate) style: ParagraphStyle,
+    pub(crate) line_spacing: LineSpacing,
+    pub(crate) text_color: &'static str,
+    pub(crate) highlight: &'static str,
+}
+
+impl Default for FormatState {
+    fn default() -> Self {
+        Self {
+            bold: false,
+            italic: false,
+            underline: false,
+            strikeout: false,
+            font_name: "Noto Sans",
+            alignment: Alignment::Left,
+            bullet: false,
+            numbering: false,
+            style: ParagraphStyle::Normal,
+            line_spacing: LineSpacing::OneAndHalf,
+            text_color: "Black",
+            highlight: "None",
+        }
+    }
+}
+
+impl FormatState {
+    /// Applies a `.uno:Key=value` LOK state callback payload.
+    pub(crate) fn apply_state_payload<'a>(&mut self, payload: &'a str) -> Option<(&'a str, &'a str)> {
+        let rest = payload.strip_prefix(".uno:")?;
+        let (key, value) = rest.split_once('=')?;
+        match key {
+            "Bold" => self.bold = parse_true(value),
+            "Italic" => self.italic = parse_true(value),
+            "Underline" => self.underline = parse_true(value),
+            "Strikeout" => self.strikeout = parse_true(value),
+            "CharFontName" => {
+                let exact = FONT_FAMILIES.iter().find(|font| **font == value);
+                if let Some(font) = exact.or_else(|| FONT_FAMILIES.iter().find(|font| value.starts_with(**font))) {
+                    self.font_name = font;
+                }
+            }
+            "LeftPara" if parse_true(value) => self.alignment = Alignment::Left,
+            "CenterPara" if parse_true(value) => self.alignment = Alignment::Center,
+            "JustifyPara" if parse_true(value) => self.alignment = Alignment::Justify,
+            _ => {}
+        }
+        Some((key, value))
+    }
+}
+
+/// Font families from the A6 bundled-font baseline exposed in the ribbon.
+pub(crate) const FONT_FAMILIES: [&str; 5] = ["Noto Sans", "Noto Sans Math", "Noto Sans Symbols", "Noto Sans Symbols 2", "STIXGeneral"];
+
+/// Text-colour palette (label, RGB value) without raw colours in screen code.
+pub(crate) const TEXT_COLORS: [(&str, u32); 5] =
+    [("Black", 0x000000), ("Red", 0xFF0000), ("Blue", 0x0000FF), ("Green", 0x008000), ("Orange", 0xFF8000)];
+
+/// Highlight palette (label, RGB value); "None" clears to white.
+pub(crate) const HIGHLIGHTS: [(&str, u32); 5] =
+    [("None", 0xFFFFFF), ("Yellow", 0xFFFF00), ("Green", 0x00FF00), ("Cyan", 0x00FFFF), ("Pink", 0xFF99CC)];
+
+fn parse_true(value: &str) -> bool {
+    value == "true" || value == "1"
+}
+
+fn parse_numbers(value: &str) -> Vec<u32> {
+    value.split(|c: char| !c.is_ascii_digit()).filter(|part| !part.is_empty()).filter_map(|part| part.parse::<u32>().ok()).collect()
+}
+
 /// A user-visible warning/error shown in a craft-ui Alert dialog.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Notice {
@@ -159,6 +310,11 @@ pub(crate) struct DocumentWindow {
     pub(crate) dialog: Option<Notice>,
     pub(crate) status: Option<String>,
     pub(crate) core_crashed: bool,
+    pub(crate) format: FormatState,
+    pub(crate) word_count: Option<u32>,
+    pub(crate) char_count: Option<u32>,
+    pub(crate) page_number: Option<u32>,
+    pub(crate) key_tips: bool,
     pub(crate) activate_once: bool,
     pub(crate) last_title: Option<String>,
 }
@@ -199,6 +355,11 @@ impl DocumentWindow {
             dialog: None,
             status: None,
             core_crashed: false,
+            format: FormatState::default(),
+            word_count: None,
+            char_count: None,
+            page_number: None,
+            key_tips: false,
             activate_once: true,
             last_title: None,
         };
@@ -278,12 +439,28 @@ impl DocumentWindow {
     }
 
     fn apply_events(&mut self, events: Vec<BridgeEvent>) {
-        for event in events {
-            if let BridgeEvent::Callback { kind, .. } = event
-                && (kind.contains("INVALIDATE") || kind.contains("SELECTION") || kind.contains("DOCUMENT") || kind.contains("STATE_CHANGED"))
-            {
+        for BridgeEvent::Callback { kind, payload } in events {
+            if kind == "LOK_CALLBACK_STATE_CHANGED" {
+                self.apply_state_payload(&payload);
+            }
+            if kind.contains("INVALIDATE") || kind.contains("SELECTION") || kind.contains("DOCUMENT") || kind == "LOK_CALLBACK_STATE_CHANGED" {
                 self.needs_paint = true;
             }
+        }
+    }
+
+    fn apply_state_payload(&mut self, payload: &str) {
+        let Some((key, value)) = self.format.apply_state_payload(payload) else { return };
+        match key {
+            "StateWordCount" => {
+                let numbers = parse_numbers(value);
+                self.word_count = numbers.first().copied();
+                self.char_count = numbers.get(1).copied();
+            }
+            "StatePageNumber" => {
+                self.page_number = parse_numbers(value).first().copied();
+            }
+            _ => {}
         }
     }
 
@@ -404,6 +581,102 @@ impl DocumentWindow {
         self.recovery_dialog = false;
         self.status = Some(i18n::t("Recovery draft discarded").to_owned());
         Ok(())
+    }
+
+    pub(crate) fn toggle_bold(&mut self) -> Result<(), EngineError> {
+        let value = !self.format.bold;
+        self.send_command(".uno:Bold", Some(bool_args("Bold", value)))?;
+        self.format.bold = value;
+        Ok(())
+    }
+
+    pub(crate) fn toggle_italic(&mut self) -> Result<(), EngineError> {
+        let value = !self.format.italic;
+        self.send_command(".uno:Italic", Some(bool_args("Italic", value)))?;
+        self.format.italic = value;
+        Ok(())
+    }
+
+    pub(crate) fn toggle_underline(&mut self) -> Result<(), EngineError> {
+        let value = !self.format.underline;
+        self.send_command(".uno:Underline", Some(bool_args("Underline", value)))?;
+        self.format.underline = value;
+        Ok(())
+    }
+
+    pub(crate) fn toggle_strikeout(&mut self) -> Result<(), EngineError> {
+        let value = !self.format.strikeout;
+        self.send_command(".uno:Strikeout", Some(bool_args("Strikeout", value)))?;
+        self.format.strikeout = value;
+        Ok(())
+    }
+
+    pub(crate) fn set_font_name(&mut self, name: &'static str) -> Result<(), EngineError> {
+        self.send_command(".uno:CharFontName", Some(string_args("CharFontName", name)))?;
+        self.format.font_name = name;
+        Ok(())
+    }
+
+    pub(crate) fn grow_font(&mut self) -> Result<(), EngineError> {
+        self.send_command(".uno:Grow", None)
+    }
+
+    pub(crate) fn shrink_font(&mut self) -> Result<(), EngineError> {
+        self.send_command(".uno:Shrink", None)
+    }
+
+    pub(crate) fn set_font_color(&mut self, label: &'static str, value: u32) -> Result<(), EngineError> {
+        self.send_command(".uno:FontColor", Some(long_args("FontColor", value)))?;
+        self.format.text_color = label;
+        Ok(())
+    }
+
+    pub(crate) fn set_highlight(&mut self, label: &'static str, value: u32) -> Result<(), EngineError> {
+        self.send_command(".uno:CharBackColor", Some(long_args("CharBackColor", value)))?;
+        self.format.highlight = label;
+        Ok(())
+    }
+
+    pub(crate) fn set_alignment(&mut self, alignment: Alignment) -> Result<(), EngineError> {
+        self.send_command(alignment.command(), None)?;
+        self.format.alignment = alignment;
+        Ok(())
+    }
+
+    pub(crate) fn toggle_bullet(&mut self) -> Result<(), EngineError> {
+        if self.format.bullet {
+            return Ok(());
+        }
+        self.send_command(".uno:DefaultBullet", None)?;
+        self.format.bullet = true;
+        self.format.numbering = false;
+        Ok(())
+    }
+
+    pub(crate) fn toggle_numbering(&mut self) -> Result<(), EngineError> {
+        if self.format.numbering {
+            return Ok(());
+        }
+        self.send_command(".uno:DefaultNumbering", None)?;
+        self.format.numbering = true;
+        self.format.bullet = false;
+        Ok(())
+    }
+
+    pub(crate) fn apply_paragraph_style(&mut self, style: ParagraphStyle) -> Result<(), EngineError> {
+        self.send_command(style.command(), None)?;
+        self.format.style = style;
+        Ok(())
+    }
+
+    pub(crate) fn apply_line_spacing(&mut self, spacing: LineSpacing) -> Result<(), EngineError> {
+        self.send_command(spacing.command(), None)?;
+        self.format.line_spacing = spacing;
+        Ok(())
+    }
+
+    pub(crate) fn toggle_key_tips(&mut self) {
+        self.key_tips = !self.key_tips;
     }
 
     /// Opens a Backstage (File) page and prepares its path field when needed.
@@ -613,6 +886,18 @@ impl DocumentWindow {
     }
 }
 
+pub(crate) fn bool_args(property: &str, value: bool) -> String {
+    format!("{{\"{property}\":{{\"type\":\"boolean\",\"value\":\"{value}\"}}}}")
+}
+
+pub(crate) fn string_args(property: &str, value: &str) -> String {
+    format!("{{\"{property}\":{{\"type\":\"string\",\"value\":\"{value}\"}}}}")
+}
+
+pub(crate) fn long_args(property: &str, value: u32) -> String {
+    format!("{{\"{property}\":{{\"type\":\"long\",\"value\":\"{value}\"}}}}")
+}
+
 fn expect_accepted(reply: BridgeReply) -> Result<Vec<BridgeEvent>, EngineError> {
     if matches!(reply.response, BridgeResponse::Accepted { .. }) {
         Ok(reply.events)
@@ -745,5 +1030,20 @@ mod tests {
         assert_eq!(lok_key_code(egui::Key::A), None);
         assert!(key_edits(egui::Key::Backspace));
         assert!(!key_edits(egui::Key::ArrowLeft));
+    }
+    #[test]
+    fn format_state_and_word_count_payload_parsing() {
+        let mut format = FormatState::default();
+        assert_eq!(format.apply_state_payload(".uno:Bold=true"), Some(("Bold", "true")));
+        assert!(format.bold);
+        let _ = format.apply_state_payload(".uno:Italic=false");
+        assert!(!format.italic);
+        let _ = format.apply_state_payload(".uno:CenterPara=true");
+        assert_eq!(format.alignment, Alignment::Center);
+        let _ = format.apply_state_payload(".uno:CharFontName=Noto Sans Math");
+        assert_eq!(format.font_name, "Noto Sans Math");
+        assert_eq!(parse_numbers("17 words, 114 characters"), vec![17, 114]);
+        assert_eq!(string_args("CharFontName", "Noto Sans"), "{\"CharFontName\":{\"type\":\"string\",\"value\":\"Noto Sans\"}}");
+        assert_eq!(long_args("FontColor", 255), "{\"FontColor\":{\"type\":\"long\",\"value\":\"255\"}}");
     }
 }

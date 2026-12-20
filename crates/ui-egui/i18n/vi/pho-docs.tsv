@@ -58,7 +58,6 @@
 	Back	Quay lại
 	Back to document	Quay lại tài liệu
 	Backstage is the File view: open, save, export and see document information.	Backstage là màn File: mở, lưu, xuất và xem thông tin tài liệu.
-	Full ribbon commands and contextual tabs are planned for P3/P4.	Lệnh ribbon đầy đủ và contextual tab dự kiến ở P3/P4.
 	Home	Trang đầu
 	Info	Thông tin
 	Insert	Chèn
@@ -76,9 +75,7 @@
 	Review	Xem lại
 	Save changes to the original file.	Lưu thay đổi vào tệp gốc.
 	Saving and export need an open document.	Lưu và xuất cần một tài liệu đang mở.
-	The {tab} ribbon is planned for P3/P4. Home has the working prototype commands.	Ribbon {tab} dự kiến ở P3/P4. Tab Trang đầu có các lệnh nguyên mẫu đang chạy.
 	View	Xem
-	Words: —	Từ: —
 	Paste	Dán
 	Clipboard unavailable	Không dùng được clipboard
 	The system clipboard could not be updated: {detail}	Không thể cập nhật clipboard hệ thống: {detail}
@@ -90,3 +87,33 @@
 	The document core was restarted and the recovery draft was loaded. Save to keep the recovered changes.	Lõi tài liệu đã khởi động lại và tải bản nháp khôi phục. Hãy lưu để giữ thay đổi đã khôi phục.
 	The document core was restarted from the last saved copy. Unsaved edits not yet written to a recovery draft could not be kept.	Lõi tài liệu đã khởi động lại từ bản đã lưu gần nhất. Thay đổi chưa lưu và chưa kịp ghi vào bản nháp khôi phục không thể giữ.
 	The document core could not be restarted: {detail}. Close the window and reopen the document; your recovery draft is kept when possible.	Không thể khởi động lại lõi tài liệu: {detail}. Hãy đóng cửa sổ và mở lại tài liệu; bản nháp khôi phục được giữ khi có thể.
+	Bullets	Dấu đầu dòng
+	Center	Giữa
+	Clipboard	Clipboard
+	Decrease font size	Giảm cỡ chữ
+	Font	Phông chữ
+	Heading 1	Tiêu đề 1
+	Highlight	Tô sáng
+	Increase font size	Tăng cỡ chữ
+	Justify	Căn đều
+	Left	Trái
+	Line spacing	Giãn dòng
+	Normal	Thường
+	Numbering	Đánh số
+	Page {page}	Trang {page}
+	Reset zoom	Đặt lại thu phóng
+	Single	Đơn
+	Strikethrough	Gạch ngang
+	Styles	Kiểu
+	Text colour	Màu chữ
+	The {tab} ribbon is planned for P3b/P4. Home has the working editing commands.	Ribbon {tab} dự kiến ở P3b/P4. Tab Trang đầu có các lệnh chỉnh sửa đang chạy.
+	Words: {count}	Từ: {count}
+	Black	Đen
+	Red	Đỏ
+	Blue	Xanh dương
+	Green	Xanh lá
+	Orange	Cam
+	Yellow	Vàng
+	Cyan	Lục lam
+	Pink	Hồng
+	None	Không

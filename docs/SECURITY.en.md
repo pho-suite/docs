@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [SECURITY.vi.md](SECURITY.vi.md)
 
-**Updated:** 2026-12-20. **Status:** model with P2 slice 3c prototype; P1 UI scaffold and P2 slices 1–3c (protocol, supervisor, bridge, Rust engine safe open/save/recovery/restart, UI multi-window + tile canvas + text clipboard vertical slice) exist. PHO Docs' threat model,
+**Updated:** 2026-12-20. **Status:** model with P3 slice a prototype; P1 UI scaffold, P2 slices 1–3c and P3 slice a (Home editing ribbon, strict typed `.uno:*` schemas, callback state sync, key tips/context menu/real word+zoom) exist. PHO Docs' threat model,
 the invariants that must hold and the abuse-case groups to test. The working process is in
 [SECURE-SDLC.en.md](SECURE-SDLC.en.md); report bugs per [`SECURITY.md`](../SECURITY.md);
 architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
@@ -150,7 +150,7 @@ architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
 
 ## 5. Known improvements
 
-P1 UI scaffold and P2 slices 1–3c exist. The bridge profile config disables macros, Python
+P1 UI scaffold, P2 slices 1–3c and P3 slice a exist. P3 slice a keeps the `.uno:*` allowlist tight: no-arg commands reject any args; booleans require exact true/false; CharFontName allows only [A-Za-z0-9 ._-]{1,128}; colours are decimal 0..=16777215; commands that crashed or ignored args in pinned-LOK smoke (RightPara, SpacePara2, RemoveBullets, Title/Subtitle/Heading2, absolute FontHeight) are excluded. UI parses LOK state callbacks for two-way toggles and word/page counts; unknown payloads are ignored. Negative tests cover wrong types, bad font chars, color overflow, args on no-arg commands and disallowed crash-prone commands; bridge smoke verifies Bold/Italic/Underline/Strikeout/font/colour/alignment/spacing/Grow/Heading1/bullet and PDF/ODT output. Known P3a limits: Shift+arrow/Home/End selection, text fallback AccessKit, second-window/restore smoke and handoff are P3b. The bridge profile config disables macros, Python
 runtime, active content (OLE/DDE), OLE automation and file locking; `.uno:*` commands require the
 allowlist and arg schema; files are restricted to the session directory and tile/arg/frame caps
 are enforced. `crates/engine` implements no-follow open-first copy, baseline identity+hash,
