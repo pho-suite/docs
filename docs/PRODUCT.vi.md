@@ -2,7 +2,7 @@
 
 **English:** [PRODUCT.en.md](PRODUCT.en.md)
 
-**Cập nhật:** 2026-12-21. **Trạng thái:** kế hoạch/nguyên mẫu; đã có scaffold P1, P2 slice 1–3c và P3 slice a (ribbon Home, đồng bộ trạng thái, key tip, context menu, zoom/đếm từ thật) P3 slice b (chọn bàn phím modifier, AccessKit Text mode, menu Cửa sổ, nhiều đường dẫn CLI) và P3 slice c (Tìm/Thay thế, handoff Unix, bằng chứng gate P3); UX P4+ còn dự kiến. Mô tả PHO Docs *là gì*,
+**Cập nhật:** 2026-12-21. **Trạng thái:** kế hoạch/nguyên mẫu; đã có scaffold P1, P2 slice 1–3c và P3 slice a (ribbon Home, đồng bộ trạng thái, key tip, context menu, zoom/đếm từ thật) P3 slice b (chọn bàn phím modifier, AccessKit Text mode, menu Cửa sổ, nhiều đường dẫn CLI) và P3 slice c (Tìm/Thay thế, handoff chỉ Linux, bằng chứng gate P3); UX P4+ còn dự kiến. Mô tả PHO Docs *là gì*,
 *người dùng sẽ làm được gì* và *những gì cố ý không làm*. Kế hoạch triển khai ở
 [BUILD-PLAN.vi.md](BUILD-PLAN.vi.md); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md); quy
 trình ở [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md).

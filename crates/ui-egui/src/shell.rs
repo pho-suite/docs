@@ -35,7 +35,8 @@ pub(crate) struct Workspace {
     root_dialog: Option<Notice>,
     root_status: Option<String>,
     backstage_page: BackstagePage,
-    handoff: Option<pho_docs_engine::HandoffServer>,
+    #[cfg(target_os = "linux")]
+    handoff: Option<crate::handoff::HandoffServer>,
 }
 
 impl Workspace {
@@ -57,17 +58,28 @@ impl Workspace {
             root_dialog: None,
             root_status: None,
             backstage_page: BackstagePage::Home,
+            #[cfg(target_os = "linux")]
             handoff: None,
         }
     }
 
-    pub(crate) fn attach_handoff(&mut self, server: Option<pho_docs_engine::HandoffServer>) {
-        self.handoff = server;
+    pub(crate) fn attach_handoff(&mut self, server: Option<crate::handoff::HandoffServer>) {
+        #[cfg(target_os = "linux")]
+        {
+            self.handoff = server;
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = server;
+        }
     }
 
+    #[cfg(target_os = "linux")]
     fn poll_handoffs(&mut self) {
-        let Some(server) = &self.handoff else { return };
-        let events = server.poll();
+        let events = match &mut self.handoff {
+            Some(server) => server.poll(),
+            None => return,
+        };
         for event in events {
             if let Some(error) = event.error {
                 self.root_dialog = Some(Notice {
@@ -87,10 +99,17 @@ impl Workspace {
         }
     }
 
+    #[cfg(not(target_os = "linux"))]
+    fn poll_handoffs(&mut self) {}
+
     /// Runs startup (CLI/sample open), draws the root Home window and shows each document viewport.
     pub(crate) fn show(&mut self, ui: &mut Ui) {
         self.startup();
         self.poll_handoffs();
+        #[cfg(target_os = "linux")]
+        if self.handoff.is_some() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+        }
         let ctx = ui.ctx().clone();
         self.show_root(ui);
         self.show_documents(&ctx);
@@ -591,6 +610,10 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
             apply_find_action(document, action);
             ui.ctx().request_repaint();
         }
+        if document.find_open && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            document.close_find();
+            ui.ctx().request_repaint();
+        }
     }
 
     if let Some(tab) = tab_request {
@@ -685,6 +708,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
 
 fn render_find_bar(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Option<FindAction>) {
     let tokens = theme::tokens(ui);
+    let mut focused = false;
     egui::Panel::top(("pho-docs-find-bar", &document.session_id)).show_separator_line(true).show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(i18n::t("Find")).strong().color(tokens.text_primary));
@@ -694,12 +718,7 @@ fn render_find_bar(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Opti
                 document.find_focus_query = false;
             }
             if query.has_focus() {
-                if ui.input(|input| input.key_pressed(egui::Key::Enter)) {
-                    *action = Some(if ui.input(|input| input.modifiers.shift) { FindAction::Previous } else { FindAction::Next });
-                }
-                if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
-                    *action = Some(FindAction::Close);
-                }
+                focused = true;
             }
             if button(ui, i18n::t("Previous"), Variant::GHOST) {
                 *action = Some(FindAction::Previous);
@@ -710,7 +729,11 @@ fn render_find_bar(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Opti
             if document.find_replace {
                 ui.separator();
                 ui.label(RichText::new(i18n::t("Replace")).color(tokens.text_secondary));
-                ui.add(egui::TextEdit::singleline(&mut document.find_replacement).desired_width(180.0).hint_text(i18n::t("Replace with")));
+                let replacement =
+                    ui.add(egui::TextEdit::singleline(&mut document.find_replacement).desired_width(180.0).hint_text(i18n::t("Replace with")));
+                if replacement.has_focus() {
+                    focused = true;
+                }
                 if button(ui, i18n::t("Replace"), Variant::GHOST) {
                     *action = Some(FindAction::Replace);
                 }
@@ -721,12 +744,21 @@ fn render_find_bar(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Opti
             if button(ui, i18n::t("Close"), Variant::GHOST) {
                 *action = Some(FindAction::Close);
             }
+            if focused {
+                if ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                    *action = Some(if ui.input(|input| input.modifiers.shift) { FindAction::Previous } else { FindAction::Next });
+                }
+                if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                    *action = Some(FindAction::Close);
+                }
+            }
             if let Some(status) = &document.find_status {
                 ui.separator();
                 ui.label(RichText::new(status).color(tokens.text_secondary));
             }
         });
     });
+    document.find_text_focused = focused;
 }
 
 fn apply_find_action(document: &mut DocumentWindow, action: FindAction) {
@@ -1348,7 +1380,7 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) {
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Document, ui.is_enabled(), i18n::t("Document canvas")));
 
-        let blocked = document.close_dialog || document.dialog.is_some() || document.action_panel.is_some() || document.find_open;
+        let blocked = document.close_dialog || document.dialog.is_some() || document.action_panel.is_some();
         if !blocked {
             process_canvas_input(document, ui, rect);
         }
@@ -1424,6 +1456,9 @@ fn process_canvas_input(document: &mut DocumentWindow, ui: &mut Ui, rect: egui::
     }
 
     for event in events {
+        if find_owns_canvas_event(document, &event) {
+            continue;
+        }
         if let egui::Event::Key { key, pressed: true, modifiers, .. } = &event {
             if matches!(key, egui::Key::AltLeft | egui::Key::AltRight) {
                 document.toggle_key_tips();
@@ -1478,6 +1513,19 @@ fn process_canvas_input(document: &mut DocumentWindow, ui: &mut Ui, rect: egui::
         }
     }
     paint_if_needed(document);
+}
+
+/// While Find is open, canvas shortcuts/pointer keep working; only typed key/text/IME/paste
+/// input aimed at the focused find fields is withheld, and Escape is never forwarded to the canvas.
+fn find_owns_canvas_event(document: &DocumentWindow, event: &egui::Event) -> bool {
+    if !document.find_open {
+        return false;
+    }
+    match event {
+        egui::Event::Key { key: egui::Key::Escape, .. } => true,
+        egui::Event::Text(_) | egui::Event::Key { .. } | egui::Event::Ime(_) | egui::Event::Paste(_) => document.find_text_focused,
+        _ => false,
+    }
 }
 
 fn key_tip_action(document: &mut DocumentWindow, key: egui::Key) -> bool {
@@ -2158,9 +2206,51 @@ mod tests {
         document.find_query = "bad\"quote".into();
         let error = document.find_next(false).err().unwrap_or_else(|| panic!("bad query must fail"));
         assert!(matches!(error, EngineError::InvalidDocument(_)), "{error}");
+
+        // Replacement validation only gates replace; a bad replacement must not block Search.
+        document.find_query = "Hello".into();
+        document.find_replacement = "bad\"replace".into();
+        assert!(document.find_next(false).unwrap_or_else(|error| panic!("search with bad replacement: {error}")));
+        assert!(matches!(document.replace_current(), Err(EngineError::InvalidDocument(_))));
+        document.find_replacement = "Xin chào".into();
+
+        // A large selection (truncated at the clipboard-copy cap) still matches via direct selection_text.
+        document.send_command(".uno:TestStateTruncated", None).unwrap_or_else(|error| panic!("truncated setup: {error}"));
+        assert!(document.replace_current().unwrap_or_else(|error| panic!("large selection replace: {error}")));
+
+        // Escape closes the find bar and clears text-focus state.
+        document.find_text_focused = true;
         document.close_find();
-        assert!(!document.find_open);
+        assert!(!document.find_open && !document.find_text_focused && !document.find_focus_query);
     }
+    #[test]
+    fn find_event_gating_keeps_canvas_shortcuts_and_swallows_escape() {
+        let dir = TestDir::new("find-events");
+        let mut workspace = Workspace::new(None, Some(dir.config()));
+        let path = dir.user_doc("events.odt", source_bytes());
+        let id = workspace.open_path(&path).unwrap_or_else(|error| panic!("open: {error}"));
+        let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        let text = egui::Event::Text("a".into());
+        let key = egui::Event::Key { key: egui::Key::A, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        let escape = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        let paste = egui::Event::Paste("x".into());
+        let pointer = egui::Event::PointerMoved(egui::pos2(1.0, 1.0));
+        assert!(!find_owns_canvas_event(document, &text));
+        document.open_find(false);
+        assert!(!find_owns_canvas_event(document, &text), "unfocused find bar keeps canvas typing alive");
+        assert!(!find_owns_canvas_event(document, &key), "canvas shortcuts stay active while find is open");
+        assert!(!find_owns_canvas_event(document, &pointer));
+        assert!(find_owns_canvas_event(document, &escape), "Escape must never reach the canvas");
+        document.find_text_focused = true;
+        assert!(find_owns_canvas_event(document, &text));
+        assert!(find_owns_canvas_event(document, &key));
+        assert!(find_owns_canvas_event(document, &paste));
+        assert!(!find_owns_canvas_event(document, &pointer));
+        document.close_find();
+        assert!(!find_owns_canvas_event(document, &escape));
+        assert!(!find_owns_canvas_event(document, &text));
+    }
+    #[cfg(target_os = "linux")]
     #[test]
     fn handoff_opens_document_in_running_workspace() {
         let dir = TestDir::new("handoff-ui");

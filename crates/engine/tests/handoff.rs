@@ -1,4 +1,4 @@
-#![cfg(unix)]
+#![cfg(target_os = "linux")]
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -37,7 +37,7 @@ impl Drop for TempDir {
     }
 }
 
-fn wait_poll(server: &HandoffServer) -> Vec<pho_docs_engine::HandoffEvent> {
+fn wait_poll(server: &mut HandoffServer) -> Vec<pho_docs_engine::HandoffEvent> {
     let start = Instant::now();
     loop {
         let events = server.poll();
@@ -68,12 +68,12 @@ fn server_receives_valid_paths_and_rejects_stale_and_active_binds() {
         drop(stale);
     }
     fs::set_permissions(socket_path(&state), fs::Permissions::from_mode(0o600)).unwrap_or_else(|e| panic!("{e}"));
-    let server = HandoffServer::bind(&state).unwrap_or_else(|e| panic!("bind: {e}"));
+    let mut server = HandoffServer::bind(&state).unwrap_or_else(|e| panic!("bind: {e}"));
     let meta = fs::symlink_metadata(socket_path(&state)).unwrap_or_else(|e| panic!("meta: {e}"));
     assert_eq!(meta.permissions().mode() & 0o777, 0o600);
     assert!(matches!(HandoffServer::bind(&state), Err(HandoffError::AlreadyRunning) | Err(HandoffError::Io(_))));
     send_handoff(&state, std::slice::from_ref(&doc)).unwrap_or_else(|e| panic!("send: {e}"));
-    let events = wait_poll(&server);
+    let events = wait_poll(&mut server);
     assert_eq!(events.len(), 1);
     assert!(events[0].error.is_none(), "{:?}", events[0].error);
     assert_eq!(events[0].paths, vec![doc]);
@@ -87,15 +87,15 @@ fn rejects_oversized_malformed_traversal_symlink_and_wrong_mode() {
     let temp = TempDir::new("neg");
     let state = state_root(&temp);
     let doc = temp.user_doc("doc.odt");
-    let server = HandoffServer::bind(&state).unwrap_or_else(|e| panic!("bind: {e}"));
+    let mut server = HandoffServer::bind(&state).unwrap_or_else(|e| panic!("bind: {e}"));
     let socket = socket_path(&state);
 
     // oversized declared length rejected before allocation
     let mut stream = UnixStream::connect(&socket).unwrap_or_else(|e| panic!("connect: {e}"));
     stream.write_all(&((MAX_HANDOFF_BYTES as u32) + 1).to_be_bytes()).unwrap_or_else(|e| panic!("{e}"));
     drop(stream);
-    let events = wait_poll(&server);
-    assert!(events.iter().any(|event| event.error.as_deref().is_some_and(|msg| msg.contains("too large"))));
+    let events = wait_poll(&mut server);
+    assert!(events.iter().any(|event| event.error.as_deref().is_some_and(|msg| msg.contains("cap") || msg.contains("length"))));
 
     // malformed JSON
     let mut stream = UnixStream::connect(&socket).unwrap_or_else(|e| panic!("connect: {e}"));
@@ -103,7 +103,7 @@ fn rejects_oversized_malformed_traversal_symlink_and_wrong_mode() {
     stream.write_all(&(body.len() as u32).to_be_bytes()).unwrap_or_else(|e| panic!("{e}"));
     stream.write_all(body).unwrap_or_else(|e| panic!("{e}"));
     drop(stream);
-    let events = wait_poll(&server);
+    let events = wait_poll(&mut server);
     assert!(events.iter().any(|event| event.error.is_some()));
 
     // traversal and symlink path frames rejected by receiver
@@ -112,7 +112,7 @@ fn rejects_oversized_malformed_traversal_symlink_and_wrong_mode() {
         let mut stream = UnixStream::connect(&socket).unwrap_or_else(|e| panic!("{e}"));
         stream.write_all(&raw).unwrap_or_else(|e| panic!("{e}"));
         drop(stream);
-        let events = wait_poll(&server);
+        let events = wait_poll(&mut server);
         assert!(events.iter().any(|event| event.error.is_some()));
     }
     let link = temp.path().join("link.odt");
@@ -124,6 +124,27 @@ fn rejects_oversized_malformed_traversal_symlink_and_wrong_mode() {
     assert!(matches!(send_handoff(&state, &[missing]), Err(HandoffError::UnsafePath(_))));
     assert!(matches!(send_handoff(&state, &[]), Err(HandoffError::InvalidData(_))));
 
+    // parent symlink and non-UTF8 paths are rejected by both sender and receiver.
+    let parent_link = temp.path().join("parent-link");
+    symlink(temp.path(), &parent_link).unwrap_or_else(|e| panic!("{e}"));
+    let via_parent = parent_link.join("doc.odt");
+    assert!(matches!(send_handoff(&state, std::slice::from_ref(&via_parent)), Err(HandoffError::UnsafePath(_))));
+    let raw = encode_handoff(&HandoffRequest { protocol: 1, client: "test".into(), paths: vec![via_parent.to_string_lossy().into_owned()] })
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mut stream = UnixStream::connect(&socket).unwrap_or_else(|e| panic!("{e}"));
+    stream.write_all(&raw).unwrap_or_else(|e| panic!("{e}"));
+    drop(stream);
+    let events = wait_poll(&mut server);
+    assert!(events.iter().any(|event| event.error.as_deref().is_some_and(|msg| msg.contains("symlink"))), "{events:?}");
+
+    let non_utf8 = {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        temp.path().join(OsString::from_vec(b"bad-\xff.odt".to_vec()))
+    };
+    fs::write(&non_utf8, b"PK\x03\x04x").unwrap_or_else(|e| panic!("{e}"));
+    assert!(matches!(send_handoff(&state, std::slice::from_ref(&non_utf8)), Err(HandoffError::UnsafePath(_))));
+
     // socket mode too broad refused by sender; symlink refused by bind/send
     fs::set_permissions(&socket, fs::Permissions::from_mode(0o644)).unwrap_or_else(|e| panic!("{e}"));
     assert!(matches!(send_handoff(&state, std::slice::from_ref(&doc)), Err(HandoffError::UnsafePath(_))));
@@ -133,4 +154,62 @@ fn rejects_oversized_malformed_traversal_symlink_and_wrong_mode() {
     symlink(&link_socket, &socket).unwrap_or_else(|e| panic!("{e}"));
     assert!(matches!(HandoffServer::bind(&state), Err(HandoffError::UnsafePath(_))));
     assert!(matches!(send_handoff(&state, &[doc]), Err(HandoffError::UnsafePath(_))));
+}
+
+#[test]
+fn poll_is_nonblocking_for_partial_and_empty_connections() {
+    let temp = TempDir::new("nonblock");
+    let state = state_root(&temp);
+    let mut server = HandoffServer::bind(&state).unwrap_or_else(|e| panic!("bind: {e}"));
+    let socket = socket_path(&state);
+    let mut partial = UnixStream::connect(&socket).unwrap_or_else(|e| panic!("{e}"));
+    partial.write_all(&[0, 0]).unwrap_or_else(|e| panic!("{e}"));
+    let start = Instant::now();
+    let events = server.poll();
+    assert!(start.elapsed() < Duration::from_millis(150), "poll must not block");
+    assert!(events.iter().all(|event| event.error.is_none()), "{events:?}");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut timed_out = false;
+    while Instant::now() < deadline {
+        let events = server.poll();
+        if events.iter().any(|event| event.error.as_deref().is_some_and(|msg| msg.contains("timed out"))) {
+            timed_out = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(timed_out, "partial frame should time out without blocking UI");
+    drop(partial);
+    let empty = UnixStream::connect(&socket).unwrap_or_else(|e| panic!("{e}"));
+    drop(empty);
+    std::thread::sleep(Duration::from_millis(20));
+    let events = server.poll();
+    assert!(events.is_empty(), "empty probe connections are ignored: {events:?}");
+}
+
+#[test]
+fn concurrent_bind_yields_one_server_and_one_already_running() {
+    use std::sync::{Arc, Barrier};
+    let temp = TempDir::new("race");
+    let state = state_root(&temp);
+    let barrier = Arc::new(Barrier::new(2));
+    let mut handles = Vec::new();
+    for _ in 0..2 {
+        let state = state.clone();
+        let barrier = Arc::clone(&barrier);
+        handles.push(std::thread::spawn(move || {
+            barrier.wait();
+            match HandoffServer::bind(&state) {
+                Ok(server) => {
+                    drop(server);
+                    0
+                }
+                Err(HandoffError::AlreadyRunning) => 1,
+                Err(error) => panic!("unexpected bind error: {error}"),
+            }
+        }));
+    }
+    let results: Vec<u8> = handles.into_iter().map(|handle| handle.join().unwrap_or_else(|e| panic!("{e:?}"))).collect();
+    assert_eq!(results.iter().filter(|&&v| v == 0).count(), 1, "{results:?}");
+    assert_eq!(results.iter().filter(|&&v| v == 1).count(), 1, "{results:?}");
 }

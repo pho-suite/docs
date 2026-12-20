@@ -17,7 +17,7 @@ mod theme;
 /// Technical application id used by the window and the craft-ui runtime.
 pub const APP_ID: &str = "pho-docs";
 
-pub use handoff::{PreparedHandoff, prepare_handoff};
+pub use handoff::{HandoffServer, PreparedHandoff, prepare_handoff};
 
 /// The craft-window prefix for the per-app title bar override (`PHO_DOCS_TITLEBAR`).
 pub fn decide_frame() -> Decision {
@@ -64,12 +64,7 @@ pub struct PhoDocsApp {
 
 impl PhoDocsApp {
     /// Creates the shell and installs theme, runtime and the system language.
-    pub fn new(
-        cc: &eframe::CreationContext<'_>,
-        decision: Decision,
-        initial_paths: Vec<PathBuf>,
-        handoff: Option<pho_docs_engine::HandoffServer>,
-    ) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, decision: Decision, initial_paths: Vec<PathBuf>, handoff: Option<HandoffServer>) -> Self {
         i18n::use_system_language();
         install_runtime(&cc.egui_ctx, decision, i18n::language());
         theme::install(&cc.egui_ctx);

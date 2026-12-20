@@ -2,7 +2,7 @@
 
 **English:** [BUILD-PLAN.en.md](BUILD-PLAN.en.md)
 
-**Cập nhật:** 2026-12-21. **Trạng thái:** kế hoạch; đã có scaffold P1, P2 slice 1–3c và P3 slice a/b/c (ribbon Home/đồng bộ/key tip/context menu/đếm từ+zoom; chọn bàn phím modifier, fallback AccessKit Text mode, menu Cửa sổ/nhiều đường dẫn; Tìm/Thay thế và handoff Unix); gate P2 được chấp nhận kèm nợ đã ghi; gate P3 có bằng chứng kèm nợ còn lại.
+**Cập nhật:** 2026-12-21. **Trạng thái:** kế hoạch; đã có scaffold P1, P2 slice 1–3c và P3 slice a/b/c (ribbon Home/đồng bộ/key tip/context menu/đếm từ+zoom; chọn bàn phím modifier, fallback AccessKit Text mode, menu Cửa sổ/nhiều đường dẫn; Tìm/Thay thế và handoff chỉ Linux); gate P2 được chấp nhận kèm nợ đã ghi; gate P3 có bằng chứng kèm nợ còn lại.
 **Ghi chú P1 (2026-12-20):** công việc scaffold P1 bắt đầu khi P0 tạm gác với các blocker review
 cuối còn mở (SBOM/component manifest TDF + ký duyệt pháp lý của người; xem P0-SPIKE §7.1). Không
 tuyên bố P0 Go. **Ghi chú P2 (2026-12-20):** slice 1–2 (protocol, supervisor, bridge profile hardening,
@@ -108,14 +108,20 @@ threat-check ở [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md).
 SearchString/Backward/ReplaceString/Command (2 thay current, 3 thay tất cả). Ctrl+F/H mở find bar;
 Enter/Shift+Enter tới/lùi, Escape/Close đóng; Replace tự tìm tiếp khi cần; thay thế đánh dấu dirty.
 LOK không trả số lượng match nên UI chỉ hiện Match found/No matches/Replaced 1 match/Replaced all
-matches (không bịa count). Handoff Unix tại `<state>/pho-docs/handoff.sock`: dir 0700/socket 0600
-kiểm owner+mode, cap 16 KiB trước khi cấp phát, từ chối frame hỏng/quá trần/sai protocol, path
-tuyệt đối/regular/không symlink/đuôi hợp lệ/không nằm trong state, dọn socket cũ, tiến trình thứ
-hai gửi rồi thoát; Windows/macOS chưa hỗ trợ, kiểm peer credential để sau (không libc/unsafe).
-Gate P3: UI headless 22 tests, smoke bridge LOK cache (mở, IME tiếng Việt, format Home, tìm/thay
-có/không dấu, lưu/mở lại ODT/PDF/TXT), smoke 2 cửa sổ + handoff (tiến trình 2 exit 0, 2 session).
-Nợ còn lại: placement restore `Store::in_memory()` (R3 upstream), rich HTML/RTF clipboard (R3),
-callback style/list không phát bởi LOK ghim, ribbon tab/navigation khác P4, smoke 3 OS.
+matches (không bịa count). Handoff chỉ Linux (`#[cfg(target_os = "linux")]`, nền tảng khác
+biên dịch không có module) tại `<state>/pho-docs/handoff.sock`: dir 0700/socket 0600 kiểm
+owner+mode, uid fail-closed qua `/proc/self`, poll nonblocking tăng dần, cap 16 KiB trước khi
+cấp phát, từ chối frame hỏng/quá trần/sai protocol, path tuyệt đối UTF-8/regular/không symlink
+tổ tiên/đuôi hợp lệ/không nằm trong state, dọn socket cũ, tiến trình thứ hai gửi rồi thoát;
+handoff ngoài Linux và kiểm peer credential để sau (không libc/unsafe).
+Gate P3: UI headless tests, smoke bridge LOK cache (mở, IME tiếng Việt, format Home, tìm/thay
+có/không dấu, lưu/mở lại ODT/PDF/TXT), smoke 2 cửa sổ + handoff (tiến trình 2 exit 0, 2 session),
+kiểm chéo nền tảng khác (`cargo check --target x86_64-pc-windows-gnu`, handoff Linux bị loại).
+Find bar chỉ chặn event chữ/phím khi field đang focus; shortcut/pointer canvas vẫn hoạt động và
+Escape đóng find không lọt xuống canvas. Handoff poll nonblocking đọc tăng dần/có deadline, từ
+chối symlink tổ tiên và path không UTF-8. Nợ còn lại: placement restore `Store::in_memory()` (R3
+upstream), rich HTML/RTF clipboard (R3), callback style/list không phát bởi LOK ghim, ribbon
+tab/navigation khác P4, handoff ngoài Linux, smoke 3 OS.
 
 **Ghi chú P3 slice b (2026-12-21):** protocol `Key` thêm cờ Shift/Ctrl/Alt validate 0..=7 và
 key_code gốc 0..=0x0FFF; bridge map modifier sang bit VCL KeyCode, smoke kiểm Shift+End và từ
@@ -131,10 +137,10 @@ nối C++ (lệnh không args, toggle boolean, tên font an toàn, màu số, Gr
 callback hai chiều + đếm từ/trang, key tip Alt (F/H/I/L/R/E/V), context menu clipboard chuột phải
 và zoom reset/in/out. Test: UI headless state/toggle + smoke LOK cache cho Bold/Italic/Underline/
 Strikeout, font, màu chữ/nền, căn giữa, giãn dòng 1.5, Grow, style Title/Standard/Heading 1, list bullet/số, lưu ODT/PDF và
-ca âm schema/allowlist. Để P3b: chọn Shift+mũi tên/Home/End, RightPara/SpacePara2/RemoveBullets/
-SpacePara115/DefaultNumbering/FontHeight tuyệt đối (LOK crash/không tác dụng trong smoke), text
-fallback AccessKit, smoke cửa sổ thứ hai/restore và kênh handoff; tab ribbon khác/navigation ở
-P3b/P4.
+ca âm schema/allowlist. Đã làm ở slice b: chọn Shift+mũi tên/Home/End, fallback AccessKit Text mode, menu Cửa sổ và
+nhiều đường dẫn; còn để sau: RightPara/SpacePara2/RemoveBullets/SpacePara115/DefaultNumbering/
+FontHeight tuyệt đối (LOK crash/không tác dụng trong smoke), bỏ list, placement restore (R3
+memory store), handoff ngoài Linux, tab ribbon/navigation khác P4.
 
 ## 5. Lộ trình
 

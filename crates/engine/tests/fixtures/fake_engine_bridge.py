@@ -100,6 +100,7 @@ while True:
                 parsed = {}
             query = parsed.get("SearchItem.SearchString", {}).get("value", "")
             cmd = parsed.get("SearchItem.Command", {}).get("value", "")
+            truncated_state = False
             if cmd in ("2", "3"):
                 selected_text = ""
             else:

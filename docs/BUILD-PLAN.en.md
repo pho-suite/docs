@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [BUILD-PLAN.vi.md](BUILD-PLAN.vi.md)
 
-**Updated:** 2026-12-21. **Status:** plan; P1 scaffold, P2 slices 1–3c and P3 slices a/b/c (Home editing ribbon/state sync/key tips/context menu/real word+zoom; keyboard selection modifiers, AccessKit Text mode fallback, Window menu/multi-path; Find/Replace and Unix handoff) exist; P2 gate accepted with documented debt; P3 gate evidence recorded with remaining debt.
+**Updated:** 2026-12-21. **Status:** plan; P1 scaffold, P2 slices 1–3c and P3 slices a/b/c (Home editing ribbon/state sync/key tips/context menu/real word+zoom; keyboard selection modifiers, AccessKit Text mode fallback, Window menu/multi-path; Find/Replace and Linux-only handoff) exist; P2 gate accepted with documented debt; P3 gate evidence recorded with remaining debt.
 **P1 note (2026-12-20):** P1 scaffold work started while P0 is deferred with open final-review
 blockers (TDF SBOM/component manifest + human legal sign-off; see P0-SPIKE §7.1). P0 Go is not
 claimed. **P2 note (2026-12-20):** slices 1–2 (protocol, supervisor, bridge profile hardening,
@@ -114,16 +114,22 @@ SearchString/Backward/ReplaceString/Command schemas (command 2 replace current, 
 two-way state via callback only for non-search; selected match moves caret). Ctrl+F/H opens find
 bar; Enter/Shift+Enter next/prev, Escape/Close closes; Replace current selects next when needed;
 replace marks document dirty. LOK search does not return a match count, so UI shows Match found /
-No matches / Replaced 1 match / Replaced all matches (no fake count). Unix handoff channel in
-`<state>/pho-docs/handoff.sock`: 0700 dir/0600 socket owner+mode checks, 16 KiB cap before
-allocation, malformed/oversized/wrong-protocol rejected, path must be absolute/regular/non-symlink
-with allowed extension and not inside state dir, stale socket cleaned, second launch sends and
-exits; Windows/macOS handoff not implemented and peer credential check is deferred (no libc/unsafe).
-P3 gate verification: headless UI 22 tests, real cached-LO bridge smoke (open, Vietnamese IME,
+No matches / Replaced 1 match / Replaced all matches (no fake count). Linux-only handoff channel
+(`#[cfg(target_os = "linux")]`, non-Linux compiles out) in `<state>/pho-docs/handoff.sock`: 0700
+dir/0600 socket owner+mode checks, fail-closed `/proc/self` uid, nonblocking incremental poll, 16
+KiB cap before allocation, malformed/oversized/wrong-protocol rejected, path must be absolute
+UTF-8/regular/no symlink ancestor with allowed extension and not inside state dir, stale socket
+cleaned, second launch sends and exits; non-Linux handoff and peer credential check are deferred
+(no libc/unsafe).
+P3 gate verification: headless UI tests, real cached-LO bridge smoke (open, Vietnamese IME,
 Home formatting, find/replace with/without diacritics, save/reopen ODT/PDF/TXT), two-window +
-handoff app smoke (second process exits 0, 2 sessions). Remaining debt: placement restore stays
-`Store::in_memory()` (upstream R3), rich HTML/RTF clipboard (R3 backend), style/list callbacks
-not emitted by pinned LOK, other ribbon tabs/navigation P4, 3-OS smoke.
+handoff app smoke (second process exits 0, 2 sessions), non-Linux cross-check (`cargo check
+--target x86_64-pc-windows-gnu`, Linux handoff compiled out). Find bar gates only focused-field
+text/key events; canvas shortcuts/pointer stay active and Escape closes find without reaching the
+canvas. Handoff polls nonblocking with incremental reads/deadlines, ancestor symlinks and
+non-UTF-8 paths rejected. Remaining debt: placement restore stays `Store::in_memory()` (upstream
+R3), rich HTML/RTF clipboard (R3 backend), style/list callbacks not emitted by pinned LOK, other
+ribbon tabs/navigation P4, non-Linux handoff, 3-OS smoke.
 
 **P3 slice b note (2026-12-21):** protocol `Key` adds validated Shift/Ctrl/Alt flags (0..=7) and
 base key_code 0..=0x0FFF; bridge maps modifiers to VCL KeyCode bits, smoke verifies Shift+End
@@ -142,11 +148,10 @@ counts, Alt key tips (F/H/I/L/R/E/V), right-click clipboard menu and zoom reset/
 headless UI state/toggle tests + cached-LO bridge smoke covering Bold/Italic/Underline/Strikeout,
 font family, text/highlight colour + clear, center alignment, 1.5 spacing, Grow, Title/Standard/
 Heading 1 styles, bullet/numbered lists, save ODT/PDF and negative schema/allowlist cases. Deferred
-to P3b (now implemented in slice b: Shift/Ctrl+Home/End/arrows selection, AccessKit Text mode
-fallback, Window menu/multi-path startup) and remaining deferred: RightPara/SpacePara2/
-RemoveBullets/SpacePara115/DefaultNumbering/absolute FontHeight (LOK crash/no effect in smoke),
-list removal, placement restore (R3 memory store), handoff channel P3c, full other ribbon
-tabs/navigation P3b/P4.
+implemented in slice b (Shift/Ctrl+Home/End/arrows selection, AccessKit Text mode fallback,
+Window menu/multi-path startup). Remaining deferred: RightPara/SpacePara2/RemoveBullets/
+SpacePara115/DefaultNumbering/absolute FontHeight (LOK crash/no effect in smoke), list removal,
+placement restore (R3 memory store), handoff outside Linux, full other ribbon tabs/navigation P4.
 
 ## 5. Roadmap
 

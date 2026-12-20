@@ -63,13 +63,15 @@ impl RecoveryStore {
 
     pub fn key_for_path(path: &Path) -> String {
         #[cfg(unix)]
-        let bytes = {
+        {
             use std::os::unix::ffi::OsStrExt;
-            path.as_os_str().as_bytes()
-        };
+            hex(&sha256(path.as_os_str().as_bytes()))
+        }
         #[cfg(not(unix))]
-        let bytes = path.to_string_lossy().as_bytes();
-        hex(&sha256(bytes))
+        {
+            let text = path.to_string_lossy();
+            hex(&sha256(text.as_bytes()))
+        }
     }
 
     fn valid_key(key: &str) -> bool {

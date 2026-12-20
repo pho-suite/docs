@@ -752,8 +752,14 @@ bool parse_execute_search_args(const std::string &args) {
         const std::size_t start = pos;
         while (pos < args.size() && args[pos] != '"') {
             const unsigned char c = static_cast<unsigned char>(args[pos]);
-            if (c < 0x20u || c == '\\')
+            if (c < 0x20u || c == 0x7Fu || c == '\\')
                 return false;
+            // Reject UTF-8 encoded C1 controls (U+0080..U+009F: C2 80..9F).
+            if (c == 0xC2u && pos + 1 < args.size()) {
+                const unsigned char next = static_cast<unsigned char>(args[pos + 1]);
+                if (next >= 0x80u && next <= 0x9Fu)
+                    return false;
+            }
             ++pos;
         }
         if (pos >= args.size() || pos - start > max_bytes || (nonempty && pos == start))
@@ -765,17 +771,19 @@ bool parse_execute_search_args(const std::string &args) {
     };
     if (!expect("{\"SearchItem.SearchString\":{\"type\":\"string\",\"value\":\"") || !read_value(512, true, nullptr))
         return false;
-    if (!expect("},\"SearchItem.Backward\":{\"type\":\"boolean\",\"value\":\"") || !read_value(5, true, nullptr))
+    std::string backward;
+    if (!expect("},\"SearchItem.Backward\":{\"type\":\"boolean\",\"value\":\"") || !read_value(5, true, &backward))
         return false;
-    if (args.compare(pos - 6, 5, "false") != 0 && args.compare(pos - 5, 4, "true") != 0)
+    if (backward != "true" && backward != "false")
         return false;
     if (args.compare(pos, 2, "}}") == 0)
         return pos + 2 == args.size();
     if (!expect("},\"SearchItem.ReplaceString\":{\"type\":\"string\",\"value\":\"") || !read_value(512, false, nullptr))
         return false;
-    if (!expect("},\"SearchItem.Command\":{\"type\":\"long\",\"value\":\"") || !read_value(1, true, nullptr))
+    std::string command;
+    if (!expect("},\"SearchItem.Command\":{\"type\":\"long\",\"value\":\"") || !read_value(1, true, &command))
         return false;
-    if (args[pos - 2] != '2' && args[pos - 2] != '3')
+    if (command != "2" && command != "3")
         return false;
     if (!expect("}}"))
         return false;

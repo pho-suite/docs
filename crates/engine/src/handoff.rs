@@ -1,15 +1,16 @@
-//! Local single-instance handoff channel (Unix domain socket in `<state>/pho-docs/`).
+//! Local single-instance handoff channel (Linux Unix domain socket in `<state>/pho-docs/`).
 //!
-//! Security: socket lives in a 0700 dir, mode 0600, owner is the current user, symlinks and
-//! non-sockets are refused, frames are bounded before allocation, paths are absolute/lexical/
-//! regular (not symlinks), and never inside `<state>/pho-docs`. No network, no shell, no unsafe.
+//! Security: socket lives in a 0700 dir, mode 0600, owner must match the current euid, symlinks
+//! and non-sockets are refused, frames are bounded before allocation, paths are absolute/UTF-8/
+//! regular with no symlink ancestor and never inside `<state>/pho-docs`. No network, no shell,
+//! no unsafe; unsupported platforms compile without this module.
 
 use std::fs;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Component, Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use pho_docs_protocol::{HandoffRequest, MAX_HANDOFF_BYTES, encode_handoff};
 
@@ -18,6 +19,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_millis(400);
 const IO_TIMEOUT: Duration = Duration::from_millis(300);
 const MAX_PATHS: usize = 32;
 const MAX_PATH_BYTES: usize = 4096;
+const MAX_PENDING: usize = 8;
 
 #[derive(Debug)]
 pub enum HandoffError {
@@ -48,21 +50,32 @@ impl From<io::Error> for HandoffError {
     }
 }
 
+#[derive(Debug)]
 pub struct HandoffEvent {
     pub paths: Vec<PathBuf>,
     pub error: Option<String>,
 }
 
+struct PendingConnection {
+    stream: UnixStream,
+    buffer: Vec<u8>,
+    deadline: Instant,
+}
+
+/// Linux-only handoff server. `current_uid` fails closed if `/proc/self` is unavailable.
 pub struct HandoffServer {
     socket: PathBuf,
     state_dir: PathBuf,
     listener: UnixListener,
     dev: u64,
     ino: u64,
+    pending: Vec<PendingConnection>,
 }
 
-fn current_uid() -> Option<u32> {
-    fs::metadata("/proc/self").ok().map(|metadata| metadata.uid())
+fn current_uid() -> Result<u32, HandoffError> {
+    fs::metadata("/proc/self")
+        .map(|metadata| metadata.uid())
+        .map_err(|error| HandoffError::UnsafePath(format!("cannot determine current uid: {error}")))
 }
 
 pub fn socket_path(state_root: &Path) -> PathBuf {
@@ -83,24 +96,21 @@ fn state_dir(state_root: &Path) -> Result<PathBuf, HandoffError> {
     match fs::symlink_metadata(&dir) {
         Ok(meta) if meta.file_type().is_dir() && !meta.file_type().is_symlink() => {}
         Ok(_) => return Err(HandoffError::UnsafePath("state dir is not a plain directory".into())),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            fs::create_dir(&dir)?;
-            fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
-        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => match fs::create_dir(&dir) {
+            Ok(()) => {}
+            Err(create_error) if create_error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(create_error) => return Err(create_error.into()),
+        },
         Err(error) => return Err(error.into()),
     }
     let meta = fs::symlink_metadata(&dir)?;
     if !meta.file_type().is_dir() || meta.file_type().is_symlink() {
         return Err(HandoffError::UnsafePath("state dir is not a plain directory".into()));
     }
-    if let Some(uid) = current_uid()
-        && meta.uid() != uid
-    {
+    if meta.uid() != current_uid()? {
         return Err(HandoffError::UnsafePath("state dir has wrong owner".into()));
     }
-    if meta.permissions().mode() & 0o077 != 0 {
-        return Err(HandoffError::UnsafePath("state dir permissions are too broad".into()));
-    }
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
     Ok(dir)
 }
 
@@ -114,9 +124,7 @@ fn validate_socket(path: &Path, require_exists: bool) -> Result<bool, HandoffErr
     if meta.file_type().is_symlink() || !meta.file_type().is_socket() {
         return Err(HandoffError::UnsafePath("handoff socket is a symlink or not a socket".into()));
     }
-    if let Some(uid) = current_uid()
-        && meta.uid() != uid
-    {
+    if meta.uid() != current_uid()? {
         return Err(HandoffError::UnsafePath("handoff socket has wrong owner".into()));
     }
     if meta.permissions().mode() & 0o777 != 0o600 {
@@ -140,6 +148,9 @@ fn validate_document_path(path: &Path, state_root: &Path) -> Result<PathBuf, Han
     if clean.starts_with(&state) {
         return Err(HandoffError::UnsafePath("path is inside the state directory".into()));
     }
+    if clean.to_str().is_none() {
+        return Err(HandoffError::UnsafePath("path is not valid UTF-8".into()));
+    }
     let raw = clean.as_os_str();
     use std::os::unix::ffi::OsStrExt;
     if raw.len() > MAX_PATH_BYTES || raw.as_bytes().contains(&0) {
@@ -149,9 +160,19 @@ fn validate_document_path(path: &Path, state_root: &Path) -> Result<PathBuf, Han
     if !matches!(extension.as_deref(), Some("odt" | "docx" | "rtf" | "txt")) {
         return Err(HandoffError::UnsafePath("unsupported document extension".into()));
     }
-    let meta = fs::symlink_metadata(&clean).map_err(|error| HandoffError::UnsafePath(format!("path is not a regular file: {error}")))?;
-    if meta.file_type().is_symlink() || !meta.is_file() {
-        return Err(HandoffError::UnsafePath("path is a symlink or not a regular file".into()));
+    let mut cursor = PathBuf::new();
+    for component in clean.components() {
+        cursor.push(component.as_os_str());
+        let meta = fs::symlink_metadata(&cursor).map_err(|error| HandoffError::UnsafePath(format!("path component is inaccessible: {error}")))?;
+        if meta.file_type().is_symlink() {
+            return Err(HandoffError::UnsafePath("path contains a symlink component".into()));
+        }
+        if cursor != clean && !meta.is_dir() {
+            return Err(HandoffError::UnsafePath("path parent is not a directory".into()));
+        }
+        if cursor == clean && !meta.is_file() {
+            return Err(HandoffError::UnsafePath("path is not a regular file".into()));
+        }
     }
     Ok(clean)
 }
@@ -163,37 +184,8 @@ fn validate_paths(state_root: &Path, paths: &[PathBuf]) -> Result<Vec<PathBuf>, 
     paths.iter().map(|path| validate_document_path(path, state_root)).collect()
 }
 
-fn read_exact_limited(stream: &mut UnixStream, buf: &mut [u8]) -> Result<(), HandoffError> {
-    stream.read_exact(buf).map_err(|error| {
-        if error.kind() == io::ErrorKind::UnexpectedEof || error.kind() == io::ErrorKind::WouldBlock || error.kind() == io::ErrorKind::TimedOut {
-            HandoffError::InvalidData("truncated or timed-out handoff frame".into())
-        } else {
-            HandoffError::Io(error)
-        }
-    })
-}
-
-fn read_handoff(stream: &mut UnixStream, state_root: &Path) -> Result<Option<Vec<PathBuf>>, HandoffError> {
-    let mut header = [0_u8; 4];
-    let mut read = 0_usize;
-    while read < header.len() {
-        match stream.read(&mut header[read..]) {
-            Ok(0) if read == 0 => return Ok(None),
-            Ok(0) => return Err(HandoffError::InvalidData("truncated handoff header".into())),
-            Ok(n) => read += n,
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) => {
-                return Err(HandoffError::InvalidData(format!("handoff read failed: {error}")));
-            }
-        }
-    }
-    let length = u32::from_be_bytes(header) as usize;
-    if length == 0 || length > MAX_HANDOFF_BYTES {
-        return Err(HandoffError::TooLarge(format!("frame length {length} exceeds cap {MAX_HANDOFF_BYTES}")));
-    }
-    let mut payload = vec![0_u8; length];
-    read_exact_limited(stream, &mut payload)?;
-    let request = pho_docs_protocol::decode_handoff(&payload).map_err(|error| HandoffError::InvalidData(error.to_string()))?;
+fn finish_handoff_payload(payload: &[u8], state_root: &Path) -> Result<Vec<PathBuf>, HandoffError> {
+    let request = pho_docs_protocol::decode_handoff(payload).map_err(|error| HandoffError::InvalidData(error.to_string()))?;
     if request.protocol != pho_docs_protocol::HANDOFF_PROTOCOL_VERSION {
         return Err(HandoffError::InvalidData("handoff protocol mismatch".into()));
     }
@@ -204,7 +196,7 @@ fn read_handoff(stream: &mut UnixStream, state_root: &Path) -> Result<Option<Vec
         return Err(HandoffError::InvalidData("too many handoff paths".into()));
     }
     let paths: Vec<PathBuf> = request.paths.iter().map(PathBuf::from).collect();
-    validate_paths(state_root, &paths).map(Some)
+    validate_paths(state_root, &paths)
 }
 
 impl HandoffServer {
@@ -215,12 +207,20 @@ impl HandoffServer {
             match UnixStream::connect(&socket) {
                 Ok(_) => return Err(HandoffError::AlreadyRunning),
                 Err(error) if matches!(error.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound | io::ErrorKind::TimedOut) => {
-                    fs::remove_file(&socket)?;
+                    match fs::remove_file(&socket) {
+                        Ok(()) => {}
+                        Err(remove_error) if remove_error.kind() == io::ErrorKind::NotFound => {}
+                        Err(remove_error) => return Err(remove_error.into()),
+                    }
                 }
                 Err(error) => return Err(error.into()),
             }
         }
-        let listener = UnixListener::bind(&socket)?;
+        let listener = match UnixListener::bind(&socket) {
+            Ok(listener) => listener,
+            Err(error) if error.kind() == io::ErrorKind::AddrInUse => return Err(HandoffError::AlreadyRunning),
+            Err(error) => return Err(error.into()),
+        };
         if let Err(error) = fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)) {
             let _ = fs::remove_file(&socket);
             return Err(error.into());
@@ -230,33 +230,41 @@ impl HandoffServer {
             let _ = fs::remove_file(&socket);
             return Err(HandoffError::UnsafePath("new handoff socket failed mode/type check".into()));
         }
-        if let Some(uid) = current_uid()
-            && meta.uid() != uid
-        {
+        let uid = match current_uid() {
+            Ok(uid) => uid,
+            Err(error) => {
+                let _ = fs::remove_file(&socket);
+                return Err(error);
+            }
+        };
+        if meta.uid() != uid {
             let _ = fs::remove_file(&socket);
             return Err(HandoffError::UnsafePath("new handoff socket has wrong owner".into()));
         }
         listener.set_nonblocking(true)?;
-        Ok(Self { socket, state_dir: state_root.to_path_buf(), listener, dev: meta.dev(), ino: meta.ino() })
+        Ok(Self { socket, state_dir: state_root.to_path_buf(), listener, dev: meta.dev(), ino: meta.ino(), pending: Vec::new() })
     }
 
     pub fn socket_path(&self) -> &Path {
         &self.socket
     }
 
-    /// Non-blocking accept loop; each connection is read with a short timeout and bounded frame.
-    pub fn poll(&self) -> Vec<HandoffEvent> {
+    /// Non-blocking accept/read poll. Connections buffer incrementally with a bounded deadline;
+    /// nothing blocks the UI thread and at most [`MAX_PENDING`] clients are tracked.
+    pub fn poll(&mut self) -> Vec<HandoffEvent> {
         let mut events = Vec::new();
         loop {
             match self.listener.accept() {
-                Ok((mut stream, _)) => {
-                    let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
-                    let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
-                    match read_handoff(&mut stream, &self.state_dir) {
-                        Ok(Some(paths)) => events.push(HandoffEvent { paths, error: None }),
-                        Ok(None) => {}
-                        Err(error) => events.push(HandoffEvent { paths: Vec::new(), error: Some(error.to_string()) }),
+                Ok((stream, _)) => {
+                    if self.pending.len() >= MAX_PENDING {
+                        events.push(HandoffEvent { paths: Vec::new(), error: Some("too many pending handoff connections".into()) });
+                        continue;
                     }
+                    if let Err(error) = stream.set_nonblocking(true) {
+                        events.push(HandoffEvent { paths: Vec::new(), error: Some(HandoffError::Io(error).to_string()) });
+                        continue;
+                    }
+                    self.pending.push(PendingConnection { stream, buffer: Vec::new(), deadline: Instant::now() + IO_TIMEOUT });
                 }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
@@ -266,6 +274,61 @@ impl HandoffServer {
                 }
             }
         }
+        let mut remaining = Vec::with_capacity(self.pending.len());
+        for mut pending in self.pending.drain(..) {
+            let mut chunk = [0_u8; 4096];
+            let mut closed = false;
+            loop {
+                match pending.stream.read(&mut chunk) {
+                    Ok(0) => {
+                        if !pending.buffer.is_empty() {
+                            events.push(HandoffEvent { paths: Vec::new(), error: Some("truncated handoff frame".into()) });
+                        }
+                        closed = true;
+                        break;
+                    }
+                    Ok(read) => {
+                        if pending.buffer.len().saturating_add(read) > MAX_HANDOFF_BYTES + 4 {
+                            events.push(HandoffEvent { paths: Vec::new(), error: Some("handoff frame exceeds cap".into()) });
+                            closed = true;
+                            break;
+                        }
+                        pending.buffer.extend_from_slice(&chunk[..read]);
+                        if pending.buffer.len() >= 4 {
+                            let length = u32::from_be_bytes([pending.buffer[0], pending.buffer[1], pending.buffer[2], pending.buffer[3]]) as usize;
+                            if length == 0 || length > MAX_HANDOFF_BYTES {
+                                events.push(HandoffEvent { paths: Vec::new(), error: Some("handoff frame length exceeds cap".into()) });
+                                closed = true;
+                                break;
+                            }
+                            if pending.buffer.len() >= 4 + length {
+                                match finish_handoff_payload(&pending.buffer[4..4 + length], &self.state_dir) {
+                                    Ok(paths) => events.push(HandoffEvent { paths, error: None }),
+                                    Err(error) => events.push(HandoffEvent { paths: Vec::new(), error: Some(error.to_string()) }),
+                                }
+                                closed = true;
+                                break;
+                            }
+                        }
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(error) => {
+                        events.push(HandoffEvent { paths: Vec::new(), error: Some(HandoffError::Io(error).to_string()) });
+                        closed = true;
+                        break;
+                    }
+                }
+            }
+            if !closed {
+                if Instant::now() >= pending.deadline {
+                    events.push(HandoffEvent { paths: Vec::new(), error: Some("handoff connection timed out".into()) });
+                } else {
+                    remaining.push(pending);
+                }
+            }
+        }
+        self.pending = remaining;
         events
     }
 }
@@ -301,7 +364,7 @@ pub fn send_handoff(state_root: &Path, paths: &[PathBuf]) -> Result<(), HandoffE
     let request = HandoffRequest {
         protocol: pho_docs_protocol::HANDOFF_PROTOCOL_VERSION,
         client: "pho-docs/ui".into(),
-        paths: clean.iter().map(|path| path.to_string_lossy().into_owned()).collect(),
+        paths: clean.iter().filter_map(|path| path.to_str().map(ToOwned::to_owned)).collect(),
     };
     let bytes = encode_handoff(&request).map_err(|error| HandoffError::TooLarge(error.to_string()))?;
     stream.write_all(&bytes)?;

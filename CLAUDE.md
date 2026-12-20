@@ -17,72 +17,71 @@ you depart from a SHOULD, say so and why in the PR.
 
 **PHO Docs** is a word processor prototype for PHO Suite: **LibreOffice** is the processing core,
 the UI/UX is written in **Rust**, and the layout and behaviour follow **Microsoft Office**
-(clean-room). P0 spike results, the P1 Rust scaffold and P2 slices 1–3c (protocol, supervisor, C++
+(clean-room). P0 spike results, the P1 Rust scaffold, P2 slices 1–3c (protocol, supervisor, C++
 profile/allowlist, LOK open/tile/input/save, Rust engine safe open/save/recovery/restart, and the
-Office-style UI multi-window + tile canvas + text clipboard vertical slice) exist. P2 slice 3c
-adds OS text Copy/Cut/Paste, recovery-draft restore/discard, automatic core restart with the
-2-crash breaker and UTF-8 TXT save/export. P3 slice a wires the Home editing ribbon (bundled
-font families, Grow/Shrink size, B/I/U/Strikeout, text colour/highlight, Left/Center/Justify,
-bullet/numbering add, Normal/Title/Subtitle/Heading 1/Heading 2 via StyleApply, Single/1.5 spacing, highlight clear via -1), two-way state callbacks, Alt key
-tips, right-click clipboard menu, real zoom reset/in/out and LOK word/page callbacks when emitted.
-Still a prototype: LOK RightPara/SpacePara2/RemoveBullets/SpacePara115/DefaultNumbering/absolute
-FontHeight crashed or were ignored in smoke so are not exposed; Shift+arrow/Home/End selection,
-text fallback AccessKit, restore/second-window smoke and handoff channel are P3b; P3 slice b now
-adds Key modifier flags (Shift/Ctrl/Alt mapped to VCL bits; Shift+arrows/Home/End, Ctrl+Home/End,
-word movement), an AccessKit Text mode fallback (read-only line labels + Up/Down/Page/Home/End/
-Escape; bounded SelectAll read ≤256 KiB), Window menu per document and multi-path CLI startup.
-P3 slice c adds Find/Replace via allowlisted `.uno:ExecuteSearch` SearchItem schemas (Ctrl+F/H,
-next/prev, Replace current, Replace all, Vietnamese/ASCII search; query/replacement ≤512 bytes,
-no quotes/backslashes/controls; LOK gives found/no-match not match counts) and a Unix-only local
-handoff channel (`<state>/pho-docs/handoff.sock`, 0700 dir, 0600 socket, owner/mode checks,
-bounded 16 KiB frames, no symlinks/traversal/inside-state/unsupported extensions, stale cleanup,
-300 ms timeouts; second launch sends paths and exits). Peer SO_PEERCRED needs libc/unsafe so is
-not used; same-user access relies on dir/socket permissions. Remaining debt: placement restore
-(Store::in_memory, upstream R3), other ribbon tabs/navigation P4, rich HTML/RTF
-clipboard (R3 backend), style/list callbacks not emitted by pinned LOK, 3-OS smoke and handoff
-non-Unix support.
-clipboard needs an R3 backend; full other ribbon tabs and 3-OS smoke remain deferred. P0's final SBOM/legal review is deferred with its two blockers open (TDF SBOM/component
-manifest + human legal sign-off; see [`docs/P0-SPIKE.en.md`](docs/P0-SPIKE.en.md) §7.1); P0 Go is
-not claimed. The documentation map is [`docs/README.md`](docs/README.md); the quality and security
-process is [`docs/SECURE-SDLC.vi.md`](docs/SECURE-SDLC.vi.md)
-([English](docs/SECURE-SDLC.en.md)); naming/asset record is
-[`docs/feature-names.md`](docs/feature-names.md).
+Office-style UI multi-window + tile canvas + text clipboard vertical slice) and P3 slices a/b/c
+exist. P3 slice a wires the Home editing ribbon (bundled font families, Grow/Shrink, B/I/U/S,
+text colour/highlight, alignment, bullet/numbering add, Normal/Title/Subtitle/Heading 1/Heading 2
+via StyleApply, Single/1.5 spacing, highlight clear via -1), two-way state callbacks, Alt key tips,
+right-click clipboard menu, real zoom reset/in/out and LOK word/page callbacks when emitted.
+P3 slice b adds Key modifier flags (Shift/Ctrl/Alt mapped to VCL bits; Shift+arrows/Home/End,
+Ctrl+Home/End, word movement), an AccessKit Text mode fallback (read-only line labels + Up/Down/
+Page/Home/End/Escape; bounded SelectAll read ≤256 KiB), Window menu per document and multi-path
+CLI startup. P3 slice c adds Find/Replace via allowlisted `.uno:ExecuteSearch` SearchItem schemas
+(Ctrl+F/H, next/prev, Replace current/all; Vietnamese/ASCII case-insensitive search; query and
+replacement ≤512 bytes with no quotes/backslashes/controls, validated separately; LOK returns no
+match count so UI shows Match found/No matches/Replaced; match check uses direct
+`session.selection_text()` so only Copy/Cut keep the 256 KiB cap) and a Linux-only local handoff
+channel (`<state>/pho-docs/handoff.sock`, `#[cfg(target_os = "linux")]`, non-Linux builds compile
+without it): `<state>/pho-docs` 0700 dir, socket 0600, owner+mode checks, fail-closed
+`/proc/self` uid, nonblocking incremental accept/read poll with 16 KiB frames, 8 pending
+connections and 300 ms deadline, stale cleanup, absolute UTF-8 regular paths with no symlink
+ancestor/inside-state paths/unsupported extensions, second launch sends paths and exits.
+`SO_PEERCRED` needs libc/unsafe so is not used; same-user access relies on dir/socket permissions.
+Remaining debt: placement restore (`Store::in_memory`, upstream R3), other ribbon tabs/navigation
+P4, rich HTML/RTF clipboard (R3 backend), style/list callbacks not emitted by pinned LOK, list
+removal, non-Linux handoff, and 3-OS smoke. P0's final SBOM/legal review is deferred with its two
+blockers open (TDF SBOM/component manifest + human legal sign-off; see
+[`docs/P0-SPIKE.en.md`](docs/P0-SPIKE.en.md) §7.1); P0 Go is not claimed. The documentation map is
+[`docs/README.md`](docs/README.md); the quality and security process is
+[`docs/SECURE-SDLC.vi.md`](docs/SECURE-SDLC.vi.md) ([English](docs/SECURE-SDLC.en.md));
+naming/asset record is [`docs/feature-names.md`](docs/feature-names.md).
 
 Layout:
 
-- `apps/pho-docs` — eframe launcher: optional first CLI argument is an absolute/relative document
-  path; root window via eframe/winit and `craft-window` frame policy `policy::apply`.
+- `apps/pho-docs` — eframe launcher: CLI accepts multiple document paths (handed to the running
+  UI via the Linux handoff channel or opened together); root window via eframe/winit and
+  `craft-window` frame policy `policy::apply`.
 - `crates/ui-egui` — P2 slices 3b/3c prototype UI built clean-room Office-style in `crates/ui-egui`
   (not Typeset layout/components): `document.rs` owns one engine `Session` per document window
   (A4) with tile grid/BGRA→RGBA conversion, text/IME/key/mouse relay and allowlisted commands;
   `shell.rs` provides the Office-style shell — Backstage (File) as main navigation (Home/New/Open/
   Recent/Info/Save/Save As/Print/Export PDF/Options), Quick Access Toolbar, ribbon tabs
-  (Home/Insert/Layout/References/Review/View) with Home wired to Bold/Italic/Underline/Cut/Copy/
-  Select All/Undo/Redo/zoom and other tabs as P3/P4 frames, one eframe viewport per document
-  tracked in `pho_window::WindowList`/`WindowMenu` (A7), tile canvas, status bar (status/page/
-  words/zoom/language/dirty), dirty close confirmation, craft-ui `Alert`/`Dialog` notices;
-  `craft-theme` tokens and `craft-i18n` en/vi; `Store::in_memory()` only (hardened placement
-  `Store` is upstream craft-libs R3 prerequisite; never call `Store::at` until then). Slice 3c
-  wires Copy/Cut through engine selection + craft-ui OS clipboard offer, Paste through
-  RequestPaste/plain-text Event::Paste with 1 MiB cap/NUL rejection, recovery Restore/Discard/Keep
-  dialog, automatic core restart (2-consecutive-crash breaker) and TXT UTF-8 export/save. No
-  Microsoft assets/fonts/trademarks and no copied Typeset components. Known limitations: capped
-  tile grid (12 tiles; word/page counts show — until LOK state callbacks), synchronous engine calls, rich
-  HTML/RTF clipboard is not read/accepted (plain text only; `.uno:Paste` remains disallowed, so no
-  HTML/RTF enters the document; a sanitized rich path needs an R3 clipboard backend and negative
-  tests), selection copy refuses ≥ 256 KiB selections rather than truncating; page/words show —
-  until LOK state callbacks; P3 slice a Home ribbon/toggles/key tips/context menu/zoom real
-  controls, while RightPara/SpacePara2/RemoveBullets/SpacePara115/DefaultNumbering/absolute
-  FontHeight are not exposed (LOK crash/no effect in smoke); Shift+arrow/Home/End selection, text fallback
-  AccessKit, restore/second-window smoke and handoff are P3b; other ribbon tabs/navigation panes
-  and 3-OS smoke are P3b/P5.
+  (Home/Insert/Layout/References/Review/View) with Home wired to Bold/Italic/Underline/Strikeout/
+  font/colour/highlight/alignment/lists/styles/spacing/Cut/Copy/Select All/Undo/Redo/zoom, Find
+  bar (Ctrl+F/H, focus-aware canvas gating, Escape closes/consumes), AccessKit Text mode fallback,
+  one eframe viewport per document tracked in `pho_window::WindowList`/`WindowMenu` (A7), tile
+  canvas, status bar (status/page/words/zoom/language/dirty), dirty close confirmation, craft-ui
+  `Alert`/`Dialog` notices; `craft-theme` tokens and `craft-i18n` en/vi; `Store::in_memory()`
+  only (hardened placement `Store` is upstream craft-libs R3 prerequisite; never call `Store::at`
+  until then). Copy/Cut use engine selection + craft-ui OS clipboard offer, Paste uses
+  RequestPaste/plain-text Event::Paste with 1 MiB cap/NUL rejection, recovery draft
+  Restore/Discard/Keep dialog, automatic core restart (2-consecutive-crash breaker) and TXT UTF-8
+  export/save exist. No Microsoft assets/fonts/trademarks and no copied Typeset components. Known
+  limitations: capped tile grid (12 tiles), synchronous engine calls, rich HTML/RTF clipboard is
+  not read/accepted (plain text only; `.uno:Paste` remains disallowed, so no HTML/RTF enters the
+  document; a sanitized rich path needs an R3 clipboard backend and negative tests); selection copy
+  refuses ≥256 KiB selections rather than truncating; RightPara/SpacePara2/RemoveBullets/
+  SpacePara115/DefaultNumbering/absolute FontHeight are not exposed (LOK crash/no effect in
+  smoke); other ribbon tabs/navigation and non-Linux handoff remain deferred.
 - `crates/protocol` — R2 length-prefixed IPC framing (`json`/`state`/`bytes`), caps and bounded
   queues, tile/msg validation; `crates/core` — R2 supervisor for the C++ bridge (argv no shell,
   env allowlist, per-session dirs/profile URL, per-instance `registrymodifications.xcu` profile
   hardening, handshake, process-group kill/timeout/restart).
 - `crates/engine` — R2 document engine: no-follow open-first session copy, baseline identity+hash,
-  `SourceChanged` refusal, temp-file publish, bounded recovery drafts/crash-loop breaker and
-  bridge relay; called by `crates/ui-egui` (internal workspace edge only, no new external deps).
+  `SourceChanged` refusal, temp-file publish, bounded recovery drafts/crash-loop breaker, bridge
+  relay and the Linux-only handoff socket server/client (`handoff.rs`); called by
+  `crates/ui-egui` (internal workspace edge only, no new external deps).
 - `core/` — C++20 `pho-docs-core` LibreOfficeKit bridge (`core/src/main.cpp`): opens only session
   files, forwards bounded tiles/state/callbacks, input and `postWindowExtTextInputEvent`,
   validates the `.uno:*` allowlist + arg schema, and saves/exports under the session dir; built
@@ -96,7 +95,7 @@ Layout:
 - `docs/` — product, architecture, security, libraries, build plan, Secure SDLC, P0 spike, SBOM
   request and feature names.
 
-Decisions A1–A7 (approved 2026-12-17/18; A6 revised 2026-12-20: PHO Docs uses only audited bundled fonts under OFL 1.1/Apache-2.0, never Microsoft proprietary or GPL/LGPL/AGPL fonts; LibreOffice runs application-font-only via `SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`, no system-font use or reject, and opting into system fonts is a separate decision; A7 uses `craft-window` (frame policy, window bookkeeping/menu, placement restore) alongside eframe/winit viewports for one window per document) are in [`docs/ARCHITECTURE.vi.md`](docs/ARCHITECTURE.vi.md)
+Decisions A1–A8 (approved 2026-12-17/18/20; A6 revised 2026-12-20: PHO Docs uses only audited bundled fonts under OFL 1.1/Apache-2.0, never Microsoft proprietary or GPL/LGPL/AGPL fonts; LibreOffice runs application-font-only via `SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`, no system-font use or reject, and opting into system fonts is a separate decision; A7 uses `craft-window` (frame policy, window bookkeeping/menu, placement restore) alongside eframe/winit viewports for one window per document) are in [`docs/ARCHITECTURE.vi.md`](docs/ARCHITECTURE.vi.md)
 ([English](docs/ARCHITECTURE.en.md)) §7: LibreOfficeKit through a C++ bridge process, bundled pinned
 LibreOffice, Office-style native windows, Rust workspace without `unsafe`, `MIT OR Apache-2.0`.
 

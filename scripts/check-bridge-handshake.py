@@ -348,6 +348,25 @@ def run_document_and_negative_tests(bridge, session):
         },
         "invalid_args",
     )
+    expect_error(
+        bridge,
+        {
+            "type": "command",
+            "command": ".uno:ExecuteSearch",
+            "args": '{"SearchItem.SearchString":{"type":"string","value":"x"},"SearchItem.Backward":{"type":"boolean","value":"atrue"}}',
+        },
+        "invalid_args",
+    )
+    for control in ("\x7f", "\u0080", "\u009f", "\t", "\n", "\\"):
+        expect_error(
+            bridge,
+            {
+                "type": "command",
+                "command": ".uno:ExecuteSearch",
+                "args": f'{{"SearchItem.SearchString":{{"type":"string","value":"x{control}y"}},"SearchItem.Backward":{{"type":"boolean","value":"false"}}}}',
+            },
+            "invalid_args",
+        )
     expect_error(bridge, {"type": "command", "command": ".uno:FindText", "args": "{}"}, "command_not_allowed")
 
     # malformed JSON request frame is rejected without killing the bridge

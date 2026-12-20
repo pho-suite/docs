@@ -254,7 +254,7 @@ fn find_value_valid(value: &str, allow_empty: bool) -> bool {
 }
 
 fn selection_matches(selection: &str, query: &str) -> bool {
-    selection.to_lowercase().contains(&query.to_lowercase())
+    selection.to_lowercase() == query.to_lowercase()
 }
 
 pub(crate) fn search_args(query: &str, backward: bool) -> String {
@@ -412,6 +412,7 @@ pub(crate) struct DocumentWindow {
     pub(crate) find_replacement: String,
     pub(crate) find_status: Option<String>,
     pub(crate) find_focus_query: bool,
+    pub(crate) find_text_focused: bool,
     pub(crate) activate_once: bool,
     pub(crate) last_title: Option<String>,
 }
@@ -468,6 +469,7 @@ impl DocumentWindow {
             find_replacement: String::new(),
             find_status: None,
             find_focus_query: false,
+            find_text_focused: false,
             activate_once: true,
             last_title: None,
         };
@@ -801,6 +803,7 @@ impl DocumentWindow {
         self.find_replace = replace;
         self.find_focus_query = true;
         self.find_status = None;
+        self.find_text_focused = false;
     }
 
     pub(crate) fn close_find(&mut self) {
@@ -808,38 +811,49 @@ impl DocumentWindow {
         self.find_replace = false;
         self.find_status = None;
         self.find_focus_query = false;
+        self.find_text_focused = false;
     }
 
-    fn find_args_checked(&self) -> Result<(&str, &str), EngineError> {
-        let query = self.find_query.as_str();
-        let replacement = self.find_replacement.as_str();
-        if !find_value_valid(query, false) {
+    fn query_checked(&self) -> Result<String, EngineError> {
+        if !find_value_valid(&self.find_query, false) {
             return Err(EngineError::InvalidDocument("find text must be 1..=512 bytes with no quotes, backslashes or control characters".into()));
         }
-        if !find_value_valid(replacement, true) {
+        Ok(self.find_query.clone())
+    }
+
+    fn replacement_checked(&self) -> Result<String, EngineError> {
+        if !find_value_valid(&self.find_replacement, true) {
             return Err(EngineError::InvalidDocument(
                 "replacement must be at most 512 bytes with no quotes, backslashes or control characters".into(),
             ));
         }
-        Ok((query, replacement))
+        Ok(self.find_replacement.clone())
+    }
+
+    /// Reads the current selection for search matching without the clipboard-copy 256 KiB cap.
+    fn selection_for_search(&mut self) -> Result<Option<String>, EngineError> {
+        let (selection, truncated) = self.session.selection_text()?;
+        if truncated || selection.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(selection))
     }
 
     /// Runs LOK's allowlisted `.uno:ExecuteSearch` find next/previous; true when a match is selected.
     pub(crate) fn find_next(&mut self, backward: bool) -> Result<bool, EngineError> {
-        let (query, _) = self.find_args_checked()?;
-        let query = query.to_owned();
+        let query = self.query_checked()?;
         let args = search_args(&query, backward);
         self.send_command(".uno:ExecuteSearch", Some(args))?;
-        let found = self.selected_text()?.is_some_and(|selection| selection_matches(&selection, &query));
+        let found = self.selection_for_search()?.is_some_and(|selection| selection_matches(&selection, &query));
         self.find_status = Some(if found { i18n::t("Match found").to_owned() } else { i18n::t("No matches").to_owned() });
         Ok(found)
     }
 
     /// Replaces the current match (or selects and replaces the next match).
     pub(crate) fn replace_current(&mut self) -> Result<bool, EngineError> {
-        let (query, replacement) = self.find_args_checked()?;
-        let (query, replacement) = (query.to_owned(), replacement.to_owned());
-        let already = self.selected_text()?.is_some_and(|selection| selection_matches(&selection, &query));
+        let query = self.query_checked()?;
+        let replacement = self.replacement_checked()?;
+        let already = self.selection_for_search()?.is_some_and(|selection| selection_matches(&selection, &query));
         if !already && !self.find_next(false)? {
             return Ok(false);
         }
@@ -851,8 +865,8 @@ impl DocumentWindow {
     }
 
     pub(crate) fn replace_all(&mut self) -> Result<(), EngineError> {
-        let (query, replacement) = self.find_args_checked()?;
-        let (query, replacement) = (query.to_owned(), replacement.to_owned());
+        let query = self.query_checked()?;
+        let replacement = self.replacement_checked()?;
         let args = replace_args(&query, &replacement, false, 3);
         self.send_command(".uno:ExecuteSearch", Some(args))?;
         self.mark_edited();
@@ -1369,6 +1383,8 @@ mod tests {
         assert!(!find_value_valid("bad\"quote", false));
         assert!(!find_value_valid("bad\\slash", false));
         assert!(!find_value_valid("line\nbreak", false));
+        assert!(selection_matches("xin chào", "XIN CHÀO"));
+        assert!(!selection_matches("the cat sat", "cat"));
         assert_eq!(
             search_args("Hello", true),
             "{\"SearchItem.SearchString\":{\"type\":\"string\",\"value\":\"Hello\"},\"SearchItem.Backward\":{\"type\":\"boolean\",\"value\":\"true\"}}"
