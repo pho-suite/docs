@@ -125,8 +125,8 @@ class Bridge:
                 raise RuntimeError(f"unexpected shutdown reply: {reply}")
             break
         self.proc.stdin.close()
-        # CI's ASan LOK teardown can take longer than 10s after a large smoke session; still fail on a real hang.
-        rc = self.proc.wait(timeout=30.0)
+        # CI's ASan LOK teardown can exceed 30s under load after a large smoke session; still fail on a real hang.
+        rc = self.proc.wait(timeout=60.0)
         if rc != 0:
             raise RuntimeError(f"bridge exited {rc}: {b''.join(self.stderr_buf).decode(errors='replace')[:1000]}")
 
