@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md)
 
-**Updated:** 2026-12-20. **Status:** planned architecture; P1 UI scaffold and P2 slices 1–2 (IPC protocol, core supervisor, C++ bridge profile config/allowlist/LOK open-tile-input-save) exist; full Rust document engine/UI integration not built yet. Components, data
+**Updated:** 2026-12-20. **Status:** planned architecture; P1 UI scaffold and P2 slices 1–3a (protocol, supervisor, C++ bridge, Rust engine open/save/recovery) exist; UI multi-window integration remains slice 3b. Components, data
 flows, storage, security and the decision table. Product scope is in [PRODUCT.en.md](PRODUCT.en.md);
 process in [SECURE-SDLC.en.md](SECURE-SDLC.en.md); detailed threat model in
 [SECURITY.en.md](SECURITY.en.md); libraries in [LIBRARIES.en.md](LIBRARIES.en.md); plan in
@@ -249,4 +249,4 @@ session has its own LOK process, profile and supervisor). Trade-offs accepted:
 
 ## 8. Technical debt
 
-P1 UI scaffold and P2 bridge slices exist; Rust document engine/autosave/recovery/UI integration is not built yet. Record known debt and limits from P0 onward.
+P1 UI scaffold and P2 slices 1–3a exist; UI multi-window integration remains slice 3b. Known limit of slice 3a: overwrite publish uses std::fs::rename after identity+hash verification (no OS exchange/displaced-file backup yet); TXT export needs a UTF-8 filter. Record known debt and limits from P0 onward.

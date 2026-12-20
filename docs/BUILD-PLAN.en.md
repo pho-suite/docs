@@ -2,12 +2,12 @@
 
 **Tiếng Việt:** [BUILD-PLAN.vi.md](BUILD-PLAN.vi.md)
 
-**Updated:** 2026-12-20. **Status:** plan; P1 Rust scaffold and P2 bridge slices 1–2 exist, Rust document engine/UI integration not built yet.
+**Updated:** 2026-12-20. **Status:** plan; P1 Rust scaffold and P2 slices 1–3a (bridge + Rust engine open/save/recovery) exist; UI integration is slice 3b.
 **P1 note (2026-12-20):** P1 scaffold work started while P0 is deferred with open final-review
 blockers (TDF SBOM/component manifest + human legal sign-off; see P0-SPIKE §7.1). P0 Go is not
-claimed. **P2 note (2026-12-20):** slices 1–2 (IPC protocol, supervisor, C++ bridge profile hardening,
-`.uno:*` allowlist/arg schema, LOK open/tile/input/save/PDF) are built; Rust open/save/recovery
-and UI integration slices remain planned. PHO Docs is the word processor app
+claimed. **P2 note (2026-12-20):** slices 1–2 (protocol, supervisor, bridge profile hardening,
+`.uno:*` allowlist/arg schema, LOK open/tile/input/save/PDF) and slice 3a (Rust engine safe
+open/save/SourceChanged/recovery drafts) are built; UI multi-window integration (3b) remains planned. PHO Docs is the word processor app
 for PHO Suite: **LibreOffice** is the processing core, the UI/UX is written in **Rust**, and the
 layout and behaviour follow **Microsoft Office** (clean-room). The working process is in
 [SECURE-SDLC.en.md](SECURE-SDLC.en.md); architecture and data flows are in

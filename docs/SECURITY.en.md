@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [SECURITY.vi.md](SECURITY.vi.md)
 
-**Updated:** 2026-12-20. **Status:** planned model; P1 UI scaffold and P2 slices 1–2 (protocol/supervisor/bridge profile config, allowlist, LOK open/tile/input/save) exist; Rust document engine/recovery/UI integration not built yet. PHO Docs' threat model,
+**Updated:** 2026-12-20. **Status:** planned model; P1 UI scaffold and P2 slices 1–3a (protocol, supervisor, bridge, Rust engine safe open/save/recovery) exist; UI multi-window integration remains 3b. PHO Docs' threat model,
 the invariants that must hold and the abuse-case groups to test. The working process is in
 [SECURE-SDLC.en.md](SECURE-SDLC.en.md); report bugs per [`SECURITY.md`](../SECURITY.md);
 architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
@@ -143,8 +143,11 @@ architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
 
 ## 5. Known improvements
 
-P1 UI scaffold and P2 bridge slices 1–2 exist. The bridge profile config disables macros, Python
+P1 UI scaffold and P2 slices 1–3a exist. The bridge profile config disables macros, Python
 runtime, active content (OLE/DDE), OLE automation and file locking; `.uno:*` commands require the
 allowlist and arg schema; files are restricted to the session directory and tile/arg/frame caps
-are enforced. Rust open/save/atomic publish/`SourceChanged`/recovery and full UI integration remain
-to be built; update this section after every review and at the quarterly review.
+are enforced. `crates/engine` implements no-follow open-first copy, baseline identity+hash,
+`SourceChanged` refusal, temp-file publish and bounded recovery drafts with crash-loop breaker.
+Remaining limits: UI multi-window integration (3b), TXT export UTF-8 filter, and OS exchange/
+displaced-backup publish (current overwrite verify+rename fallback). Update this section after
+every review and at the quarterly review.

@@ -3714,6 +3714,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pho-docs-engine"
+version = "0.1.0"
+dependencies = [
+ "pho-docs-core",
+ "pho-docs-protocol",
+]
+
+[[package]]
 name = "pho-docs-protocol"
 version = "0.1.0"
 dependencies = [

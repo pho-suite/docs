@@ -2,7 +2,7 @@
 
 **English:** [ARCHITECTURE.en.md](ARCHITECTURE.en.md)
 
-**Cập nhật:** 2026-12-20. **Trạng thái:** kiến trúc dự kiến; đã có scaffold UI P1 và P2 slice 1–2 (IPC protocol, core supervisor, C++ bridge profile config/allowlist/LOK open-tile-input-save); chưa tích hợp engine tài liệu/UI đầy đủ. Thành phần, luồng dữ
+**Cập nhật:** 2026-12-20. **Trạng thái:** kiến trúc dự kiến; đã có scaffold UI P1 và P2 slice 1–3a (protocol, supervisor, C++ bridge, Rust engine open/save/recovery); tích hợp UI đa cửa sổ còn ở slice 3b. Thành phần, luồng dữ
 liệu, lưu trữ, bảo mật và bảng quyết định. Phạm vi sản phẩm ở [PRODUCT.vi.md](PRODUCT.vi.md); quy
 trình ở [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md); threat model chi tiết ở
 [SECURITY.vi.md](SECURITY.vi.md); thư viện ở [LIBRARIES.vi.md](LIBRARIES.vi.md); kế hoạch ở
@@ -236,4 +236,4 @@ session tài liệu có LOK process, profile và supervisor riêng). Đánh đ�
 
 ## 8. Nợ kỹ thuật
 
-Đã có scaffold UI P1 và các slice bridge P2; chưa tích hợp engine tài liệu/autosave/recovery/UI. Ghi nợ kỹ thuật và giới hạn đã biết từ P0 trở đi.
+Đã có scaffold UI P1 và P2 slice 1–3a; tích hợp UI đa cửa sổ còn ở slice 3b. Giới hạn đã biết của slice 3a: overwrite publish dùng std::fs::rename sau khi kiểm identity+hash (chưa có OS exchange/backup file bị thay); export TXT cần filter UTF-8. Ghi nợ kỹ thuật và giới hạn đã biết từ P0 trở đi.

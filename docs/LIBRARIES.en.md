@@ -31,8 +31,8 @@ craft-libs crates listed in this table are MIT OR Apache-2.0 (workspace default)
 crate in the suite shares that (e.g. `craft-http-url` is Apache-2.0 only) — check each crate in
 the SBOM.
 
-`Cargo.lock` (updated 2026-12-20 for P2 slice 1) records 573 package entries (569 external + four
-workspace packages); `cargo deny check` (advisories, bans,
+`Cargo.lock` (updated 2026-12-20 for P2 slices 1–3a) records 574 package entries (569 external +
+five workspace packages); `cargo deny check` (advisories, bans,
 licences, sources) passes with the scaffold `deny.toml` and no new licence exception. The
 workspace `[patch.crates-io]` mirrors the egui/winit fork revs; craft-libs crates used by P1 are
 pinned to the craft-libs rev above. Upstream `craft-*` crates are aliased `pho-*` in

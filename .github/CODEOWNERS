@@ -4,6 +4,7 @@
 /apps/pho-docs/ @NCQH
 /crates/protocol/ @NCQH
 /crates/core/ @NCQH
+/crates/engine/ @NCQH
 /core/ @NCQH
 /.clang-format @NCQH
 /.clang-tidy @NCQH

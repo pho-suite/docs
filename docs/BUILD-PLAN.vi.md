@@ -2,12 +2,12 @@
 
 **English:** [BUILD-PLAN.en.md](BUILD-PLAN.en.md)
 
-**Cập nhật:** 2026-12-20. **Trạng thái:** kế hoạch; đã có scaffold Rust P1 và P2 bridge slice 1–2, chưa tích hợp engine tài liệu/UI.
+**Cập nhật:** 2026-12-20. **Trạng thái:** kế hoạch; đã có scaffold Rust P1 và P2 slice 1–3a (bridge + Rust engine open/save/recovery); tích hợp UI ở slice 3b.
 **Ghi chú P1 (2026-12-20):** công việc scaffold P1 bắt đầu khi P0 tạm gác với các blocker review
 cuối còn mở (SBOM/component manifest TDF + ký duyệt pháp lý của người; xem P0-SPIKE §7.1). Không
-tuyên bố P0 Go. **Ghi chú P2 (2026-12-20):** slice 1–2 (IPC protocol, supervisor, C++ bridge profile hardening,
-allowlist/arg schema `.uno:*`, LOK open/tile/input/save/PDF) đã làm; các slice Rust
-open/save/recovery và tích hợp UI vẫn dự kiến. PHO Docs là ứng dụng văn phòng xử lý văn bản cho PHO Suite: lõi xử lý là **LibreOffice**, giao diện (UI/UX) viết bằng
+tuyên bố P0 Go. **Ghi chú P2 (2026-12-20):** slice 1–2 (protocol, supervisor, bridge profile hardening,
+allowlist/arg schema `.uno:*`, LOK open/tile/input/save/PDF) và slice 3a (Rust engine safe
+open/save/SourceChanged/recovery) đã làm; tích hợp UI đa cửa sổ (3b) vẫn dự kiến. PHO Docs là ứng dụng văn phòng xử lý văn bản cho PHO Suite: lõi xử lý là **LibreOffice**, giao diện (UI/UX) viết bằng
 **Rust**, bố cục và hành vi theo **Microsoft Office** (clean-room). Quy trình làm việc ở
 [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md); kiến trúc và luồng dữ liệu ở
 [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md); threat model và bất biến ở
