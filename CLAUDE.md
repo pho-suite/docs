@@ -23,9 +23,9 @@ Office-style UI multi-window + tile canvas + text clipboard vertical slice) exis
 adds OS text Copy/Cut/Paste, recovery-draft restore/discard, automatic core restart with the
 2-crash breaker and UTF-8 TXT save/export. P3 slice a wires the Home editing ribbon (bundled
 font families, Grow/Shrink size, B/I/U/Strikeout, text colour/highlight, Left/Center/Justify,
-bullet/numbering add, Normal/Heading 1, Single/1.15 spacing), two-way state callbacks, Alt key
+bullet/numbering add, Normal/Title/Subtitle/Heading 1/Heading 2 via StyleApply, Single/1.5 spacing, highlight clear via -1), two-way state callbacks, Alt key
 tips, right-click clipboard menu, real zoom reset/in/out and LOK word/page callbacks when emitted.
-Still a prototype: LOK RightPara/SpacePara2/RemoveBullets/Title/Subtitle/Heading2/absolute
+Still a prototype: LOK RightPara/SpacePara2/RemoveBullets/SpacePara115/DefaultNumbering/absolute
 FontHeight crashed or were ignored in smoke so are not exposed; Shift+arrow/Home/End selection,
 text fallback AccessKit, restore/second-window smoke and handoff channel are P3b; rich HTML/RTF
 clipboard needs an R3 backend; full other ribbon tabs and 3-OS smoke remain deferred. P0's final SBOM/legal review is deferred with its two blockers open (TDF SBOM/component
@@ -54,13 +54,13 @@ Layout:
   RequestPaste/plain-text Event::Paste with 1 MiB cap/NUL rejection, recovery Restore/Discard/Keep
   dialog, automatic core restart (2-consecutive-crash breaker) and TXT UTF-8 export/save. No
   Microsoft assets/fonts/trademarks and no copied Typeset components. Known limitations: capped
-  tile grid (12 tiles, page 1/1 label, words shown as em dash), synchronous engine calls, rich
+  tile grid (12 tiles; word/page counts show — until LOK state callbacks), synchronous engine calls, rich
   HTML/RTF clipboard is not read/accepted (plain text only; `.uno:Paste` remains disallowed, so no
   HTML/RTF enters the document; a sanitized rich path needs an R3 clipboard backend and negative
   tests), selection copy refuses ≥ 256 KiB selections rather than truncating; page/words show —
   until LOK state callbacks; P3 slice a Home ribbon/toggles/key tips/context menu/zoom real
-  controls, while RightPara/SpacePara2/RemoveBullets/Title/Subtitle/Heading2/absolute FontHeight
-  are not exposed (LOK crash/no effect in smoke); Shift+arrow/Home/End selection, text fallback
+  controls, while RightPara/SpacePara2/RemoveBullets/SpacePara115/DefaultNumbering/absolute
+  FontHeight are not exposed (LOK crash/no effect in smoke); Shift+arrow/Home/End selection, text fallback
   AccessKit, restore/second-window smoke and handoff are P3b; other ribbon tabs/navigation panes
   and 3-OS smoke are P3b/P5.
 - `crates/protocol` — R2 length-prefixed IPC framing (`json`/`state`/`bytes`), caps and bounded

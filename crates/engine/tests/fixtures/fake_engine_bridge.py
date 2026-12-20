@@ -107,10 +107,41 @@ while True:
             value = "Noto Sans"
             if isinstance(raw, str):
                 try:
-                    value = json.loads(raw).get("CharFontName", {}).get("value", value)
+                    value = json.loads(raw).get("CharFontName.FamilyName", {}).get("value", value)
                 except Exception:
                     pass
             send({"type": "callback", "kind": "LOK_CALLBACK_STATE_CHANGED", "payload": f".uno:CharFontName={value}"}, kind=2)
+        elif command == ".uno:FontColor":
+            raw = message.get("args")
+            value = "0"
+            if isinstance(raw, str):
+                try:
+                    value = json.loads(raw).get("FontColor", {}).get("value", value)
+                except Exception:
+                    pass
+            send({"type": "callback", "kind": "LOK_CALLBACK_STATE_CHANGED", "payload": f".uno:FontColor={value}"}, kind=2)
+        elif command == ".uno:CharBackColor":
+            raw = message.get("args")
+            value = "-1"
+            if isinstance(raw, str):
+                try:
+                    value = json.loads(raw).get("CharBackColor", {}).get("value", value)
+                except Exception:
+                    pass
+            send({"type": "callback", "kind": "LOK_CALLBACK_STATE_CHANGED", "payload": f".uno:CharBackColor={value}"}, kind=2)
+        elif command == ".uno:StyleApply":
+            raw = message.get("args")
+            value = ""
+            if isinstance(raw, str):
+                try:
+                    value = json.loads(raw).get("Style", {}).get("value", "")
+                except Exception:
+                    pass
+            if value:
+                send({"type": "callback", "kind": "LOK_CALLBACK_STATE_CHANGED", "payload": f".uno:StyleApply={value}"}, kind=2)
+        elif command in (".uno:SpacePara1", ".uno:SpacePara15"):
+            prop = command.split(":", 1)[1]
+            send({"type": "callback", "kind": "LOK_CALLBACK_STATE_CHANGED", "payload": f".uno:{prop}=true"}, kind=2)
         elif command in (".uno:LeftPara", ".uno:CenterPara", ".uno:RightPara", ".uno:JustifyPara"):
             prop = command.split(":", 1)[1]
             send({"type": "callback", "kind": "LOK_CALLBACK_STATE_CHANGED", "payload": f".uno:{prop}=true"}, kind=2)

@@ -399,8 +399,8 @@ enum ToolbarAction {
     GrowFont,
     ShrinkFont,
     FontName(&'static str),
-    FontColor(&'static str, u32),
-    Highlight(&'static str, u32),
+    FontColor(&'static str, i64),
+    Highlight(&'static str, i64),
     Align(Alignment),
     Bullet,
     Numbering,
@@ -984,10 +984,10 @@ fn home_ribbon(document: &mut DocumentWindow, ui: &mut Ui, toolbar: &mut Option<
             }
         }
         ui.separator();
-        if toggled(ui, i18n::t("Bullets"), document.format.bullet) {
+        if button(ui, i18n::t("Bullets"), Variant::GHOST) {
             *toolbar = Some(ToolbarAction::Bullet);
         }
-        if toggled(ui, i18n::t("Numbering"), document.format.numbering) {
+        if button(ui, i18n::t("Numbering"), Variant::GHOST) {
             *toolbar = Some(ToolbarAction::Numbering);
         }
         ui.separator();
@@ -1434,7 +1434,7 @@ mod tests {
     use pho_docs_engine::EngineError;
     use pho_docs_protocol::{KeyEventKind, MouseEventKind, ProtocolError};
 
-    use crate::document::bool_args;
+    use crate::document::{bool_args, long_args};
 
     use super::*;
 
@@ -1705,8 +1705,19 @@ mod tests {
         assert!(document.format.bullet);
         document.apply_paragraph_style(ParagraphStyle::Heading1).unwrap_or_else(|error| panic!("style: {error}"));
         assert_eq!(document.format.style, ParagraphStyle::Heading1);
-        document.apply_line_spacing(LineSpacing::Single).unwrap_or_else(|error| panic!("spacing: {error}"));
-        assert_eq!(document.format.line_spacing, LineSpacing::Single);
+        document.apply_line_spacing(LineSpacing::OneAndHalf).unwrap_or_else(|error| panic!("spacing: {error}"));
+        assert_eq!(document.format.line_spacing, LineSpacing::OneAndHalf);
+        document.toggle_numbering().unwrap_or_else(|error| panic!("numbering: {error}"));
+        assert!(document.format.numbering);
+        assert!(!document.format.bullet);
+        document.send_command(".uno:FontColor", Some(long_args("FontColor", 0xFF0000))).unwrap_or_else(|error| panic!("color callback: {error}"));
+        assert_eq!(document.format.text_color, "Red");
+        document
+            .send_command(".uno:CharBackColor", Some(long_args("CharBackColor", -1)))
+            .unwrap_or_else(|error| panic!("highlight clear callback: {error}"));
+        assert_eq!(document.format.highlight, "None");
+        document.send_command(".uno:FontColor", Some(long_args("FontColor", 0xFF0000))).unwrap_or_else(|error| panic!("color dirty: {error}"));
+        assert!(document.is_dirty());
 
         document.send_command(".uno:SelectAll", None).unwrap_or_else(|error| panic!("select all: {error}"));
         assert_eq!(document.word_count, Some(17));

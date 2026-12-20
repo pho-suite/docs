@@ -233,11 +233,29 @@ def run_document_and_negative_tests(bridge, session):
     expect_error(bridge, {"type": "command", "command": ".uno:SelectAll", "args": "{}"}, "invalid_args")
     expect_error(bridge, {"type": "command", "command": ".uno:DefaultBullet", "args": "{}"}, "invalid_args")
     expect_error(bridge, {"type": "command", "command": ".uno:RemoveBullets"}, "command_not_allowed")
+    expect_error(bridge, {"type": "command", "command": ".uno:DefaultNumbering"}, "command_not_allowed")
+    expect_error(bridge, {"type": "command", "command": ".uno:SpacePara115"}, "command_not_allowed")
+    expect_error(bridge, {"type": "command", "command": ".uno:Heading1ParaStyle"}, "command_not_allowed")
+    expect_error(
+        bridge,
+        {"type": "command", "command": ".uno:StyleApply", "args": '{"Style":{"type":"string","value":"Title"}}'},
+        "invalid_args",
+    )
+    expect_error(
+        bridge,
+        {"type": "command", "command": ".uno:StyleApply", "args": '{"Style":{"type":"string","value":"User Style"},"FamilyName":{"type":"string","value":"ParagraphStyles"}}'},
+        "invalid_args",
+    )
+    expect_error(
+        bridge,
+        {"type": "command", "command": ".uno:CharBackColor", "args": '{"CharBackColor":{"type":"long","value":"-2"}}'},
+        "invalid_args",
+    )
     expect_error(bridge, {"type": "command", "command": ".uno:Grow", "args": "{}"}, "invalid_args")
     expect_error(bridge, {"type": "command", "command": ".uno:Strikeout"}, "invalid_args")
     expect_error(
         bridge,
-        {"type": "command", "command": ".uno:CharFontName", "args": '{"CharFontName":{"type":"string","value":"bad\"name"}}'},
+        {"type": "command", "command": ".uno:CharFontName", "args": '{"CharFontName.FamilyName":{"type":"string","value":"bad\"name"}}'},
         "invalid_args",
     )
     expect_error(
@@ -325,21 +343,6 @@ def run_document_and_negative_tests(bridge, session):
     if "xin chào" not in txt:
         raise RuntimeError(f"saved TXT missing IME text: {txt[:120]!r}")
 
-    reply, _, _ = bridge.request({"type": "command", "command": ".uno:SelectAll"})
-    if reply.get("type") != "accepted":
-        raise RuntimeError(f"style select-all failed: {reply}")
-    reply, _, _ = bridge.request({"type": "command", "command": ".uno:Heading1ParaStyle"})
-    if reply.get("type") != "accepted":
-        raise RuntimeError(f"Heading1 style failed: {reply}")
-    reply, _, _ = bridge.request({"type": "save", "name": "styled.odt", "format": "odt"})
-    if reply.get("type") != "saved":
-        raise RuntimeError(f"save styled.odt failed: {reply}")
-    with zipfile.ZipFile(session / "styled.odt") as odt:
-        styled_xml = "".join(odt.read(name).decode("utf-8") for name in ("content.xml", "styles.xml"))
-        if "Heading_20_1" not in styled_xml:
-            raise RuntimeError("Heading1ParaStyle was not applied")
-
-    # Home ribbon formatting commands on the selected text; save ODT/PDF and inspect styles.
     def cmd(command, args=None):
         req = {"type": "command", "command": command}
         if args is not None:
@@ -348,12 +351,14 @@ def run_document_and_negative_tests(bridge, session):
         if reply.get("type") != "accepted":
             raise RuntimeError(f"format command {command} failed: {reply}")
 
+    with zipfile.ZipFile(session / "source.odt") as baseline_odt:
+        baseline = baseline_odt.read("content.xml").decode("utf-8").lower()
     cmd(".uno:SelectAll")
     cmd(".uno:Bold", '{"Bold":{"type":"boolean","value":"true"}}')
     cmd(".uno:Italic", '{"Italic":{"type":"boolean","value":"true"}}')
     cmd(".uno:Underline", '{"Underline":{"type":"boolean","value":"true"}}')
     cmd(".uno:Strikeout", '{"Strikeout":{"type":"boolean","value":"true"}}')
-    cmd(".uno:CharFontName", '{"CharFontName":{"type":"string","value":"Noto Sans"}}')
+    cmd(".uno:CharFontName", '{"CharFontName.FamilyName":{"type":"string","value":"STIXGeneral"}}')
     cmd(".uno:FontColor", '{"FontColor":{"type":"long","value":"16711680"}}')
     cmd(".uno:CharBackColor", '{"CharBackColor":{"type":"long","value":"16776960"}}')
     cmd(".uno:CenterPara")
@@ -368,24 +373,59 @@ def run_document_and_negative_tests(bridge, session):
     with zipfile.ZipFile(session / "formatted.odt") as odt:
         xml = odt.read("content.xml").decode("utf-8")
     lowered = xml.lower()
-    for marker in ("bold", "italic", "underline", "line-through", "noto sans", "#ff0000", "#ffff00", "center", "line-height"):
-        if marker not in lowered:
-            raise RuntimeError(f"formatted ODT is missing {marker!r}")
+    for marker in ("font-weight", "font-style", "underline", "line-through", 'style:font-name="stixgeneral', "#ff0000", "#ffff00", "center", 'line-height="150%"'):
+        before = baseline.count(marker)
+        after = lowered.count(marker)
+        if after <= before:
+            raise RuntimeError(f"formatted ODT did not add {marker!r}: baseline={before} formatted={after}")
     import re as _re
     sizes = sorted(set(_re.findall(r'font-size="([^"]+)"', xml)))
-    if not any(size not in ("12pt", "18pt") for size in sizes):
-        raise RuntimeError(f"Grow did not change font size in formatted ODT: {sizes}")
+    if not sizes or any(f'font-size="{size}"' in baseline for size in sizes):
+        raise RuntimeError(f"Grow did not produce a new font size vs baseline: {sizes}")
     if (session / "formatted.pdf").read_bytes()[:5] != b"%PDF-":
         raise RuntimeError("formatted PDF has no %PDF- header")
 
+    # Clearing highlight must remove yellow, not paint white.
+    cmd(".uno:CharBackColor", '{"CharBackColor":{"type":"long","value":"-1"}}')
+    reply, _, _ = bridge.request({"type": "save", "name": "cleared.odt", "format": "odt"})
+    if reply.get("type") != "saved":
+        raise RuntimeError(f"save cleared.odt failed: {reply}")
+    with zipfile.ZipFile(session / "cleared.odt") as odt:
+        cleared = odt.read("content.xml").decode("utf-8").lower()
+    if "#ffff00" in cleared or 'background-color="#' in cleared:
+        raise RuntimeError("highlight clear left a painted background")
+    if 'background-color="transparent"' not in cleared:
+        raise RuntimeError("highlight clear did not mark background transparent")
+
+    # StyleApply ParagraphStyles: Title really changes style-name; Standard changes it back.
+    cmd(".uno:SelectAll")
+    cmd(".uno:StyleApply", '{"Style":{"type":"string","value":"Title"},"FamilyName":{"type":"string","value":"ParagraphStyles"}}')
+    reply, _, _ = bridge.request({"type": "save", "name": "styled.odt", "format": "odt"})
+    with zipfile.ZipFile(session / "styled.odt") as odt:
+        styled = odt.read("content.xml").decode("utf-8").lower()
+    if 'style-name="title"' not in styled or 'style-name="title"' in baseline:
+        raise RuntimeError("Title style was not applied to content")
+    cmd(".uno:StyleApply", '{"Style":{"type":"string","value":"Standard"},"FamilyName":{"type":"string","value":"ParagraphStyles"}}')
+    reply, _, _ = bridge.request({"type": "save", "name": "normal.odt", "format": "odt"})
+    with zipfile.ZipFile(session / "normal.odt") as odt:
+        normal = odt.read("content.xml").decode("utf-8").lower()
+    if "title" in normal or 'style-name="standard"' not in normal:
+        raise RuntimeError("Normal/Standard style did not replace Title")
+
+    # Bullet list and numbered list must create real text:list content.
     cmd(".uno:SelectAll")
     cmd(".uno:DefaultBullet")
     reply, _, _ = bridge.request({"type": "save", "name": "bullet.odt", "format": "odt"})
-    if reply.get("type") != "saved":
-        raise RuntimeError(f"save bullet.odt failed: {reply}")
     with zipfile.ZipFile(session / "bullet.odt") as odt:
         if "<text:list" not in odt.read("content.xml").decode("utf-8"):
             raise RuntimeError("DefaultBullet did not create a text:list")
+    cmd(".uno:StyleApply", '{"Style":{"type":"string","value":"Numbering 123"},"FamilyName":{"type":"string","value":"NumberingStyles"}}')
+    reply, _, _ = bridge.request({"type": "save", "name": "numbered.odt", "format": "odt"})
+    with zipfile.ZipFile(session / "numbered.odt") as odt:
+        numbered = odt.read("content.xml").decode("utf-8")
+        numbered_styles = odt.read("styles.xml").decode("utf-8")
+    if "<text:list" not in numbered or "Numbering_20_123" not in (numbered + numbered_styles):
+        raise RuntimeError("Numbering 123 style did not create a numbered text:list")
     bridge.shutdown()
 
 

@@ -108,9 +108,9 @@ threat-check ở [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md).
 nối C++ (lệnh không args, toggle boolean, tên font an toàn, màu số, Grow/Shrink), parse state
 callback hai chiều + đếm từ/trang, key tip Alt (F/H/I/L/R/E/V), context menu clipboard chuột phải
 và zoom reset/in/out. Test: UI headless state/toggle + smoke LOK cache cho Bold/Italic/Underline/
-Strikeout, font, màu chữ/nền, căn giữa, giãn dòng 1.15, Grow, Heading 1, bullet, lưu ODT/PDF và
+Strikeout, font, màu chữ/nền, căn giữa, giãn dòng 1.5, Grow, style Title/Standard/Heading 1, list bullet/số, lưu ODT/PDF và
 ca âm schema/allowlist. Để P3b: chọn Shift+mũi tên/Home/End, RightPara/SpacePara2/RemoveBullets/
-Title/Subtitle/Heading2/FontHeight tuyệt đối (LOK crash/không tác dụng trong smoke), text
+SpacePara115/DefaultNumbering/FontHeight tuyệt đối (LOK crash/không tác dụng trong smoke), text
 fallback AccessKit, smoke cửa sổ thứ hai/restore và kênh handoff; tab ribbon khác/navigation ở
 P3b/P4.
 

@@ -20,7 +20,7 @@ OS text Copy/Cut/Paste (selection 256 KiB refusal cap; paste 1 MiB/NUL caps; HTM
 read/accepted), recovery Restore/Discard/Keep dialog, automatic core restart with 2-crash breaker,
 UTF-8 (BOM) TXT save/export via LOK `txt`/`UTF8` filter validated in Rust, and session-source
 refresh after save. Remaining P2 debt: rich HTML/RTF clipboard sanitization needs an R3 clipboard
-backend; selection/paste caps; synchronous engine calls; 12-tile grid/page 1/1/words placeholder;
+backend; selection/paste caps; synchronous engine calls; 12-tile grid; page/words — until LOK callbacks;
 overwrite rename fallback. P0 final blockers
 still open (P0 Go not claimed). PHO Docs is the word processor app
 for PHO Suite: **LibreOffice** is the processing core, the UI/UX is written in **Rust**, and the
@@ -114,10 +114,11 @@ and the 4-question threat check are in [SECURE-SDLC.en.md](SECURE-SDLC.en.md).
 numeric colours, Grow/Shrink), with state callback parsing for two-way toggles and word/page
 counts, Alt key tips (F/H/I/L/R/E/V), right-click clipboard menu and zoom reset/in/out. Tests:
 headless UI state/toggle tests + cached-LO bridge smoke covering Bold/Italic/Underline/Strikeout,
-font family, text/highlight colour, center alignment, 1.15 spacing, Grow, Heading 1, bullet
-list, save ODT/PDF and negative schema/allowlist cases. Deferred to P3b: Shift+arrow/Home/End
-selection, RightPara/SpacePara2/RemoveBullets/Title/Subtitle/Heading2/absolute FontHeight
-(LOK crash/no effect in smoke), text fallback AccessKit, second-window/restore display smoke and
+font family, text/highlight colour + clear, center alignment, 1.5 spacing, Grow, Title/Standard/
+Heading 1 styles, bullet/numbered lists, save ODT/PDF and negative schema/allowlist cases. Deferred
+to P3b: Shift+arrow/Home/End selection, RightPara/SpacePara2/RemoveBullets/SpacePara115/
+DefaultNumbering/absolute FontHeight (LOK crash/no effect in smoke), list removal, text fallback
+AccessKit, second-window/restore display smoke and
 multi-process handoff channel; full other ribbon tabs/navigation P3b/P4.
 
 ## 5. Roadmap

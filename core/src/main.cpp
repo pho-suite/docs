@@ -676,22 +676,8 @@ struct BridgeState {
 
 bool is_no_arg_command(const std::string &command) {
     static const char *const kNoArg[] = {
-        ".uno:SelectAll",
-        ".uno:Undo",
-        ".uno:Redo",
-        ".uno:Copy",
-        ".uno:Cut",
-        ".uno:LeftPara",
-        ".uno:CenterPara",
-        ".uno:JustifyPara",
-        ".uno:DefaultBullet",
-        ".uno:DefaultNumbering",
-        ".uno:SpacePara1",
-        ".uno:SpacePara15",
-        ".uno:Heading1ParaStyle",
-        ".uno:TextBodyParaStyle",
-        ".uno:Grow",
-        ".uno:Shrink",
+        ".uno:SelectAll",   ".uno:Undo",          ".uno:Redo",       ".uno:Copy",        ".uno:Cut",  ".uno:LeftPara", ".uno:CenterPara",
+        ".uno:JustifyPara", ".uno:DefaultBullet", ".uno:SpacePara1", ".uno:SpacePara15", ".uno:Grow", ".uno:Shrink",
     };
     for (const char *name : kNoArg) {
         if (command == name)
@@ -704,7 +690,7 @@ bool known_command(const std::string &command) {
     if (is_no_arg_command(command))
         return true;
     return command == ".uno:Bold" || command == ".uno:Italic" || command == ".uno:Underline" || command == ".uno:Strikeout" ||
-           command == ".uno:CharFontName" || command == ".uno:FontColor" || command == ".uno:CharBackColor";
+           command == ".uno:CharFontName" || command == ".uno:FontColor" || command == ".uno:CharBackColor" || command == ".uno:StyleApply";
 }
 
 struct ArgSchema {
@@ -719,6 +705,36 @@ bool typed_arg(const std::string &args, const ArgSchema &schema, std::string &va
         args.compare(args.size() - suffix.size(), suffix.size(), suffix) != 0)
         return false;
     value = args.substr(prefix.size(), args.size() - prefix.size() - suffix.size());
+    return true;
+}
+
+bool is_allowed_style_apply(const std::string &args) {
+    static const char *const kPairs[][2] = {
+        {"Standard", "ParagraphStyles"},  {"Title", "ParagraphStyles"},     {"Subtitle", "ParagraphStyles"},
+        {"Heading 1", "ParagraphStyles"}, {"Heading 2", "ParagraphStyles"}, {"Numbering 123", "NumberingStyles"},
+    };
+    for (const auto &pair : kPairs) {
+        const std::string expected = "{\"Style\":{\"type\":\"string\",\"value\":\"" + std::string(pair[0]) +
+                                     "\"},\"FamilyName\":{\"type\":\"string\",\"value\":\"" + pair[1] + "\"}}";
+        if (args == expected)
+            return true;
+    }
+    return false;
+}
+
+bool choose_color(const std::string &command, const std::string &value) {
+    if (value.empty() || value.size() > 8)
+        return false;
+    if (command == ".uno:CharBackColor" && value == "-1")
+        return true;
+    unsigned long color = 0;
+    for (char c : value) {
+        if (c < '0' || c > '9')
+            return false;
+        color = color * 10UL + static_cast<unsigned long>(c - '0');
+        if (color > 16777215UL)
+            return false;
+    }
     return true;
 }
 
@@ -745,9 +761,16 @@ bool check_command_args(const std::string &command, const std::map<std::string, 
         error = "arguments exceed cap";
         return false;
     }
-    const std::string property = command.substr(5);
+    if (command == ".uno:StyleApply") {
+        if (!is_allowed_style_apply(args)) {
+            error = "style arguments do not match the allowlist";
+            return false;
+        }
+        return true;
+    }
     std::string value;
     if (command == ".uno:Bold" || command == ".uno:Italic" || command == ".uno:Underline" || command == ".uno:Strikeout") {
+        const std::string property = command.substr(5);
         if (!typed_arg(args, ArgSchema{property.c_str(), "boolean"}, value) || (value != "true" && value != "false")) {
             error = "arguments do not match boolean schema";
             return false;
@@ -755,7 +778,7 @@ bool check_command_args(const std::string &command, const std::map<std::string, 
         return true;
     }
     if (command == ".uno:CharFontName") {
-        if (!typed_arg(args, ArgSchema{property.c_str(), "string"}, value) || value.empty() || value.size() > 128) {
+        if (!typed_arg(args, ArgSchema{"CharFontName.FamilyName", "string"}, value) || value.empty() || value.size() > 128) {
             error = "arguments do not match font-name schema";
             return false;
         }
@@ -768,21 +791,10 @@ bool check_command_args(const std::string &command, const std::map<std::string, 
         return true;
     }
     if (command == ".uno:FontColor" || command == ".uno:CharBackColor") {
-        if (!typed_arg(args, ArgSchema{property.c_str(), "long"}, value) || value.empty() || value.size() > 8) {
+        const std::string property = command.substr(5);
+        if (!typed_arg(args, ArgSchema{property.c_str(), "long"}, value) || !choose_color(command, value)) {
             error = "arguments do not match color schema";
             return false;
-        }
-        unsigned long color = 0;
-        for (char c : value) {
-            if (c < '0' || c > '9') {
-                error = "color is not numeric";
-                return false;
-            }
-            color = color * 10UL + static_cast<unsigned long>(c - '0');
-            if (color > 16777215UL) {
-                error = "color is out of range";
-                return false;
-            }
         }
         return true;
     }
