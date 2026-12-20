@@ -508,16 +508,29 @@ fn write_profile_config(profile_dir: &Path) -> Result<(), CoreError> {
     let user = profile_dir.join("user");
     create_private_dir(&user)?;
     let path = user.join("registrymodifications.xcu");
-    if let Ok(metadata) = fs::symlink_metadata(&path)
-        && (metadata.file_type().is_symlink() || !metadata.is_file())
-    {
-        return Err(CoreError::Config(format!("{} is not a regular profile config file", path.display())));
-    }
-    fs::write(&path, PROFILE_CONFIG_XML)?;
+    let tmp = user.join(format!("registrymodifications.xcu.tmp.{}", std::process::id()));
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&tmp)?;
+    if let Err(error) = file.write_all(PROFILE_CONFIG_XML.as_bytes()).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(&tmp);
+        return Err(CoreError::Io(error));
+    }
+    drop(file);
+    if let Err(error) = fs::rename(&tmp, &path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(CoreError::Io(error));
+    }
+    if let Ok(metadata) = fs::symlink_metadata(&path)
+        && !metadata.is_file()
+    {
+        return Err(CoreError::Config(format!("{} is not a regular profile config file", path.display())));
     }
     Ok(())
 }

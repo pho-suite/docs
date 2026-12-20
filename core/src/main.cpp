@@ -15,6 +15,15 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 #include <map>
 #include <optional>
 #include <string>
@@ -388,6 +397,8 @@ bool json_u32(const std::map<std::string, JsonScalar> &object, const char *key, 
     return true;
 }
 
+std::string bounded_prefix(const char *text, std::size_t max_bytes);
+
 struct CallbackEvent {
     std::string kind;
     std::string payload;
@@ -399,9 +410,7 @@ void bridge_callback(int type, const char *payload, void *) {
     if (g_events.size() >= kMaxEvents)
         return;
     const char *kind = lokCallbackTypeToString(type);
-    std::string payload_text = payload != nullptr ? payload : "";
-    if (payload_text.size() > kMaxEventPayload)
-        payload_text.resize(kMaxEventPayload);
+    std::string payload_text = bounded_prefix(payload, kMaxEventPayload);
     g_events.push_back(CallbackEvent{kind != nullptr ? kind : "LOK_CALLBACK_UNKNOWN", std::move(payload_text)});
 }
 
@@ -419,6 +428,7 @@ bool flush_events() {
 bool send_json(const std::string &payload) { return write_frame(payload, kKindJson); }
 
 bool send_error(const std::string &code, const std::string &message) {
+    g_events.clear();
     return send_json("{\"type\":\"error\",\"code\":\"" + escape_json(code) + "\",\"message\":\"" + escape_json(message) + "\"}");
 }
 
@@ -445,18 +455,28 @@ std::string file_url(const fs::path &path) {
     return out;
 }
 
-bool allowed_document_name(const std::string &name) {
+std::string lower_extension(const std::string &name) {
     const auto dot = name.rfind('.');
     if (dot == std::string::npos)
-        return false;
-    const std::string ext = name.substr(dot + 1);
+        return "";
+    std::string ext = name.substr(dot + 1);
+    for (char &c : ext) {
+        if (c >= 'A' && c <= 'Z')
+            c = static_cast<char>(c - 'A' + 'a');
+    }
+    return ext;
+}
+
+bool allowed_document_name(const std::string &name) {
+    const std::string ext = lower_extension(name);
     return ext == "odt" || ext == "docx" || ext == "rtf" || ext == "txt";
 }
 
 bool document_magic_ok(const fs::path &path, const std::string &name) {
-    const auto dot = name.rfind('.');
-    const std::string ext = dot == std::string::npos ? "" : name.substr(dot + 1);
+    const std::string ext = lower_extension(name);
     std::ifstream input(path, std::ios::binary);
+    if (!input.is_open())
+        return false;
     char header[5] = {};
     input.read(header, sizeof(header));
     const std::streamsize read = input.gcount();
@@ -464,7 +484,143 @@ bool document_magic_ok(const fs::path &path, const std::string &name) {
         return read >= 4 && header[0] == 'P' && header[1] == 'K' && header[2] == 3 && header[3] == 4;
     if (ext == "rtf")
         return read >= 5 && header[0] == '{' && header[1] == '\\' && header[2] == 'r' && header[3] == 't' && header[4] == 'f';
-    return read >= 0;
+    return true;
+}
+
+void truncate_utf8(std::string &value, std::size_t max_bytes) {
+    if (value.size() <= max_bytes)
+        return;
+    std::size_t end = max_bytes;
+    while (end > 0 && (static_cast<unsigned char>(value[end]) & 0xC0u) == 0x80u)
+        --end;
+    value.resize(end);
+}
+
+#ifndef _WIN32
+unsigned long process_id() { return static_cast<unsigned long>(::getpid()); }
+std::uint64_t next_temp_counter() {
+    static std::uint64_t counter = 0;
+    return ++counter;
+}
+
+struct CopyRequest {
+    fs::path source;
+    fs::path session_dir;
+    std::string name;
+};
+
+struct CopyResult {
+    fs::path path;
+    std::string error_code;
+    std::string error_message;
+};
+
+bool copy_validated_document(const CopyRequest &request, CopyResult &result) {
+    const fs::path &source = request.source;
+    const fs::path &session_dir = request.session_dir;
+    const std::string &name = request.name;
+    std::string &error_code = result.error_code;
+    std::string &error_message = result.error_message;
+    const int input = ::open(source.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (input < 0) {
+        error_code = "file_not_regular";
+        error_message = "session file cannot be opened safely";
+        return false;
+    }
+    struct stat status {};
+    if (::fstat(input, &status) != 0 || !S_ISREG(status.st_mode)) {
+        ::close(input);
+        error_code = "file_not_regular";
+        error_message = "session file is not a regular file";
+        return false;
+    }
+    constexpr std::uint64_t kMaxOpenBytes = 512ULL * 1024ULL * 1024ULL;
+    if (status.st_size < 0 || static_cast<std::uint64_t>(status.st_size) > kMaxOpenBytes) {
+        ::close(input);
+        error_code = "file_too_large";
+        error_message = "session document exceeds the size cap";
+        return false;
+    }
+    const fs::path temp_path =
+        session_dir / (".pho-docs-open-" + std::to_string(process_id()) + "-" + std::to_string(next_temp_counter()) + "." + lower_extension(name));
+    const int output = ::open(temp_path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (output < 0) {
+        ::close(input);
+        error_code = "save_failed";
+        error_message = "cannot create private load copy";
+        return false;
+    }
+    bool ok = true;
+    std::uint64_t total = 0;
+    char buffer[65536];
+    while (true) {
+        const ssize_t n = ::read(input, buffer, sizeof(buffer));
+        if (n == 0)
+            break;
+        if (n < 0) {
+            if (errno == EINTR)
+                continue;
+            ok = false;
+            break;
+        }
+        total += static_cast<std::uint64_t>(n);
+        if (total > kMaxOpenBytes) {
+            ok = false;
+            error_code = "file_too_large";
+            error_message = "session document exceeds the size cap";
+            break;
+        }
+        ssize_t offset = 0;
+        while (offset < n) {
+            const ssize_t written = ::write(output, buffer + offset, static_cast<std::size_t>(n - offset));
+            if (written < 0 && errno == EINTR)
+                continue;
+            if (written <= 0) {
+                ok = false;
+                break;
+            }
+            offset += written;
+        }
+        if (!ok)
+            break;
+    }
+    if (ok && ::fsync(output) != 0)
+        ok = false;
+    ::close(input);
+    if (::close(output) != 0)
+        ok = false;
+    if (!ok) {
+        ::unlink(temp_path.c_str());
+        if (error_code.empty()) {
+            error_code = "save_failed";
+            error_message = "cannot copy session document safely";
+        }
+        return false;
+    }
+    result.path = temp_path;
+    return true;
+}
+#else
+unsigned long process_id() { return 0; }
+std::uint64_t next_temp_counter() {
+    static std::uint64_t counter = 0;
+    return ++counter;
+}
+bool copy_validated_document(const CopyRequest &request, CopyResult &result) {
+    (void)request;
+    result.error_code = "unsupported";
+    result.error_message = "safe session copy is not implemented on this platform";
+    return false;
+}
+#endif
+
+std::string bounded_prefix(const char *text, std::size_t max_bytes) {
+    if (text == nullptr)
+        return "";
+    const std::size_t available = strnlen(text, max_bytes + 1);
+    std::string result(text, std::min(available, max_bytes));
+    truncate_utf8(result, max_bytes);
+    return result;
 }
 
 bool regular_file(const fs::path &path) {
@@ -515,6 +671,7 @@ struct BridgeState {
     LibreOfficeKit *office = nullptr;
     LibreOfficeKitDocument *doc = nullptr;
     fs::path session_dir;
+    fs::path open_temp_path;
 };
 
 bool known_command(const std::string &command) {
@@ -562,6 +719,10 @@ bool check_command_args(const std::string &command, const std::map<std::string, 
 } // namespace
 
 int main(int argc, char **argv) {
+#ifdef _WIN32
+    (void)_setmode(_fileno(stdin), _O_BINARY);
+    (void)_setmode(_fileno(stdout), _O_BINARY);
+#endif
     std::string lo_program;
     std::string profile_url;
     std::string session_arg;
@@ -661,6 +822,11 @@ int main(int argc, char **argv) {
                 state.doc->pClass->destroy(state.doc);
                 state.doc = nullptr;
             }
+            if (!state.open_temp_path.empty()) {
+                std::error_code remove_error;
+                fs::remove(state.open_temp_path, remove_error);
+                state.open_temp_path.clear();
+            }
             if (state.office != nullptr && state.office->pClass->destroy != nullptr) {
                 state.office->pClass->destroy(state.office);
                 state.office = nullptr;
@@ -684,15 +850,26 @@ int main(int argc, char **argv) {
                 (void)send_error("file_not_regular", "session file is missing, a symlink or not regular");
                 continue;
             }
-            if (!document_magic_ok(path, name)) {
+            CopyResult copy_result;
+            if (!copy_validated_document(CopyRequest{path, state.session_dir, name}, copy_result)) {
+                (void)send_error(copy_result.error_code, copy_result.error_message);
+                continue;
+            }
+            const fs::path load_copy = copy_result.path;
+            if (!document_magic_ok(load_copy, name)) {
+                std::error_code remove_error;
+                fs::remove(load_copy, remove_error);
                 (void)send_error("malformed_document", "session document magic does not match its extension");
                 continue;
             }
-            LibreOfficeKitDocument *doc = office->pClass->documentLoadWithOptions(office, file_url(path).c_str(), "");
+            LibreOfficeKitDocument *doc = office->pClass->documentLoadWithOptions(office, file_url(load_copy).c_str(), "");
             if (doc == nullptr) {
+                std::error_code remove_error;
+                fs::remove(load_copy, remove_error);
                 (void)send_error("load_failed", office->pClass->getError ? office->pClass->getError(office) : "documentLoad failed");
                 continue;
             }
+            state.open_temp_path = load_copy;
             if (doc->pClass->registerCallback != nullptr)
                 doc->pClass->registerCallback(doc, bridge_callback, nullptr);
             long width = 0;
@@ -723,7 +900,11 @@ int main(int argc, char **argv) {
                 (void)send_error("bad_tile_request", "tile fields must be numbers");
                 continue;
             }
-            if (width == 0 || height == 0 || width > kMaxTileDimension || height > kMaxTileDimension || x_twips < 0 || y_twips < 0) {
+            if (x_twips < 0 || y_twips < 0 || x_twips > 10000000 || y_twips > 10000000) {
+                (void)send_error("bad_tile_request", "tile coordinates are out of range");
+                continue;
+            }
+            if (width == 0 || height == 0 || width > kMaxTileDimension || height > kMaxTileDimension) {
                 (void)send_error("tile_too_large", "tile dimensions exceed the cap");
                 continue;
             }
@@ -888,9 +1069,7 @@ int main(int argc, char **argv) {
                 char *used = nullptr;
                 char *text = state.doc->pClass->getTextSelection(state.doc, "text/plain;charset=utf-8", &used);
                 if (text != nullptr) {
-                    selection.assign(text);
-                    if (selection.size() > kMaxSelectionBytes)
-                        selection.resize(kMaxSelectionBytes);
+                    selection = bounded_prefix(text, kMaxSelectionBytes);
                     if (office->pClass->freeError != nullptr)
                         office->pClass->freeError(text);
                 }
@@ -911,8 +1090,8 @@ int main(int argc, char **argv) {
             std::string name;
             std::string format;
             if (!json_string(request, "name", name) || !valid_file_name(name) || !json_string(request, "format", format) ||
-                (format != "odt" && format != "pdf" && format != "docx" && format != "rtf" && format != "txt")) {
-                (void)send_error("bad_save_request", "invalid save name or format");
+                (format != "odt" && format != "pdf" && format != "docx" && format != "rtf") || lower_extension(name) != format) {
+                (void)send_error("bad_save_request", "invalid save name/format (extension must match)");
                 continue;
             }
             const fs::path path = state.session_dir / name;
@@ -925,19 +1104,34 @@ int main(int argc, char **argv) {
                 (void)send_error("unsupported", "saveAs is unavailable");
                 continue;
             }
-            const bool saved = state.doc->pClass->saveAs(state.doc, file_url(path).c_str(), format.c_str(), nullptr);
-            if (!saved || !regular_file(path)) {
+            const fs::path temp_path =
+                state.session_dir / (".pho-docs-save-" + std::to_string(process_id()) + "-" + std::to_string(next_temp_counter()) + "." + format);
+            const bool saved = state.doc->pClass->saveAs(state.doc, file_url(temp_path).c_str(), format.c_str(), nullptr);
+            if (!saved || !regular_file(temp_path)) {
+                std::error_code remove_error;
+                fs::remove(temp_path, remove_error);
                 (void)send_error("save_failed", "saveAs did not produce a regular session file");
                 continue;
             }
+            std::error_code link_error;
+            fs::create_hard_link(temp_path, path, link_error);
             std::error_code size_error;
-            const auto size = fs::file_size(path, size_error);
+            const auto size = fs::file_size(temp_path, size_error);
+            const std::string reply = "{\"type\":\"saved\",\"name\":\"" + escape_json(name) + "\",\"format\":\"" + escape_json(format) +
+                                      "\",\"bytes\":" + std::to_string(size_error ? 0 : size) + "}";
+            {
+                std::error_code remove_error;
+                fs::remove(temp_path, remove_error);
+            }
+            if (link_error) {
+                (void)send_error(link_error == std::errc::file_exists ? "file_exists" : "save_failed",
+                                 "destination could not be published without overwrite");
+                continue;
+            }
             if (size_error) {
                 (void)send_error("save_failed", "could not stat saved file");
                 continue;
             }
-            const std::string reply = "{\"type\":\"saved\",\"name\":\"" + escape_json(name) + "\",\"format\":\"" + escape_json(format) +
-                                      "\",\"bytes\":" + std::to_string(size) + "}";
             if (!flush_events() || !send_json(reply))
                 exit_code = 1;
             if (exit_code != 0)
@@ -948,6 +1142,10 @@ int main(int argc, char **argv) {
     }
     if (state.doc != nullptr)
         state.doc->pClass->destroy(state.doc);
+    if (!state.open_temp_path.empty()) {
+        std::error_code remove_error;
+        fs::remove(state.open_temp_path, remove_error);
+    }
     if (state.office != nullptr && state.office->pClass->destroy != nullptr)
         state.office->pClass->destroy(state.office);
     return exit_code;

@@ -57,7 +57,7 @@ class Bridge:
         self.lo_program = lo_program
         self.profile = profile
         self.proc = subprocess.Popen(
-            [str(bridge), "--lo-program", str(lo_program), "--session-dir", str(session), f"-env:UserInstallation=file://{profile}"],
+            [str(bridge), "--lo-program", str(lo_program), "--session-dir", str(session), f"-env:UserInstallation={profile.resolve().as_uri()}"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -65,7 +65,6 @@ class Bridge:
         )
         self.stderr_buf = []
         threading.Thread(target=lambda: self.stderr_buf.append(self.proc.stderr.read()), daemon=True).start()
-        self.deadline = time.monotonic() + DEADLINE_SECONDS
 
     def send(self, message):
         payload = json.dumps(message, separators=(",", ":")).encode("utf-8")
@@ -73,11 +72,12 @@ class Bridge:
         self.proc.stdin.flush()
 
     def read_frame(self):
-        header = read_exact(self.proc.stdout.fileno(), 4, self.deadline)
+        deadline = time.monotonic() + DEADLINE_SECONDS
+        header = read_exact(self.proc.stdout.fileno(), 4, deadline)
         length = struct.unpack(">I", header)[0]
         if length == 0 or length > 16 * 1024 * 1024:
             raise RuntimeError(f"invalid frame length {length}")
-        body = read_exact(self.proc.stdout.fileno(), length, self.deadline)
+        body = read_exact(self.proc.stdout.fileno(), length, deadline)
         return body[0], body[1:]
 
     def request(self, message):
@@ -119,7 +119,7 @@ class Bridge:
                 raise RuntimeError(f"unexpected shutdown reply: {reply}")
             break
         self.proc.stdin.close()
-        rc = self.proc.wait(timeout=max(1.0, self.deadline - time.monotonic()))
+        rc = self.proc.wait(timeout=10.0)
         if rc != 0:
             raise RuntimeError(f"bridge exited {rc}: {b''.join(self.stderr_buf).decode(errors='replace')[:1000]}")
 
@@ -183,6 +183,9 @@ def run_document_and_negative_tests(bridge, session):
 
     expect_error(bridge, {"type": "paint_tile", "width": 2048, "height": 128, "x_twips": 0, "y_twips": 0}, "tile_too_large")
     expect_error(bridge, {"type": "paint_tile", "width": 0, "height": 128, "x_twips": 0, "y_twips": 0}, "tile_too_large")
+    expect_error(bridge, {"type": "paint_tile", "width": 64, "height": 64, "x_twips": -1, "y_twips": 0}, "bad_tile_request")
+    expect_error(bridge, {"type": "save", "name": "report.odt", "format": "pdf"}, "bad_save_request")
+    expect_error(bridge, {"type": "save", "name": "out.txt", "format": "txt"}, "bad_save_request")
     expect_error(bridge, {"type": "command", "command": ".uno:Evil"}, "command_not_allowed")
     expect_error(
         bridge,
