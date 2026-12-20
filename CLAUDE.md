@@ -34,7 +34,7 @@ match count so UI shows Match found/No matches/Replaced; match check uses direct
 `session.selection_text()` so only Copy/Cut keep the 256 KiB cap) and a Linux-only local handoff
 channel (`<state>/pho-docs/handoff.sock`, `#[cfg(target_os = "linux")]`, non-Linux builds compile
 without it): `<state>/pho-docs` 0700 dir, socket 0600, owner+mode checks, fail-closed
-`/proc/self` uid, nonblocking incremental accept/read poll with 16 KiB frames, 8 pending
+`/proc/self` uid, `handoff.lock` std advisory file lock serializing bind/stale cleanup, nonblocking incremental accept/read poll with 16 KiB frames, 8 pending
 connections and 300 ms deadline, stale cleanup, absolute UTF-8 regular paths with no symlink
 ancestor/inside-state paths/unsupported extensions, second launch sends paths and exits.
 `SO_PEERCRED` needs libc/unsafe so is not used; same-user access relies on dir/socket permissions.

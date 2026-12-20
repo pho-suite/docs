@@ -7,7 +7,7 @@
 
 use std::fs;
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -202,6 +202,24 @@ fn finish_handoff_payload(payload: &[u8], state_root: &Path) -> Result<Vec<PathB
 impl HandoffServer {
     pub fn bind(state_root: &Path) -> Result<Self, HandoffError> {
         let dir = state_dir(state_root)?;
+        let uid = current_uid()?;
+        let lock_path = dir.join("handoff.lock");
+        let lock_file = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o600).open(&lock_path)?;
+        let lock_meta = lock_file.metadata()?;
+        let lock_path_meta = fs::symlink_metadata(&lock_path)?;
+        if lock_path_meta.file_type().is_symlink()
+            || !lock_path_meta.is_file()
+            || lock_meta.dev() != lock_path_meta.dev()
+            || lock_meta.ino() != lock_path_meta.ino()
+        {
+            return Err(HandoffError::UnsafePath("handoff lock is not a plain file".into()));
+        }
+        if lock_meta.uid() != uid {
+            return Err(HandoffError::UnsafePath("handoff lock has wrong owner".into()));
+        }
+        fs::set_permissions(&lock_path, fs::Permissions::from_mode(0o600))?;
+        lock_file.lock()?;
+        let _lock = lock_file;
         let socket = dir.join(SOCKET_NAME);
         if validate_socket(&socket, false)? {
             match UnixStream::connect(&socket) {
@@ -230,13 +248,6 @@ impl HandoffServer {
             let _ = fs::remove_file(&socket);
             return Err(HandoffError::UnsafePath("new handoff socket failed mode/type check".into()));
         }
-        let uid = match current_uid() {
-            Ok(uid) => uid,
-            Err(error) => {
-                let _ = fs::remove_file(&socket);
-                return Err(error);
-            }
-        };
         if meta.uid() != uid {
             let _ = fs::remove_file(&socket);
             return Err(HandoffError::UnsafePath("new handoff socket has wrong owner".into()));

@@ -190,26 +190,43 @@ fn poll_is_nonblocking_for_partial_and_empty_connections() {
 #[test]
 fn concurrent_bind_yields_one_server_and_one_already_running() {
     use std::sync::{Arc, Barrier};
-    let temp = TempDir::new("race");
-    let state = state_root(&temp);
-    let barrier = Arc::new(Barrier::new(2));
-    let mut handles = Vec::new();
-    for _ in 0..2 {
-        let state = state.clone();
-        let barrier = Arc::clone(&barrier);
-        handles.push(std::thread::spawn(move || {
-            barrier.wait();
-            match HandoffServer::bind(&state) {
-                Ok(server) => {
-                    drop(server);
-                    0
-                }
-                Err(HandoffError::AlreadyRunning) => 1,
-                Err(error) => panic!("unexpected bind error: {error}"),
-            }
-        }));
+    for round in 0..50_u32 {
+        let temp = TempDir::new("race");
+        let state = state_root(&temp);
+        if round % 2 == 1 {
+            // Leave a dead-owned socket entry so both threads race stale cleanup too.
+            let dir = state.join("pho-docs");
+            fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap_or_else(|e| panic!("{e}"));
+            let stale = UnixListener::bind(socket_path(&state)).unwrap_or_else(|e| panic!("{e}"));
+            fs::set_permissions(socket_path(&state), fs::Permissions::from_mode(0o600)).unwrap_or_else(|e| panic!("{e}"));
+            drop(stale);
+        }
+        let barrier = Arc::new(Barrier::new(2));
+        let mut handles = Vec::new();
+        for _ in 0..2 {
+            let state = state.clone();
+            let barrier = Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                HandoffServer::bind(&state)
+            }));
+        }
+        // Keep both resulting servers alive until the assertions finish: dropping a bound
+        // server legitimately frees the socket, which would let the other bind succeed.
+        let results: Vec<Result<HandoffServer, HandoffError>> =
+            handles.into_iter().map(|handle| handle.join().unwrap_or_else(|e| panic!("{e:?}"))).collect();
+        let bound = results.iter().filter(|result| result.is_ok()).count();
+        let already = results.iter().filter(|result| matches!(result, Err(HandoffError::AlreadyRunning))).count();
+        let summary: Vec<&str> = results
+            .iter()
+            .map(|result| match result {
+                Ok(_) => "bound",
+                Err(HandoffError::AlreadyRunning) => "already-running",
+                Err(_) => "other-error",
+            })
+            .collect();
+        assert_eq!((bound, already), (1, 1), "round {round} (stale={}): {summary:?}", round % 2 == 1);
+        drop(results);
     }
-    let results: Vec<u8> = handles.into_iter().map(|handle| handle.join().unwrap_or_else(|e| panic!("{e:?}"))).collect();
-    assert_eq!(results.iter().filter(|&&v| v == 0).count(), 1, "{results:?}");
-    assert_eq!(results.iter().filter(|&&v| v == 1).count(), 1, "{results:?}");
 }

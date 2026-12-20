@@ -116,7 +116,7 @@ bar; Enter/Shift+Enter next/prev, Escape/Close closes; Replace current selects n
 replace marks document dirty. LOK search does not return a match count, so UI shows Match found /
 No matches / Replaced 1 match / Replaced all matches (no fake count). Linux-only handoff channel
 (`#[cfg(target_os = "linux")]`, non-Linux compiles out) in `<state>/pho-docs/handoff.sock`: 0700
-dir/0600 socket owner+mode checks, fail-closed `/proc/self` uid, nonblocking incremental poll, 16
+dir/0600 socket owner+mode checks, fail-closed `/proc/self` uid, `handoff.lock` std file lock serializing bind/stale cleanup, nonblocking incremental poll, 16
 KiB cap before allocation, malformed/oversized/wrong-protocol rejected, path must be absolute
 UTF-8/regular/no symlink ancestor with allowed extension and not inside state dir, stale socket
 cleaned, second launch sends and exits; non-Linux handoff and peer credential check are deferred

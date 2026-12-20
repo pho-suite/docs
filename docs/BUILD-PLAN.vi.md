@@ -110,7 +110,7 @@ Enter/Shift+Enter tới/lùi, Escape/Close đóng; Replace tự tìm tiếp khi 
 LOK không trả số lượng match nên UI chỉ hiện Match found/No matches/Replaced 1 match/Replaced all
 matches (không bịa count). Handoff chỉ Linux (`#[cfg(target_os = "linux")]`, nền tảng khác
 biên dịch không có module) tại `<state>/pho-docs/handoff.sock`: dir 0700/socket 0600 kiểm
-owner+mode, uid fail-closed qua `/proc/self`, poll nonblocking tăng dần, cap 16 KiB trước khi
+owner+mode, uid fail-closed qua `/proc/self`, file lock std `handoff.lock` tuần tự hóa bind/dọn stale, poll nonblocking tăng dần, cap 16 KiB trước khi
 cấp phát, từ chối frame hỏng/quá trần/sai protocol, path tuyệt đối UTF-8/regular/không symlink
 tổ tiên/đuôi hợp lệ/không nằm trong state, dọn socket cũ, tiến trình thứ hai gửi rồi thoát;
 handoff ngoài Linux và kiểm peer credential để sau (không libc/unsafe).
