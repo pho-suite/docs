@@ -214,6 +214,9 @@ def run_document_and_negative_tests(bridge, session):
         raise RuntimeError(f"Bold failed: {reply}")
     callback_kinds = {event.get("kind") for event in events if event.get("type") == "callback"}
     if "LOK_CALLBACK_STATE_CHANGED" not in callback_kinds:
+        _, pump_events, _ = bridge.request({"type": "paint_tile", "width": 64, "height": 64, "x_twips": 0, "y_twips": 0})
+        callback_kinds |= {event.get("kind") for event in pump_events if event.get("type") == "callback"}
+    if "LOK_CALLBACK_STATE_CHANGED" not in callback_kinds:
         raise RuntimeError(f"expected state callback, got {callback_kinds}")
 
     reply, events, _ = bridge.request({"type": "key", "event": "key_input", "char_code": 88, "key_code": 0})

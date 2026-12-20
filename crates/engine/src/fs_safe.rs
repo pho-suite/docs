@@ -66,16 +66,21 @@ pub(crate) fn identity(metadata: &Metadata) -> FileIdentity {
     }
 }
 
-/// Opens `path` without following a final symlink, non-blocking, close-on-exec.
+/// Opens `path` without following a final symlink, non-blocking, close-on-exec. Fail closed on
+/// platforms where these flags are not implemented (Linux is the P2 target).
 pub fn open_nofollow(path: &Path) -> io::Result<File> {
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+        let mut options = OpenOptions::new();
+        options.read(true).custom_flags(O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+        options.open(path)
     }
-    options.open(path)
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = path;
+        Err(io::Error::new(io::ErrorKind::Unsupported, "no-follow open is not implemented on this platform"))
+    }
 }
 
 pub(crate) fn file_identity(metadata: &Metadata) -> FileIdentity {

@@ -104,7 +104,12 @@ fn open_save_save_as_export_pdf_and_tile_relay() {
     session.execute(Command::ExportPdf(pdf.clone())).unwrap_or_else(|error| panic!("pdf overwrite: {error}"));
     assert_eq!(fs::read(&pdf).unwrap_or_default(), b"%PDF-1.4\nfake\n");
 
+    let session_dir = session.session_dir().to_path_buf();
     session.execute(Command::Close).unwrap_or_else(|error| panic!("close: {error}"));
+    assert!(!session_dir.exists());
+    let error =
+        session.forward(BridgeRequest::Save { name: "x.odt".into(), format: "odt".into() }).err().unwrap_or_else(|| panic!("forward save must fail"));
+    assert!(matches!(error, EngineError::InvalidReply(_)), "{error}");
 }
 
 #[test]
@@ -194,6 +199,18 @@ fn rejects_symlink_fifo_oversize_and_symlink_destination() {
     let target = dir.user_doc("target.txt", b"do-not-touch");
     let dest_link = dir.path().join("dest-link.pdf");
     std::os::unix::fs::symlink(&target, &dest_link).unwrap_or_else(|e| panic!("dest symlink: {e}"));
+    let relative = Path::new("relative.odt");
+    let error = session.save_as(relative).err().unwrap_or_else(|| panic!("relative path must fail"));
+    assert!(matches!(error, EngineError::UnsafePath(_)), "{error}");
+    let dotdot = dir.path().join("sub/../escape.odt");
+    let _ = fs::create_dir_all(dir.path().join("sub"));
+    let error = session.save_as(&dotdot).err().unwrap_or_else(|| panic!("dotdot path must fail"));
+    assert!(matches!(error, EngineError::UnsafePath(_)), "{error}");
+    let state_path = session.recovery().root().join("inside.odt");
+    let error = session.save_as(&state_path).err().unwrap_or_else(|| panic!("state path must fail"));
+    assert!(matches!(error, EngineError::UnsafePath(_)), "{error}");
+    let error = session.forward(BridgeRequest::Shutdown).err().unwrap_or_else(|| panic!("shutdown forward must fail"));
+    assert!(matches!(error, EngineError::InvalidReply(_)), "{error}");
     let error = session.export_pdf(&dest_link).err().unwrap_or_else(|| panic!("symlink dest must fail"));
     assert!(matches!(error, EngineError::UnsafePath(_)), "{error}");
     assert_eq!(fs::read(&target).unwrap_or_default(), b"do-not-touch");

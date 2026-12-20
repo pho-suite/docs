@@ -146,8 +146,21 @@ impl RecoveryStore {
             return Err(RecoveryError::CapExceeded { requested, limit: self.limits.total, total });
         }
         let dir = path.parent().ok_or(RecoveryError::InvalidKey)?;
+        if let Some(base) = self.root.parent() {
+            self.ensure_dir(base)?;
+        }
         self.ensure_dir(&self.root)?;
         self.ensure_dir(dir)?;
+        // Remove only this app's stale draft temp files before counting/writing new drafts.
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if name.starts_with(".draft-") && name.ends_with(".tmp") {
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        }
         let (tmp, mut file) = create_temp_file(dir, "draft")?;
         let result = (|| -> io::Result<()> {
             file.write_all(bytes)?;

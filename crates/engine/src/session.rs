@@ -3,10 +3,10 @@
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use pho_docs_core::{BridgeInfo, CoreConfig, CoreError, Supervisor};
-use pho_docs_protocol::{BridgeEvent, BridgeRequest, BridgeResponse, Frame, FrameKind, ProtocolError};
+use pho_docs_protocol::{BridgeEvent, BridgeRequest, BridgeResponse, Frame, FrameKind, ProtocolError, validate_tile_size};
 
 use crate::commands::{Command, CommandResult};
 use crate::fs_safe::{
@@ -118,8 +118,23 @@ impl From<RecoveryError> for EngineError {
     }
 }
 
+struct OpenCleanup {
+    state_root: PathBuf,
+    session_id: String,
+    armed: bool,
+}
+
+impl Drop for OpenCleanup {
+    fn drop(&mut self) {
+        if self.armed {
+            cleanup_session(&self.state_root, &self.session_id);
+        }
+    }
+}
+
 pub struct Session {
     config: EngineConfig,
+    session_id: String,
     destination: PathBuf,
     session_dir: PathBuf,
     source_name: String,
@@ -138,10 +153,13 @@ pub struct Session {
 impl Session {
     /// Opens the user file through one no-follow handle, copies it into a private session copy,
     /// records baseline identity+hash and starts one core process for this document (A4).
-    pub fn open(config: EngineConfig, session_id: impl Into<String>, path: &Path) -> Result<Self, EngineError> {
+    pub fn open(mut config: EngineConfig, session_id: impl Into<String>, path: &Path) -> Result<Self, EngineError> {
         let session_id = session_id.into();
         validate_session_id(&session_id)?;
-        let destination = absolute(path)?;
+        config.state_root = absolutize_config(&config.state_root)?;
+        config.bridge = absolutize_config(&config.bridge)?;
+        config.lo_program = absolutize_config(&config.lo_program)?;
+        let destination = validate_user_path(path, &config.state_root)?;
         let extension = allowed_open_extension(&destination)?;
         let mut source = open_nofollow(&destination).map_err(|error| EngineError::UnsafePath(format!("{}: {error}", destination.display())))?;
         let metadata = source.metadata()?;
@@ -156,6 +174,7 @@ impl Session {
         ensure_private_dir(&config.state_root.join("pho-docs"))?;
         ensure_private_dir(&config.state_root.join("pho-docs").join("session"))?;
         ensure_private_dir(&session_dir)?;
+        let mut cleanup_guard = OpenCleanup { state_root: config.state_root.clone(), session_id: session_id.clone(), armed: true };
         let source_name = format!("source.{extension}");
         let source_path = session_dir.join(&source_name);
         let mut copy = create_private_file(&source_path)?;
@@ -185,6 +204,7 @@ impl Session {
         let recovery_key = RecoveryStore::key_for_path(&destination);
         let mut session = Self {
             config,
+            session_id,
             destination,
             session_dir,
             source_name,
@@ -206,6 +226,7 @@ impl Session {
             }
             other => return Err(EngineError::InvalidReply(format!("unexpected open reply: {other:?}"))),
         }
+        cleanup_guard.armed = false;
         Ok(session)
     }
 
@@ -275,14 +296,36 @@ impl Session {
     }
 
     fn bridge_request(&mut self, request: BridgeRequest) -> Result<BridgeReply, EngineError> {
+        let result = self.bridge_request_inner(request);
+        if matches!(result, Err(EngineError::Core(_)) | Err(EngineError::Protocol(_)) | Err(EngineError::InvalidReply(_))) {
+            let _ = self.supervisor.kill();
+        }
+        result
+    }
+
+    fn bridge_request_inner(&mut self, request: BridgeRequest) -> Result<BridgeReply, EngineError> {
+        let timeout = self.config.bridge_timeout;
+        let deadline = Instant::now() + timeout;
         let session = self.supervisor.session_mut().ok_or(EngineError::InvalidReply("bridge session is not running".into()))?;
         session.send(&Frame::json(&request)?)?;
         let mut events = Vec::new();
+        let mut event_bytes = 0_usize;
         loop {
-            let frame = session.recv_timeout(self.config.bridge_timeout)?.ok_or(EngineError::InvalidReply("bridge closed".into()))?;
+            let remaining = deadline
+                .checked_duration_since(Instant::now())
+                .filter(|left| !left.is_zero())
+                .ok_or(EngineError::InvalidReply("bridge reply timed out".into()))?;
+            let frame = session.recv_timeout(remaining)?.ok_or(EngineError::InvalidReply("bridge closed".into()))?;
             match frame.kind {
                 FrameKind::State => {
                     if let Ok(event) = frame.decode_state::<BridgeEvent>() {
+                        let size = match &event {
+                            BridgeEvent::Callback { kind, payload } => kind.len().saturating_add(payload.len()),
+                        };
+                        if events.len() >= 64 || event_bytes.saturating_add(size) > 1024 * 1024 {
+                            return Err(EngineError::InvalidReply("bridge emitted too many/large events".into()));
+                        }
+                        event_bytes = event_bytes.saturating_add(size);
                         events.push(event);
                         continue;
                     }
@@ -294,9 +337,16 @@ impl Session {
                         return Err(EngineError::Bridge { code, message });
                     }
                     if let BridgeResponse::Tile { width, height, tile_mode, byte_len } = response {
-                        let bytes_frame =
-                            session.recv_timeout(self.config.bridge_timeout)?.ok_or(EngineError::InvalidReply("missing tile bytes".into()))?;
-                        if bytes_frame.kind != FrameKind::Bytes || bytes_frame.payload.len() != byte_len as usize {
+                        let expected = validate_tile_size(width, height).map_err(|error| EngineError::InvalidReply(error.to_string()))?;
+                        if byte_len as usize != expected || byte_len as usize != width as usize * height as usize * 4 {
+                            return Err(EngineError::InvalidReply("tile dimensions/byte_len mismatch".into()));
+                        }
+                        let remaining = deadline
+                            .checked_duration_since(Instant::now())
+                            .filter(|left| !left.is_zero())
+                            .ok_or(EngineError::InvalidReply("tile reply timed out".into()))?;
+                        let bytes_frame = session.recv_timeout(remaining)?.ok_or(EngineError::InvalidReply("missing tile bytes".into()))?;
+                        if bytes_frame.kind != FrameKind::Bytes || bytes_frame.payload.len() != expected {
                             return Err(EngineError::InvalidReply("tile bytes frame mismatch".into()));
                         }
                         return Ok(BridgeReply {
@@ -312,9 +362,17 @@ impl Session {
         }
     }
 
-    /// Relays a protocol request (tile, state, input, command) to this document's core.
+    /// Relays only tile/state/input/command requests; lifecycle and Save/Open stay engine-owned.
     pub fn forward(&mut self, request: BridgeRequest) -> Result<BridgeReply, EngineError> {
-        self.bridge_request(request)
+        match &request {
+            BridgeRequest::PaintTile { .. }
+            | BridgeRequest::Key { .. }
+            | BridgeRequest::Mouse { .. }
+            | BridgeRequest::ExtTextInput { .. }
+            | BridgeRequest::Command { .. }
+            | BridgeRequest::State => self.bridge_request(request),
+            _ => Err(EngineError::InvalidReply("request is not relayable through forward".into())),
+        }
     }
 
     fn next_export_name(&mut self, format: &str) -> String {
@@ -362,7 +420,7 @@ impl Session {
     }
 
     pub fn save_as(&mut self, path: &Path) -> Result<PathBuf, EngineError> {
-        let destination = absolute(path)?;
+        let destination = validate_user_path(path, &self.config.state_root)?;
         let ext = extension_of(&destination)?;
         let format = match ext.as_str() {
             "odt" => "odt",
@@ -399,7 +457,7 @@ impl Session {
     }
 
     pub fn export_pdf(&mut self, path: &Path) -> Result<PathBuf, EngineError> {
-        let destination = absolute(path)?;
+        let destination = validate_user_path(path, &self.config.state_root)?;
         if extension_of(&destination)? != "pdf" {
             return Err(EngineError::InvalidDocument("export destination must end in .pdf".into()));
         }
@@ -433,21 +491,29 @@ impl Session {
             sync_file(&temp)?;
             Ok(())
         })();
-        drop(temp);
         if let Err(error) = write_result {
+            drop(temp);
             let _ = fs::remove_file(&temp_path);
             return Err(EngineError::Io(error));
         }
         if let Some(baseline) = baseline {
             if !verify_baseline(destination, baseline, self.config.max_document_bytes.max(bytes.len() as u64))? {
+                drop(temp);
                 let _ = fs::remove_file(&temp_path);
                 return Err(EngineError::SourceChanged);
             }
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                let _ = fs::set_permissions(&temp_path, fs::Permissions::from_mode(baseline.identity.mode & 0o7777));
+                temp.set_permissions(fs::Permissions::from_mode(baseline.identity.mode & 0o7777))?;
             }
+        }
+        let temp_identity = temp.metadata().map(|metadata| crate::fs_safe::file_identity(&metadata))?;
+        drop(temp);
+        let current_temp = fs::symlink_metadata(&temp_path).map(|metadata| crate::fs_safe::file_identity(&metadata));
+        if !matches!(current_temp, Ok(identity) if identity == temp_identity) {
+            let _ = fs::remove_file(&temp_path);
+            return Err(EngineError::SourceChanged);
         }
         let publish_result = publish_file(&temp_path, destination, baseline.is_some(), None);
         if let Err(error) = publish_result {
@@ -486,7 +552,9 @@ impl Session {
     }
 
     pub fn close(&mut self) -> Result<(), EngineError> {
-        self.supervisor.stop()?;
+        let result = self.supervisor.stop();
+        cleanup_session(&self.config.state_root, &self.session_id);
+        result?;
         Ok(())
     }
 }
@@ -504,8 +572,32 @@ fn validate_session_id(session_id: &str) -> Result<(), EngineError> {
     Ok(())
 }
 
-fn absolute(path: &Path) -> Result<PathBuf, EngineError> {
+fn absolutize_config(path: &Path) -> Result<PathBuf, EngineError> {
     if path.is_absolute() { Ok(path.to_path_buf()) } else { Ok(std::env::current_dir()?.join(path)) }
+}
+
+fn validate_user_path(path: &Path, state_root: &Path) -> Result<PathBuf, EngineError> {
+    use std::path::Component;
+    if !path.is_absolute() {
+        return Err(EngineError::UnsafePath("path must be absolute".into()));
+    }
+    let mut clean = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => clean.push(component.as_os_str()),
+            Component::CurDir | Component::ParentDir => return Err(EngineError::UnsafePath("path contains ./.. components".into())),
+        }
+    }
+    if clean.starts_with(state_root.join("pho-docs")) {
+        return Err(EngineError::UnsafePath("path is inside the engine state directory".into()));
+    }
+    Ok(clean)
+}
+
+fn cleanup_session(state_root: &Path, session_id: &str) {
+    let base = state_root.join("pho-docs");
+    let _ = fs::remove_dir_all(base.join("session").join(session_id));
+    let _ = fs::remove_dir_all(base.join("lo-profile").join(session_id));
 }
 
 fn extension_of(path: &Path) -> Result<String, EngineError> {
