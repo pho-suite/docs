@@ -9,6 +9,7 @@
 /.clang-format @NCQH
 /.clang-tidy @NCQH
 /crates/ui-egui/src/theme.rs @NCQH
+/crates/ui-egui/src/commands.rs @NCQH
 /crates/ui-egui/src/document.rs @NCQH
 /crates/ui-egui/src/shell.rs @NCQH
 /crates/ui-egui/src/handoff.rs @NCQH

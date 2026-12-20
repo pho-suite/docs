@@ -9,6 +9,7 @@ use pho_docs_protocol::{
     BridgeEvent, BridgeRequest, BridgeResponse, ExtTextInputKind, KeyEventKind, MAX_EXT_TEXT_BYTES, MAX_SELECTION_BYTES, MouseEventKind,
 };
 
+use crate::commands::SelectionContext;
 use crate::i18n;
 
 /// LibreOffice tile coordinates use 15 twips per 96-dpi pixel.
@@ -52,13 +53,6 @@ pub(crate) enum Alignment {
 }
 
 impl Alignment {
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::Left => i18n::t("Left"),
-            Self::Center => i18n::t("Center"),
-            Self::Justify => i18n::t("Justify"),
-        }
-    }
     pub(crate) fn command(self) -> &'static str {
         match self {
             Self::Left => ".uno:LeftPara",
@@ -245,6 +239,26 @@ pub(crate) fn fallback_lines_from_text(text: &str) -> Vec<String> {
     lines
 }
 
+/// Bounded read-only outline lines for the Navigation Pane fallback (no heading semantics).
+pub(crate) fn outline_lines_from_text(text: &str) -> Vec<String> {
+    const MAX_OUTLINE_LINES: usize = 100;
+    const MAX_LINE_CHARS: usize = 80;
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .take(MAX_OUTLINE_LINES)
+        .map(|line| {
+            if line.chars().count() > MAX_LINE_CHARS {
+                let mut shortened: String = line.chars().take(MAX_LINE_CHARS - 1).collect();
+                shortened.push('…');
+                shortened
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect()
+}
+
 fn parse_true(value: &str) -> bool {
     value == "true" || value == "1"
 }
@@ -413,6 +427,14 @@ pub(crate) struct DocumentWindow {
     pub(crate) find_status: Option<String>,
     pub(crate) find_focus_query: bool,
     pub(crate) find_text_focused: bool,
+    pub(crate) nav_open: bool,
+    pub(crate) styles_open: bool,
+    pub(crate) nav_outline: Vec<String>,
+    pub(crate) nav_loaded: bool,
+    pub(crate) nav_truncated: bool,
+    pub(crate) print_preview: Option<PathBuf>,
+    pub(crate) untitled_seed: Option<PathBuf>,
+    pub(crate) selection_context: SelectionContext,
     pub(crate) activate_once: bool,
     pub(crate) last_title: Option<String>,
 }
@@ -470,6 +492,14 @@ impl DocumentWindow {
             find_status: None,
             find_focus_query: false,
             find_text_focused: false,
+            nav_open: false,
+            styles_open: false,
+            nav_outline: Vec::new(),
+            nav_loaded: false,
+            nav_truncated: false,
+            print_preview: None,
+            untitled_seed: None,
+            selection_context: SelectionContext::default(),
             activate_once: true,
             last_title: None,
         };
@@ -585,6 +615,8 @@ impl DocumentWindow {
         }
         self.session.mark_dirty();
         self.last_edit = Some(Instant::now());
+        self.nav_loaded = false;
+        self.nav_outline.clear();
         self.needs_paint = true;
     }
 
@@ -954,6 +986,9 @@ impl DocumentWindow {
     }
 
     pub(crate) fn save(&mut self) -> Result<PathBuf, EngineError> {
+        if self.is_untitled() {
+            return Err(EngineError::InvalidDocument("a new document needs a Save As destination".into()));
+        }
         match self.session.execute(Command::Save)? {
             CommandResult::Saved(path) => {
                 self.after_save(&path);
@@ -968,6 +1003,9 @@ impl DocumentWindow {
             CommandResult::Saved(saved) => {
                 self.path = saved.clone();
                 self.name = saved.file_name().and_then(|name| name.to_str()).unwrap_or("Untitled").to_owned();
+                if let Some(seed) = self.untitled_seed.take() {
+                    let _ = std::fs::remove_file(seed);
+                }
                 self.after_save(&saved);
                 Ok(saved)
             }
@@ -1114,10 +1152,82 @@ impl DocumentWindow {
 
     pub(crate) fn close(&mut self) {
         let _ = self.session.execute(Command::Close);
+        if let Some(seed) = self.untitled_seed.take() {
+            let _ = std::fs::remove_file(seed);
+        }
+        if let Some(preview) = self.print_preview.take() {
+            let _ = std::fs::remove_file(preview);
+        }
+    }
+
+    pub(crate) fn mark_untitled(&mut self, seed: PathBuf, serial: u64) {
+        self.untitled_seed = Some(seed);
+        self.name = format!("Untitled-{serial}");
+        self.status = Some(i18n::t("New blank document").to_owned());
+    }
+
+    pub(crate) fn is_untitled(&self) -> bool {
+        self.untitled_seed.is_some()
+    }
+
+    pub(crate) fn toggle_styles_pane(&mut self) {
+        self.styles_open = !self.styles_open;
+    }
+
+    pub(crate) fn toggle_navigation_pane(&mut self) -> Result<(), EngineError> {
+        self.nav_open = !self.nav_open;
+        if self.nav_open && !self.nav_loaded {
+            self.refresh_navigation_outline()?;
+        }
+        Ok(())
+    }
+
+    /// Builds a bounded outline from the document text (SelectAll + State ≤256 KiB, then
+    /// collapse/restore caret). LOK exposes no heading-jump callback here, so this is a truthful
+    /// read-only text outline rather than fake navigation.
+    pub(crate) fn refresh_navigation_outline(&mut self) -> Result<(), EngineError> {
+        let restore_caret = self.caret_position;
+        self.send_command(".uno:SelectAll", None)?;
+        let read = self.session.selection_text();
+        let collapse = self.send_key(KeyEventKind::KeyInput, 0x0402, false, 0).and_then(|_| self.send_key(KeyEventKind::KeyUp, 0x0402, false, 0));
+        if let Some((x, y)) = restore_caret {
+            let _ = self.send_mouse(MouseEventKind::ButtonDown, x, y, 1, 0, 0);
+            let _ = self.send_mouse(MouseEventKind::ButtonUp, x, y, 1, 0, 0);
+        }
+        let (text, truncated) = read?;
+        collapse?;
+        self.nav_outline = outline_lines_from_text(&text);
+        self.nav_truncated = truncated;
+        self.nav_loaded = true;
+        self.needs_paint = true;
+        Ok(())
+    }
+
+    /// Inserts a real LOK page break at the caret and marks the document dirty.
+    pub(crate) fn insert_page_break(&mut self) -> Result<(), EngineError> {
+        self.send_command(".uno:InsertPagebreak", None)
+    }
+
+    /// Exports a real PDF print preview into the per-user state area; OS printer dispatch is not
+    /// wired in this prototype.
+    pub(crate) fn generate_print_preview(&mut self, path: &Path) -> Result<PathBuf, EngineError> {
+        let exported = self.export_pdf(path)?;
+        self.print_preview = Some(exported.clone());
+        self.status = Some(i18n::t("Print preview PDF generated").to_owned());
+        Ok(exported)
     }
 
     /// Suggests a destination for Save As / Export PDF in the document's folder.
     pub(crate) fn suggested_path(&self, kind: PathPanelKind) -> String {
+        if self.is_untitled() {
+            let fallback = self.path.parent().unwrap_or_else(|| Path::new(""));
+            let parent = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| fallback.to_path_buf());
+            let filename = match kind {
+                PathPanelKind::SaveAs => format!("{}.odt", self.name),
+                PathPanelKind::ExportPdf => format!("{}.pdf", self.name),
+            };
+            return parent.join(filename).to_string_lossy().into_owned();
+        }
         let parent = self.path.parent().unwrap_or_else(|| Path::new(""));
         let stem = self.path.file_stem().and_then(|stem| stem.to_str()).unwrap_or("document");
         let filename = match kind {
@@ -1177,6 +1287,7 @@ fn is_mutating_command(command: &str) -> bool {
             | ".uno:SpacePara1"
             | ".uno:SpacePara15"
             | ".uno:StyleApply"
+            | ".uno:InsertPagebreak"
     )
 }
 
@@ -1362,6 +1473,16 @@ mod tests {
         }
         assert!(!is_mutating_command(".uno:Copy"));
         assert!(!is_mutating_command(".uno:SelectAll"));
+    }
+    #[test]
+    fn outline_lines_are_trimmed_bounded_and_truncated() {
+        assert_eq!(outline_lines_from_text("  first \n\n second  "), vec!["first", "second"]);
+        let long = "a".repeat(200);
+        let short = &outline_lines_from_text(&long)[0];
+        assert_eq!(short.chars().count(), 80);
+        assert!(short.ends_with('…'));
+        let many: String = (0..150).map(|i| format!("line {i}\n")).collect();
+        assert_eq!(outline_lines_from_text(&many).len(), 100);
     }
     #[test]
     fn fallback_lines_navigation_and_key_modifier_bits() {

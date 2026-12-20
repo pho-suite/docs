@@ -63,13 +63,10 @@
 	Insert	Chèn
 	Layout	Bố cục
 	New	Mới
-	New documents are planned for P3/P4.	Tạo tài liệu mới dự kiến ở P3/P4.
 	Open a document from its absolute path.	Mở tài liệu từ đường dẫn tuyệt đối của nó.
 	Options	Tuỳ chọn
-	Options are planned for P3/P4.	Tuỳ chọn dự kiến ở P3/P4.
 	PHO Docs prototype: P2 slice 3b, Office-style clean-room shell.	Nguyên mẫu PHO Docs: P2 slice 3b, shell Office-style clean-room.
 	Print	In
-	Printing is planned for P3/P4; use Export PDF for now.	In dự kiến ở P3/P4; tạm thời dùng Xuất PDF.
 	Recent	Gần đây
 	References	Tham chiếu
 	Review	Xem lại
@@ -106,7 +103,6 @@
 	Strikethrough	Gạch ngang
 	Styles	Kiểu
 	Text colour	Màu chữ
-	The {tab} ribbon is planned for P3b/P4. Home has the working editing commands.	Ribbon {tab} dự kiến ở P3b/P4. Tab Trang đầu có các lệnh chỉnh sửa đang chạy.
 	Words: {count}	Từ: {count}
 	Black	Đen
 	Red	Đỏ
@@ -142,3 +138,53 @@
 	Document handoff failed	Chuyển tài liệu sang tiến trình đang chạy thất bại
 	The document handoff request was rejected: {detail}	Yêu cầu chuyển tài liệu bị từ chối: {detail}
 	Opened a document from another launch	Đã mở tài liệu từ lần khởi chạy khác
+	A new blank document needs a Save As destination before it can be saved.	Tài liệu trống mới cần đích Lưu thành trước khi có thể lưu.
+	Blank document	Tài liệu trống
+	Choose a destination for the new document (Save As).	Chọn đích cho tài liệu mới (Lưu thành).
+	Create a blank local document; Save As chooses where it is written.	Tạo tài liệu trống cục bộ; Lưu thành chọn nơi ghi tệp.
+	Export PDF…	Xuất PDF…
+	Generate PDF preview	Tạo bản xem trước PDF
+	Navigation	Điều hướng
+	New blank document	Tài liệu trống mới
+	No recovery draft to discard.	Không có bản nháp khôi phục để bỏ.
+	Options are not available in this prototype yet.	Tuỳ chọn chưa khả dụng trong bản nguyên mẫu này.
+	Outline truncated at the 256 KiB text cap.	Dàn ý bị cắt tại giới hạn chữ 256 KiB.
+	PDF preview: {path}	Bản xem trước PDF: {path}
+	Paragraph styles	Kiểu đoạn văn
+	Print preview PDF generated	Đã tạo PDF xem trước khi in
+	Print preview generates a PDF in the per-user state area. The system printer dialog is not wired in this prototype; print that PDF from your OS.	Xem trước khi in tạo PDF trong vùng trạng thái người dùng. Hộp thoại máy in hệ thống chưa được nối trong bản nguyên mẫu này; hãy in PDF đó từ hệ điều hành.
+	Refresh	Làm mới
+	Refresh to read the document outline.	Làm mới để đọc dàn ý tài liệu.
+	Templates are not available in this prototype yet.	Mẫu tài liệu chưa khả dụng trong bản nguyên mẫu này.
+	Text outline (bounded, read-only; heading jump is not available in this prototype).	Dàn ý chữ (có giới hạn, chỉ đọc; nhảy theo tiêu đề chưa khả dụng trong bản nguyên mẫu này).
+	The document core is stopped; close or reopen the document before using this command.	Lõi tài liệu đã dừng; hãy đóng hoặc mở lại tài liệu trước khi dùng lệnh này.
+	This command is not wired to the document backend yet (planned for P4b).	Lệnh này chưa được nối vào backend tài liệu (dự kiến P4b).
+	Paragraph	Đoạn văn
+	Editing	Sửa
+	History	Lịch sử
+	Zoom	Thu phóng
+	Pages	Trang
+	Tables	Bảng
+	Illustrations	Minh hoạ
+	Links	Liên kết
+	Page Setup	Thiết lập trang
+	Show	Hiển thị
+	Print preview	Xem trước khi in
+	Navigation Pane	Ngăn điều hướng
+	Styles Pane	Ngăn kiểu
+	Page Break	Ngắt trang
+	Table	Bảng
+	Picture	Ảnh
+	Link	Liên kết
+	Margins	Lề
+	Orientation	Hướng giấy
+	Size	Cỡ
+	Table of Contents	Mục lục
+	Footnote	Chú thích chân trang
+	Comments	Nhận xét
+	Track Changes	Theo dõi thay đổi
+	Spelling	Chính tả
+	Ruler	Thước
+	Table Design	Thiết kế bảng
+	Table Layout	Bố cục bảng
+	Picture Format	Định dạng ảnh

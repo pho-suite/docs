@@ -2,7 +2,7 @@
 
 **English:** [BUILD-PLAN.en.md](BUILD-PLAN.en.md)
 
-**Cập nhật:** 2026-12-21. **Trạng thái:** kế hoạch; đã có scaffold P1, P2 slice 1–3c và P3 slice a/b/c (ribbon Home/đồng bộ/key tip/context menu/đếm từ+zoom; chọn bàn phím modifier, fallback AccessKit Text mode, menu Cửa sổ/nhiều đường dẫn; Tìm/Thay thế và handoff chỉ Linux); gate P2 được chấp nhận kèm nợ đã ghi; gate P3 có bằng chứng kèm nợ còn lại.
+**Cập nhật:** 2026-12-21. **Trạng thái:** kế hoạch; đã có scaffold P1, P2 slice 1–3c và P3 slice a/b/c (ribbon Home/đồng bộ/key tip/context menu/đếm từ+zoom; chọn bàn phím modifier, fallback AccessKit Text mode, menu Cửa sổ/nhiều đường dẫn; Tìm/Thay thế và handoff chỉ Linux) và P4 slice a (UI-PLAN, command registry/UI trung thực, tài liệu trống mới, pane Điều hướng/Kiểu, Ngắt trang, xem trước PDF) đã có; gate P2 được chấp nhận kèm nợ đã ghi; gate P3 có bằng chứng; P4b/c dự kiến.
 **Ghi chú P1 (2026-12-20):** công việc scaffold P1 bắt đầu khi P0 tạm gác với các blocker review
 cuối còn mở (SBOM/component manifest TDF + ký duyệt pháp lý của người; xem P0-SPIKE §7.1). Không
 tuyên bố P0 Go. **Ghi chú P2 (2026-12-20):** slice 1–2 (protocol, supervisor, bridge profile hardening,
@@ -104,6 +104,33 @@ threat-check ở [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md).
 - Audit license LibreOffice + thành phần đi kèm ở P0; loại thành phần GPL khỏi runtime đóng gói;
   quản lý LGPL (link động + notice + nguồn) và notice/source notice MPL/CPL/CC-BY-SA/BSD/ICU/Apache/OpenLDAP theo P0-SPIKE §7 (A5). Font bundle A6 (sửa 2026-12-20): chỉ font bundle OFL 1.1/Apache-2.0 đã audit kèm license text, copyright notice, tuân thủ reserved name, ghim release + checksum; LibreOffice chạy application-font-only qua `SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf` (không dùng cũng không reject font hệ thống; opt-in sau này là quyết định riêng); không bao giờ font Microsoft proprietary hay GPL/LGPL/AGPL.
 
+**Ghi chú P4 slice a (2026-12-21):** Blueprint tương đương clean-room (`docs/UI-PLAN.en.md`/`.vi.md`)
+bao phủ đủ bản đồ màn hình/trạng thái tham chiếu (Start/Home ST-01..08, Backstage BK-01..13 +
+trang con Options, Editor ED-01..16, toàn bộ tab ribbon/contextual, pane PN-01..14, dialog/menu
+§9, view VW-01..09, trạng thái review/quyền, ma trận trạng thái/a11y §12), ma trận tương đương
+đủ nhóm lệnh, hành vi UX kiểu Word (Backstage toàn cửa sổ, ribbon group/dialog launcher, QAT, key
+tip Alt, command search, context menu/mini toolbar/Paste options, formatting marks, ruler, dock
+pane, title/AutoSave/Start), tương đương local-first/disabled trung thực cho cloud/account/add-in/
+macro/AI/mạng và lộ trình P4a/b/c + Phase A/B/C đã chia lại. Gói nghiên cứu chỉ dùng hành vi;
+không copy screenshot/tài sản/nhãn/thương hiệu. `crates/ui-egui/src/commands.rs` mô hình metadata
+tab→group→command, availability + tooltip lý do, metadata/dispatch phím tắt và hook chọn
+contextual; QAT/ribbon/Backstage nav render từ đó. Options và lệnh dự kiến (chèn
+bảng/ảnh/liên kết, Layout lề/hướng/cỡ, References/Review, Ruler, contextual tab) disabled kèm lý
+do, không giả hoạt động. Tài liệu mới trống dùng seed RTF private (`<state>/pho-docs-new/`,
+0700/0600, không symlink), untitled tới khi Save As, dọn seed. Navigation Pane đọc chữ giới hạn
+≤256 KiB làm dàn ý chỉ đọc (không nhảy tiêu đề LOK), Styles Pane áp kiểu trong allowlist, Insert
+Page Break gửi `.uno:InsertPagebreak` (allowlist strict không-args; smoke kiểm
+`fo:break-before="page"`), Print preview xuất PDF thật vào state và dọn khi đóng (hộp thoại máy in
+OS để sau). Test: registry availability/phím tắt/contextual, quyền seed trống/Save As/dọn, giới
+hạn pane/refresh, dọn preview, ngắt trang dirty, smoke bridge RTF trống + ngắt trang + args/
+lệnh bị cấm. Nợ/blocker: in OS, chèn bảng/ảnh/liên kết, Layout cơ bản, Ruler, pane/view sâu hơn
+P4b/c.
+
+Lộ trình P4 theo UI-PLAN §6: P4a nền tảng + lỗ hổng Phase A; P4b Home/Insert/Layout/Design/Print
+cơ bản; P4c References/Review/Options/Help/contextual/pane/dialog/view với tiêu chí parity và ma
+trận trạng thái; P5 cứng hoá/đóng gói; P6 phát hành. Cloud/collab thật, add-in, macro/VBA, dịch
+mạng và AI vẫn disabled/tương đương local (cần quyết định mở scope riêng).
+
 **Ghi chú P3 slice c (2026-12-21):** Tìm/Thay thế dùng LOK `.uno:ExecuteSearch` với schema chặt
 SearchString/Backward/ReplaceString/Command (2 thay current, 3 thay tất cả). Ctrl+F/H mở find bar;
 Enter/Shift+Enter tới/lùi, Escape/Close đóng; Replace tự tìm tiếp khi cần; thay thế đánh dấu dirty.
@@ -150,7 +177,7 @@ memory store), handoff ngoài Linux, tab ribbon/navigation khác P4.
 | **P1** Scaffold & gate | Workspace Rust theo mẫu Typeset (egui fork storytold + craft-libs rev ghim, `cargo-deny`); `scripts/ui-check.sh`, `scripts/security-check.sh`; CI; `.github/pull_request_template.md`, CODEOWNERS; cập nhật `CLAUDE.md`, docs map; `docs/feature-names.md` cho tên/tài sản clean-room; launcher truyền `SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf` (A6 application-font-only); UI shell: shell eframe với `craft-window` (A7 chính sách khung); lưu vị trí và test âm tính của nó qua `pho_window::restore::Store` đã vá từ rev craft-libs mới (điều kiện tiên quyết R3; `Store::in_memory()` tới lúc đó; test: symlink/FIFO/reparse, chủ sở hữu/mode, trần đọc/ghi, dọn temp cũ, key mờ, DACL), Backstage, ribbon khung, thanh trạng thái, theme, i18n. | R2/R3 qua PR riêng, gate xanh; mở app thấy shell; tích hợp Store đã vá và test âm tính `window.json` xanh |
 | **P2** Lõi tài liệu | Framing + protocol IPC; supervisor/tìm LibreOffice (kiểm toàn vẹn bản hệ thống) + profile theo instance `<state>/pho-docs/lo-profile/<id>/`; allowlist `.uno:*` + schema args trong cầu nối; spawn với env allowlist (ARCHITECTURE §5) + pin `TMPDIR`/`TEMP`/`TMP`/`HOME`/`XDG_*` vào session, truyền `SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf` (A6 application-font-only; không dùng/reject font hệ thống); build C++ + clang-tidy/clang-format + gate ASan/UBSan trong `security-check.sh`/CI; mở/lưu ODT/DOCX/RTF/TXT theo [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md) §3.1/§3.3 (mở đường dẫn trước, copy session, file tạm `O_EXCL` 0600 + `fsync`, publish có điều kiện, `SourceChanged`); A4 đã duyệt 2026-12-20: một core mỗi tài liệu; một cửa sổ native mỗi tài liệu qua viewport eframe/winit, ghi vào `WindowList` của `craft-window` (A7); tile theo `getTileMode()`; phím/chuột + `postWindowExtTextInputEvent`; undo/redo, clipboard (theo SECURITY §4), dirty; autosave + recovery theo ARCHITECTURE §3.3/§4 (cầu dao crash, trần tổng; tắt autosave chỉ ngừng tạo draft mới; draft chỉ xoá sau lưu thành công/xác nhận bỏ; vượt trần từ chối draft mới + cảnh báo, không tự đuổi); test dương/âm: IPC hỏng/quá trần, pipe deadlock, crash giữa lưu, core hang, clipboard HTML/RTF, zip/XML bomb, `SourceChanged` TOCTOU, swap đích sau bước kiểm tra/trong lúc ghi temp, file tạm dựng sẵn/symlink, env allowlist, hạn mức session/recovery. | Roundtrip mở–sửa–lưu không mất dữ liệu; tài liệu mở trong cửa sổ native riêng; test âm tính xanh; macro/Java-Python scripting/`file://`/DDE/OLE/hyperlink không tự chạy; gate C++ xanh |
 | **P3** UX soạn thảo kiểu Office (slice a/b/c xong; gate P3 xanh kèm nợ) | Home ribbon chạy thật (font, cỡ, B/I/U/S, màu, highlight, căn lề, list, styles gallery, line spacing, toggle đồng bộ trạng thái); chọn/caret; IME tiếng Việt; tìm/thay thế; zoom, đếm trang/từ; phím tắt + key tips; context menu; hoàn thiện phiên đa cửa sổ (mỗi tài liệu một cửa sổ qua viewport eframe/winit, `WindowList`/`WindowMenu`/khôi phục của `craft-window` (A7), chuyển file cho tiến trình UI đang chạy) + test kênh handoff (quyền socket/DACL, khung quá trần, đường dẫn traversal/symlink); fallback chữ cho canvas (AccessKit text + điều hướng bàn phím). | Checklist keyboard/AccessKit/contrast đạt; UI test headless; smoke test đa cửa sổ (cửa sổ thứ hai, Window menu, khôi phục); demo soạn văn bản |
-| **P4** Ribbon đầy đủ | Insert (bảng, ảnh, link, page break, header/footer, ký hiệu), Layout (margins, orientation, size, columns), References (TOC, footnote/endnote), Review (spelling, track changes, comments), View (ruler, navigation, views); contextual tabs; in qua PDF + luồng in OS/Rust, xuất PDF. | Mỗi tab có test + đối chiếu hành vi; xuất PDF đúng |
+| **P4** Ribbon đầy đủ (slice a nền tảng xong: UI-PLAN, command registry/UI trung thực, tài liệu mới, pane Điều hướng/Kiểu, Ngắt trang, xem trước PDF; P4b/c chờ) | Insert (bảng, ảnh, link, ngắt trang, đầu/chân trang, ký hiệu), Layout (lề, hướng, cỡ, cột), References (TOC, footnote/endnote), Review (spelling, track changes, comments), View (ruler, navigation, views); contextual tabs; in qua PDF + luồng in OS/Rust, xuất PDF. | Mỗi tab có test + đối chiếu hành vi; preview/xuất PDF đúng; blocker in OS ghi rõ |
 | **P5** Cứng hóa & đóng gói | Sandbox tiến trình core theo OS (Linux Landlock/seccomp + chặn mạng; macOS seatbelt `deny network`; Windows Job Object + AppContainer/Restricted Token), giới hạn tài nguyên/timeout/kill; crash recovery UX; bundle font OFL 1.1/Apache-2.0 đã audit + config application-font-only (`SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`; A6 sửa 2026-12-20, không dùng/reject font hệ thống, không font Microsoft proprietary hay GPL/LGPL/AGPL, ghim release + checksum + license text/copyright/reserved name); chốt performance budget; a11y audit; đóng gói 3 OS kèm license/attribution/`THIRD-PARTY-LICENSES.txt`/SHA-256 (loại thành phần GPL, notice LGPL/MPL-2.0). | Security review + test âm tính đầy đủ; smoke thủ công 3 OS |
 | **P6** Preview phát hành | Workflow release (R3 riêng), tag `v0.1.0-preview.1`, ghi chú phát hành; vận hành advisory ≤ 72 giờ, bản vá preview ≤ 30 ngày. | Release smoke đạt; human tag/publish |
 

@@ -17,6 +17,29 @@ use crate::recovery::{CrashBreaker, RecoveryError, RecoveryLimits, RecoveryStore
 
 pub const DEFAULT_MAX_DOCUMENT_BYTES: u64 = 512 * 1024 * 1024;
 
+/// Minimal RTF seed for **New blank document**. It is written into a private state directory
+/// (`<state>/pho-docs-new/Untitled-N.rtf`, create-new 0600) so the engine can open/copy it like
+/// any user document; the UI treats it as untitled and requires Save As before publishing.
+pub fn create_blank_document(state_root: &Path, serial: u64) -> Result<PathBuf, EngineError> {
+    use std::path::Component;
+    if !state_root.is_absolute() {
+        return Err(EngineError::UnsafePath("state root must be absolute".into()));
+    }
+    if state_root.components().any(|component| matches!(component, Component::CurDir | Component::ParentDir)) {
+        return Err(EngineError::UnsafePath("state root contains ./..".into()));
+    }
+    ensure_private_dir(state_root)?;
+    let dir = state_root.join("pho-docs-new");
+    ensure_private_dir(&dir)?;
+    let path = dir.join(format!("Untitled-{serial}.rtf"));
+    let seed = b"{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Noto Sans;}}\\f0\\fs24 }";
+    let mut file = create_private_file(&path)?;
+    file.write_all(seed).map_err(EngineError::Io)?;
+    sync_file(&file).map_err(EngineError::Io)?;
+    sync_parent_dir(&dir).map_err(EngineError::Io)?;
+    Ok(path)
+}
+
 #[derive(Clone, Debug)]
 pub struct EngineConfig {
     pub state_root: PathBuf,

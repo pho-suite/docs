@@ -15,4 +15,4 @@ pub use fs_safe::{Baseline, FileIdentity, baseline_for_path, open_nofollow, veri
 #[cfg(target_os = "linux")]
 pub use handoff::{HandoffError, HandoffEvent, HandoffServer, send_handoff, socket_path};
 pub use recovery::{CrashBreaker, RecoveryError, RecoveryLimits, RecoveryStore};
-pub use session::{BridgeReply, DocumentInfo, EngineConfig, EngineError, Session, TileData};
+pub use session::{BridgeReply, DocumentInfo, EngineConfig, EngineError, Session, TileData, create_blank_document};
