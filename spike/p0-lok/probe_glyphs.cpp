@@ -28,9 +28,11 @@ std::string fileUrl(const std::string& path) {
     return out;
 }
 long countPainted(const std::vector<unsigned char>& buf) {
+    if (buf.size() < 4) return 0;
+    const unsigned char bg0 = buf[0], bg1 = buf[1], bg2 = buf[2];
     long n = 0;
     for (size_t i = 0; i + 3 < buf.size(); i += 4)
-        if (buf[i] || buf[i + 1] || buf[i + 2]) ++n;
+        if (buf[i] != bg0 || buf[i + 1] != bg1 || buf[i + 2] != bg2) ++n;
     return n;
 }
 }
@@ -62,10 +64,16 @@ int main(int argc, char** argv) {
         office->pClass->destroy(office);
         return 1;
     }
+    if (!doc->pClass->getDocumentSize || !doc->pClass->paintTile || !doc->pClass->saveAs) {
+        std::fprintf(stderr, "missing LOK API (getDocumentSize/paintTile/saveAs)\n");
+        doc->pClass->destroy(doc);
+        office->pClass->destroy(office);
+        return 1;
+    }
     long w = 0, h = 0;
     doc->pClass->getDocumentSize(doc, &w, &h);
-    std::fprintf(stderr, "LOAD ok size=%ldx%ld tilemode=%d\n", w, h,
-                 doc->pClass->getTileMode ? doc->pClass->getTileMode(doc) : -1);
+    const int tileMode = doc->pClass->getTileMode ? doc->pClass->getTileMode(doc) : 1;
+    std::fprintf(stderr, "LOAD ok size=%ldx%ld tilemode=%d\n", w, h, tileMode);
 
     // Page 12808x16408 twips at ~96 dpi; canvas 880x1120 px spans 13200x16800 twips (covers page).
     const int pxW = 880, pxH = 1120;
@@ -82,7 +90,10 @@ int main(int argc, char** argv) {
     }
     f << "P6\n" << pxW << " " << pxH << "\n255\n";
     for (size_t i = 0; i + 3 < buf.size(); i += 4) {
-        char rgb[3] = {static_cast<char>(buf[i + 2]), static_cast<char>(buf[i + 1]), static_cast<char>(buf[i])};
+        const bool bgra = (tileMode == 1); // LOK_TILEMODE_BGRA
+        char rgb[3] = {static_cast<char>(bgra ? buf[i + 2] : buf[i]),
+                       static_cast<char>(buf[i + 1]),
+                       static_cast<char>(bgra ? buf[i] : buf[i + 2])};
         f.write(rgb, 3);
     }
     f.close();
@@ -94,7 +105,7 @@ int main(int argc, char** argv) {
     }
     std::fprintf(stderr, "PAINT nonzero_px=%ld ppm=%s\n", nonzero, ppm.c_str());
 
-    doc->pClass->postUnoCommand(doc, ".uno:SelectAll", nullptr, false);
+    if (doc->pClass->postUnoCommand) doc->pClass->postUnoCommand(doc, ".uno:SelectAll", nullptr, false);
     if (doc->pClass->getTextSelection) {
         char* used = nullptr;
         char* text = doc->pClass->getTextSelection(doc, "text/plain;charset=utf-8", &used);
@@ -102,8 +113,8 @@ int main(int argc, char** argv) {
             std::string sel(text);
             std::fprintf(stderr, "SELECTION bytes=%zu\n", sel.size());
             if (office->pClass->freeError) office->pClass->freeError(text);
-            if (used && office->pClass->freeError) office->pClass->freeError(used);
         }
+        if (used && office->pClass->freeError) office->pClass->freeError(used);
     }
 
     std::string copy = outDir + "/glyphs-copy.odt";
