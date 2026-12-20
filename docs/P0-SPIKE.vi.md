@@ -2,7 +2,7 @@
 
 **English:** [P0-SPIKE.en.md](P0-SPIKE.en.md)
 
-**Cập nhật:** 2026-12-18. **Trạng thái:** P0 đã chạy trên Linux x86-64; chưa mã nguồn sản phẩm.
+**Cập nhật:** 2026-12-20. **Trạng thái:** P0 đã chạy trên Linux x86-64; chưa mã nguồn sản phẩm.
 Báo cáo này ghi kết quả spike cho [BUILD-PLAN.vi.md](BUILD-PLAN.vi.md) P0: LOK có đáp ứng lõi xử
 lý của PHO Docs không, đo hiệu năng ban đầu và các phát hiện cần đưa vào kế hoạch/kiến trúc.
 
@@ -14,7 +14,7 @@ tile, sửa văn bản (kể cả chữ Việt qua `ExtTextInput`), chọn/copy/
 tài liệu trong một tiến trình. **Chưa phải Go đầy đủ:** các gate P0 còn mở — SBOM/legal review
 cuối cho tập 6 gói Linux tạm thời (mục 7; font policy A6 đã quyết: bundle font mã nguồn mở
 tương thích Office đã audit dưới OFL 1.1/Apache-2.0, không bao giờ bundle font Microsoft
-proprietary hay GPL/LGPL/AGPL), kill/restart cầu nối core sản phẩm
+proprietary hay GPL/LGPL/AGPL; bị chặn, mục 7.1), kill/restart cầu nối core sản phẩm
 (worker LOK spike độc lập đã kiểm ở mục 8), ghép Telex/VNI đầy đủ ở UI (mapping Unicode
 `postKeyEvent` đã kiểm ở mục 9), và khảo sát 3 OS chưa chạy. A7 đã quyết (`craft-window` cho
 chính sách khung/bookkeeping/khôi phục, cùng viewport eframe/winit), dự kiến cho P1–P3 và không kiểm
@@ -120,7 +120,7 @@ Số dưới đây đo trên bản giải nén đầy đủ 42 gói (baseline); 
 ## 5. Việc tiếp theo
 
 - **P0 còn mở:** SBOM/legal review cuối (gồm audit bundle font A6) cho tập 6 gói Linux tạm thời
-  (mục 7), kill/restart cầu nối core sản phẩm (worker spike đã kiểm ở mục 8), khảo sát 3 OS
+  (mục 7; bị chặn, mục 7.1), kill/restart cầu nối core sản phẩm (worker spike đã kiểm ở mục 8), khảo sát 3 OS
   (macOS/Windows chưa chạy). Seccomp mạng Linux đã kiểm (§10); tích hợp Landlock/filesystem
   và sandbox macOS/Windows thuộc P5.
 - **P1/P2/P3:** scaffold Rust theo `BUILD-PLAN`; nối `craft-window` (A7: chính sách khung ở P1,
@@ -223,11 +223,59 @@ bộ tác phẩm kết hợp (AGPL-3.0 chỉ đặt ra nếu sau này có dịch
   name; không bao giờ bundle font Microsoft proprietary hay font GPL/LGPL/AGPL
   (`libobasis26.8-ooofonts` có font Culmus/Libertine GPL nên gói đó vẫn bị loại); font hệ thống
   vẫn là fallback.
-- Còn lại: chốt danh sách gói + các file font A6 đã audit được chọn, tạo SBOM/
-  `THIRD-PARTY-LICENSES.txt` từ tập thật, legal review là gate đóng P0. Tập 6 gói này là baseline
+- Còn lại (bị chặn, mục 7.1): chốt danh sách gói + các file font A6 đã audit được chọn, tạo
+  SBOM/`THIRD-PARTY-LICENSES.txt` từ tập thật, legal review là gate đóng P0. Tập 6 gói này là baseline
   Linux (tạm thời); P5 lặp lại audit thành phần/license cho gói macOS/Windows sau khảo sát 3 OS,
   và audit lại bundle Linux sau repackage (MariaDB đã bỏ/relink, thư viện host đã bundle/khai
   báo, font A6 đã chọn); audit lại mỗi khi đổi tập gói.
+
+### 7.1. SBOM/legal review — bị chặn (2026-12-20)
+
+Tải lại tarball chính thức (SHA-256 khớp) và giải nén 6 gói. Artifact audit kỹ thuật cục bộ
+(không track, ngoài repo) nằm trong cache workspace `../.cache/pho-docs/libreoffice-26.8.3/audit/`
+tính từ gốc repo này (`inventory.json`, `elf.json`, `needed-resolution.txt`,
+`license-scan.json`, `debs-6.sha256`, `key-files.sha256`, `external/`). Inventory: 8.689 file /
+385.437.129 byte; 154 ELF (144 shared object, 10
+executable). Soname `NEEDED` duy nhất: 117 — 62 trong cây, 55 host (không có trong cây). Quét
+license text/JAR không thấy thành phần chỉ GPL hoặc chỉ AGPL trong tập này; 11 file
+ScriptForge/Access2Base là MPL-2.0 hoặc LGPL-3.0+ (chọn MPL-2.0).
+
+**Kết quả cổng: bị chặn — chưa sạch.** Quét cục bộ không phải SBOM nhà cung cấp hay ký duyệt
+pháp lý; các mục còn lại:
+
+- **Không có SBOM/component manifest tin cậy.** Tarball chỉ có 42 `.deb` + readme.
+  `LICENSE`/`LICENSE.html` là bản đầy đủ (gồm font, dictionary, extension đã loại); `NOTICE` có
+  Apache Lucene và BeanShell không có trong tập này; `LICENSE` không có mục OpenSymbol. Thành
+  phần nhúng tĩnh không thể liệt kê đầy đủ từ binary đã strip (ví dụ xác nhận: trong
+  `libmergedlo.so` có libjpeg-turbo 3.1.0, libpng, libtiff, expat, libeot, Zstd, Hyphen,
+  MyThes, Numbertext; OpenSSL 3.5.9 trong `libcurl.so.4`/`libldapbe2lo.so`/`libmysqlclo.so`;
+  libcmis trong `libucpcmis1lo.so`). Cần source tag/build manifest của TDF hoặc SBOM thành phần,
+  rồi human legal review.
+- **MariaDB Connector/C tĩnh không đạt A5.** `libmysqlclo.so` không có `NEEDED` `libmariadb`;
+  chứa chuỗi đường dẫn `mariadb-connector-c`, marker MariaDB và LGPL, cùng OpenSSL 3.5.9 tĩnh.
+  Bỏ connector này (ưu tiên; Writer không cần) hoặc relink `libmariadb` động + notice/source
+  offer LGPL-2.1, rồi test lại.
+- **Font A6.** Tập 6 gói có đúng một file font,
+  `program/resource/common/fonts/opens___.ttf` (OpenSymbol 102.12, 207.992 byte, SHA-256
+  `f543e6e2d7275557a839a164941c0a86e5f2c3f2a0042bfc434c88c6dde9e140`). Không có mục font trong
+  `LICENSE` và không có trường license trong name table TTF; SFD upstream không có header
+  license, và copyright Debian (libreoffice `4:26.8.3.1-3`) ghi `OpenSymbol.sfd` là MPL-2.0
+  (một phần tài liệu Apache-2.0). A6 chỉ cho bundle font dưới OFL 1.1 hoặc Apache-2.0 → cần
+  quyết định: loại/thay thế hoặc cho ngoại lệ tường minh; MPL-2.0 không thuộc A6. Chưa bundle
+  font tương thích Office OFL 1.1/Apache-2.0 đã audit nào; file release, license text và
+  checksum vẫn thiếu (bundle font P5).
+- **Asset bên thứ ba trong help thiếu notice.** `help/flexsearch.compact.debug.js`
+  (FlexSearch 0.8.200, Apache-2.0), `help/prism.js` (PrismJS 1.28.0, MIT), `help/normalize.css`
+  (normalize.css 8.0.0, MIT), `help/paginathing.js` (Paginathing, MIT), `help/polyfills.js`
+  (polyfill jszhou MIT + snippet Larry Davis BSD) không có trong `LICENSE`/`NOTICE`. Thêm notice
+  hoặc bỏ `help` khỏi bundle; icon Colibre trong `help/media/icon-themes` là CC0
+  (`COPYING-ICONS`).
+- **Xung đột numbertext.** `share/numbertext/hr.sor`, `sh.sor`, `sr.sor` mang header CC-BY-SA
+  3.0 + LGPL-3.0+, trong khi `LICENSE` ghi libnumbertext là BSD-3. Legal review phải chốt nhánh
+  chọn, attribution/share-alike và nghĩa vụ nguồn.
+- **Chưa tạo deliverable.** `THIRD-PARTY-LICENSES.txt` đã lọc theo tập thật, source notice/offer
+  cho MPL/LGPL/CPL, Apache-2.0 `NOTICE` (bỏ Lucene/BeanShell) và ký duyệt pháp lý của con người.
+  Dữ liệu thiếu phải do TDF/legal cung cấp, không đoán.
 
 ## 8. Kill/restart và supervisor spike (2026-12-18)
 

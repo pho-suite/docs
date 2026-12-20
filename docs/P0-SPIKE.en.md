@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [P0-SPIKE.vi.md](P0-SPIKE.vi.md)
 
-**Updated:** 2026-12-18. **Status:** P0 ran on Linux x86-64; no product source yet. This report
+**Updated:** 2026-12-20. **Status:** P0 ran on Linux x86-64; no product source yet. This report
 records the spike for [BUILD-PLAN.en.md](BUILD-PLAN.en.md) P0: whether LOK can be the PHO Docs
 processing core, initial performance numbers, and findings that feed the plan/architecture.
 
@@ -14,7 +14,7 @@ processing core, initial performance numbers, and findings that feed the plan/ar
 selection/copy/paste, ODT save and PDF export, and multiple documents in one process. **Not a
 full Go yet:** P0 gates remain open — final SBOM/legal review for the provisional 6-package
 Linux set (§7; font policy A6 decided: bundle audited open-source Office-compatible fonts, never
-Microsoft proprietary or GPL/LGPL/AGPL fonts), product core bridge kill/restart (standalone LOK worker verified in
+Microsoft proprietary or GPL/LGPL/AGPL fonts; blocked, §7.1), product core bridge kill/restart (standalone LOK worker verified in
 §8), full Telex/VNI composition in the UI (`postKeyEvent` Unicode mapping is verified in §9),
 and the 3-OS survey has not run. A7 is decided (`craft-window` for frame policy/bookkeeping/
 restore alongside eframe/winit viewports), planned for P1–P3 and not tested here. Linux seccomp network sandbox is verified in §10; Landlock/filesystem and
@@ -126,7 +126,7 @@ run is in §7.
 ## 5. Next steps
 
 - **Still open in P0:** final SBOM/legal review (including the A6 font bundle audit) for the
-  provisional 6-package Linux set (§7), product core bridge kill/restart (spike worker verified
+  provisional 6-package Linux set (§7; blocked, §7.1), product core bridge kill/restart (spike worker verified
   in §8), and 3-OS survey (macOS/Windows not run).
   Linux network seccomp is verified (§10); Landlock/filesystem and macOS/Windows sandbox
   integration is P5.
@@ -237,12 +237,60 @@ Checked the official 42-package tarball and tried a minimal Writer + LOK set:
   notices and reserved-name compliance; never bundle Microsoft proprietary fonts or
   GPL/LGPL/AGPL fonts (`libobasis26.8-ooofonts` includes GPL Culmus/Libertine fonts, so that
   package stays excluded); system fonts remain the fallback.
-- Remaining: lock the package list + the selected audited A6 font files, build the SBOM/
-  `THIRD-PARTY-LICENSES.txt` from the actual set, legal review as the P0 exit gate. This
+- Remaining (blocked, §7.1): lock the package list + the selected audited A6 font files, build
+  the SBOM/`THIRD-PARTY-LICENSES.txt` from the actual set, legal review as the P0 exit gate. This
   6-package set is the Linux baseline (provisional); P5 repeats the component/licence audit for
   the macOS/Windows packages after the 3-OS survey, and re-audits the repackaged Linux bundle
   (stripped/relinked MariaDB, bundled or declared host libraries, selected A6 fonts); re-audit
   whenever the package set changes.
+
+### 7.1. SBOM/legal review — blocked (2026-12-20)
+
+Re-downloaded the official tarball (SHA-256 verified) and extracted the six packages. Local
+technical audit artifacts (untracked, outside this repo) are in the workspace cache
+`../.cache/pho-docs/libreoffice-26.8.3/audit/` from this repo root (`inventory.json`, `elf.json`,
+`needed-resolution.txt`, `license-scan.json`, `debs-6.sha256`, `key-files.sha256`, `external/`).
+Inventory: 8,689 files / 385,437,129 bytes; 154 ELF (144 shared objects, 10 executables).
+Unique `NEEDED` sonames: 117 — 62 in-tree, 55 host (not in tree). Text/JAR licence scan found no
+GPL-only or AGPL-only component in this set; 11 ScriptForge/Access2Base files are MPL-2.0 or
+LGPL-3.0+ (take MPL-2.0).
+
+**Gate result: blocked — not clean.** A local scan is not a supplier SBOM or legal sign-off;
+these items remain:
+
+- **No authoritative SBOM/component manifest.** The tarball ships 42 `.deb` files + readmes
+  only. `LICENSE`/`LICENSE.html` are full-edition (include excluded fonts, dictionaries,
+  extensions); `NOTICE` includes Apache Lucene and BeanShell, absent from this set; `LICENSE`
+  has no OpenSymbol entry. Statically embedded components cannot be exhaustively attributed
+  from stripped binaries (confirmed examples: in `libmergedlo.so` libjpeg-turbo 3.1.0, libpng,
+  libtiff, expat, libeot, Zstd, Hyphen, MyThes, Numbertext; OpenSSL 3.5.9 inside
+  `libcurl.so.4`/`libldapbe2lo.so`/`libmysqlclo.so`; libcmis inside `libucpcmis1lo.so`). Need
+  the TDF source tag/build manifest or a supplier component SBOM, then human legal review.
+- **Static MariaDB Connector/C fails A5.** `libmysqlclo.so` has no `NEEDED` `libmariadb` entry;
+  it contains `mariadb-connector-c` path strings, MariaDB and LGPL markers, and a static
+  OpenSSL 3.5.9. Strip this connector (preferred; Writer does not need it) or relink dynamic
+  `libmariadb` + LGPL-2.1 notice/source offer, then retest.
+- **Font A6.** The six packages contain exactly one font file,
+  `program/resource/common/fonts/opens___.ttf` (OpenSymbol 102.12, 207,992 bytes, SHA-256
+  `f543e6e2d7275557a839a164941c0a86e5f2c3f2a0042bfc434c88c6dde9e140`). It has no `LICENSE`
+  font entry and no licence field in the TTF name table; the upstream SFD has no licence
+  header, and Debian copyright (libreoffice `4:26.8.3.1-3`) records `OpenSymbol.sfd` as
+  MPL-2.0 (some Apache-2.0 material). A6 permits bundled fonts only under OFL 1.1 or
+  Apache-2.0 → decision needed: exclude/replace it or grant an explicit exception; MPL-2.0 is
+  not in A6. No audited OFL 1.1/Apache-2.0 Office-compatible font is bundled yet; their release
+  files, licence texts and checksums are still missing (P5 font bundle).
+- **Help third-party assets lack notices.** `help/flexsearch.compact.debug.js` (FlexSearch
+  0.8.200, Apache-2.0), `help/prism.js` (PrismJS 1.28.0, MIT), `help/normalize.css`
+  (normalize.css 8.0.0, MIT), `help/paginathing.js` (Paginathing, MIT), `help/polyfills.js`
+  (jszhou polyfill MIT + Larry Davis snippet BSD) are not in `LICENSE`/`NOTICE`. Add their
+  notices or drop `help` from the bundle; Colibre icons in `help/media/icon-themes` are CC0
+  (`COPYING-ICONS`).
+- **Numbertext conflict.** `share/numbertext/hr.sor`, `sh.sor`, `sr.sor` carry CC-BY-SA 3.0 +
+  LGPL-3.0+ headers, while `LICENSE` lists libnumbertext as BSD-3. Legal review must settle
+  the chosen branch, attribution/share-alike and source obligations.
+- **Deliverables not produced.** Filtered `THIRD-PARTY-LICENSES.txt`, source notices/offers
+  for MPL/LGPL/CPL, Apache-2.0 `NOTICE` (trim Lucene/BeanShell), and human/legal sign-off.
+  Missing data must come from TDF/legal, not be guessed.
 
 ## 8. Kill/restart and supervisor spike (2026-12-18)
 
