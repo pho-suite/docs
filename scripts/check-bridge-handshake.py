@@ -81,10 +81,15 @@ class Bridge:
         return body[0], body[1:]
 
     def request(self, message):
+        self.last_request = message
         self.send(message)
         events = []
         while True:
-            kind, body = self.read_frame()
+            try:
+                kind, body = self.read_frame()
+            except Exception as error:
+                tail = b"".join(self.stderr_buf).decode(errors="replace")[-800:]
+                raise RuntimeError(f"{error} during request {message}; bridge rc={self.proc.poll()} stderr={tail!r}") from error
             if kind == 2:
                 events.append(json.loads(body))
                 continue
@@ -151,10 +156,42 @@ def run_handshake_and_open(bridge_bin, lo_program, session, tmp):
             tile, _, pixels = bridge.request({"type": "paint_tile", "width": 128, "height": 128, "x_twips": 0, "y_twips": 0})
             if tile.get("type") != "tile" or len(pixels or b"") != tile.get("byte_len", -1) or not any(pixels or b""):
                 raise RuntimeError(f"tile failed for {session_name}: {tile}")
+            ext = session_name.rsplit(".", 1)[1]
+            source_bytes = (session / session_name).read_bytes()
+            reply, _, _ = bridge.request({"type": "ext_text_input", "event": "input", "text": "xin chào"})
+            if reply.get("type") != "accepted":
+                raise RuntimeError(f"edit failed for {session_name}: {reply}")
+            reply, _, _ = bridge.request({"type": "ext_text_input", "event": "end", "text": ""})
+            if reply.get("type") != "accepted":
+                raise RuntimeError(f"edit end failed for {session_name}: {reply}")
+            out_name = f"roundtrip.{ext}"
+            reply, _, _ = bridge.request({"type": "save", "name": out_name, "format": ext})
+            if reply.get("type") != "saved" or reply.get("bytes", 0) <= 0:
+                raise RuntimeError(f"save {ext} failed: {reply}")
+            if (session / session_name).read_bytes() != source_bytes:
+                raise RuntimeError(f"source {session_name} was modified by bridge edit/save")
             bridge.shutdown()
-            opened += 1
         finally:
             bridge.close()
+
+        verify = Bridge(bridge_bin, lo_program, session, tmp / f"profile-verify-{index}")
+        try:
+            reply, _, _ = verify.request({"type": "hello", "protocol": 1, "client": "pho-docs-smoke/0.1.0"})
+            if reply.get("type") != "hello":
+                raise RuntimeError(f"verify hello failed: {reply}")
+            reply, _, _ = verify.request({"type": "open", "name": f"roundtrip.{ext}"})
+            if reply.get("type") != "document_opened":
+                raise RuntimeError(f"reopen {ext} failed: {reply}")
+            reply, _, _ = verify.request({"type": "command", "command": ".uno:SelectAll"})
+            if reply.get("type") != "accepted":
+                raise RuntimeError(f"verify select-all {ext} failed: {reply}")
+            reply, _, _ = verify.request({"type": "state"})
+            if reply.get("type") != "state" or "in chào" not in reply.get("selection", "").lower():
+                raise RuntimeError(f"roundtrip {ext} lost edited text: {reply}")
+            verify.shutdown()
+        finally:
+            verify.close()
+        opened += 1
     return opened
 
 
@@ -185,7 +222,7 @@ def run_document_and_negative_tests(bridge, session):
     expect_error(bridge, {"type": "paint_tile", "width": 0, "height": 128, "x_twips": 0, "y_twips": 0}, "tile_too_large")
     expect_error(bridge, {"type": "paint_tile", "width": 64, "height": 64, "x_twips": -1, "y_twips": 0}, "bad_tile_request")
     expect_error(bridge, {"type": "save", "name": "report.odt", "format": "pdf"}, "bad_save_request")
-    expect_error(bridge, {"type": "save", "name": "out.txt", "format": "txt"}, "bad_save_request")
+    expect_error(bridge, {"type": "save", "name": "out.txt", "format": "pdf"}, "bad_save_request")
     expect_error(bridge, {"type": "command", "command": ".uno:Evil"}, "command_not_allowed")
     expect_error(
         bridge,
@@ -248,12 +285,19 @@ def run_document_and_negative_tests(bridge, session):
     reply, _, _ = bridge.request({"type": "save", "name": "edited.pdf", "format": "pdf"})
     if reply.get("type") != "saved" or reply.get("bytes", 0) <= 0:
         raise RuntimeError(f"save pdf failed: {reply}")
+    reply, _, _ = bridge.request({"type": "save", "name": "edited.txt", "format": "txt"})
+    if reply.get("type") != "saved" or reply.get("bytes", 0) <= 0:
+        raise RuntimeError(f"save txt failed: {reply}")
     with zipfile.ZipFile(session / "edited.odt") as odt:
         content = odt.read("content.xml").decode("utf-8")
     if "xin chào" not in content:
         raise RuntimeError("saved ODT does not contain the IME text")
     if (session / "edited.pdf").read_bytes()[:5] != b"%PDF-":
         raise RuntimeError("saved PDF has no %PDF- header")
+    txt_bytes = (session / "edited.txt").read_bytes()
+    txt = txt_bytes.decode("utf-8")
+    if "xin chào" not in txt:
+        raise RuntimeError(f"saved TXT missing IME text: {txt[:120]!r}")
     bridge.shutdown()
 
 
@@ -278,7 +322,7 @@ def main():
                 run_document_and_negative_tests(other, session)
             finally:
                 other.close()
-            print(f"BRIDGE LOK SMOKE PASS: opened {opened} formats, tile/command/input/save-negative checks passed")
+            print(f"BRIDGE LOK SMOKE PASS: opened/edited/saved/reopened {opened} formats, tile/command/input/save-negative checks passed")
             return 0
         except Exception as error:
             sys.stderr.write(f"BRIDGE LOK SMOKE FAIL: {error}\n")

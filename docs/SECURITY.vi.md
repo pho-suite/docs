@@ -2,7 +2,7 @@
 
 **English:** [SECURITY.en.md](SECURITY.en.md)
 
-**Cập nhật:** 2026-12-20. **Trạng thái:** mô hình kèm nguyên mẫu P2 slice 3b; đã có scaffold UI P1 và P2 slice 1–3b (protocol, supervisor, bridge, Rust engine safe open/save/recovery, vertical slice UI đa cửa sổ + tile canvas). Threat model của PHO
+**Cập nhật:** 2026-12-20. **Trạng thái:** mô hình kèm nguyên mẫu P2 slice 3c; đã có scaffold UI P1 và P2 slice 1–3c (protocol, supervisor, bridge, Rust engine safe open/save/recovery/restart, vertical slice UI đa cửa sổ + tile canvas + clipboard văn bản). Threat model của PHO
 Docs, các bất biến phải giữ và nhóm abuse case để test. Quy trình làm việc ở
 [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md); báo lỗi bảo mật ở [`SECURITY.md`](../SECURITY.md) (tiếng
 Anh); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).
@@ -148,27 +148,29 @@ Anh); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).
 
 ## 5. Việc cần cải thiện đã biết
 
-Đã có scaffold UI P1 và P2 slice 1–3b. Profile config của bridge tắt macro, Python runtime,
+Đã có scaffold UI P1 và P2 slice 1–3c. Profile config của bridge tắt macro, Python runtime,
 active content (OLE/DDE), OLE automation và file locking; lệnh `.uno:*` phải qua allowlist và
 arg schema; file bị giới hạn trong session dir và cap tile/arg/frame được thực thi. `crates/engine`
 thực thi open-first copy không follow symlink, baseline identity+hash, từ chối `SourceChanged`,
-publish qua temp file và recovery draft có cap/crash-loop breaker. UI slice 3b là shell
-Office-style clean-room dựng trong `crates/ui-egui` từ primitive craft-ui/theme (Backstage File,
-QAT, ribbon tab, status bar; không asset Microsoft hay copy thành phần Typeset); chỉ gọi engine,
-vẽ tile bridge sau khi kiểm mode/kích thước/độ dài, relay văn bản/IME và phím/chuột, chỉ mở các
-lệnh allowlist cố định, hỏi Lưu/Không lưu/Huỷ khi đóng dirty, và hiện cảnh báo SourceChanged/
-recovery/breaker bằng en/vi. Còn lại: không có `.uno:Paste` hay lọc HTML/RTF/xuất Copy ra clipboard OS
-(chỉ dán text thuần qua `Event::Paste`→`ExtTextInput`); draft khôi phục cảnh báo/bỏ được nhưng
-chưa khôi phục; core dừng cảnh báo + breaker nhưng chưa tự restart; gọi engine đồng bộ, tối đa
-12 tile mỗi tài liệu và trang hiển thị 1/1; filter UTF-8 cho TXT export; OS exchange/backup file
-bị thay (hiện overwrite verify+rename fallback); sandbox đầy đủ và smoke 3 OS còn ở P5.
+publish qua temp file, recovery draft có cap/crash-loop breaker, khôi phục draft (kiểm magic ODT,
+giới hạn, đọc no-follow), cập nhật source session sau khi lưu, tự restart core và kiểm UTF-8 khi
+xuất TXT. UI slice 3c thêm Copy/Cut/Paste text qua clipboard OS (vùng chọn chạm trần 256 KiB bị
+từ chối thay vì copy có thể bị cắt; paste text thuần trần 1 MiB/từ chối NUL, không đọc/nhận
+HTML/RTF; `.uno:Paste` bị cấm), dialog Recovery Restore/Discard/Keep, tự restart core sau crash với
+breaker dừng auto-reopen sau 2 lần liên tiếp, và lưu/xuất TXT UTF-8 (BOM) qua filter LOK
+`txt`/`UTF8` kiểm lại UTF-8 trong Rust. Còn lại: clipboard HTML/RTF giàu định dạng không được
+đọc/nhận (đường đã lọc cần backend clipboard R3 và test âm tính); copy từ chối ≥ 256 KiB và paste
+> 1 MiB; gọi engine đồng bộ, tối đa 12 tile, trang 1/1/từ là placeholder; OS exchange/backup file
+bị thay (hiện overwrite verify+rename fallback); ribbon/navigation pane đầy đủ P3/P4; sandbox đầy
+đủ và smoke 3 OS còn ở P5; blocker P0 vẫn để sau.
 
-Threat check R2 slice 3b (2026-12-20): (1) đầu vào không tin cậy là đường dẫn tài liệu nhập/CLI,
-nội dung tài liệu và reply tile/callback từ bridge; (2) không thể ra ngoài file đã chọn hoặc
-state dir vì UI chuyển đường dẫn tuyệt đối đã lọc tới containment no-follow của engine và không
-nói trực tiếp với bridge; (3) mất dữ liệu được ngăn bởi từ chối ghi đè khi SourceChanged và giữ
-draft, Lưu/Không lưu/Huỷ rõ ràng khi đóng dirty, kiểm reply tile và cảnh báo crash; không thêm
-bí mật/mạng; (4) test âm tính/state trong `crates/ui-egui` (từ chối `tile_mode`/kích thước,
-SourceChanged giữ file ngoài + draft, câu chữ breaker, cảnh báo recovery khi mở lại, state
-Backstage/ribbon, gate asset/i18n/màu raw clean-room) và các test abuse protocol/engine/C++
-không đổi chứng minh. Cập nhật mục này sau mỗi đợt review và ở rà soát hàng quý.
+Threat check R2 slice 3c (2026-12-20): (1) đầu vào không tin cậy là đường dẫn/nội dung tài liệu,
+reply tile/callback/selection từ bridge và text thuần clipboard OS; (2) text clipboard chỉ đi qua
+các đoạn `ExtTextInput` tới LOK (không qua `.uno:Paste`), không đọc định dạng HTML/RTF, draft ODT
+recovery đọc no-follow có cap và kiểm magic, đầu ra TXT được kiểm UTF-8, ghi source session chỉ
+trong session dir riêng; (3) mất dữ liệu được ngăn bởi từ chối vùng chọn có thể bị cắt, cap
+1 MiB/NUL khi paste, giữ draft tới khi lưu/bỏ rõ ràng, khôi phục draft theo thao tác rõ ràng, và
+tự restart core đã crash từ draft hoặc bản lưu gần nhất trong khi breaker dừng sau 2 lần; (4) test
+trong `crates/ui-egui` (chọn/copy/cut, từ chối paste quá lớn/NUL, crash core giả thật → restart +
+breaker + restore/discard draft) và `crates/engine` (từ chối TXT không UTF-8, restore draft/giữ tới
+khi lưu, từ chối draft hỏng, restart recovery) cộng smoke C++ TXT UTF-8 chứng minh. Cập nhật mục này sau mỗi đợt review và ở rà soát hàng quý.

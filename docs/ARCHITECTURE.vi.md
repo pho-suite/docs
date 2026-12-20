@@ -2,7 +2,7 @@
 
 **English:** [ARCHITECTURE.en.md](ARCHITECTURE.en.md)
 
-**Cập nhật:** 2026-12-20. **Trạng thái:** kiến trúc dự kiến; đã có scaffold UI P1 và P2 slice 1–3b (protocol, supervisor, C++ bridge, Rust engine open/save/recovery, vertical slice UI Office-style đa cửa sổ + tile canvas). Thành phần, luồng dữ
+**Cập nhật:** 2026-12-20. **Trạng thái:** kiến trúc dự kiến; đã có scaffold UI P1 và P2 slice 1–3c (protocol, supervisor, C++ bridge, Rust engine open/save/recovery/restart, vertical slice UI Office-style đa cửa sổ + tile canvas + clipboard văn bản). Thành phần, luồng dữ
 liệu, lưu trữ, bảo mật và bảng quyết định. Phạm vi sản phẩm ở [PRODUCT.vi.md](PRODUCT.vi.md); quy
 trình ở [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md); threat model chi tiết ở
 [SECURITY.vi.md](SECURITY.vi.md); thư viện ở [LIBRARIES.vi.md](LIBRARIES.vi.md); kế hoạch ở
@@ -93,10 +93,15 @@ UI gửi sự kiện phím/chuột (caret, chọn, IME) hoặc lệnh ví dụ `
 allowlist + schema args trong cầu nối) → LOK dispatch → callback trạng thái cập nhật toggle
 ribbon; tile đổi được ghép và vẽ lại. IME dùng `postKeyEvent` + `postWindowExtTextInputEvent` và
 callback caret/surrounding-text (Telex/VNI). Click hyperlink đi qua callback: chỉ mở `http`/
-`https` sau xác nhận người dùng, bỏ qua scheme khác. Undo/redo và clipboard đi qua lệnh LOK;
-riêng clipboard: payload HTML/RTF được Rust/cầu nối kiểm và lọc trước khi đưa vào tài liệu (bỏ
-tham chiếu ngoài/`file://`, trần kích thước/ảnh) — không chuyển thẳng clipboard OS vào
-`.uno:Paste`.
+`https` sau xác nhận người dùng, bỏ qua scheme khác. Undo/redo đi qua lệnh LOK. Clipboard slice 3c: Copy/Cut đọc vùng chọn hiển thị có giới hạn
+(`State`/`getTextSelection`, trần 256 KiB; UI từ chối vùng chọn chạm trần thay vì copy giá trị có
+thể bị cắt), ghi vào clipboard OS qua craft-ui `ClipboardHandle`, rồi gửi `.uno:Copy`/`.uno:Cut`;
+Paste yêu cầu clipboard OS (`RequestPaste`) và chỉ nhận text thuần (`Event::Paste`) tối đa 1 MiB,
+từ chối NUL, rồi gửi từng đoạn `postWindowExtTextInputEvent`. Clipboard HTML/RTF **không** được
+đọc hay nhận (chưa nối backend clipboard giàu định dạng nên không có markup HTML/RTF vào tài
+liệu); `.uno:Paste` vẫn bị cấm — không chuyển thẳng clipboard OS vào `.uno:Paste`. Đường clipboard
+giàu định dạng đã lọc (bỏ tham chiếu ngoài/`file://`, trần kích thước/ảnh) để sau khi có backend
+clipboard R3 được duyệt.
 
 ### 3.3. Lưu và khôi phục
 `pho-docs-core` chỉ xuất tài liệu vào thư mục session riêng
@@ -237,4 +242,4 @@ session tài liệu có LOK process, profile và supervisor riêng). Đánh đ�
 
 ## 8. Nợ kỹ thuật
 
-Đã có scaffold UI P1 và P2 slice 1–3b. Slice 3b nối `crates/ui-egui` với `crates/engine` bằng shell Office-style A8 tự dựng clean-room trong PHO Docs: Backstage (File) điều hướng chính các trang Home/New/Open/Recent/Info/Save/Save As/Print/Export PDF/Options, Quick Access Toolbar, ribbon tab Home/Insert/Layout/References/Review/View (Home nối Bold/Italic/Underline/Cut/Copy/Select All/Undo/Redo/zoom; tab khác là khung P3/P4), một `Session`/core mỗi viewport tài liệu (A4) ghi trong `WindowList`/`WindowMenu` của `craft-window` (A7), lưới tile vẽ từ reply `PaintTile` của bridge có chuyển BGRA/RGBA, relay văn bản/IME (`postWindowExtTextInputEvent` qua `ExtTextInput`), phím/chuột, Lưu/Lưu thành/Xuất PDF, title dirty, xác nhận đóng, cảnh báo SourceChanged/recovery/crash, status bar (trạng thái/trang/từ/zoom/ngôn ngữ/dirty) và chuỗi en/vi. Giới hạn đã biết: overwrite publish dùng std::fs::rename sau khi kiểm identity+hash (chưa có OS exchange/backup file bị thay); export TXT cần filter UTF-8; slice 3b gọi đồng bộ, vẽ tối đa 12 tile, hiển thị trang 1/1 và từ là dấu gạch; `.uno:Paste` vẫn không có và `Event::Paste` dạng text thuần đi qua `ExtTextInput` (chưa lọc HTML/RTF, chưa đưa Copy ra clipboard OS); draft khôi phục có cảnh báo và bỏ được nhưng chưa khôi phục; core dừng có cảnh báo + breaker nhưng chưa tự restart; lệnh ribbon đầy đủ/đếm từ thật/navigation pane còn ở P3. Ghi nợ kỹ thuật và giới hạn đã biết từ P0 trở đi.
+Đã có scaffold UI P1 và P2 slice 1–3c. Slice 3b nối `crates/ui-egui` với `crates/engine` bằng shell Office-style A8 tự dựng clean-room (Backstage File, Quick Access Toolbar, ribbon tab với lệnh Home, một `Session`/core mỗi viewport qua `WindowList`/`WindowMenu`, lưới tile BGRA/RGBA, relay văn bản/IME/phím/chuột, Lưu/Lưu thành/Xuất PDF, xác nhận đóng dirty, cảnh báo SourceChanged/recovery/crash, status bar, en/vi). Slice 3c thêm Copy/Cut/Paste text qua clipboard OS, dialog khôi phục/bỏ/giữ draft recovery, tự restart core sau crash với breaker dừng auto-reopen sau 2 lần liên tiếp, lưu/xuất TXT UTF-8 (BOM) qua filter LOK `txt`/`UTF8` và kiểm lại UTF-8 trong Rust, và cập nhật bản source session sau khi lưu để restart dùng bản đã lưu gần nhất. Giới hạn đã biết: overwrite publish dùng std::fs::rename sau khi kiểm identity+hash (chưa có OS exchange/backup file bị thay); clipboard HTML/RTF không được đọc/nhận (chỉ text thuần; đường giàu định dạng đã lọc cần backend clipboard R3 và test âm tính); copy từ chối vùng chọn ≥ 256 KiB; slice 3b/3c gọi đồng bộ, vẽ tối đa 12 tile, hiển thị trang 1/1/từ là dấu gạch; `.uno:Paste` vẫn không có; lệnh ribbon đầy đủ/đếm từ thật/navigation pane còn ở P3; blocker P0 vẫn để sau. Ghi nợ kỹ thuật và giới hạn đã biết từ P0 trở đi.

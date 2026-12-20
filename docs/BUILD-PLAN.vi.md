@@ -2,7 +2,7 @@
 
 **English:** [BUILD-PLAN.en.md](BUILD-PLAN.en.md)
 
-**Cập nhật:** 2026-12-20. **Trạng thái:** kế hoạch; đã có scaffold Rust P1 và P2 slice 1–3b (bridge, Rust engine open/save/recovery, vertical slice UI đa cửa sổ + tile canvas).
+**Cập nhật:** 2026-12-20. **Trạng thái:** kế hoạch; đã có scaffold Rust P1 và P2 slice 1–3c (bridge, Rust engine open/save/recovery/restart, vertical slice UI đa cửa sổ + tile canvas + clipboard văn bản); bằng chứng gate P2 local xanh, clipboard HTML/RTF còn để sau.
 **Ghi chú P1 (2026-12-20):** công việc scaffold P1 bắt đầu khi P0 tạm gác với các blocker review
 cuối còn mở (SBOM/component manifest TDF + ký duyệt pháp lý của người; xem P0-SPIKE §7.1). Không
 tuyên bố P0 Go. **Ghi chú P2 (2026-12-20):** slice 1–2 (protocol, supervisor, bridge profile hardening,
@@ -14,9 +14,12 @@ thành/Xuất PDF, luồng đóng dirty, cảnh báo SourceChanged/recovery/cras
 (2026-12-20): toàn bộ UI theo Microsoft Office desktop clean-room, PHO Docs tự dựng thành phần
 bằng primitive craft-ui/theme; không theo Typeset, không asset Microsoft hay copy thành phần.
 Slice 3b là vertical slice nguyên mẫu: lưới tối đa 12 tile/nhãn trang 1/1/từ tạm, gọi engine
-đồng bộ, chỉ dán text thuần (không có `.uno:Paste`, chưa lọc HTML/RTF hay đưa Copy ra clipboard
-OS), chưa khôi phục draft, chưa tự restart core; lệnh ribbon đầy đủ/đếm từ thật/navigation pane
-còn ở P3. Blocker cuối P0 vẫn mở (chưa claim
+đồng bộ; lệnh ribbon đầy đủ/đếm từ thật/navigation pane còn ở P3. Slice 3c (2026-12-20) thêm Copy/Cut/Paste text qua clipboard OS (vùng chọn chạm trần
+256 KiB bị từ chối; paste cap 1 MiB/NUL; không đọc/nhận HTML/RTF), dialog Recovery Restore/
+Discard/Keep, tự restart core với breaker 2 lần, lưu/xuất TXT UTF-8 (BOM) qua filter LOK
+`txt`/`UTF8` kiểm lại trong Rust, và cập nhật source session sau khi lưu. Nợ P2 còn lại: lọc
+clipboard HTML/RTF cần backend clipboard R3; cap vùng chọn/paste; gọi engine đồng bộ; lưới 12
+tile/trang 1/1/từ placeholder; overwrite rename fallback. Blocker cuối P0 vẫn mở (chưa claim
 P0 Go). PHO Docs là ứng dụng văn phòng xử lý văn bản cho PHO Suite: lõi xử lý là **LibreOffice**, giao diện (UI/UX) viết bằng
 **Rust**, bố cục và hành vi theo **Microsoft Office** (clean-room). Quy trình làm việc ở
 [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md); kiến trúc và luồng dữ liệu ở

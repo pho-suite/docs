@@ -26,6 +26,8 @@ pub const MAX_TILE_DIMENSION: u32 = 1024;
 pub const MAX_TILE_BYTES: usize = 4 * 1024 * 1024;
 /// Maximum `.uno:*` argument JSON length in bytes.
 pub const MAX_COMMAND_ARGS_BYTES: usize = 4096;
+/// Maximum visible selection text returned by the bridge (must match `kMaxSelectionBytes`).
+pub const MAX_SELECTION_BYTES: usize = 256 * 1024;
 /// Maximum ext-text-input payload in bytes.
 pub const MAX_EXT_TEXT_BYTES: usize = 4096;
 /// Maximum session file name length in bytes.

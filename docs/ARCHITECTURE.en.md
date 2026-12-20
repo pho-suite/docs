@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md)
 
-**Updated:** 2026-12-20. **Status:** planned architecture; P1 UI scaffold and P2 slices 1–3b (protocol, supervisor, C++ bridge, Rust engine open/save/recovery, Office-style UI multi-window + tile canvas vertical slice) exist. Components, data
+**Updated:** 2026-12-20. **Status:** planned architecture; P1 UI scaffold and P2 slices 1–3c (protocol, supervisor, C++ bridge, Rust engine open/save/recovery/restart, Office-style UI multi-window + tile canvas + text clipboard vertical slice) exist. Components, data
 flows, storage, security and the decision table. Product scope is in [PRODUCT.en.md](PRODUCT.en.md);
 process in [SECURE-SDLC.en.md](SECURE-SDLC.en.md); detailed threat model in
 [SECURITY.en.md](SECURITY.en.md); libraries in [LIBRARIES.en.md](LIBRARIES.en.md); plan in
@@ -97,9 +97,15 @@ The UI sends key/mouse events (caret, selection, IME) or a command such as `form
 callbacks update ribbon toggles; changed tiles are composed and repainted. IME uses `postKeyEvent`
 + `postWindowExtTextInputEvent` and caret/surrounding-text callbacks (Telex/VNI). Hyperlink clicks go
 through a callback: `http`/`https` only after user confirmation, other schemes ignored. Undo/redo
-and clipboard go through LOK commands; for clipboard, Rust/the bridge inspects and sanitises
-HTML/RTF payloads before they enter the document (strip external refs/`file://`, size/image caps)
-— the raw OS clipboard is never forwarded directly to `.uno:Paste`.
+go through LOK commands. Slice 3c clipboard: Copy/Cut read the bounded visible selection
+(`State`/`getTextSelection`, 256 KiB cap; UI refuses a selection at the cap instead of copying a
+possibly truncated value), write it to the OS clipboard through craft-ui `ClipboardHandle`, then
+send `.uno:Copy`/`.uno:Cut`; Paste requests the OS clipboard (`RequestPaste`) and accepts only
+plain text (`Event::Paste`) up to 1 MiB, rejecting NUL, then sends `postWindowExtTextInputEvent`
+chunks. HTML/RTF clipboard is **not** read or accepted (no rich clipboard backend is wired, so no
+HTML/RTF markup enters the document); `.uno:Paste` remains disallowed — the raw OS clipboard is
+never forwarded directly to `.uno:Paste`. A sanitized rich clipboard path (strip external
+refs/`file://`, size/image caps) is deferred until an R3 clipboard backend is approved.
 
 ### 3.3. Saving and recovery
 `pho-docs-core` exports only into the per-session directory `<state>/pho-docs/session/<id>/`
@@ -250,4 +256,4 @@ session has its own LOK process, profile and supervisor). Trade-offs accepted:
 
 ## 8. Technical debt
 
-P1 UI scaffold and P2 slices 1–3b exist. Slice 3b connects `crates/ui-egui` to `crates/engine` with the A8 Office-style shell built clean-room in PHO Docs: Backstage (File) main navigation pages Home/New/Open/Recent/Info/Save/Save As/Print/Export PDF/Options, Quick Access Toolbar, ribbon tabs Home/Insert/Layout/References/Review/View (Home wires Bold/Italic/Underline/Cut/Copy/Select All/Undo/Redo/zoom; others are P3/P4 frames), one engine `Session`/core per document viewport (A4) tracked in `craft-window` `WindowList`/`WindowMenu` (A7), tile grid painted from bridge `PaintTile` replies with BGRA/RGBA conversion, text/IME (`postWindowExtTextInputEvent` via `ExtTextInput`) and key/mouse relay, Save/Save As/Export PDF, dirty titles, close confirmation, SourceChanged/recovery/crash notices, status bar (status/page/words/zoom/language/dirty) and en/vi strings. Known limits: overwrite publish uses std::fs::rename after identity+hash verification (no OS exchange/displaced-file backup yet); TXT export needs a UTF-8 filter; slice 3b is synchronous, paints at most 12 tiles, shows page 1/1 and words as em dash; `.uno:Paste` stays unavailable and plain-text `Event::Paste` goes through `ExtTextInput` only (no HTML/RTF clipboard sanitisation or OS clipboard Copy export); recovery drafts warn and can be discarded but not restored; a stopped core warns and trips the breaker but automatic restart is not wired; full ribbon commands/real word count/navigation panes remain P3. Record known debt and limits from P0 onward.
+P1 UI scaffold and P2 slices 1–3c exist. Slice 3b connects `crates/ui-egui` to `crates/engine` with the A8 Office-style shell built clean-room (Backstage File navigation, Quick Access Toolbar, ribbon tabs with Home commands, one engine `Session`/core per document viewport via `WindowList`/`WindowMenu`, tile grid BGRA/RGBA, input/IME/key/mouse relay, Save/Save As/Export PDF, dirty close confirmation, SourceChanged/recovery/crash notices, status bar, en/vi). Slice 3c adds OS text Copy/Cut/Paste, recovery-draft restore/discard/keep dialog, automatic core restart with the breaker stopping auto-reopen after 2 consecutive crashes, UTF-8 (BOM) TXT save/export through the LOK `txt`/`UTF8` filter validated again in Rust, and session source refresh after save so restart uses the last saved copy. Known limits: overwrite publish uses std::fs::rename after identity+hash verification (no OS exchange/displaced-file backup yet); rich HTML/RTF clipboard is not read/accepted (plain text only; a sanitized rich path needs an R3 clipboard backend and negative tests); selection copy refuses selections ≥ 256 KiB; slice 3b/3c calls are synchronous, paint at most 12 tiles and show page 1/1/words as em dash; `.uno:Paste` stays unavailable; full ribbon commands/real word count/navigation panes remain P3; P0 blockers remain deferred. Record known debt and limits from P0 onward.

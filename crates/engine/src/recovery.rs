@@ -177,6 +177,17 @@ impl RecoveryStore {
         Ok(path)
     }
 
+    /// Reads one draft through no-follow open, bounded by the per-draft cap and caller cap.
+    pub fn read_draft(&self, key: &str, max_bytes: u64) -> Result<Option<Vec<u8>>, RecoveryError> {
+        let Some(path) = self.draft_path(key) else { return Err(RecoveryError::InvalidKey) };
+        let limit = max_bytes.min(self.limits.per_draft);
+        match crate::fs_safe::read_small_regular(&path, limit) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(RecoveryError::Io(error)),
+        }
+    }
+
     /// Removes one draft after a successful save or explicit discard. Missing drafts are ignored.
     pub fn clear_draft(&self, key: &str) -> io::Result<()> {
         let Some(path) = self.draft_path(key) else { return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid draft key")) };

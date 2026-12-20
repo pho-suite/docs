@@ -46,7 +46,7 @@ constexpr std::size_t kMaxExtTextBytes = 4096;
 constexpr std::size_t kMaxFileNameBytes = 128;
 constexpr std::size_t kMaxEvents = 64;
 constexpr std::size_t kMaxEventPayload = 4096;
-constexpr std::size_t kMaxSelectionBytes = 4096;
+constexpr std::size_t kMaxSelectionBytes = std::size_t{256} * 1024;
 
 struct IncomingFrame {
     std::string payload;
@@ -1090,7 +1090,7 @@ int main(int argc, char **argv) {
             std::string name;
             std::string format;
             if (!json_string(request, "name", name) || !valid_file_name(name) || !json_string(request, "format", format) ||
-                (format != "odt" && format != "pdf" && format != "docx" && format != "rtf") || lower_extension(name) != format) {
+                (format != "odt" && format != "pdf" && format != "docx" && format != "rtf" && format != "txt") || lower_extension(name) != format) {
                 (void)send_error("bad_save_request", "invalid save name/format (extension must match)");
                 continue;
             }
@@ -1106,7 +1106,9 @@ int main(int argc, char **argv) {
             }
             const fs::path temp_path =
                 state.session_dir / (".pho-docs-save-" + std::to_string(process_id()) + "-" + std::to_string(next_temp_counter()) + "." + format);
-            const bool saved = state.doc->pClass->saveAs(state.doc, file_url(temp_path).c_str(), format.c_str(), nullptr);
+            const char *filter = format == "txt" ? "txt" : format.c_str();
+            const char *filter_options = format == "txt" ? "UTF8" : nullptr;
+            const bool saved = state.doc->pClass->saveAs(state.doc, file_url(temp_path).c_str(), filter, filter_options);
             if (!saved || !regular_file(temp_path)) {
                 std::error_code remove_error;
                 fs::remove(temp_path, remove_error);

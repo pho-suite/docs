@@ -11,7 +11,7 @@ use pho_docs_protocol::{BridgeEvent, BridgeRequest, BridgeResponse, Frame, Frame
 use crate::commands::{Command, CommandResult};
 use crate::fs_safe::{
     Baseline, baseline_for_path, copy_and_hash, create_private_file, create_temp_file, open_nofollow, publish_file, read_small_regular, sync_file,
-    verify_baseline,
+    sync_parent_dir, verify_baseline,
 };
 use crate::recovery::{CrashBreaker, RecoveryError, RecoveryLimits, RecoveryStore};
 
@@ -381,6 +381,91 @@ impl Session {
         format!("pho-docs-export-{serial}.{format}")
     }
 
+    /// Returns the current visible text selection (bounded by the bridge's selection cap).
+    pub fn selection_text(&mut self) -> Result<String, EngineError> {
+        let reply = self.bridge_request(BridgeRequest::State)?;
+        match reply.response {
+            BridgeResponse::State { selection } => Ok(selection),
+            other => Err(EngineError::InvalidReply(format!("unexpected state reply: {other:?}"))),
+        }
+    }
+
+    /// Replaces the session's source copy with freshly exported/saved bytes via a private temp file.
+    fn store_session_source(&mut self, format: &str, bytes: &[u8]) -> Result<(), EngineError> {
+        if !matches!(format, "odt" | "docx" | "rtf" | "txt") {
+            return Err(EngineError::InvalidDocument("unsupported session source format".into()));
+        }
+        let (temp_path, mut temp) = create_temp_file(&self.session_dir, "source")?;
+        let result = (|| -> io::Result<()> {
+            temp.write_all(bytes)?;
+            sync_file(&temp)?;
+            drop(temp);
+            let target = self.session_dir.join(format!("source.{format}"));
+            fs::rename(&temp_path, &target)?;
+            sync_parent_dir(&self.session_dir)?;
+            Ok(())
+        })();
+        if let Err(error) = result {
+            let _ = fs::remove_file(&temp_path);
+            return Err(EngineError::Io(error));
+        }
+        let old_name = std::mem::replace(&mut self.source_name, format!("source.{format}"));
+        if old_name != self.source_name {
+            let _ = fs::remove_file(self.session_dir.join(old_name));
+        }
+        Ok(())
+    }
+
+    fn load_draft_source(&mut self, max_bytes: u64) -> Result<bool, EngineError> {
+        let key = self.recovery_key.clone();
+        let Some(bytes) = self.recovery.read_draft(&key, max_bytes)? else { return Ok(false) };
+        if bytes.len() < 4 || &bytes[..4] != b"PK\x03\x04" {
+            return Err(EngineError::InvalidDocument("recovery draft is not an ODT package".into()));
+        }
+        self.store_session_source("odt", &bytes)?;
+        Ok(true)
+    }
+
+    fn restart_core_process(&mut self) -> Result<(), EngineError> {
+        let _ = self.supervisor.stop();
+        let mut core_config = CoreConfig::new(&self.config.bridge, &self.config.lo_program, &self.config.state_root, &self.session_id);
+        core_config.timeout = self.config.bridge_timeout;
+        let mut supervisor = Supervisor::new(core_config);
+        let bridge_info = supervisor.ensure_running()?.clone();
+        self.supervisor = supervisor;
+        self.bridge_info = bridge_info;
+        self.document = DocumentInfo { width_twips: 0, height_twips: 0, tile_mode: 0 };
+        let source_name = self.source_name.clone();
+        let reply = self.bridge_request(BridgeRequest::Open { name: source_name })?;
+        match reply.response {
+            BridgeResponse::DocumentOpened { width_twips, height_twips, tile_mode } => {
+                self.document = DocumentInfo { width_twips, height_twips, tile_mode };
+                Ok(())
+            }
+            other => Err(EngineError::InvalidReply(format!("unexpected open reply after restart: {other:?}"))),
+        }
+    }
+
+    /// Restarts a stopped core; when dirty, restores the recovery draft first if one exists.
+    /// Returns whether a draft was loaded.
+    pub fn restart_core(&mut self) -> Result<bool, EngineError> {
+        let recovered = if self.dirty && self.recovery_draft_exists() { self.load_draft_source(self.config.max_document_bytes)? } else { false };
+        self.restart_core_process()?;
+        self.dirty = recovered;
+        Ok(recovered)
+    }
+
+    /// Explicitly loads the recovery draft as the session source and restarts the core.
+    /// Returns false when no draft exists; the draft stays on disk until save/discard.
+    pub fn restore_draft(&mut self) -> Result<bool, EngineError> {
+        if !self.load_draft_source(self.config.max_document_bytes)? {
+            return Ok(false);
+        }
+        self.restart_core_process()?;
+        self.dirty = true;
+        Ok(true)
+    }
+
     fn bridge_export(&mut self, format: &str) -> Result<Vec<u8>, EngineError> {
         let name = self.next_export_name(format);
         let reply = self.bridge_request(BridgeRequest::Save { name: name.clone(), format: format.to_string() })?;
@@ -399,19 +484,28 @@ impl Session {
             "odt" => Ok("odt"),
             "docx" => Ok("docx"),
             "rtf" => Ok("rtf"),
-            "txt" => Err(EngineError::InvalidDocument("TXT save needs a UTF-8 filter (deferred)".into())),
+            "txt" => Ok("txt"),
             _ => Err(EngineError::InvalidDocument("unsupported save format".into())),
         }
+    }
+
+    fn validate_export_bytes(format: &str, bytes: &[u8]) -> Result<(), EngineError> {
+        if format == "txt" && std::str::from_utf8(bytes).is_err() {
+            return Err(EngineError::InvalidDocument("TXT export is not valid UTF-8".into()));
+        }
+        Ok(())
     }
 
     pub fn save(&mut self) -> Result<PathBuf, EngineError> {
         let format = self.derive_format()?;
         let bytes = self.bridge_export(format)?;
+        Self::validate_export_bytes(format, &bytes)?;
         let destination = self.destination.clone();
         if !verify_baseline(&destination, &self.baseline, self.config.max_document_bytes)? {
             return Err(EngineError::SourceChanged);
         }
         self.write_destination(&destination, &bytes, Some(&self.baseline))?;
+        self.store_session_source(format, &bytes)?;
         self.baseline = baseline_for_path(&destination, self.config.max_document_bytes)?;
         self.dirty = false;
         self.recovery.clear_draft(&self.recovery_key)?;
@@ -426,10 +520,11 @@ impl Session {
             "odt" => "odt",
             "docx" => "docx",
             "rtf" => "rtf",
-            "txt" => return Err(EngineError::InvalidDocument("TXT save needs a UTF-8 filter (deferred)".into())),
+            "txt" => "txt",
             _ => return Err(EngineError::InvalidDocument("unsupported save-as extension".into())),
         };
         let bytes = self.bridge_export(format)?;
+        Self::validate_export_bytes(format, &bytes)?;
         let existing = fs::symlink_metadata(&destination);
         let baseline = match existing {
             Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
@@ -445,6 +540,7 @@ impl Session {
             return Err(EngineError::SourceChanged);
         }
         self.write_destination(&destination, &bytes, baseline.as_ref())?;
+        self.store_session_source(format, &bytes)?;
         let old_key = self.recovery_key.clone();
         self.destination = destination.clone();
         self.recovery_key = RecoveryStore::key_for_path(&destination);

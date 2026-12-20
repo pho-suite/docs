@@ -2,8 +2,8 @@
 
 **Tiếng Việt:** [LIBRARIES.vi.md](LIBRARIES.vi.md)
 
-**Updated:** 2026-12-20. **Status:** P1 scaffold and P2 slices 1–3b pinned in `Cargo.toml`/`Cargo.lock`;
-the UI prototype calls the internal engine crate (no new external dependency in 3b). What is used
+**Updated:** 2026-12-20. **Status:** P1 scaffold and P2 slices 1–3c pinned in `Cargo.toml`/`Cargo.lock`;
+the UI prototype calls the internal engine crate (no new external dependency in 3b/3c; craft-ui clipboard handle is already pinned). What is used
 from `storytold/craft-libs`, the egui fork, LibreOffice and other Rust libraries; what may be used
 later and under what conditions.
 
@@ -32,9 +32,10 @@ craft-libs crates listed in this table are MIT OR Apache-2.0 (workspace default)
 crate in the suite shares that (e.g. `craft-http-url` is Apache-2.0 only) — check each crate in
 the SBOM.
 
-`Cargo.lock` (updated 2026-12-20 for P2 slices 1–3b) records 574 package entries (569 external +
-five workspace packages); slice 3b only adds internal edges from `pho-docs-ui-egui` to
-`pho-docs-engine`/`pho-docs-protocol` (no new external crate or pin); `cargo deny check` (advisories, bans,
+`Cargo.lock` (updated 2026-12-20 for P2 slices 1–3c) records 574 package entries (569 external +
+five workspace packages); slice 3b added only internal edges from `pho-docs-ui-egui` to
+`pho-docs-engine`/`pho-docs-protocol` and slice 3c adds no dependency (craft-ui clipboard handle is
+already pinned); no new external crate or pin; `cargo deny check` (advisories, bans,
 licences, sources) passes with the scaffold `deny.toml` and no new licence exception. The
 workspace `[patch.crates-io]` mirrors the egui/winit fork revs; craft-libs crates used by P1 are
 pinned to the craft-libs rev above. Upstream `craft-*` crates are aliased `pho-*` in

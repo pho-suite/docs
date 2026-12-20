@@ -2,7 +2,7 @@
 
 **English:** [PRODUCT.en.md](PRODUCT.en.md)
 
-**Cập nhật:** 2026-12-20. **Trạng thái:** kế hoạch/nguyên mẫu; đã có scaffold P1 và P2 slice 1–3b (bridge, engine, vertical slice UI đa cửa sổ + tile canvas); UX P3+ đầy đủ còn dự kiến. Mô tả PHO Docs *là gì*,
+**Cập nhật:** 2026-12-20. **Trạng thái:** kế hoạch/nguyên mẫu; đã có scaffold P1 và P2 slice 1–3c (bridge, engine, vertical slice UI đa cửa sổ + tile canvas + clipboard văn bản/recovery/restart); UX P3+ đầy đủ còn dự kiến. Mô tả PHO Docs *là gì*,
 *người dùng sẽ làm được gì* và *những gì cố ý không làm*. Kế hoạch triển khai ở
 [BUILD-PLAN.vi.md](BUILD-PLAN.vi.md); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md); quy
 trình ở [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md).
@@ -18,7 +18,7 @@ trình ở [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md).
   phím tắt) theo hướng clean-room — không dùng tài sản/nhãn hiệu Microsoft;
 - tài liệu là file trên đĩa; không tài khoản, không upload; macro luôn tắt.
 
-## 2. Giao diện và trải nghiệm (dự kiến, có đường nguyên mẫu P2 slice 3b)
+## 2. Giao diện và trải nghiệm (dự kiến, có đường nguyên mẫu P2 slice 3b/3c)
 
 **Quyết định (2026-12-20):** toàn bộ UI lấy Microsoft Office desktop làm chuẩn hành vi clean-room
 — không theo Typeset. PHO Docs tự dựng Backstage, Quick Access Toolbar, ribbon tab, status bar,
@@ -26,15 +26,16 @@ tile canvas và dialog trong `crates/ui-egui` từ primitive `craft-ui`/`craft-t
 `theme.rs`, có i18n Anh/Việt và AccessKit name. Không dùng asset, icon, logo, font hay nhãn hiệu
 Microsoft; không copy thành phần Typeset, không fork craft-ui.
 
-Nguyên mẫu hiện tại (P2 slice 3b): shell Office-style với Backstage (File) làm điều hướng chính
+Nguyên mẫu hiện tại (P2 slice 3b/3c): shell Office-style với Backstage (File) làm điều hướng chính
 (Home/New/Open/Recent/Info/Save/Save As/Print/Export PDF/Options), Quick Access Toolbar, ribbon
 tab (Home nối Bold/Italic/Underline/Cut/Copy/Select All/Undo/Redo/zoom; Insert/Layout/References/
 Review/View là khung P3/P4), một cửa sổ native mỗi tài liệu, tile canvas + relay văn bản/IME/
 phím/chuột, Lưu/Lưu thành/Xuất PDF, đóng dirty với Lưu/Không lưu/Huỷ, cảnh báo SourceChanged/
 recovery/lõi dừng và status bar (trạng thái/trang/từ tạm/zoom/ngôn ngữ/dirty). Còn để sau: lệnh
 ribbon đầy đủ, đếm trang/từ thật và navigation pane, lọc clipboard HTML/RTF và `.uno:Paste` (chỉ
-dán text thuần), đưa Copy ra clipboard OS, khôi phục draft, tự restart core, gọi engine bất đồng
-bộ và smoke 3 OS.
+dán text thuần), gọi engine bất đồng bộ và smoke 3 OS. Slice 3c đã có
+Copy/Cut/Paste text qua clipboard OS, dialog khôi phục/bỏ/giữ draft recovery, tự restart core với
+breaker 2 lần, và lưu/xuất TXT UTF-8; copy từ chối vùng chọn ≥ 256 KiB.
 
 1. **Backstage (File):** New, Open, Recent, Info, Save, Save As, Print, Export PDF, Options —
    lớp điều hướng File chính (slice 3b làm thành trang; Open/Save/Save As/Export PDF chạy được,
@@ -44,7 +45,7 @@ bộ và smoke 3 OS.
    thanh trạng thái (trang, đếm từ, ngôn ngữ, zoom, dirty); Navigation pane, Comments/Track changes
    pane; context menu; light/dark; tiếng Anh + tiếng Việt.
 
-## 3. Tính năng dự kiến (P2 slice 3b có đường nguyên mẫu; còn lại dự kiến)
+## 3. Tính năng dự kiến (P2 slice 3b/3c có đường nguyên mẫu; còn lại dự kiến)
 
 | Khu vực | Dự kiến | Ghi chú / giới hạn |
 |---|---|---|

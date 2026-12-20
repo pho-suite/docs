@@ -60,9 +60,14 @@ while True:
     elif mtype == "save":
         name = message.get("name", "")
         fmt = message.get("format", "")
-        source = session_dir / "source.odt"
-        if not source.is_file():
-            source = session_dir / "source.docx"
+        source = None
+        for candidate in ("source.odt", "source.docx", "source.rtf", "source.txt"):
+            if (session_dir / candidate).is_file():
+                source = session_dir / candidate
+                break
+        if source is None:
+            send({"type": "error", "code": "save_failed", "message": "missing source"})
+            continue
         if fmt == "pdf":
             (session_dir / name).write_bytes(b"%PDF-1.4\nfake\n")
         else:
@@ -81,6 +86,8 @@ while True:
     elif mtype == "mouse":
         send({"type": "accepted", "operation": "mouse"})
     elif mtype == "command":
+        if message.get("command") == ".uno:TestCrash":
+            raise SystemExit(9)
         send({"type": "accepted", "operation": "command"})
     elif mtype == "state":
         send({"type": "callback", "kind": "LOK_CALLBACK_STATE_CHANGED", "payload": ".uno:Bold=true"}, kind=2)

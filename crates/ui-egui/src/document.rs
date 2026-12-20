@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 
 use egui::{ColorImage, TextureHandle, TextureId, TextureOptions};
 use pho_docs_engine::{BridgeReply, Command, CommandResult, EngineConfig, EngineError, Session, TileData};
-use pho_docs_protocol::{BridgeEvent, BridgeRequest, BridgeResponse, ExtTextInputKind, KeyEventKind, MAX_EXT_TEXT_BYTES, MouseEventKind};
+use pho_docs_protocol::{
+    BridgeEvent, BridgeRequest, BridgeResponse, ExtTextInputKind, KeyEventKind, MAX_EXT_TEXT_BYTES, MAX_SELECTION_BYTES, MouseEventKind,
+};
 
 use crate::i18n;
 
@@ -17,6 +19,8 @@ const TILE_PIXELS: u32 = 1024;
 const MAX_TILES: usize = 12;
 /// Debounce for recovery-draft autosave after an edit.
 pub(crate) const AUTOSAVE_DELAY: Duration = Duration::from_secs(3);
+/// Cap for plain-text clipboard paste accepted by the UI (bridge chunks are smaller).
+pub(crate) const MAX_CLIPBOARD_TEXT_BYTES: usize = 1024 * 1024;
 
 /// A tile as RGBA pixels plus its document pixel origin, with lazily-created egui texture.
 pub(crate) struct RenderedTile {
@@ -151,6 +155,7 @@ pub(crate) struct DocumentWindow {
     pub(crate) backstage: Option<BackstagePage>,
     pub(crate) backstage_open_path: String,
     pub(crate) close_dialog: bool,
+    pub(crate) recovery_dialog: bool,
     pub(crate) dialog: Option<Notice>,
     pub(crate) status: Option<String>,
     pub(crate) core_crashed: bool,
@@ -190,6 +195,7 @@ impl DocumentWindow {
             backstage: None,
             backstage_open_path: String::new(),
             close_dialog: false,
+            recovery_dialog: false,
             dialog: None,
             status: None,
             core_crashed: false,
@@ -200,15 +206,7 @@ impl DocumentWindow {
             document.close();
             return Err(error);
         }
-        if document.session.recovery_draft_exists() {
-            document.dialog = Some(Notice {
-                title: i18n::t("Recovery draft available").to_owned(),
-                body: i18n::t(
-                    "A recovery draft exists for this document. Restoring drafts into the editor is deferred; the draft is kept until a successful save or explicit discard.",
-                )
-                .to_owned(),
-            });
-        }
+        document.recovery_dialog = document.session.recovery_draft_exists();
         Ok(document)
     }
 
@@ -346,6 +344,68 @@ impl DocumentWindow {
         Ok(())
     }
 
+    fn refresh_geometry(&mut self) -> Result<(), EngineError> {
+        let info = self.session.document_info().clone();
+        let width = pixels_for_twips(info.width_twips)?;
+        let height = pixels_for_twips(info.height_twips)?;
+        self.document_width_px = width;
+        self.document_height_px = height;
+        self.tiles.clear();
+        self.needs_paint = true;
+        self.refresh_tiles()
+    }
+
+    /// Reads the visible selection for OS Copy/Cut, rejecting an oversized/truncated selection.
+    pub(crate) fn selected_text(&mut self) -> Result<Option<String>, EngineError> {
+        let selection = self.session.selection_text()?;
+        if selection.is_empty() {
+            return Ok(None);
+        }
+        if selection.len() >= MAX_SELECTION_BYTES {
+            return Err(EngineError::InvalidDocument("selection is too large to copy safely".into()));
+        }
+        Ok(Some(selection))
+    }
+
+    /// Runs the allowlisted Copy/Cut command after the caller has saved the selection to the OS clipboard.
+    pub(crate) fn finish_clipboard_command(&mut self, cut: bool) -> Result<(), EngineError> {
+        self.send_command(if cut { ".uno:Cut" } else { ".uno:Copy" }, None)
+    }
+
+    /// Inserts pasted plain text with a size and NUL check; HTML/RTF never enters as markup.
+    pub(crate) fn paste_clipboard_text(&mut self, text: &str) -> Result<(), EngineError> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        if text.len() > MAX_CLIPBOARD_TEXT_BYTES {
+            return Err(EngineError::InvalidDocument("clipboard text exceeds the 1 MiB paste cap".into()));
+        }
+        if text.contains('\0') {
+            return Err(EngineError::InvalidDocument("clipboard text contains NUL".into()));
+        }
+        self.insert_text(text)
+    }
+
+    /// Explicitly restores the recovery draft into the editor (core reopened from the draft).
+    pub(crate) fn restore_recovery_draft(&mut self) -> Result<(), EngineError> {
+        if !self.session.restore_draft()? {
+            return Err(EngineError::InvalidDocument("no recovery draft is available".into()));
+        }
+        self.recovery_dialog = false;
+        self.last_edit = None;
+        self.core_crashed = false;
+        self.refresh_geometry()?;
+        self.status = Some(i18n::t("Recovery draft restored").to_owned());
+        Ok(())
+    }
+
+    pub(crate) fn discard_recovery_draft(&mut self) -> Result<(), EngineError> {
+        self.session.discard_draft()?;
+        self.recovery_dialog = false;
+        self.status = Some(i18n::t("Recovery draft discarded").to_owned());
+        Ok(())
+    }
+
     /// Opens a Backstage (File) page and prepares its path field when needed.
     pub(crate) fn open_backstage(&mut self, page: BackstagePage) {
         self.backstage = Some(page);
@@ -465,17 +525,52 @@ impl DocumentWindow {
                 }
             }
             EngineError::Core(_) | EngineError::Protocol(_) | EngineError::InvalidReply(_) => {
-                self.core_crashed = true;
                 let allowed = self.session.record_core_crash();
                 if allowed {
-                    Notice {
-                        title: i18n::t("Document core stopped").to_owned(),
-                        body: i18n::t(
-                            "The document core stopped unexpectedly. A recovery draft is kept when possible; restarting the core is not implemented yet. Close the window and reopen the document.",
-                        )
-                        .to_owned(),
+                    match self.session.restart_core() {
+                        Ok(recovered) => {
+                            self.core_crashed = false;
+                            self.last_edit = None;
+                            if let Err(error) = self.refresh_geometry() {
+                                self.core_crashed = true;
+                                Notice {
+                                    title: i18n::t("Document core stopped").to_owned(),
+                                    body: i18n::tf(
+                                        "The document core could not be restarted: {detail}. Close the window and reopen the document; your recovery draft is kept when possible.",
+                                        &[("detail", &error.to_string())],
+                                    ),
+                                }
+                            } else if recovered {
+                                Notice {
+                                    title: i18n::t("Document core restarted").to_owned(),
+                                    body: i18n::t(
+                                        "The document core was restarted and the recovery draft was loaded. Save to keep the recovered changes.",
+                                    )
+                                    .to_owned(),
+                                }
+                            } else {
+                                Notice {
+                                    title: i18n::t("Document core restarted").to_owned(),
+                                    body: i18n::t(
+                                        "The document core was restarted from the last saved copy. Unsaved edits not yet written to a recovery draft could not be kept.",
+                                    )
+                                    .to_owned(),
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            self.core_crashed = true;
+                            Notice {
+                                title: i18n::t("Document core stopped").to_owned(),
+                                body: i18n::tf(
+                                    "The document core could not be restarted: {detail}. Close the window and reopen the document; your recovery draft is kept when possible.",
+                                    &[("detail", &error.to_string())],
+                                ),
+                            }
+                        }
                     }
                 } else {
+                    self.core_crashed = true;
                     Notice {
                         title: i18n::t("Document core stopped repeatedly").to_owned(),
                         body: i18n::t(

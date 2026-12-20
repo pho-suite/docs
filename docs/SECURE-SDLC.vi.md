@@ -2,7 +2,7 @@
 
 **English:** [SECURE-SDLC.en.md](SECURE-SDLC.en.md)
 
-**Cập nhật:** 2026-12-20. **Trạng thái:** quy trình đang áp dụng; scaffold Rust P1, các slice bridge/engine P2 và gate máy
+**Cập nhật:** 2026-12-20. **Trạng thái:** quy trình đang áp dụng; scaffold Rust P1, các slice P2 1–3c (bridge/engine/UI Office clipboard+recovery+restart) và gate máy
 móc (`scripts/ui-check.sh`, `scripts/security-check.sh`, `cargo deny check`) đã có; gate cầu nối
 C++ và lõi tài liệu được thêm ở P2. Cách PHO Docs đảm bảo chất lượng và bảo mật cho mọi thay đổi,
 dù do người hay agent viết.
@@ -25,7 +25,7 @@ dù do người hay agent viết.
 | **R2** | biên tin cậy: đọc/ghi file và tài liệu, gọi tiến trình ngoài, tải/giải nén/cài đặt, đóng gói/license bundle, mạng/AI, MCP, lưu store/settings, `scripts/`, `.github/` (trừ `workflows/`) | plan duyệt, threat-check 4 câu, negative/abuse test, review độc lập, human CODEOWNERS |
 | **R3** | dependency/rev/SHA-256 manifest, `.github/workflows/` (workflow CI/release), ký/phát hành, quyền mạng/xác nhận hyperlink hoặc tin cậy runtime | chỉ human; PR riêng; không gộp thay đổi thường |
 
-Đường dẫn R2 trong repo này: `crates/protocol/`, `crates/core/`, `crates/engine/`, `core/` (cầu nối C++), `crates/ui-egui/src/document.rs`, `crates/ui-egui/src/shell.rs` (biên engine/đường dẫn/canvas), `scripts/`, `.github/` trừ `workflows/`, và các file biên tin cậy trong `.github/CODEOWNERS` (theo mẫu PHO Typeset). P2 slice 3b (UI đa cửa sổ + tile canvas) là R2: threat-check 4 câu và test âm tính/state ghi ở [SECURITY.vi.md](SECURITY.vi.md) §5.
+Đường dẫn R2 trong repo này: `crates/protocol/`, `crates/core/`, `crates/engine/`, `core/` (cầu nối C++), `crates/ui-egui/src/document.rs`, `crates/ui-egui/src/shell.rs` (biên engine/đường dẫn/canvas), `scripts/`, `.github/` trừ `workflows/`, và các file biên tin cậy trong `.github/CODEOWNERS` (theo mẫu PHO Typeset). P2 slice 3b/3c (UI Office đa cửa sổ + tile canvas + clipboard/recovery/restart) là R2: threat-check 4 câu và test âm tính/state ghi ở [SECURITY.vi.md](SECURITY.vi.md) §5.
 
 ## 3. Secure SDLC — các giai đoạn
 
