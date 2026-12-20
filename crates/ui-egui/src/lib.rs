@@ -61,11 +61,11 @@ pub struct PhoDocsApp {
 
 impl PhoDocsApp {
     /// Creates the shell and installs theme, runtime and the system language.
-    pub fn new(cc: &eframe::CreationContext<'_>, decision: Decision, initial_path: Option<PathBuf>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, decision: Decision, initial_paths: Vec<PathBuf>) -> Self {
         i18n::use_system_language();
         install_runtime(&cc.egui_ctx, decision, i18n::language());
         theme::install(&cc.egui_ctx);
-        Self { workspace: shell::Workspace::new(initial_path, None) }
+        Self { workspace: shell::Workspace::new_with_paths(initial_paths, None) }
     }
 }
 

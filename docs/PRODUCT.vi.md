@@ -2,7 +2,7 @@
 
 **English:** [PRODUCT.en.md](PRODUCT.en.md)
 
-**Cập nhật:** 2026-12-20. **Trạng thái:** kế hoạch/nguyên mẫu; đã có scaffold P1, P2 slice 1–3c và P3 slice a (ribbon Home, đồng bộ trạng thái, key tip, context menu, zoom/đếm từ thật); UX P3b+ còn dự kiến. Mô tả PHO Docs *là gì*,
+**Cập nhật:** 2026-12-21. **Trạng thái:** kế hoạch/nguyên mẫu; đã có scaffold P1, P2 slice 1–3c và P3 slice a (ribbon Home, đồng bộ trạng thái, key tip, context menu, zoom/đếm từ thật) và P3 slice b (chọn bàn phím có modifier, fallback AccessKit Text mode, menu Cửa sổ, nhiều đường dẫn CLI); UX P3c+ còn dự kiến. Mô tả PHO Docs *là gì*,
 *người dùng sẽ làm được gì* và *những gì cố ý không làm*. Kế hoạch triển khai ở
 [BUILD-PLAN.vi.md](BUILD-PLAN.vi.md); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md); quy
 trình ở [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md).
@@ -18,7 +18,7 @@ trình ở [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md).
   phím tắt) theo hướng clean-room — không dùng tài sản/nhãn hiệu Microsoft;
 - tài liệu là file trên đĩa; không tài khoản, không upload; macro luôn tắt.
 
-## 2. Giao diện và trải nghiệm (dự kiến, có đường nguyên mẫu P2 3b/3c + P3 slice a)
+## 2. Giao diện và trải nghiệm (dự kiến, có đường nguyên mẫu P2 3b/3c + P3 slice a/b)
 
 **Quyết định (2026-12-20):** toàn bộ UI lấy Microsoft Office desktop làm chuẩn hành vi clean-room
 — không theo Typeset. PHO Docs tự dựng Backstage, Quick Access Toolbar, ribbon tab, status bar,

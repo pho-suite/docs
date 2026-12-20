@@ -27,7 +27,12 @@ bullet/numbering add, Normal/Title/Subtitle/Heading 1/Heading 2 via StyleApply, 
 tips, right-click clipboard menu, real zoom reset/in/out and LOK word/page callbacks when emitted.
 Still a prototype: LOK RightPara/SpacePara2/RemoveBullets/SpacePara115/DefaultNumbering/absolute
 FontHeight crashed or were ignored in smoke so are not exposed; Shift+arrow/Home/End selection,
-text fallback AccessKit, restore/second-window smoke and handoff channel are P3b; rich HTML/RTF
+text fallback AccessKit, restore/second-window smoke and handoff channel are P3b; P3 slice b now
+adds Key modifier flags (Shift/Ctrl/Alt mapped to VCL bits; Shift+arrows/Home/End, Ctrl+Home/End,
+word movement), an AccessKit Text mode fallback (read-only line labels + Up/Down/Page/Home/End/
+Escape; bounded SelectAll read ≤256 KiB), Window menu per document and multi-path CLI startup;
+remaining P3c: handoff channel, placement restore (Store::in_memory, upstream R3), other ribbon
+tabs/navigation, rich HTML/RTF
 clipboard needs an R3 backend; full other ribbon tabs and 3-OS smoke remain deferred. P0's final SBOM/legal review is deferred with its two blockers open (TDF SBOM/component
 manifest + human legal sign-off; see [`docs/P0-SPIKE.en.md`](docs/P0-SPIKE.en.md) §7.1); P0 Go is
 not claimed. The documentation map is [`docs/README.md`](docs/README.md); the quality and security

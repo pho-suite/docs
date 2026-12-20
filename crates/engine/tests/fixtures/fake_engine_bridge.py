@@ -85,6 +85,10 @@ while True:
     elif mtype == "key":
         send({"type": "accepted", "operation": "key"})
     elif mtype == "mouse":
+        try:
+            (session_dir / "last_mouse.txt").write_text(f"{message.get('x', 0)},{message.get('y', 0)},{message.get('button', 0)}")
+        except OSError:
+            pass
         send({"type": "accepted", "operation": "mouse"})
     elif mtype == "command":
         command = message.get("command")

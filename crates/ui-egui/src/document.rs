@@ -233,8 +233,27 @@ pub(crate) const TEXT_COLORS: [(&str, i64); 5] =
 /// Highlight palette (label, RGB value); "None" sends -1 to clear to transparent.
 pub(crate) const HIGHLIGHTS: [(&str, i64); 5] = [("None", -1), ("Yellow", 0xFFFF00), ("Green", 0x00FF00), ("Cyan", 0x00FFFF), ("Pink", 0xFF99CC)];
 
+/// Splits document text into line-by-line fallback items (empty text -> no lines).
+pub(crate) fn fallback_lines_from_text(text: &str) -> Vec<String> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let mut lines: Vec<String> = text.lines().map(ToOwned::to_owned).collect();
+    if lines.is_empty() {
+        lines.push(text.to_owned());
+    }
+    lines
+}
+
 fn parse_true(value: &str) -> bool {
     value == "true" || value == "1"
+}
+
+fn parse_caret_position(payload: &str) -> Option<(i32, i32)> {
+    let mut parts = payload.split(',').map(str::trim);
+    let x = parts.next()?.parse::<i32>().ok()?;
+    let y = parts.next()?.parse::<i32>().ok()?;
+    (x >= 0 && y >= 0).then_some((x, y))
 }
 
 fn parse_numbers(value: &str) -> Vec<u32> {
@@ -362,6 +381,11 @@ pub(crate) struct DocumentWindow {
     pub(crate) char_count: Option<u32>,
     pub(crate) page_number: Option<u32>,
     pub(crate) key_tips: bool,
+    pub(crate) text_fallback: bool,
+    pub(crate) fallback_lines: Vec<String>,
+    pub(crate) fallback_index: usize,
+    pub(crate) fallback_scroll_to: Option<usize>,
+    pub(crate) caret_position: Option<(i32, i32)>,
     pub(crate) activate_once: bool,
     pub(crate) last_title: Option<String>,
 }
@@ -407,6 +431,11 @@ impl DocumentWindow {
             char_count: None,
             page_number: None,
             key_tips: false,
+            text_fallback: false,
+            fallback_lines: Vec::new(),
+            fallback_index: 0,
+            fallback_scroll_to: None,
+            caret_position: None,
             activate_once: true,
             last_title: None,
         };
@@ -490,6 +519,11 @@ impl DocumentWindow {
             if kind == "LOK_CALLBACK_STATE_CHANGED" {
                 self.apply_state_payload(&payload);
             }
+            if kind == "LOK_CALLBACK_INVALIDATE_VISIBLE_CURSOR"
+                && let Some((x, y)) = parse_caret_position(&payload)
+            {
+                self.caret_position = Some((x, y));
+            }
             if kind.contains("INVALIDATE") || kind.contains("SELECTION") || kind.contains("DOCUMENT") || kind == "LOK_CALLBACK_STATE_CHANGED" {
                 self.needs_paint = true;
             }
@@ -512,6 +546,9 @@ impl DocumentWindow {
     }
 
     pub(crate) fn mark_edited(&mut self) {
+        if self.text_fallback {
+            self.leave_text_fallback();
+        }
         self.session.mark_dirty();
         self.last_edit = Some(Instant::now());
         self.needs_paint = true;
@@ -534,9 +571,9 @@ impl DocumentWindow {
         Ok(())
     }
 
-    /// Relays one non-text key (Backspace, Delete, arrows, Enter, ...) with a VCL key code.
-    pub(crate) fn send_key(&mut self, event: KeyEventKind, key_code: u32, edits: bool) -> Result<(), EngineError> {
-        let reply = self.session.forward(BridgeRequest::Key { event, char_code: 0, key_code })?;
+    /// Relays one non-text key (Backspace, Delete, arrows, Enter, ...) with a VCL key code and modifier flags.
+    pub(crate) fn send_key(&mut self, event: KeyEventKind, key_code: u32, edits: bool, modifiers: u32) -> Result<(), EngineError> {
+        let reply = self.session.forward(BridgeRequest::Key { event, char_code: 0, key_code, modifiers })?;
         let events = expect_accepted(reply)?;
         self.apply_events(events);
         if edits && event == KeyEventKind::KeyInput {
@@ -723,6 +760,56 @@ impl DocumentWindow {
 
     pub(crate) fn toggle_key_tips(&mut self) {
         self.key_tips = !self.key_tips;
+    }
+
+    /// Loads document text into the AccessKit text fallback view. The bounded State read may
+    /// return a truncated prefix (accepted for read-only fallback); SelectAll is always collapsed
+    /// and the last known caret position is restored with a mouse click when available.
+    pub(crate) fn load_text_fallback(&mut self) -> Result<(), EngineError> {
+        let restore_caret = self.caret_position;
+        self.send_command(".uno:SelectAll", None)?;
+        let read = self.session.selection_text();
+        let collapse = self.send_key(KeyEventKind::KeyInput, 0x0402, false, 0).and_then(|_| self.send_key(KeyEventKind::KeyUp, 0x0402, false, 0));
+        if let Some((x, y)) = restore_caret {
+            let _ = self.send_mouse(MouseEventKind::ButtonDown, x, y, 1, 0, 0);
+            let _ = self.send_mouse(MouseEventKind::ButtonUp, x, y, 1, 0, 0);
+        }
+        let (text, _truncated) = read?;
+        collapse?;
+        self.fallback_lines = fallback_lines_from_text(&text);
+        self.fallback_index = 0;
+        self.fallback_scroll_to = Some(0);
+        self.text_fallback = true;
+        self.needs_paint = true;
+        Ok(())
+    }
+
+    pub(crate) fn leave_text_fallback(&mut self) {
+        self.text_fallback = false;
+        self.fallback_lines.clear();
+        self.fallback_index = 0;
+        self.fallback_scroll_to = None;
+    }
+
+    pub(crate) fn set_fallback_index(&mut self, index: usize) {
+        if self.fallback_lines.is_empty() {
+            return;
+        }
+        let next = index.min(self.fallback_lines.len() - 1);
+        if next != self.fallback_index {
+            self.fallback_index = next;
+            self.fallback_scroll_to = Some(next);
+        }
+    }
+
+    pub(crate) fn move_fallback(&mut self, page: bool, delta: i32) {
+        let len = self.fallback_lines.len();
+        if len == 0 {
+            return;
+        }
+        let step = if page { 10 } else { 1 };
+        let next = if delta < 0 { self.fallback_index.saturating_sub(step) } else { self.fallback_index.saturating_add(step) };
+        self.set_fallback_index(next);
     }
 
     /// Opens a Backstage (File) page and prepares its path field when needed.
@@ -1043,19 +1130,19 @@ fn utf8_chunks(text: &str, max_bytes: usize) -> Vec<&str> {
 /// Values follow `com.sun.star.awt.Key` (letters start at 0x200; special keys at 0x400).
 pub(crate) fn lok_key_code(key: egui::Key) -> Option<u32> {
     Some(match key {
-        egui::Key::Backspace => 0x0400,
-        egui::Key::Tab => 0x0401,
-        egui::Key::Enter => 0x0402,
-        egui::Key::Escape => 0x0403,
-        egui::Key::Delete => 0x0405,
-        egui::Key::ArrowLeft => 0x0406,
-        egui::Key::ArrowRight => 0x0407,
-        egui::Key::ArrowUp => 0x0408,
-        egui::Key::ArrowDown => 0x0409,
-        egui::Key::Home => 0x040A,
-        egui::Key::End => 0x040B,
-        egui::Key::PageUp => 0x040C,
-        egui::Key::PageDown => 0x040D,
+        egui::Key::Backspace => 0x0503,
+        egui::Key::Tab => 0x0502,
+        egui::Key::Enter => 0x0500,
+        egui::Key::Escape => 0x0501,
+        egui::Key::Delete => 0x0506,
+        egui::Key::ArrowLeft => 0x0402,
+        egui::Key::ArrowRight => 0x0403,
+        egui::Key::ArrowUp => 0x0401,
+        egui::Key::ArrowDown => 0x0400,
+        egui::Key::Home => 0x0404,
+        egui::Key::End => 0x0405,
+        egui::Key::PageUp => 0x0406,
+        egui::Key::PageDown => 0x0407,
         _ => return None,
     })
 }
@@ -1095,9 +1182,12 @@ mod tests {
 
     #[test]
     fn special_keys_map_to_vcl_codes_and_letters_are_text() {
-        assert_eq!(lok_key_code(egui::Key::Backspace), Some(0x0400));
-        assert_eq!(lok_key_code(egui::Key::Enter), Some(0x0402));
-        assert_eq!(lok_key_code(egui::Key::ArrowDown), Some(0x0409));
+        assert_eq!(lok_key_code(egui::Key::Backspace), Some(0x0503));
+        assert_eq!(lok_key_code(egui::Key::Enter), Some(0x0500));
+        assert_eq!(lok_key_code(egui::Key::ArrowDown), Some(0x0400));
+        assert_eq!(lok_key_code(egui::Key::ArrowUp), Some(0x0401));
+        assert_eq!(lok_key_code(egui::Key::Home), Some(0x0404));
+        assert_eq!(lok_key_code(egui::Key::End), Some(0x0405));
         assert_eq!(lok_key_code(egui::Key::A), None);
         assert!(key_edits(egui::Key::Backspace));
         assert!(!key_edits(egui::Key::ArrowLeft));
@@ -1160,5 +1250,17 @@ mod tests {
         }
         assert!(!is_mutating_command(".uno:Copy"));
         assert!(!is_mutating_command(".uno:SelectAll"));
+    }
+    #[test]
+    fn fallback_lines_navigation_and_key_modifier_bits() {
+        assert_eq!(fallback_lines_from_text(""), Vec::<String>::new());
+        assert_eq!(fallback_lines_from_text("xin chào\nsecond"), vec!["xin chào", "second"]);
+        assert_eq!(pho_docs_protocol::KEY_MODIFIER_SHIFT, 1);
+        assert_eq!(pho_docs_protocol::KEY_MODIFIER_CTRL, 2);
+        assert_eq!(pho_docs_protocol::KEY_MODIFIER_ALT, 4);
+        let request = BridgeRequest::Key { event: KeyEventKind::KeyInput, char_code: 0, key_code: 0x0405, modifiers: 1 };
+        let frame = pho_docs_protocol::Frame::json(&request).unwrap_or_else(|error| panic!("encode: {error}"));
+        let decoded: BridgeRequest = frame.decode_json().unwrap_or_else(|error| panic!("decode: {error}"));
+        assert_eq!(decoded, request);
     }
 }
