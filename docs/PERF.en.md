@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [PERF.vi.md](PERF.vi.md)
 
-**Updated:** 2026-12-21. **Status:** measured P5a baseline on cached-LO + headless UI tests plus P5b Linux sandbox/resource caps; proposed budgets are not enforced in CI yet, and macOS/Windows sandbox + release/3-OS measurement remain P5c.
+**Updated:** 2026-12-21. **Status:** measured P5a baseline on cached-LO + headless UI tests plus P5b Linux sandbox/resource caps and P5d visual-polish contrast audit; proposed budgets are not enforced in CI yet, and macOS/Windows sandbox + release/3-OS measurement remain P5c.
 
 ## 1. Environment and method (2026-12-21)
 
@@ -91,3 +91,17 @@ P5c smoke. No performance regression threshold is wired into CI in this PR. P5b 
   smoke passes with `PHO_DOCS_SANDBOX=required`; app smoke showed core `NoNewPrivs: 1` and
   `Seccomp: 2` while opening the sample. No release/3-OS timing or RSS gate yet; re-measure in
   P5c.
+
+
+## 6. P5d visual polish contrast and a11y (2026-12-21)
+
+P5d adds semantic light/dark theme tokens in `crates/ui-egui/src/theme.rs`, the 4/8 spacing
+and Inter typography scale, original code-drawn vector icons (`icons.rs`), compact ribbon/QAT/
+status/tabs, the paper card on the workspace and the Start/Backstage/Options card layouts. It
+adds no dependency, font file or remote request. Unit test
+`theme::tests::semantic_tokens_meet_wcag_aa_text_contrast` verifies WCAG AA ≥ 4.5 contrast in
+both light and dark for primary text on frame/raised/workspace, secondary text on frame/raised,
+on-accent text on accent and accent text on raised; raw-colour guard remains only in
+`theme.rs`. 61 UI unit tests pass headless (0.54 s on the same host as the P5a baseline).
+Visual evidence: 45 screens × 2 themes in `docs/images/visual-polish/README.md`; no new timing/
+frame/RSS budget is claimed and release/3-OS visual/perf re-measure remains P5c.

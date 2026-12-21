@@ -2,7 +2,7 @@
 
 **English:** [UI-PLAN.en.md](UI-PLAN.en.md)
 
-**Cập nhật:** 2026-12-21. **Trạng thái:** blueprint + snapshot triển khai P4/P5a (font/a11y/perf baseline ở [PERF.vi.md](PERF.vi.md)). Trạng thái code ở
+**Cập nhật:** 2026-12-21. **Trạng thái:** blueprint + snapshot triển khai P4 và P5a/P5b/P5d (font/a11y/perf baseline ở [PERF.vi.md](PERF.vi.md), đặc tả/audit thị giác ở [DESIGN-POLISH.vi.md](DESIGN-POLISH.vi.md)). Trạng thái code ở
 [BUILD-PLAN.vi.md](BUILD-PLAN.vi.md), quyết định ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md),
 ranh giới sản phẩm ở [PRODUCT.vi.md](PRODUCT.vi.md).
 
@@ -501,12 +501,22 @@ placeholder nếu hiện đều disabled kèm lý do P4c/ngoài phạm vi.
   `pho-fonts.conf` fail-closed (không fallback font hệ thống), `SAL_NON_APPLICATION_FONT_USE=1` +
   `FONTCONFIG_FILE` tường minh; baseline đo cached-LO/UI headless + ngân sách đề xuất và audit
   a11y trong [PERF.vi.md](PERF.vi.md) (Escape thoát Read/Focus/Outline/Draft).
-- **P5b (dự kiến):** sandbox theo OS (Linux Landlock/seccomp + chặn mạng, macOS seatbelt, Windows
-  Job Object/AppContainer), cap cgroup/RSS/RLIMIT_FSIZE, crash-recovery UX và test âm; xác nhận
-  perf/RSS bản release.
+- **P5b Linux (xong):** sandbox lõi Linux Landlock/seccomp fail-closed + `RLIMIT_FSIZE` + monitor
+  RSS/hạn mức session+profile của supervisor và sửa crash-recovery UX ở PR #30; macOS seatbelt và
+  Windows Job Object/AppContainer chưa triển khai/test ở đây (blocker, không giả); đo RSS/frame
+  release và kiểm 3 OS vẫn thuộc P5c.
+- **P5d tinh chỉnh giao diện (xong):** design system clean-room ở [DESIGN-POLISH.vi.md](DESIGN-POLISH.vi.md)
+  và 90 ảnh chụp app thật sáng/tối ở [docs/images/visual-polish](images/visual-polish/README.md):
+  token sáng/tối ngữ nghĩa + test unit contrast chữ WCAG AA, thang khoảng cách 4/8/typography,
+  icon vector tự vẽ bằng code cho mọi lệnh/Backstage/status, nhóm ribbon kiểu Office gọn/divider/
+  nhãn dưới, QAT/titlebar, card trang/shadow/workspace/ruler, card Start/Backstage/Options, icon
+  pane/view/dialog/status, lưu preference System/Light/Dark. Không sao chép asset/icon/font/
+  screenshot Microsoft; khoảng trống thị giác còn lại (overflow kiểu Office, command search nổi,
+  page gaps là tính năng, titlebar OS, preference reduced-motion, audit tay a11y/3 OS) ghi ở
+  DESIGN-POLISH §5 và thuộc P5c/tiếp theo.
 - **P5c (dự kiến):** đóng gói 3 OS với `THIRD-PARTY-LICENSES.txt`/SHA-256, workflow R3 PR riêng,
-  smoke tay 3 OS/accessibility/tương phản. Blocker pháp lý P0/TDF SBOM vẫn để sau, không claim
-  hoàn tất P0/P5.
+  smoke tay 3 OS/accessibility/tương phản, perf release. Blocker pháp lý P0/TDF SBOM vẫn để sau,
+  không claim hoàn tất P0/P5.
 
 ### Ánh xạ Phase của nghiên cứu
 - **Phase A (Core Editor):** nền tảng P4a + New/Styles/Navigation/Page Break/Print preview; hoàn

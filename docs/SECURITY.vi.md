@@ -2,7 +2,7 @@
 
 **English:** [SECURITY.en.md](SECURITY.en.md)
 
-**Cập nhật:** 2026-12-21. **Trạng thái:** mô hình kèm nguyên mẫu P3 slices a/b/c, P4 slice b1, P4 slice b2 local, P4 slice c1 local, P4 slice c2 local, P4 slice c3 closure và P5 slices a/b (Linux); đã có scaffold UI P1, P2 slice 1–3c, P3 slice a (ribbon Home/schema chặt/đồng bộ/key tip/context menu/đếm từ+zoom), P3 slice b (phím modifier, AccessKit Text mode, menu Cửa sổ/nhiều đường dẫn), P3 slice c (Tìm/Thay thế, handoff chỉ Linux), P4b1 (Chèn bảng/ảnh, Layout Orientation/Size, lỗ hổng Home, Ruler geometry, mutex callback) P4b2 local (state UI riêng, command search, lưu bền QAT/recent/pinned/ngôn ngữ/ruler, gallery/preview mẫu local, bộ Options đầu tiên) P4c1 local (bằng chứng thăm dò capability, snapshot Version History, toggle/trạng thái AutoSave, Options Proofing/Customize Ribbon/Trust Center, view Read/Focus) P4c2 local (thước dọc, mini toolbar vùng chọn, Paste options text thuần, dialog Word Count, dialog Font/Paragraph) P4c3 closure (view Outline/Draft chỉ đọc có giới hạn; Web/Side/Split disabled blocker; memo quyết định R3) và P5a (bundle font A6 đã audit, resolve config app-font-only fail-closed, baseline a11y/perf) cùng P5b Linux (sandbox Landlock/seccomp lõi, RLIMIT_FSIZE, theo dõi RSS/hạn mức session, chặn input canvas sau dialog recovery); sandbox macOS/Windows và P5c đóng gói/smoke 3 OS vẫn dự kiến. Threat model của PHO
+**Cập nhật:** 2026-12-21. **Trạng thái:** mô hình kèm nguyên mẫu P3 slices a/b/c, P4 slice b1, P4 slice b2 local, P4 slice c1 local, P4 slice c2 local, P4 slice c3 closure và P5 slices a/b (Linux) cùng P5d tinh chỉnh giao diện; đã có scaffold UI P1, P2 slice 1–3c, P3 slice a (ribbon Home/schema chặt/đồng bộ/key tip/context menu/đếm từ+zoom), P3 slice b (phím modifier, AccessKit Text mode, menu Cửa sổ/nhiều đường dẫn), P3 slice c (Tìm/Thay thế, handoff chỉ Linux), P4b1 (Chèn bảng/ảnh, Layout Orientation/Size, lỗ hổng Home, Ruler geometry, mutex callback) P4b2 local (state UI riêng, command search, lưu bền QAT/recent/pinned/ngôn ngữ/ruler, gallery/preview mẫu local, bộ Options đầu tiên) P4c1 local (bằng chứng thăm dò capability, snapshot Version History, toggle/trạng thái AutoSave, Options Proofing/Customize Ribbon/Trust Center, view Read/Focus) P4c2 local (thước dọc, mini toolbar vùng chọn, Paste options text thuần, dialog Word Count, dialog Font/Paragraph) P4c3 closure (view Outline/Draft chỉ đọc có giới hạn; Web/Side/Split disabled blocker; memo quyết định R3) và P5a (bundle font A6 đã audit, resolve config app-font-only fail-closed, baseline a11y/perf) cùng P5b Linux (sandbox Landlock/seccomp lõi, RLIMIT_FSIZE, theo dõi RSS/hạn mức session, chặn input canvas sau dialog recovery); sandbox macOS/Windows và P5c đóng gói/smoke 3 OS vẫn dự kiến. Threat model của PHO
 Docs, các bất biến phải giữ và nhóm abuse case để test. Quy trình làm việc ở
 [SECURE-SDLC.vi.md](SECURE-SDLC.vi.md); báo lỗi bảo mật ở [`SECURITY.md`](../SECURITY.md) (tiếng
 Anh); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).
@@ -245,4 +245,19 @@ Landlock fail-closed, RLIMIT_FSIZE đúng cap được phép và vượt cap SIG
 allowlist/key mới, memory/session+profile quota/fsize/hang/crash/zero-limit dọn group có kiểm
 con không orphan, quét quota lỗi unreadable fail-closed, dọn quota/restart không lặp ngay,
 violation map qua `recv_timeout`, `is_running` lặp idempotent, test recovery, smoke cached-LO
-với env sandbox, và app smoke thật thấy lõi `NoNewPrivs: 1`/`Seccomp: 2`. Cập nhật mục này sau mỗi đợt review và ở rà soát hàng quý.
+với env sandbox, và app smoke thật thấy lõi `NoNewPrivs: 1`/`Seccomp: 2`. Threat check R2 P5d (2026-12-21): (1) đầu vào không tin cậy là giá trị preference `theme` lưu
+trong `<state>/pho-docs/ui/preferences.txt` riêng hiện có cùng nhãn/dữ liệu UI local (gói
+nghiên cứu ngoài chỉ là ngữ cảnh hành vi); không đổi parser tài liệu, schema IPC hay bề mặt
+mạng; (2) P5d chỉ ở UI: dòng `theme` chỉ nhận `light`/`dark` (giá trị lạ giữ System), ghi qua
+writer state atomic/giới hạn 0700/0600 hiện có và áp bằng `ctx.set_theme`; màu thô vẫn chỉ ở
+`theme.rs`, token sáng/tối ngữ nghĩa suy từ craft-theme ghim; `crates/ui-egui/src/icons.rs` chứa
+glyph vector tự vẽ bằng code (không asset ảnh/SVG, không icon/font/logo/screenshot/thương hiệu
+Microsoft, không thêm dependency/font/shell/unsafe/mạng); lệnh disabled vẫn giữ lý do blocker
+trung thực; contrast WCAG AA được test unit ở cả hai mode; ảnh trong
+`docs/images/visual-polish/` là ảnh chụp app gốc; (3) an toàn dữ liệu: đổi theme chỉ cập nhật
+giao diện (chỉ file preference hiện có), không đổi byte tài liệu/source/session hay recovery;
+giá trị sai quay về System; không giả tính năng (page gaps/lề/Go To/lệnh disabled vẫn disabled);
+(4) test phủ roundtrip theme lưu bền, dòng vi i18n, raw-colour guard, test contrast theme
+sáng/tối, map icon exhaustive/khóa memo ổn định, 61 test UI, 90 ảnh sáng/tối app thật, và smoke
+cached-LO + `./scripts/security-check.sh` vẫn xanh.
+Cập nhật mục này sau mỗi đợt review và ở rà soát hàng quý.

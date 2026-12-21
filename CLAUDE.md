@@ -104,8 +104,16 @@ session/profile-quota monitor (kill only the core process group; scan errors fai
 cleans non-source private files while preserving source copies; zero limits fail closed);
 timeout/group cleanup and quota cleanup before restart are preserved, and the recovery dialog now
 blocks canvas input (`canvas_input_blocked`).
-macOS/Windows sandbox is not implemented/tested here (blocker, no fake) and P5c (3-OS
-packaging/licence bundles/workflows, manual a11y/contrast, release perf) remains planned.
+macOS/Windows sandbox is not implemented/tested here (blocker, no fake). P5d clean-room visual
+polish is implemented: semantic light/dark tokens and 4/8 typography/spacing in
+`crates/ui-egui/src/theme.rs`, original code-drawn vector icons in `crates/ui-egui/src/icons.rs`
+for every command/Backstage/status action, compact icon ribbon groups/dividers/bottom labels,
+QAT/titlebar, paper card shadow on gray workspace, card Start/Backstage/Options, icon panes/
+views/dialogs/status, persisted System/Light/Dark theme preference in the existing private state
+file, WCAG AA contrast unit test, and 45 screens × 2 themes original screenshots under
+`docs/images/visual-polish/` with spec in `docs/DESIGN-POLISH.en/vi.md`; no Microsoft asset/icon/
+font/screenshot copied and no new dependency. P5c (3-OS packaging/licence bundles/workflows,
+manual a11y/contrast, release perf) remains planned.
 Remaining debt/blockers: placement restore
 (`Store::in_memory`, upstream R3), blocked LOK dialog-only page Margins, Link/Hyperlink and
 document metadata Properties, absolute FontHeight, first-line/right indent, separate paragraph
@@ -126,6 +134,9 @@ Layout:
   UI via the Linux handoff channel or opened together); root window via eframe/winit and
   `craft-window` frame policy `policy::apply`.
 - `crates/ui-egui` — P2 slices 3b/3c prototype UI built clean-room Office-style in `crates/ui-egui`
+  (P5d visual polish: `theme.rs` semantic tokens/contrast, `icons.rs` original code-drawn vector
+  icons, compact ribbon/QAT/status, page card/shadow, Start/Backstage/Options cards, saved
+  System/Light/Dark theme preference; screenshots in `docs/images/visual-polish/`)
   (not Typeset layout/components): `document.rs` owns one engine `Session` per document window
   (A4) with tile grid/BGRA→RGBA conversion, text/IME/key/mouse relay and allowlisted commands;
   `shell.rs` provides the Office-style shell — Backstage (File) as main navigation (Home/New/Open/
@@ -187,7 +198,8 @@ Layout:
   (`ui-check.sh` + `cpp-check.sh` + MSRV check + `cargo deny check`), `check-i18n.py`,
   `check-msrv.py`, `check-bridge-handshake.py`.
 - `spike/p0-lok/` and `sample/p0/` — P0 LOK probes, glyph fixtures and original sample documents.
-- `docs/` — product, UI plan, architecture, security, libraries, build plan, Secure SDLC, P0
+- `docs/` — product, UI plan, visual polish spec/screenshots (`docs/DESIGN-POLISH.*`,
+  `docs/images/visual-polish/`), architecture, security, libraries, build plan, Secure SDLC, P0
   spike, SBOM request and feature names.
 
 Decisions A1–A8 (approved 2026-12-17/18/20; A6 revised 2026-12-20: PHO Docs uses only audited bundled fonts under OFL 1.1/Apache-2.0, never Microsoft proprietary or GPL/LGPL/AGPL fonts; LibreOffice runs application-font-only via `SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`, no system-font use or reject, and opting into system fonts is a separate decision; A7 uses `craft-window` (frame policy, window bookkeeping/menu, placement restore) alongside eframe/winit viewports for one window per document) are in [`docs/ARCHITECTURE.vi.md`](docs/ARCHITECTURE.vi.md)

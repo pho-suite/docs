@@ -2,7 +2,7 @@
 
 **English:** [PERF.en.md](PERF.en.md)
 
-**Cập nhật:** 2026-12-21. **Trạng thái:** baseline P5a đo trên cached-LO + test UI headless cùng sandbox/giới hạn tài nguyên Linux P5b; ngân sách đề xuất chưa được ép trong CI, sandbox macOS/Windows và đo release/3 OS thuộc P5c.
+**Cập nhật:** 2026-12-21. **Trạng thái:** baseline P5a đo trên cached-LO + test UI headless cùng sandbox/giới hạn tài nguyên Linux P5b và audit contrast tinh chỉnh giao diện P5d; ngân sách đề xuất chưa được ép trong CI, sandbox macOS/Windows và đo release/3 OS thuộc P5c.
 
 ## 1. Môi trường và phương pháp (2026-12-21)
 
@@ -84,3 +84,16 @@ vào CI trong PR này. P5b thêm giới hạn tài nguyên mặc định (dướ
   `scripts/cpp-check.sh`; test Rust supervisor memory/quota/fsize/hang/zero-limit; smoke
   cached-LO pass với `PHO_DOCS_SANDBOX=required`; app smoke thấy lõi `NoNewPrivs: 1` và
   `Seccomp: 2` khi mở mẫu. Chưa có gate thời gian/RSS release/3 OS; đo lại ở P5c.
+
+
+## 6. Contrast và a11y tinh chỉnh giao diện P5d (2026-12-21)
+
+P5d thêm token theme sáng/tối ngữ nghĩa trong `crates/ui-egui/src/theme.rs`, thang khoảng cách
+4/8 và typography Inter, icon vector tự vẽ (`icons.rs`), ribbon/QAT/status/tab gọn, card giấy
+trên workspace và bố cục card Start/Backstage/Options. Không thêm dependency, file font hay
+request mạng. Test unit `theme::tests::semantic_tokens_meet_wcag_aa_text_contrast` kiểm WCAG AA
+≥ 4.5 ở cả light/dark cho chữ primary trên frame/raised/workspace, secondary trên frame/raised,
+chữ on-accent trên accent và accent text trên raised; raw-colour guard vẫn chỉ ở `theme.rs`.
+61 test UI đơn vị pass headless (0.54 s trên cùng máy với baseline P5a). Bằng chứng thị giác:
+45 màn × 2 theme trong `docs/images/visual-polish/README.md`; không tuyên bố ngân sách
+timing/frame/RSS mới; đo lại release/3 OS vẫn thuộc P5c.

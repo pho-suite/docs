@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [SECURITY.vi.md](SECURITY.vi.md)
 
-**Updated:** 2026-12-21. **Status:** model with P3 slices a/b/c, P4 slice b1, P4 slice b2 local, P4 slice c1 local, P4 slice c2 local, P4 slice c3 closure and P5 slices a/b (Linux) prototype; P1 UI scaffold, P2 slices 1–3c, P3 slice a (Home ribbon/strict schemas/state sync/key tips/context menu/word+zoom), P3 slice b (keyboard modifiers, AccessKit Text mode, Window menu/multi-path), P3 slice c (Find/Replace, Linux-only handoff), P4b1 (Insert Table/Picture, Layout Orientation/Size, Home gaps, Ruler geometry, callback mutex) P4b2 local (private UI state, command search, persisted QAT/recent/pinned/language/ruler, local sample gallery/preview, Options first set), P4c1 local (capability probe evidence, Version History snapshots, AutoSave toggle/status, Proofing/Customize Ribbon/Trust Center Options, Read/Focus views) and P4c2 local (vertical ruler, selection mini toolbar, plain-text Paste options, Word Count dialog, Font/Paragraph dialog) plus P4c3 closure (bounded read-only Outline/Draft views, Web/Side/Split disabled blockers, R3 decision memos) and P5a (bundled audited A6 fonts, fail-closed app-font-only config resolution, a11y/perf baseline) exist. PHO Docs' threat model,
+**Updated:** 2026-12-21. **Status:** model with P3 slices a/b/c, P4 slice b1, P4 slice b2 local, P4 slice c1 local, P4 slice c2 local, P4 slice c3 closure and P5 slices a/b (Linux) and P5d visual polish prototype; P1 UI scaffold, P2 slices 1–3c, P3 slice a (Home ribbon/strict schemas/state sync/key tips/context menu/word+zoom), P3 slice b (keyboard modifiers, AccessKit Text mode, Window menu/multi-path), P3 slice c (Find/Replace, Linux-only handoff), P4b1 (Insert Table/Picture, Layout Orientation/Size, Home gaps, Ruler geometry, callback mutex) P4b2 local (private UI state, command search, persisted QAT/recent/pinned/language/ruler, local sample gallery/preview, Options first set), P4c1 local (capability probe evidence, Version History snapshots, AutoSave toggle/status, Proofing/Customize Ribbon/Trust Center Options, Read/Focus views) and P4c2 local (vertical ruler, selection mini toolbar, plain-text Paste options, Word Count dialog, Font/Paragraph dialog) plus P4c3 closure (bounded read-only Outline/Draft views, Web/Side/Split disabled blockers, R3 decision memos) and P5a (bundled audited A6 fonts, fail-closed app-font-only config resolution, a11y/perf baseline) exist. PHO Docs' threat model,
 the invariants that must hold and the abuse-case groups to test. The working process is in
 [SECURE-SDLC.en.md](SECURE-SDLC.en.md); report bugs per [`SECURITY.md`](../SECURITY.md);
 architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
@@ -327,4 +327,21 @@ over-cap SIGXFSZ), Rust supervisor env allowlist/new keys, memory/session+profil
 hang/crash/zero-limit group cleanup with child no-orphan checks, unreadable quota scan fail-closed,
 quota cleanup/restart without immediate loop, violation mapped through `recv_timeout`,
 idempotent repeated `is_running`, recovery tests, cached-LO smoke with sandbox env, and real app
-smoke showing core `NoNewPrivs: 1`/`Seccomp: 2`. Update this section after every review and at the quarterly review.
+smoke showing core `NoNewPrivs: 1`/`Seccomp: 2`. P5d R2 threat check (2026-12-21): (1) untrusted input is the persisted `theme` preference value in
+the existing private `<state>/pho-docs/ui/preferences.txt` plus local UI labels/data (the
+external research pack remains behavioural context only); no document parser, IPC schema or
+network surface changed; (2) P5d is UI-only: the `theme` line is allowlisted to `light`/`dark`
+(unknown values stay System), written through the existing 0700/0600 bounded atomic state writer,
+and applied via `ctx.set_theme`; raw colours remain only in `theme.rs`, with semantic light/dark
+tokens derived from pinned craft-theme; `crates/ui-egui/src/icons.rs` contains original
+code-drawn vector glyphs (no image/SVG asset, no Microsoft icon/font/logo/screenshot/trademark,
+no new dependency, font, shell, unsafe or network call); disabled controls keep truthful
+blocker reasons; WCAG AA contrast is unit-tested in both modes; screenshots in
+`docs/images/visual-polish/` are original captures of this app; (3) data safety: changing theme
+only updates UI appearance (existing preferences file only), never document bytes/source/session
+or recovery data; invalid values fall back to System; no feature is faked (page gaps/margins/
+Go To/disabled commands stay disabled); (4) tests cover persisted theme roundtrip, i18n/vi row,
+raw-colour guard, theme contrast test in light/dark, exhaustive icon mapping/stable memo keys,
+61 UI unit tests, 90 real light/dark screenshots, and cached-LO smoke + `./scripts/security-check.sh`
+remain green.
+Update this section after every review and at the quarterly review.

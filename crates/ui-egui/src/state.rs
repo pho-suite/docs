@@ -79,6 +79,8 @@ const MAX_PATH_BYTES: usize = 4096;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct UiPreferences {
     pub(crate) language: Option<String>,
+    /// Application appearance: `None` follows the system, otherwise `"light"` or `"dark"`.
+    pub(crate) theme: Option<String>,
     pub(crate) ruler_default: bool,
     pub(crate) autosave: bool,
     pub(crate) hidden_tabs: Vec<String>,
@@ -91,6 +93,7 @@ impl Default for UiPreferences {
     fn default() -> Self {
         Self {
             language: None,
+            theme: None,
             ruler_default: false,
             autosave: true,
             hidden_tabs: Vec::new(),
@@ -229,13 +232,16 @@ pub(crate) fn load_preferences(state_root: &Path) -> UiPreferences {
     let Some(text) = read_private(state_root, "preferences.txt").ok().flatten() else {
         return UiPreferences::default();
     };
-    let mut prefs = UiPreferences { language: None, ruler_default: false, autosave: true, hidden_tabs: Vec::new(), qat: Vec::new() };
+    let mut prefs = UiPreferences { language: None, theme: None, ruler_default: false, autosave: true, hidden_tabs: Vec::new(), qat: Vec::new() };
     let mut saw_qat = false;
     for line in text.lines() {
         let Some((key, value)) = line.split_once('=') else { continue };
         match key {
             "language" => {
                 prefs.language = matches!(value, "en" | "vi").then(|| value.to_owned());
+            }
+            "theme" => {
+                prefs.theme = matches!(value, "light" | "dark").then(|| value.to_owned());
             }
             "ruler_default" => prefs.ruler_default = value == "1",
             "autosave" => prefs.autosave = value != "0",
@@ -266,6 +272,7 @@ pub(crate) fn load_preferences(state_root: &Path) -> UiPreferences {
 pub(crate) fn save_preferences(state_root: &Path, prefs: &UiPreferences) -> Result<(), String> {
     let mut text = String::new();
     text.push_str(&format!("language={}\n", prefs.language.as_deref().filter(|lang| matches!(*lang, "en" | "vi")).unwrap_or("system")));
+    text.push_str(&format!("theme={}\n", prefs.theme.as_deref().filter(|theme| matches!(*theme, "light" | "dark")).unwrap_or("system")));
     text.push_str(&format!("ruler_default={}\n", if prefs.ruler_default { 1 } else { 0 }));
     text.push_str(&format!("autosave={}\n", if prefs.autosave { 1 } else { 0 }));
     for tab in HIDEABLE_RIBBON_TABS {
@@ -357,6 +364,7 @@ mod tests {
         let state = temp_state("prefs");
         let prefs = UiPreferences {
             language: Some("vi".into()),
+            theme: Some("dark".into()),
             ruler_default: true,
             autosave: false,
             hidden_tabs: vec!["Review".into()],
@@ -372,16 +380,20 @@ mod tests {
         assert_eq!(load_preferences(&state), prefs);
 
         // Explicitly empty QAT survives restart (sentinel line), not reloaded as default.
-        let empty_qat = UiPreferences { language: None, ruler_default: false, autosave: true, hidden_tabs: Vec::new(), qat: Vec::new() };
+        let empty_qat = UiPreferences { language: None, theme: None, ruler_default: false, autosave: true, hidden_tabs: Vec::new(), qat: Vec::new() };
         save_preferences(&state, &empty_qat).unwrap_or_else(|error| panic!("save empty qat: {error}"));
         assert!(fs::read_to_string(state.join("pho-docs/ui/preferences.txt")).unwrap_or_default().contains("qat=\n"));
         assert_eq!(load_preferences(&state), empty_qat);
         assert!(load_preferences(&state).autosave, "legacy files without autosave keep local autosave enabled");
         // Invalid/non-actionable entries are ignored and QAT is bounded.
-        fs::write(state.join("pho-docs/ui/preferences.txt"), "language=xx\nruler_default=1\nqat=Save\nqat=FontFamily\nqat=Unknown\nqat=Save\n")
-            .unwrap_or_else(|e| panic!("{e}"));
+        fs::write(
+            state.join("pho-docs/ui/preferences.txt"),
+            "language=xx\ntheme=neon\nruler_default=1\nqat=Save\nqat=FontFamily\nqat=Unknown\nqat=Save\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
         let parsed = load_preferences(&state);
         assert_eq!(parsed.language, None);
+        assert_eq!(parsed.theme, None);
         assert!(parsed.ruler_default);
         assert_eq!(parsed.qat, vec![CommandId::Save]);
         let mut added = UiPreferences::default();

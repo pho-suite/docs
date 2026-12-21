@@ -18,6 +18,7 @@
 | R3 native picker memo | [R3-NATIVE-PICKER.vi.md](R3-NATIVE-PICKER.vi.md) | [R3-NATIVE-PICKER.en.md](R3-NATIVE-PICKER.en.md) | Proposed R3 decision memo for native file picker (docs only, no dependency) |
 | R3 rich clipboard memo | [R3-RICH-CLIPBOARD.vi.md](R3-RICH-CLIPBOARD.vi.md) | [R3-RICH-CLIPBOARD.en.md](R3-RICH-CLIPBOARD.en.md) | Proposed R3 decision memo for sanitized rich HTML/RTF clipboard (docs only, no dependency) |
 | Performance & a11y baseline | [PERF.vi.md](PERF.vi.md) | [PERF.en.md](PERF.en.md) | Measured cached-LO/UI headless baseline, proposed budgets, a11y checklist |
+| Visual polish (P5d) | [DESIGN-POLISH.vi.md](DESIGN-POLISH.vi.md) | [DESIGN-POLISH.en.md](DESIGN-POLISH.en.md) | Clean-room visual parity spec, tokens/icons/ribbon/canvas/status audit, light/dark screenshots index ([images/visual-polish/README.md](images/visual-polish/README.md)) |
 
 Security reporting policy: [`SECURITY.md`](../SECURITY.md) (English).
 

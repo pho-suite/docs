@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [UI-PLAN.vi.md](UI-PLAN.vi.md)
 
-**Updated:** 2026-12-21. **Status:** blueprint + P4/P5a implementation snapshot (fonts/a11y/perf baseline in [PERF.en.md](PERF.en.md)). Code status lives in
+**Updated:** 2026-12-21. **Status:** blueprint + P4 and P5a/P5b/P5d implementation snapshot (fonts/a11y/perf baseline in [PERF.en.md](PERF.en.md), visual polish spec/audit in [DESIGN-POLISH.en.md](DESIGN-POLISH.en.md)). Code status lives in
 [BUILD-PLAN.en.md](BUILD-PLAN.en.md), decisions in [ARCHITECTURE.en.md](ARCHITECTURE.en.md), and
 the product boundary in [PRODUCT.en.md](PRODUCT.en.md).
 
@@ -529,12 +529,22 @@ any surfaced placeholder command is disabled with a P4c/out-of-scope reason.
   resolution with `pho-fonts.conf` fail-closed (no system-font fallback), `SAL_NON_APPLICATION_FONT_USE=1`
   + explicit `FONTCONFIG_FILE`; measured cached-LO/UI-headless baseline + proposed budgets and a11y
   audit in [PERF.en.md](PERF.en.md) (Escape exits Read/Focus/Outline/Draft).
-- **P5b (planned):** per-OS sandbox (Linux Landlock/seccomp + network denial, macOS seatbelt,
-  Windows Job Object/AppContainer), cgroup/RSS/RLIMIT_FSIZE caps, crash-recovery UX and negative
-  tests; release-build perf/RSS validation.
+- **P5b Linux (done):** Linux fail-closed core Landlock/seccomp sandbox + `RLIMIT_FSIZE` +
+  supervisor RSS/session+profile quota monitors and crash-recovery UX fixes in PR #30; macOS
+  seatbelt and Windows Job Object/AppContainer remain not implemented/tested here (blocker, no
+  fake); release-build RSS/frame and 3-OS checks remain P5c.
+- **P5d visual polish (done):** clean-room design system in [DESIGN-POLISH.en.md](DESIGN-POLISH.en.md)
+  and 90 real-app light/dark screenshots in [docs/images/visual-polish](images/visual-polish/README.md):
+  semantic light/dark tokens + WCAG AA text-contrast unit test, 4/8 spacing/typography scale,
+  original code-drawn vector icons for all commands/Backstage/status, compact Office-style
+  ribbon groups/dividers/bottom labels, QAT/titlebar, page card/shadow/workspace/rulers, card
+  Start/Backstage/Options, icon panes/views/dialogs/status, persisted System/Light/Dark choice.
+  No Microsoft asset/icon/font/screenshot copied; remaining visual gaps (Office overflow,
+  floating command search, page gaps feature, OS titlebar, reduced-motion preference, manual
+  a11y/3-OS QA) are recorded in DESIGN-POLISH §5 and remain P5c/follow-up.
 - **P5c (planned):** 3-OS packaging with `THIRD-PARTY-LICENSES.txt`/SHA-256, workflow R3 separate
-  PR, manual 3-OS/accessibility/contrast smoke. P0 legal/TDF SBOM blockers remain deferred and
-  P0/P5 completion is not claimed.
+  PR, manual 3-OS/accessibility/contrast smoke, release perf. P0 legal/TDF SBOM blockers remain
+  deferred and P0/P5 completion is not claimed.
 
 ### Phase mapping to research
 - **Phase A (Core Editor):** P4a foundation + New/Styles/Navigation/Page Break/Print preview;
