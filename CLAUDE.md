@@ -89,7 +89,15 @@ Read/Focus; ribbon edit chrome hidden), while Web Layout/Side-by-Side/Split stay
 truthful blockers (split views P5/P6). Final parity matrix in UI-PLAN is the P4c3 closure snapshot;
 docs-only R3 decision memos `docs/R3-NATIVE-PICKER.*` and `docs/R3-RICH-CLIPBOARD.*` record
 native-picker and sanitized rich-clipboard proposals without adding any dependency; P4 gate is
-proposed accepted with documented blockers/debt and probe evidence (human decides P5).
+proposed accepted with documented blockers/debt and probe evidence (human decides P5). P5 slice a bundles
+the five audited OFL fonts unmodified under `packaging/fonts/` with license/copyright/reserved
+notice files, `SOURCE.txt`, pinned `SHA256SUMS` and `scripts/check-fonts.py` (run by
+`scripts/ui-check.sh`); launcher/core resolve install-relative program/fontconfig with a debug-only
+`minimal-root-curated` cache fallback and fail closed on missing/symlink config, passing
+`SAL_NON_APPLICATION_FONT_USE=1` + explicit `FONTCONFIG_FILE`; `docs/PERF.en/vi.md` records the
+measured cached-LO/UI-headless baseline, proposed budgets and accessibility audit (Escape exits
+Read/Focus/Outline/Draft). P5b (per-OS sandbox, cgroup/RSS/RLIMIT_FSIZE caps, crash recovery UX)
+and P5c (3-OS packaging/licence bundles/workflows, manual a11y/contrast, release perf) remain planned.
 Remaining debt/blockers: placement restore
 (`Store::in_memory`, upstream R3), blocked LOK dialog-only page Margins, Link/Hyperlink and
 document metadata Properties, absolute FontHeight, first-line/right indent, separate paragraph

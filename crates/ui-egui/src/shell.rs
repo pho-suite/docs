@@ -804,6 +804,13 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         return close.or(action);
     }
 
+    if (document.read_only_view || document.focus_mode || document.outline_view || document.draft_view)
+        && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+    {
+        document.exit_auxiliary_views();
+        ui.ctx().request_repaint();
+    }
+
     if !document_shortcuts_blocked(document) {
         let open_find = ui.input_mut(|input| consume_shortcut(input, CommandId::Find));
         let open_replace = ui.input_mut(|input| consume_shortcut(input, CommandId::Replace));
@@ -3459,15 +3466,87 @@ pub(crate) fn state_root() -> Result<PathBuf, EngineError> {
     Err(EngineError::Config("cannot resolve the per-user state directory (set PHO_DOCS_STATE_DIR)".into()))
 }
 
+fn regular_file(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file() && !meta.file_type().is_symlink())
+}
+
+fn resolve_runtime_paths(
+    exe_dir: &Path,
+    dev_cache_program: Option<&Path>,
+    env_core: Option<PathBuf>,
+    env_lo: Option<PathBuf>,
+    env_fontconfig: Option<PathBuf>,
+) -> Result<(PathBuf, PathBuf, PathBuf), EngineError> {
+    let install_program = exe_dir.join("lib").join("libreoffice").join("program");
+    let lo_program = if let Some(path) = env_lo {
+        path
+    } else if install_program.is_dir() {
+        install_program
+    } else if let Some(path) = dev_cache_program.filter(|path| path.is_dir()) {
+        path.to_path_buf()
+    } else {
+        install_program
+    };
+    let bridge = env_core.unwrap_or_else(|| exe_dir.join("pho-docs-core"));
+    let fontconfig = if let Some(path) = env_fontconfig {
+        path
+    } else {
+        let installed = exe_dir.join("share").join("fonts").join("pho-fonts.conf");
+        if regular_file(&installed) {
+            installed
+        } else {
+            let derived = lo_program.parent().map(|prefix| prefix.join("share").join("fonts").join("pho-fonts.conf")).unwrap_or_default();
+            if regular_file(&derived) {
+                derived
+            } else if let Some(dev) = dev_cache_program
+                .and_then(Path::parent)
+                .map(|prefix| prefix.join("share").join("fonts").join("pho-fonts.conf"))
+                .filter(|path| regular_file(path))
+            {
+                dev
+            } else {
+                return Err(EngineError::Config(format!(
+                    "bundled application-font-only Fontconfig config is missing (expected {} or {})",
+                    installed.display(),
+                    derived.display()
+                )));
+            }
+        }
+    };
+    if !regular_file(&fontconfig) {
+        return Err(EngineError::Config(format!("fontconfig is not a regular non-symlink file: {}", fontconfig.display())));
+    }
+    Ok((bridge, lo_program, fontconfig))
+}
+
+#[cfg(debug_assertions)]
+fn dev_cache_lo_program() -> Option<PathBuf> {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let suite_root = manifest.parent()?.parent()?.parent()?;
+    let candidate = suite_root.join(".cache/pho-docs/libreoffice-26.8.3/minimal-root-curated/opt/libreoffice26.8/program");
+    candidate.is_dir().then_some(candidate)
+}
+
+#[cfg(not(debug_assertions))]
+fn dev_cache_lo_program() -> Option<PathBuf> {
+    None
+}
+
 fn resolve_config() -> Result<EngineConfig, EngineError> {
     let state_root = state_root()?;
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|path| path.parent().map(Path::to_path_buf))
         .ok_or_else(|| EngineError::Config("cannot resolve the application directory".into()))?;
-    let bridge = env_path("PHO_DOCS_CORE").unwrap_or_else(|| exe_dir.join("pho-docs-core"));
-    let lo_program = env_path("PHO_DOCS_LO_PROGRAM").unwrap_or_else(|| exe_dir.join("lib").join("libreoffice").join("program"));
-    Ok(EngineConfig::new(state_root, bridge, lo_program))
+    let dev_cache = dev_cache_lo_program();
+    let (bridge, lo_program, fontconfig) = resolve_runtime_paths(
+        &exe_dir,
+        dev_cache.as_deref(),
+        env_path("PHO_DOCS_CORE"),
+        env_path("PHO_DOCS_LO_PROGRAM"),
+        env_path("PHO_DOCS_FONT_CONFIG"),
+    )?;
+    Ok(EngineConfig::new(state_root, bridge, lo_program).with_fontconfig(fontconfig))
 }
 
 fn sample_document() -> Option<PathBuf> {
@@ -4645,6 +4724,9 @@ mod tests {
         output.textures_delta.clear();
         let _ = apply_toolbar_action(document, ToolbarAction::ToggleOutlineView, &ctx);
         assert!(!document.outline_view);
+        let _ = apply_toolbar_action(document, ToolbarAction::ToggleOutlineView, &ctx);
+        assert!(document.exit_auxiliary_views(), "Escape/exit helper leaves auxiliary view");
+        assert!(!document.outline_view && !document.exit_auxiliary_views());
 
         let _ = apply_toolbar_action(document, ToolbarAction::ToggleDraftView, &ctx);
         assert!(document.draft_view && !document.outline_view);
@@ -4674,6 +4756,49 @@ mod tests {
         assert!(matches!(command_availability(CommandId::SideBySideView, state), Availability::Disabled(reason) if reason.contains("P5/P6")));
         assert!(matches!(command_availability(CommandId::SplitView, state), Availability::Disabled(reason) if reason.contains("P5/P6")));
         drop(workspace);
+    }
+
+    #[test]
+    fn p5a_runtime_paths_prefer_install_then_dev_cache_and_fail_closed_on_font_config() {
+        let dir = TestDir::new("p5a-paths");
+        let exe = dir.path().join("install");
+        fs::create_dir_all(exe.join("lib/libreoffice/program")).unwrap_or_else(|error| panic!("{error}"));
+        fs::create_dir_all(exe.join("share/fonts")).unwrap_or_else(|error| panic!("{error}"));
+        fs::write(exe.join("share/fonts/pho-fonts.conf"), b"<fontconfig/>\n").unwrap_or_else(|error| panic!("{error}"));
+        let (bridge, program, fontconfig) = resolve_runtime_paths(&exe, None, None, None, None).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(bridge, exe.join("pho-docs-core"));
+        assert_eq!(program, exe.join("lib/libreoffice/program"));
+        assert_eq!(fontconfig, exe.join("share/fonts/pho-fonts.conf"));
+
+        let broken = dir.path().join("broken");
+        fs::create_dir_all(broken.join("lib/libreoffice/program")).unwrap_or_else(|error| panic!("{error}"));
+        assert!(resolve_runtime_paths(&broken, None, None, None, None).is_err(), "missing fontconfig must fail closed");
+
+        let cache = dir.path().join("cache/opt/libreoffice26.8/program");
+        fs::create_dir_all(&cache).unwrap_or_else(|error| panic!("{error}"));
+        let cache_fonts = cache.parent().unwrap_or_else(|| panic!("cache prefix")).join("share/fonts");
+        fs::create_dir_all(&cache_fonts).unwrap_or_else(|error| panic!("{error}"));
+        fs::write(cache_fonts.join("pho-fonts.conf"), b"<fontconfig/>\n").unwrap_or_else(|error| panic!("{error}"));
+        let dev_exe = dir.path().join("dev-exe");
+        fs::create_dir_all(&dev_exe).unwrap_or_else(|error| panic!("{error}"));
+        let (_, program, fontconfig) = resolve_runtime_paths(&dev_exe, Some(&cache), None, None, None).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(program, cache);
+        assert_eq!(fontconfig, cache_fonts.join("pho-fonts.conf"));
+
+        let custom = dir.path().join("custom.conf");
+        fs::write(&custom, b"<fontconfig/>\n").unwrap_or_else(|error| panic!("{error}"));
+        let explicit_program = dir.path().join("custom-program");
+        let (_, program, fontconfig) =
+            resolve_runtime_paths(&exe, None, None, Some(explicit_program.clone()), Some(custom.clone())).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(program, explicit_program);
+        assert_eq!(fontconfig, custom);
+        assert!(resolve_runtime_paths(&exe, None, None, None, Some(dir.path().join("missing.conf"))).is_err());
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("linked.conf");
+            std::os::unix::fs::symlink(&custom, &link).unwrap_or_else(|error| panic!("{error}"));
+            assert!(resolve_runtime_paths(&exe, None, None, None, Some(link)).is_err(), "symlinked fontconfig must be rejected");
+        }
     }
 
     #[cfg(target_os = "linux")]

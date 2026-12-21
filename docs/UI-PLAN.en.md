@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [UI-PLAN.vi.md](UI-PLAN.vi.md)
 
-**Updated:** 2026-12-21. **Status:** blueprint + P4a/P4b1/P4b2 local shell/Start/Options foundation. Code status lives in
+**Updated:** 2026-12-21. **Status:** blueprint + P4/P5a implementation snapshot (fonts/a11y/perf baseline in [PERF.en.md](PERF.en.md)). Code status lives in
 [BUILD-PLAN.en.md](BUILD-PLAN.en.md), decisions in [ARCHITECTURE.en.md](ARCHITECTURE.en.md), and
 the product boundary in [PRODUCT.en.md](PRODUCT.en.md).
 
@@ -522,6 +522,19 @@ any surfaced placeholder command is disabled with a P4c/out-of-scope reason.
   first-right indent/separate spacing, page gaps/Go To/selection count/proofing, Cover/Blank/
   Format Painter. P4 gate proposal: **accepted with documented blockers/debt and probe evidence**
   (human decision; P5 not opened by this slice).
+
+### P5 roadmap split (font/a11y/perf)
+- **P5a (done):** five audited A6 OFL fonts bundled unmodified under `packaging/fonts/` with
+  licenses/notices/`SHA256SUMS` and `scripts/check-fonts.py`; install/dev-cache runtime path
+  resolution with `pho-fonts.conf` fail-closed (no system-font fallback), `SAL_NON_APPLICATION_FONT_USE=1`
+  + explicit `FONTCONFIG_FILE`; measured cached-LO/UI-headless baseline + proposed budgets and a11y
+  audit in [PERF.en.md](PERF.en.md) (Escape exits Read/Focus/Outline/Draft).
+- **P5b (planned):** per-OS sandbox (Linux Landlock/seccomp + network denial, macOS seatbelt,
+  Windows Job Object/AppContainer), cgroup/RSS/RLIMIT_FSIZE caps, crash-recovery UX and negative
+  tests; release-build perf/RSS validation.
+- **P5c (planned):** 3-OS packaging with `THIRD-PARTY-LICENSES.txt`/SHA-256, workflow R3 separate
+  PR, manual 3-OS/accessibility/contrast smoke. P0 legal/TDF SBOM blockers remain deferred and
+  P0/P5 completion is not claimed.
 
 ### Phase mapping to research
 - **Phase A (Core Editor):** P4a foundation + New/Styles/Navigation/Page Break/Print preview;

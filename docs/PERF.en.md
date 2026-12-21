@@ -1,0 +1,61 @@
+# Performance and accessibility baseline (P5a)
+
+**Tiếng Việt:** [PERF.vi.md](PERF.vi.md)
+
+**Updated:** 2026-12-21. **Status:** measured P5a baseline on cached-LO + headless UI tests; proposed budgets are not enforced in CI yet.
+
+## 1. Environment and method (2026-12-21)
+
+- Host: Linux, 12 logical CPUs, AMD Ryzen 5 5600H, Rust 1.99.1.
+- Cached LibreOfficeKit 26.8.3.1 runtime: `minimal-root-curated` (bundled audited font config).
+- Bridge binary: `target/pho-docs-cpp/pho-docs-core` built by the security gate (Debug + ASan/UBSan).
+  These numbers are a **debug/ASan baseline**, not a release benchmark; repeat with a Release build
+  and on 3 OSes for P5c.
+- Method: temporary Python harness using the existing framed bridge protocol; `hello`/open/paint/
+  input/save measured with `time.perf_counter()`; 3 cold starts, warm tile/input medians after one
+  warm-up. Headless UI: `cargo test -p pho-docs-ui-egui --offline -- --test-threads=1` wall time on
+  the same host. RSS from `/usr/bin/time -v`-equivalent `max_rss_kb` of the harness.
+- No numbers are invented or copied from another machine; re-measure before using as a gate.
+
+## 2. Measured baseline (debug/ASan bridge + cached curated LOK)
+
+| Operation | Measured | Proposed budget (P5c enforcement) |
+|---|---|---|
+| Cold bridge spawn + `hello` | 283 ms median (258–315 ms) | ≤ 1500 ms |
+| Open + load `sample/p0/hello.odt` (`open`) | 564 ms | ≤ 2000 ms (per format; re-measure DOCX/RTF/TXT) |
+| First 1024×1024 tile paint | 85 ms | ≤ 250 ms |
+| Warm 1024×1024 tile paint | 16 ms median (14–17 ms) | ≤ 100 ms |
+| Text input round trip (`ext_text_input` input+end) | 2.3 ms median (2.0–2.6 ms) | ≤ 50 ms |
+| Key input round trip (`key_input`) | 0.2 ms median (0.2–5.2 ms first) | ≤ 20 ms |
+| Save ODT | 212 ms | ≤ 2000 ms |
+| Save PDF | 12 ms | ≤ 1000 ms |
+| Paint after save | 17 ms | ≤ 100 ms |
+| Headless UI tests (55 tests, single thread, debug) | 1.51 s wall | ≤ 10 s local gate sanity |
+| Harness/bridge peak RSS (debug ASan + one LO) | 532 MB | investigate in P5b; enforce caps later |
+
+Notes: zoom is client-side tile/texture scaling; it performs no bridge request and was not directly
+frame-profiled here (manual frame-time budget to be measured in P5c). Startup includes only bridge
+spawn + LOK `hello`; full app window/eframe startup requires a display and is deferred to manual
+P5c smoke. No performance regression threshold is wired into CI in this PR.
+
+## 3. Accessibility audit checklist (current UI)
+
+| Area | Check | Finding / action |
+|---|---|---|
+| AccessKit names/roles | Canvas has `Document` role; rulers/vertical ruler have labeled roles; craft-ui buttons/dialogs/tabs expose labels; Text mode fallback has line labels and bounded read | Existing tests cover fallback AccessKit labels; P5a adds explicit Escape exit for auxiliary views. No fake headings in Outline/Draft. |
+| Keyboard paths | File/ribbon shortcuts, Ctrl+F/H, Alt+Q, dialog modal gating, Read/Focus/Outline/Draft exit | **Fixed P5a:** Escape now exits Read/Focus/Outline/Draft and restores canvas chrome; modal dialogs block canvas/find/palette shortcuts. Full OS screen-reader pass remains manual/P5c. |
+| Focus visibility/trap | craft-ui controls focus ring; canvas requests focus on click; dialogs use craft-ui `Dialog` | No focus-trap regression found in headless checks; manual keyboard-only pass on Linux/macOS/Windows remains P5c. |
+| Contrast/themes | All UI colors come from `theme.rs` tokens; raw colour guard in `scripts/ui-check.sh`; tokens resolve in light/dark (`theme::tests`) | Token guard passes; automated contrast ratio measurement is not yet wired (manual audit P5c). |
+| Status/dialog text | Live status labels, disabled reasons, local-only notes, truncation notices | Outline/Draft truncation notices added in P4c3; reload/reopen flows report errors via craft-ui Alert. |
+| Motion/zoom | No animation dependency; zoom slider/presets update client canvas | Manual zoom/frame budget measurement P5c. |
+
+## 4. P5a font/config checks
+
+- Bundled fonts: `packaging/fonts/` contains exactly the five audited OFL 1.1 fonts, licenses,
+  `pho-fonts.conf`, `SOURCE.txt` and pinned `SHA256SUMS`; `scripts/check-fonts.py` runs in
+  `scripts/ui-check.sh` and verifies hashes, set, license/forbidden checks.
+- Launcher/core resolve install-local paths (`<exe_dir>/lib/libreoffice/program`,
+  `<exe_dir>/share/fonts/pho-fonts.conf`) or dev cache fallback in debug builds; missing or
+  symlinked config fails closed instead of falling back to system fonts. Env passed to bridge is
+  `SAL_NON_APPLICATION_FONT_USE=1` and `FONTCONFIG_FILE=<resolved pho-fonts.conf>` plus the scrubbed
+  allowlist.

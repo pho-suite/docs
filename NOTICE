@@ -21,6 +21,13 @@ The desktop UI uses `egui` and `eframe` (storytold fork), MIT OR Apache-2.0,
 <https://github.com/storytold/egui> (fork of <https://github.com/emilk/egui>), and `winit`
 (storytold fork), MIT OR Apache-2.0, <https://github.com/storytold/winit>.
 
+PHO Docs bundles the following audited fonts under the SIL Open Font License 1.1 (unmodified
+upstream release binaries; license texts and copyright notices in `packaging/fonts/licenses/`):
+Noto Sans Symbols 2 v2.008, Noto Sans Symbols v2.003, Noto Sans Math v3.000, Noto Sans v2.015
+(Copyright Noto Project Authors), and STIXGeneral v1.1.0 (STIX Fonts v1.1.0, SIL OFL 1.1,
+Reserved Font Name STIX Fonts; STIX is a trademark of IEEE). No Microsoft proprietary fonts or
+GPL/LGPL/AGPL fonts are bundled.
+
 When packaged, PHO Docs bundles LibreOffice/LibreOfficeKit as its processing core, licensed under
 the Mozilla Public License 2.0, <https://www.libreoffice.org/>. At packaging time its licence text,
 MPL-2.0 source-availability notice and third-party component notices are generated into

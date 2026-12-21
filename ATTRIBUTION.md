@@ -9,10 +9,11 @@ notices are generated at packaging time.
 | `apps/pho-docs/`, `crates/ui-egui/`, `scripts/` | P1 Rust scaffold and gate scripts | PHO Docs contributors | MIT OR Apache-2.0 |
 | `docs/*.md`, `sample/p0/`, `spike/p0-lok/` | Project documents, original P0 samples and probe sources | PHO Docs contributors | MIT OR Apache-2.0 |
 | `LICENSE-MIT`, `LICENSE-APACHE` | Standard licence texts | SPDX / the respective licence authors | MIT / Apache-2.0 |
+| `packaging/fonts/` | Bundled audited A6 font set: Noto Sans Symbols 2 v2.008, Noto Sans Symbols v2.003, Noto Sans Math v3.000, Noto Sans v2.015 (notofonts releases) and STIXGeneral v1.1.0 (STIX archive), unmodified; `pho-fonts.conf`, license texts and SHA256SUMS | Noto Project Authors / STIX Fonts contributors (see `packaging/fonts/SOURCE.txt` and `licenses/`) | SIL Open Font License 1.1; STIX Reserved Font Name; no Microsoft/GPL/LGPL/AGPL fonts |
 
-No third-party images, icons, fonts or templates are bundled in P1. The A6 OFL font baseline
-(Noto Sans Symbols 2, Noto Sans Symbols, Noto Sans Math, Noto Sans, STIXGeneral) is cached outside
-this repository and is packaged only in P5 with its licence texts.
+No third-party images, icons or templates are bundled in P1. The A6 font set is now bundled in
+`packaging/fonts/` (P5a, unmodified upstream binaries with license texts, copyright notices,
+reserved-name notices and pinned checksums verified by `scripts/check-fonts.py`).
 
 ## Dependencies
 
