@@ -76,14 +76,20 @@ AutoSave indicator/toggle propagated to session engine and gating SourceChanged 
 AutoSave claim),
 Options Proofing (truthful disabled/no network)/Customize Ribbon (hide non-Home tabs, persisted)/
 Trust Center (local security info), Advanced/Add-ins disabled with reasons, and Read Mode/Focus
-views (read-only canvas/chrome or hidden chrome editable; Outline/Draft/Web/Split disabled P4c3).
+views (read-only canvas/chrome or hidden chrome editable; Outline/Draft were later implemented in P4c3 as bounded read-only views; Web/Split remain disabled P5/P6 blockers).
 P4 slice c2 local adds the vertical ruler from page-height geometry, selection mini toolbar
 (Bold/Italic/Underline/Copy/Cut when LOK emits nonempty TEXT_SELECTION + caret; Copy only in Read
 Mode), plain-text Paste options (rich HTML/RTF still R3-blocked), Word Count dialog from real
 local stats, and a basic Font/Paragraph dialog with verified controls and disabled blockers for
 FontHeight/first-right indent/separate spacing/At least; Page Gaps and Go To Page stay disabled
-with blockers (no total page count/per-page geometry; GoToPage probe no effect); final P4c2
-parity checklist and P4c3 split recorded in UI-PLAN.
+with blockers (no total page count/per-page geometry; GoToPage probe no effect); final P4c2 parity checklist recorded in UI-PLAN. P4 slice c3 closes UI parity with truthful
+bounded read-only Outline View and Draft View (existing SelectAll+State ≤256 KiB extraction,
+explicit Refresh/Exit, no fake heading/click navigation or draft layout; mutually exclusive with
+Read/Focus; ribbon edit chrome hidden), while Web Layout/Side-by-Side/Split stay disabled with
+truthful blockers (split views P5/P6). Final parity matrix in UI-PLAN is the P4c3 closure snapshot;
+docs-only R3 decision memos `docs/R3-NATIVE-PICKER.*` and `docs/R3-RICH-CLIPBOARD.*` record
+native-picker and sanitized rich-clipboard proposals without adding any dependency; P4 gate is
+proposed accepted with documented blockers/debt and probe evidence (human decides P5).
 Remaining debt/blockers: placement restore
 (`Store::in_memory`, upstream R3), blocked LOK dialog-only page Margins, Link/Hyperlink and
 document metadata Properties, absolute FontHeight, first-line/right indent, separate paragraph

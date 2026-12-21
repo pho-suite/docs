@@ -6,7 +6,7 @@
 | Document | Tiếng Việt | English | Read it for |
 |---|---|---|---|
 | Product | [PRODUCT.vi.md](PRODUCT.vi.md) | [PRODUCT.en.md](PRODUCT.en.md) | What the app is, planned features, out of scope, quality criteria |
-| UI plan | [UI-PLAN.vi.md](UI-PLAN.vi.md) | [UI-PLAN.en.md](UI-PLAN.en.md) | Clean-room Word-desktop parity blueprint: screens/states, command groups, panes/dialogs/views, UX behaviours, state matrix, P4a/b1/b2/c1/c2/c3 roadmap, parity checklist and status |
+| UI plan | [UI-PLAN.vi.md](UI-PLAN.vi.md) | [UI-PLAN.en.md](UI-PLAN.en.md) | Clean-room Word-desktop parity blueprint: screens/states, command groups, panes/dialogs/views, UX behaviours, state matrix, P4a/b1/b2/c1/c2/c3 roadmap, parity checklist/closure and status |
 | Architecture | [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md) | [ARCHITECTURE.en.md](ARCHITECTURE.en.md) | Components, flows, storage, decisions A1–A8, tech debt |
 | Security | [SECURITY.vi.md](SECURITY.vi.md) | [SECURITY.en.md](SECURITY.en.md) | Threat model, security invariants, abuse cases |
 | Libraries | [LIBRARIES.vi.md](LIBRARIES.vi.md) | [LIBRARIES.en.md](LIBRARIES.en.md) | Pinned workspace libraries, pin rules, candidates |
@@ -15,6 +15,8 @@
 | P0 spike | [P0-SPIKE.vi.md](P0-SPIKE.vi.md) | [P0-SPIKE.en.md](P0-SPIKE.en.md) | LibreOfficeKit 26.8.3.1 spike results, measurements, findings, open items |
 | SBOM request | [SBOM-REQUEST.vi.md](SBOM-REQUEST.vi.md) | [SBOM-REQUEST.en.md](SBOM-REQUEST.en.md) | Draft request to TDF for component manifest, licence/NOTICE and source-offer information (not sent) |
 | Feature names | — | [feature-names.md](feature-names.md) | Display name and clean-room naming/asset check |
+| R3 native picker memo | [R3-NATIVE-PICKER.vi.md](R3-NATIVE-PICKER.vi.md) | [R3-NATIVE-PICKER.en.md](R3-NATIVE-PICKER.en.md) | Proposed R3 decision memo for native file picker (docs only, no dependency) |
+| R3 rich clipboard memo | [R3-RICH-CLIPBOARD.vi.md](R3-RICH-CLIPBOARD.vi.md) | [R3-RICH-CLIPBOARD.en.md](R3-RICH-CLIPBOARD.en.md) | Proposed R3 decision memo for sanitized rich HTML/RTF clipboard (docs only, no dependency) |
 
 Security reporting policy: [`SECURITY.md`](../SECURITY.md) (English).
 

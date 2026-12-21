@@ -352,8 +352,18 @@
 	Page Gaps	Khoảng cách trang
 	Go To Page	Đi tới trang
 	Font and Paragraph…	Phông chữ và Đoạn…
-	Draft view is planned for P4c3; pinned LibreOfficeKit does not expose a non-interactive draft layout mode and the read-only Text mode fallback is available from the status bar.	Chế độ Nháp dự kiến ở P4c3; LibreOfficeKit được ghim không cung cấp chế độ bố cục nháp phi tương tác và chế độ Đọc văn bản chỉ đọc có sẵn từ thanh trạng thái.
 	Go To Page is disabled: pinned LibreOfficeKit's GoToPage command had no non-interactive document effect (P4c1 probe).	Đi tới trang bị tắt: lệnh GoToPage của LibreOfficeKit được ghim không có tác dụng trên tài liệu khi gọi phi tương tác (thăm dò P4c1).
-	Outline view is planned for P4c3; the Navigation Pane provides a bounded read-only text outline today.	Chế độ Dàn ý dự kiến ở P4c3; pane Điều hướng hiện cung cấp dàn ý chữ chỉ đọc có giới hạn.
 	Page gaps and multi-page indicators are disabled: pinned LibreOfficeKit reports the current page and paper size but not a total page count or per-page layout geometry.	Khoảng cách trang và chỉ báo nhiều trang bị tắt: LibreOfficeKit được ghim báo trang hiện tại và cỡ giấy nhưng không báo tổng số trang hay hình học bố cục từng trang.
 	Page Navigation	Điều hướng trang
+	Bounded read-only text outline from local LOK text (no heading levels or click navigation from pinned LibreOfficeKit).	Dàn ý chữ chỉ đọc có giới hạn từ văn bản LOK local (không có cấp tiêu đề hay điều hướng click từ LibreOfficeKit được ghim).
+	Draft view (read-only)	Chế độ Nháp (chỉ đọc)
+	Exit Draft View	Thoát chế độ Nháp
+	Exit Outline View	Thoát chế độ Dàn ý
+	Outline view (read-only)	Chế độ Dàn ý (chỉ đọc)
+	Read-only bounded text preview; pinned LibreOfficeKit does not expose a non-interactive draft layout mode.	Xem trước chữ chỉ đọc có giới hạn; LibreOfficeKit được ghim không cung cấp chế độ bố cục nháp phi tương tác.
+	Side-by-Side view is deferred to P5/P6: synchronized independent views of one document are not implemented and no half-baked split is shown.	Chế độ Cạnh nhau để P5/P6: chưa làm các chế độ xem độc lập đồng bộ cho một tài liệu và không hiển thị chia đôi dở dang.
+	Split view is deferred to P5/P6: independent synchronized panes for one document are not implemented.	Chế độ Chia đôi để P5/P6: chưa làm các pane độc lập đồng bộ cho một tài liệu.
+	Web Layout is disabled: no distinct web-layout renderer is available in this prototype or pinned LibreOfficeKit; no fake web view is shown.	Web Layout bị tắt: không có renderer bố cục web riêng trong bản thử nghiệm hay LibreOfficeKit được ghim; không hiển thị web view giả.
+	Web Layout	Bố cục Web
+	Side-by-Side	Cạnh nhau
+	Split	Chia đôi

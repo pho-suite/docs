@@ -747,6 +747,8 @@ enum ToolbarAction {
     ToggleReadMode,
     ToggleFocusMode,
     ToggleVerticalRuler,
+    ToggleOutlineView,
+    ToggleDraftView,
     OpenWordCount,
     OpenFontParagraph,
 }
@@ -774,7 +776,7 @@ enum CloseReply {
 }
 
 fn document_shortcuts_blocked(document: &DocumentWindow) -> bool {
-    document.read_only_view || document.word_count_dialog || document.font_paragraph_dialog
+    document.read_only_view || document.outline_view || document.draft_view || document.word_count_dialog || document.font_paragraph_dialog
 }
 
 fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) -> Option<DocAction> {
@@ -820,7 +822,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     let mut window_focus: Option<WindowId> = None;
     let mut tab_request: Option<RibbonTab> = None;
     let mut backstage_request: Option<BackstagePage> = None;
-    let compact_chrome = document.read_only_view || document.focus_mode;
+    let compact_chrome = document.read_only_view || document.focus_mode || document.outline_view || document.draft_view;
     let hidden_tabs = document.prefs.lock().unwrap_or_else(|poison| poison.into_inner()).hidden_tabs.clone();
     let visible_tabs = visible_ribbon_tabs(&hidden_tabs);
     if !visible_tabs.contains(&document.active_tab) {
@@ -847,6 +849,23 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                         ui.ctx().request_repaint();
                     }
                     ui.label(RichText::new(i18n::t("Focus mode")).color(tokens.text_secondary));
+                }
+                if document.outline_view {
+                    if button(ui, i18n::t("Exit Outline View"), Variant::PRIMARY) {
+                        document.outline_view = false;
+                        ui.ctx().request_repaint();
+                    }
+                    ui.label(RichText::new(i18n::t("Outline view (read-only)")).color(tokens.text_secondary));
+                }
+                if document.draft_view {
+                    if button(ui, i18n::t("Exit Draft View"), Variant::PRIMARY) {
+                        document.draft_view = false;
+                        document.fallback_lines.clear();
+                        document.fallback_index = 0;
+                        document.fallback_scroll_to = None;
+                        ui.ctx().request_repaint();
+                    }
+                    ui.label(RichText::new(i18n::t("Draft view (read-only)")).color(tokens.text_secondary));
                 }
             } else {
                 for command in document.qat_commands() {
@@ -1150,7 +1169,11 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
 
     let mut canvas_action: Option<DocAction> = None;
     egui::CentralPanel::default().frame(egui::Frame::new().fill(tokens.surface)).show(ui, |ui| {
-        if document.text_fallback {
+        if document.outline_view {
+            render_outline_view(document, ui);
+        } else if document.draft_view {
+            render_draft_view(document, ui);
+        } else if document.text_fallback {
             render_text_fallback(document, ui);
         } else {
             canvas_action = render_canvas(document, ui);
@@ -2315,6 +2338,8 @@ fn apply_toolbar_action(document: &mut DocumentWindow, action: ToolbarAction, ct
             document.read_only_view = !document.read_only_view;
             if document.read_only_view {
                 document.focus_mode = false;
+                document.outline_view = false;
+                document.draft_view = false;
                 document.close_command_search();
                 document.close_find();
             }
@@ -2324,11 +2349,35 @@ fn apply_toolbar_action(document: &mut DocumentWindow, action: ToolbarAction, ct
             document.focus_mode = !document.focus_mode;
             if document.focus_mode {
                 document.read_only_view = false;
+                document.outline_view = false;
+                document.draft_view = false;
             }
             ctx.request_repaint();
         }
         ToolbarAction::ToggleVerticalRuler => {
             document.toggle_vertical_ruler();
+            ctx.request_repaint();
+        }
+        ToolbarAction::ToggleOutlineView => {
+            if let Err(error) = document.toggle_outline_view() {
+                document.handle_error(error);
+            } else if document.outline_view {
+                document.read_only_view = false;
+                document.focus_mode = false;
+                document.close_command_search();
+                document.close_find();
+            }
+            ctx.request_repaint();
+        }
+        ToolbarAction::ToggleDraftView => {
+            if let Err(error) = document.toggle_draft_view() {
+                document.handle_error(error);
+            } else if document.draft_view {
+                document.read_only_view = false;
+                document.focus_mode = false;
+                document.close_command_search();
+                document.close_find();
+            }
             ctx.request_repaint();
         }
         ToolbarAction::OpenWordCount => {
@@ -2436,6 +2485,8 @@ fn command_active(document: &DocumentWindow, id: CommandId) -> bool {
         CommandId::ReadMode => document.read_only_view,
         CommandId::FocusMode => document.focus_mode,
         CommandId::VerticalRuler => document.vertical_ruler_open,
+        CommandId::OutlineView => document.outline_view,
+        CommandId::DraftView => document.draft_view,
         _ => false,
     }
 }
@@ -2483,6 +2534,8 @@ fn toolbar_action_for_command(id: CommandId) -> Option<ToolbarAction> {
         CommandId::ReadMode => ToolbarAction::ToggleReadMode,
         CommandId::FocusMode => ToolbarAction::ToggleFocusMode,
         CommandId::VerticalRuler => ToolbarAction::ToggleVerticalRuler,
+        CommandId::OutlineView => ToolbarAction::ToggleOutlineView,
+        CommandId::DraftView => ToolbarAction::ToggleDraftView,
         CommandId::WordCountDialog => ToolbarAction::OpenWordCount,
         CommandId::FontParagraphDialog => ToolbarAction::OpenFontParagraph,
         CommandId::ZoomOut => ToolbarAction::ZoomOut,
@@ -2891,6 +2944,57 @@ fn mini_toolbar_state(document: &DocumentWindow, canvas_rect: egui::Rect, ctx: &
     );
     let rect = egui::Rect::from_min_size(pos, egui::vec2(entries.len() as f32 * 78.0 + 24.0, 34.0));
     Some(MiniToolbarState { pos, rect, entries })
+}
+
+fn render_outline_view(document: &mut DocumentWindow, ui: &mut Ui) {
+    let tokens = theme::tokens(ui);
+    ui.add_space(theme::spacing::SM);
+    ui.horizontal(|ui| {
+        ui.heading(i18n::t("Outline View"));
+        if button(ui, i18n::t("Refresh"), Variant::GHOST)
+            && let Err(error) = document.refresh_navigation_outline()
+        {
+            document.handle_error(error);
+        }
+    });
+    ui.label(
+        RichText::new(i18n::t(
+            "Bounded read-only text outline from local LOK text (no heading levels or click navigation from pinned LibreOfficeKit).",
+        ))
+        .color(tokens.text_secondary),
+    );
+    if document.nav_truncated {
+        ui.label(RichText::new(i18n::t("Outline truncated at the 256 KiB text cap.")).color(tokens.text_secondary));
+    }
+    ui.separator();
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        if document.nav_outline.is_empty() {
+            ui.label(RichText::new(i18n::t("The document has no text.")).color(tokens.text_secondary));
+        }
+        for (index, line) in document.nav_outline.iter().enumerate() {
+            ui.label(RichText::new(format!("{}. {line}", index + 1)).color(tokens.text_primary));
+        }
+    });
+}
+
+fn render_draft_view(document: &DocumentWindow, ui: &mut Ui) {
+    let tokens = theme::tokens(ui);
+    ui.add_space(theme::spacing::SM);
+    ui.heading(i18n::t("Draft View"));
+    ui.label(
+        RichText::new(i18n::t("Read-only bounded text preview; pinned LibreOfficeKit does not expose a non-interactive draft layout mode."))
+            .color(tokens.text_secondary),
+    );
+    ui.separator();
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(ui, 20.0, document.fallback_lines.len(), |ui, row_range| {
+        if document.fallback_lines.is_empty() {
+            ui.label(RichText::new(i18n::t("The document has no text.")).color(tokens.text_secondary));
+        }
+        for index in row_range {
+            let line = &document.fallback_lines[index];
+            ui.label(RichText::new(format!("{}. {line}", index + 1)).color(tokens.text_primary));
+        }
+    });
 }
 
 fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction> {
@@ -4382,8 +4486,8 @@ mod tests {
         let _ = apply_toolbar_action(document, ToolbarAction::ToggleFocusMode, &ctx);
         assert!(!document.focus_mode && !document.read_only_view);
         assert!(matches!(
-            crate::commands::command_availability(CommandId::OutlineView, crate::commands::CommandState::for_document(document)),
-            Availability::Disabled(reason) if reason.contains("P4c3")
+            crate::commands::command_availability(CommandId::SideBySideView, crate::commands::CommandState::for_document(document)),
+            Availability::Disabled(reason) if reason.contains("P5/P6")
         ));
         let _ = apply_toolbar_action(document, ToolbarAction::ToggleFocusMode, &ctx);
         assert!(document.focus_mode);
@@ -4501,8 +4605,50 @@ mod tests {
         assert!(document_shortcuts_blocked(document));
         document.read_only_view = false;
         assert!(matches!(command_availability(CommandId::GoToPage, state), Availability::Disabled(reason) if reason.contains("GoToPage")));
-        assert!(matches!(command_availability(CommandId::OutlineView, state), Availability::Disabled(reason) if reason.contains("P4c3")));
-        assert!(matches!(command_availability(CommandId::DraftView, state), Availability::Disabled(reason) if reason.contains("P4c3")));
+        assert!(matches!(command_availability(CommandId::WebLayout, state), Availability::Disabled(reason) if reason.contains("Web Layout")));
+        assert!(matches!(command_availability(CommandId::SideBySideView, state), Availability::Disabled(reason) if reason.contains("P5/P6")));
+        assert!(matches!(command_availability(CommandId::SplitView, state), Availability::Disabled(reason) if reason.contains("P5/P6")));
+        drop(workspace);
+    }
+
+    #[test]
+    fn p4c3_outline_and_draft_views_are_bounded_read_only_and_web_split_stay_blocked() {
+        let dir = TestDir::new("p4c3-views");
+        let mut workspace = Workspace::new(None, Some(dir.config()));
+        let doc = dir.user_doc("p4c3.odt", source_bytes());
+        let id = workspace.open_path(&doc).unwrap_or_else(|error| panic!("open: {error}"));
+        let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        let ctx = egui::Context::default();
+        let input =
+            egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 700.0))), ..Default::default() };
+
+        let _ = apply_toolbar_action(document, ToolbarAction::ToggleOutlineView, &ctx);
+        assert!(document.outline_view && !document.draft_view && !document.read_only_view);
+        assert!(command_active(document, CommandId::OutlineView));
+        assert!(document_shortcuts_blocked(document));
+        let mut output = ctx.run_ui(input.clone(), |ui| render_outline_view(document, ui));
+        output.textures_delta.clear();
+        let _ = apply_toolbar_action(document, ToolbarAction::ToggleOutlineView, &ctx);
+        assert!(!document.outline_view);
+
+        let _ = apply_toolbar_action(document, ToolbarAction::ToggleDraftView, &ctx);
+        assert!(document.draft_view && !document.outline_view);
+        assert!(command_active(document, CommandId::DraftView));
+        let mut output = ctx.run_ui(input.clone(), |ui| render_draft_view(document, ui));
+        output.textures_delta.clear();
+        let _ = apply_toolbar_action(document, ToolbarAction::ToggleReadMode, &ctx);
+        assert!(document.read_only_view && !document.draft_view, "Read Mode clears Draft view");
+        let _ = apply_toolbar_action(document, ToolbarAction::ToggleReadMode, &ctx);
+        assert!(!document.read_only_view);
+        let _ = apply_toolbar_action(document, ToolbarAction::ToggleDraftView, &ctx);
+        assert!(document.draft_view);
+        let _ = apply_toolbar_action(document, ToolbarAction::ToggleDraftView, &ctx);
+        assert!(!document.draft_view && document.fallback_lines.is_empty());
+
+        let state = CommandState::for_document(document);
+        assert!(matches!(command_availability(CommandId::WebLayout, state), Availability::Disabled(reason) if reason.contains("Web Layout")));
+        assert!(matches!(command_availability(CommandId::SideBySideView, state), Availability::Disabled(reason) if reason.contains("P5/P6")));
+        assert!(matches!(command_availability(CommandId::SplitView, state), Availability::Disabled(reason) if reason.contains("P5/P6")));
         drop(workspace);
     }
 

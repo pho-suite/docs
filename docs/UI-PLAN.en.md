@@ -100,7 +100,7 @@ never a fake toggle.
 | ED-11 | Navigation/task pane dock | **P4a** left Navigation Pane, right Styles Pane; comments/other dock panes **P4c** |
 | ED-12 | Scroll bar | **P4a** canvas scroll area; page-aware scroll/page navigation disabled blocker **P4c2** (GoToPage probe had no non-interactive effect) |
 | ED-13 | Status bar | **P4a** local status, page/word counts (when LOK emits), language toggle, dirty; **P4b2** characters (when LOK emits), AccessKit Text mode indicator/toggle, persisted language; selection count and proofing status disabled blocker **P4c3** because pinned LOK exposes no proofing/selection-count callback |
-| ED-14 | View shortcuts | **P4c1** Read Mode (read-only canvas/chrome) and Focus (hide ribbon/panes, editable) in View > Views; Outline/Draft/Web/Split deferred **P4c3** with truthful disabled reasons |
+| ED-14 | View shortcuts | **P4c1** Read Mode (read-only canvas/chrome) and Focus (hide ribbon/panes, editable) in View > Views; Outline/Draft implemented **P4c3** as bounded read-only text views; Web/Side-by-Side/Split disabled with P5/P6 blockers |
 | ED-15 | Zoom slider / fit controls | **P4a** zoom in/out/reset via Home/View/status; **P4b2** status zoom slider (50–300%, logarithmic) and Page Width/Fit Page/100% presets computed from real canvas size |
 | ED-16 | Collaboration presence | Out-of-scope real-time collab; local multi-window/window menu only; cloud presence **disabled/omitted** with reason |
 
@@ -166,13 +166,13 @@ Paste options/mini toolbar/formatting marks menu/ruler context are **P4c** with 
 |---|---|
 | VW-01 Print Layout | **P4a** default tile canvas |
 | VW-02 Read Mode | **P4c1** read-only tile canvas view with chrome hidden, input/context-menu/palette blocked, explicit Exit Read Mode |
-| VW-03 Web Layout | **P4c3** if a distinct renderer can be truthful; otherwise disabled |
-| VW-04 Outline | **P4c3** disabled reason; Navigation Pane provides bounded read-only text outline, bounded Outline view deferred |
-| VW-05 Draft | **P4c3** disabled reason; read-only Text mode fallback available from status bar |
+| VW-03 Web Layout | **Disabled truthful blocker (P4c3 closure):** no distinct web-layout renderer in this prototype/pinned LOK; Web Layout command disabled, no fake web view |
+| VW-04 Outline | **P4c3 implemented (truthful minimal):** View > Outline View shows bounded read-only text outline from SelectAll+State ≤256 KiB with Refresh and explicit Exit; no heading levels or click navigation (pinned LOK lacks heading state) |
+| VW-05 Draft | **P4c3 implemented (truthful minimal):** View > Draft View shows bounded read-only text preview; pinned LOK exposes no non-interactive draft layout mode; explicit Exit |
 | VW-06 Focus | **P4c1** hides ribbon/QAT/panes while keeping canvas editable and explicit Exit Focus |
 | VW-07 Immersive Reader | Not copied as vendor mode; local read-aid/accessibility mode can be evaluated **later**, disabled reason until then |
-| VW-08 Side-by-Side | **P4c3/later** using multi-window or two-pane layout; disabled before |
-| VW-09 Split | **P4c3/later**; disabled before |
+| VW-08 Side-by-Side | **Disabled blocker deferred P5/P6:** synchronized independent views of one document not implemented; command disabled, no half-baked split |
+| VW-09 Split | **Disabled blocker deferred P5/P6:** independent synchronized panes for one document not implemented; command disabled |
 
 ### 2.8 Review, collaboration and permission states
 
@@ -437,8 +437,8 @@ any surfaced placeholder command is disabled with a P4c/out-of-scope reason.
 - **Views:** Read Mode (read-only tile view, chrome hidden; drag-selection, Ctrl+C, Ctrl+A and
   context-menu Copy/Select All stay available; typing/IME/paste/key editing, formatting, palette
   and find are blocked; explicit Exit Read Mode) and Focus (ribbon/QAT/panes hidden, canvas remains
-  editable, explicit Exit Focus) in View > Views; Outline/Draft disabled with P4c3 reasons;
-  Web/Split remain P4c3. No fake layout modes.
+  editable, explicit Exit Focus) in View > Views; Outline/Draft were later implemented in P4c3 as bounded read-only views;
+  Web/Side-by-Side/Split remain disabled P5/P6 blockers. No fake layout modes.
 - **Acceptance:** versions tests cover permissions, cap per doc/total, mtime prune with kept new
   snapshot and unrelated files, prune error surface, mixed-case extensions, stable FNV key vector,
   zero-byte/large skip, non-UTF-8/long names, symlink/traversal/protected-parent rejection,
@@ -473,24 +473,25 @@ any surfaced placeholder command is disabled with a P4c/out-of-scope reason.
 - **Truthful blockers/P4c3 split (P4c2):** Page Gaps/multi-page indicators disabled because pinned
   LOK reports current page/paper size but not total page count/per-page geometry; Go To Page
   disabled because GoToPage probe had no non-interactive effect; Outline View and Draft View
-  disabled with P4c3 reasons (Text mode fallback remains available from status bar); Web Layout/
-  Side-by-Side/Split, References/Review depth, editable Properties, Styles manage, richer Print
-  preview, native pickers, extra panes/dialogs/contextual tabs and Mailings are P4c3/blockers,
-  never fake.
-- **Final parity checklist (P4c2 snapshot, per UI-PLAN research groups):**
+  disabled with P4c3 reasons (Text mode fallback remains available from status bar); Web Layout/Side-by-Side/Split disabled with truthful blockers (split views P5/P6); remaining
+  blockers/out-of-scope (References/Review depth, editable Properties, Styles manage, richer Print
+  preview, native pickers, extra panes/dialogs/contextual tabs, Mailings) are documented, never fake.
+- **Final parity checklist (P4c3 closure snapshot, per UI-PLAN research groups):**
   - Tabs: Home (font/paragraph/combo/verified dialog, styles gallery, editing/clipboard plain text,
     undo/redo, quick zoom) implemented subset; Insert (Page Break, Table, Picture) implemented,
     Cover/Blank/Link blocked; Layout (Orientation, Size) implemented, Margins blocked, Columns/
-    Breaks/Hyphenation P4c3; References all probe-disabled; Review Word Count implemented, spelling/
-    comments/track changes probe-disabled; View (panes, Ruler, Vertical Ruler, Zoom, Read/Focus)
-    implemented, Page Gaps/Go To Page blocked, Outline/Draft/Web/Split P4c3; contextual tabs
-    modeled but disabled (no object-selection callback).
+    Breaks/Hyphenation P5/P6/blockers; References all probe-disabled; Review Word Count implemented,
+    spelling/comments/track changes probe-disabled; View (panes, Ruler, Vertical Ruler, Zoom,
+    Read/Focus/Outline/Draft) implemented in P4c2/P4c3, Page Gaps/Go To Page blocked, Web/Side-by-
+    Side/Split disabled P5/P6 blockers; contextual tabs modeled but disabled (no object-selection
+    callback).
   - Panes: Navigation Pane (bounded outline) and Styles Pane (built-in apply) implemented; manage
     styles blocked; other research panes P4c3.
   - Dialogs: Insert Table/Picture, recovery, unsaved close, Word Count, basic Font and Paragraph
     implemented; full Styles dialog/P4c3, Tabs/Borders/Shading/Paper-margins blocked.
-  - Views: Print Layout default, Read Mode and Focus implemented; Outline/Draft/Web/Side-by-Side/
-    Split disabled P4c3/blockers.
+  - Views: Print Layout default, Read Mode, Focus, Outline (bounded read-only text outline) and
+    Draft (bounded read-only text preview) implemented; Web Layout, Side-by-Side and Split disabled
+    with truthful blockers (P5/P6 for split views), no fake modes.
   - Backstage/Options: New/Open/Recent/Info/Save/Save As/Print/Export PDF/Options implemented as
     documented; Version History local snapshots implemented; Properties/metadata blocked; Options
     General/Display/Save/Language/Keyboard+QAT/Proofing/Customize Ribbon/Trust Center implemented,
@@ -502,13 +503,23 @@ any surfaced placeholder command is disabled with a P4c/out-of-scope reason.
   errors, language/theme/accessibility), real LO smoke for every new schema, and no network/cloud/
   add-in/macro/AI fake behavior.
 
-### P4 slice c3 — remaining deferred parity (planned/blockers)
-- References/Review depth only if a non-interactive strict command is verified later (TOC,
-  footnote/endnote, comments, track changes, proofing, compare/restrict); editable document
-  properties, Styles management, richer Print preview/page thumbnails, native pickers (R3
-  dependency if needed), full Styles/Tabs/Borders/Shading dialogs, page gaps/multi-page views,
-  Columns/Breaks/Design presets, Go To/page navigation, Outline/Draft/Web/Side-by-Side/Split views,
-  extra panes/dialogs/contextual tabs; Mailings local-first policy and Developer out-of-scope.
+### P4 slice c3 — UI parity closure (implemented views + blockers; P4 gate proposal)
+- **Outline View & Draft View (P4c3 implemented):** View > Views > Outline View and Draft View are
+  bounded read-only text views: Outline uses the same limited SelectAll+State ≤256 KiB extraction
+  as the Navigation Pane with Refresh and explicit Exit (no heading levels/click navigation from
+  pinned LOK); Draft shows a bounded read-only text preview with explicit Exit (no fake draft
+  layout engine). Both hide ribbon/QAT edit controls while active; Read Mode/Focus clear them.
+- **Web Layout / Side-by-Side / Split (disabled truthful blockers):** Web Layout disabled because
+  no distinct web-layout renderer exists; Side-by-Side and Split disabled and deferred to P5/P6
+  because synchronized independent views/panes are not implemented (no half-baked split).
+- **Final parity matrix above is the P4c3 closure snapshot:** implemented / disabled truthful +
+  blocker / out-of-scope local-first / planned P5-P6 statuses are recorded per research group.
+  Remaining R3-dependent unlocks: native file picker (`R3-NATIVE-PICKER.*` memo), sanitized rich
+  HTML/RTF clipboard (`R3-RICH-CLIPBOARD.*` memo), OS printer dialog; remaining pinned-LOK blockers:
+  References/Review commands, editable properties, Styles manage, page margins/link, FontHeight/
+  first-right indent/separate spacing, page gaps/Go To/selection count/proofing, Cover/Blank/
+  Format Painter. P4 gate proposal: **accepted with documented blockers/debt and probe evidence**
+  (human decision; P5 not opened by this slice).
 
 ### Phase mapping to research
 - **Phase A (Core Editor):** P4a foundation + New/Styles/Navigation/Page Break/Print preview;

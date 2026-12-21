@@ -82,6 +82,9 @@ mod tests {
         assert_eq!(t("Page Gaps"), "Khoảng cách trang");
         assert_eq!(t("Go To Page"), "Đi tới trang");
         assert_eq!(t("Page Navigation"), "Điều hướng trang");
+        assert_eq!(t("Web Layout"), "Bố cục Web");
+        assert_eq!(t("Side-by-Side"), "Cạnh nhau");
+        assert_eq!(t("Split"), "Chia đôi");
         assert!(set_language("en"));
     }
 }

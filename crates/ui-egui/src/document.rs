@@ -552,6 +552,8 @@ pub(crate) struct DocumentWindow {
     pub(crate) ribbon_collapsed: bool,
     pub(crate) read_only_view: bool,
     pub(crate) focus_mode: bool,
+    pub(crate) outline_view: bool,
+    pub(crate) draft_view: bool,
     pub(crate) font_paragraph_dialog: bool,
     pub(crate) word_count_dialog: bool,
     pub(crate) has_text_selection: bool,
@@ -669,6 +671,8 @@ impl DocumentWindow {
             ribbon_collapsed: false,
             read_only_view: false,
             focus_mode: false,
+            outline_view: false,
+            draft_view: false,
             font_paragraph_dialog: false,
             word_count_dialog: false,
             has_text_selection: false,
@@ -1343,7 +1347,7 @@ impl DocumentWindow {
     /// Loads document text into the AccessKit text fallback view. The bounded State read may
     /// return a truncated prefix (accepted for read-only fallback); SelectAll is always collapsed
     /// and the last known caret position is restored with a mouse click when available.
-    pub(crate) fn load_text_fallback(&mut self) -> Result<(), EngineError> {
+    fn read_bounded_document_text(&mut self) -> Result<(String, bool), EngineError> {
         let restore_caret = self.caret_position;
         self.send_command(".uno:SelectAll", None)?;
         let read = self.read_selection();
@@ -1352,13 +1356,53 @@ impl DocumentWindow {
             let _ = self.send_mouse(MouseEventKind::ButtonDown, x, y, 1, 0, 0);
             let _ = self.send_mouse(MouseEventKind::ButtonUp, x, y, 1, 0, 0);
         }
-        let (text, _truncated) = read?;
+        let (text, truncated) = read?;
         collapse?;
+        Ok((text, truncated))
+    }
+
+    pub(crate) fn load_text_fallback(&mut self) -> Result<(), EngineError> {
+        let (text, _truncated) = self.read_bounded_document_text()?;
         self.fallback_lines = fallback_lines_from_text(&text);
         self.fallback_index = 0;
         self.fallback_scroll_to = Some(0);
         self.text_fallback = true;
+        self.outline_view = false;
+        self.draft_view = false;
         self.needs_paint = true;
+        Ok(())
+    }
+
+    /// Toggles the read-only bounded text Draft view; no fake layout is claimed.
+    pub(crate) fn toggle_draft_view(&mut self) -> Result<(), EngineError> {
+        if self.draft_view {
+            self.draft_view = false;
+            self.fallback_lines.clear();
+            self.fallback_index = 0;
+            self.fallback_scroll_to = None;
+            return Ok(());
+        }
+        let (text, _truncated) = self.read_bounded_document_text()?;
+        self.fallback_lines = fallback_lines_from_text(&text);
+        self.fallback_index = 0;
+        self.fallback_scroll_to = Some(0);
+        self.draft_view = true;
+        self.outline_view = false;
+        self.text_fallback = false;
+        self.needs_paint = true;
+        Ok(())
+    }
+
+    /// Toggles the bounded read-only Outline view (truthful text outline, no fake heading jump).
+    pub(crate) fn toggle_outline_view(&mut self) -> Result<(), EngineError> {
+        if self.outline_view {
+            self.outline_view = false;
+            return Ok(());
+        }
+        self.refresh_navigation_outline()?;
+        self.outline_view = true;
+        self.draft_view = false;
+        self.text_fallback = false;
         Ok(())
     }
 
@@ -1659,16 +1703,7 @@ impl DocumentWindow {
     /// collapse/restore caret). LOK exposes no heading-jump callback here, so this is a truthful
     /// read-only text outline rather than fake navigation.
     pub(crate) fn refresh_navigation_outline(&mut self) -> Result<(), EngineError> {
-        let restore_caret = self.caret_position;
-        self.send_command(".uno:SelectAll", None)?;
-        let read = self.read_selection();
-        let collapse = self.send_key(KeyEventKind::KeyInput, 0x0402, false, 0).and_then(|_| self.send_key(KeyEventKind::KeyUp, 0x0402, false, 0));
-        if let Some((x, y)) = restore_caret {
-            let _ = self.send_mouse(MouseEventKind::ButtonDown, x, y, 1, 0, 0);
-            let _ = self.send_mouse(MouseEventKind::ButtonUp, x, y, 1, 0, 0);
-        }
-        let (text, truncated) = read?;
-        collapse?;
+        let (text, truncated) = self.read_bounded_document_text()?;
         self.nav_outline = outline_lines_from_text(&text);
         self.nav_truncated = truncated;
         self.nav_loaded = true;
