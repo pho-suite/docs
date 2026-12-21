@@ -241,23 +241,29 @@ no snapshot creation, and cached-LO smoke remains green (`BRIDGE LOK SMOKE PASS`
 snapshot copying, existing snapshot files/names, state directories, local Preferences/Options
 values (autosave, hidden ribbon tabs) and probe commands; the research pack remains external
 behavioural context only; (2) `crates/ui-egui/src/versions.rs` validates the absolute document path
-(no `./..`/control, allowed ODT/DOCX/RTF/TXT extension), creates only app-owned snapshot files under
+(OS bytes, no `./..`/control, case-insensitive ODT/DOCX/RTF/TXT extension), hashes document keys with
+stable FNV-1a over OS path bytes (non-UTF-8 names supported), creates only app-owned snapshot files under
 `<state>/pho-docs/versions/doc-<hash>/` (Unix 0700 dir/0600 files, create_new/O_EXCL, 64 MiB/file,
 regular no-symlink + post-open device/inode check, immutable names), rejects symlink/traversal/
 control snapshot selections, never follows state/versions symlinks, and keeps restore-as-copy
-inside the source document's parent with a generated unique name via create_new (no overwrite of
-existing user files even after SourceChanged; never writes into `<state>/pho-docs` or
-`<state>/pho-docs-new`). Pruning removes only oldest files matching the app-owned snapshot naming
+inside the source document's canonical parent (canonical state/protected dirs rechecked; relative
+or symlinked parents resolved) with a generated unique UTF-8-boundary-truncated <=255-byte name via
+create_new (no overwrite of existing user files even after SourceChanged; never writes into
+`<state>/pho-docs` or `<state>/pho-docs-new`). Zero-byte sources are allowed; sources above 64 MiB
+are skipped with a non-error status note; explicit snapshot is disabled while the document is dirty
+so only the saved file is captured; prune orders by mtime and excludes the just-created snapshot
+(cleanup failure is a status warning while the snapshot remains). Pruning removes only oldest files matching the app-owned snapshot naming
 pattern inside the versions directory (per-document 10, total 50); unrelated files are untouched.
 Options persist autosave/hidden non-Home tabs through the same private 0600 state file with
 save-before-commit rollback; Customize Ribbon can never hide Home. No new dependency, network,
 shell, unsafe, or fake remote feature; C++ bridge allowlist is unchanged (probe harness was a
 temporary local tool, not shipped); (3) data safety: snapshots are created only on user Save/Save
 As or explicit Info request, never on autosave/discard; restore never modifies the original and
-opens a sibling copy; autosave off stops only new recovery drafts while SourceChanged safety draft
-handling remains; disabled references/review/styles/cover/blank/format-painter commands remain
+opens a sibling copy; autosave preference is propagated to the engine session and gates all new
+recovery drafts including the SourceChanged path; disabled references/review/styles/cover/blank/format-painter commands remain
 disabled with probe blocker reasons; (4) tests cover versions permissions/caps/per-doc/total prune/
 unrelated file preservation/symlink/traversal/restore-copy after SourceChanged/unique copies, state
-autosave/hidden-tab roundtrip, UI Save snapshot/autosave off-on/Read-Focus exclusivity/hidden tabs/
-Options truthful pages, command search/registry reasons and cached-LO smoke remains green; full
+autosave/hidden-tab roundtrip, UI Save snapshot/dirty guard/autosave off-on and SourceChanged off/Read-Focus exclusivity and
+Read copy/select-all rules/hidden tabs/Options truthful pages/vi view labels, command search/registry
+reasons and cached-LO smoke remains green; full
 `security-check.sh` passes. Update this section after every review and at the quarterly review.

@@ -1445,9 +1445,24 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
                 );
                 if document.is_untitled() {
                     ui.label(RichText::new(i18n::t("Save As this new document before creating or restoring snapshots.")).color(tokens.text_secondary));
-                } else if button(ui, i18n::t("Create snapshot"), Variant::PRIMARY) {
+                } else if document.is_dirty() {
+                    let note = i18n::t("Save the document first; snapshots capture the saved file on disk.");
+                    ui.label(RichText::new(note).color(tokens.text_secondary));
+                    let disabled = ui.add_enabled_ui(false, |ui| button(ui, i18n::t("Create snapshot of saved file"), Variant::PRIMARY));
+                    disabled.response.on_hover_text(note);
+                } else if document.can_create_snapshot()
+                    && button(ui, i18n::t("Create snapshot of saved file"), Variant::PRIMARY)
+                {
                     match versions::create_snapshot(&snapshot_root, &snapshot_doc) {
-                        Ok(snapshot) => document.status = Some(i18n::tf("Version snapshot created: {name}", &[("name", &snapshot.file_name)])),
+                        Ok(versions::SnapshotOutcome::Created { info, cleanup_warning }) => {
+                            document.status = Some(match cleanup_warning {
+                                Some(detail) => i18n::tf("Version snapshot created, but cleanup failed: {detail}", &[("detail", &detail)]),
+                                None => i18n::tf("Version snapshot created: {name}", &[("name", &info.file_name)]),
+                            });
+                        }
+                        Ok(versions::SnapshotOutcome::SkippedLarge { .. }) => {
+                            document.status = Some(i18n::t("Version snapshot skipped: file is larger than the 64 MiB snapshot cap.").to_owned());
+                        }
                         Err(error) => {
                             document.dialog = Some(Notice { title: i18n::t("Version snapshot failed").to_owned(), body: error });
                         }
@@ -2691,8 +2706,7 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction
             || document.dialog.is_some()
             || document.action_panel.is_some()
             || document.insert_panel.is_some()
-            || document.command_search_open
-            || document.read_only_view;
+            || document.command_search_open;
         if !blocked {
             doc_action = process_canvas_input(document, ui, rect);
         }
@@ -2713,9 +2727,10 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction
             response.request_focus();
         }
         let mut menu_action: Option<ToolbarAction> = None;
-        if !document.read_only_view {
-            response.context_menu(|ui| {
-                ui.label(RichText::new(i18n::t("Clipboard")).strong());
+        let read_only = document.read_only_view;
+        response.context_menu(|ui| {
+            ui.label(RichText::new(i18n::t("Clipboard")).strong());
+            if !read_only {
                 if button(ui, i18n::t("Cut"), Variant::GHOST) {
                     menu_action = Some(ToolbarAction::Cut);
                 }
@@ -2725,11 +2740,13 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction
                 if button(ui, i18n::t("Paste"), Variant::GHOST) {
                     menu_action = Some(ToolbarAction::Paste);
                 }
-                if button(ui, i18n::t("Select All"), Variant::GHOST) {
-                    menu_action = Some(ToolbarAction::SelectAll);
-                }
-            });
-        }
+            } else if button(ui, i18n::t("Copy"), Variant::GHOST) {
+                menu_action = Some(ToolbarAction::Copy);
+            }
+            if button(ui, i18n::t("Select All"), Variant::GHOST) {
+                menu_action = Some(ToolbarAction::SelectAll);
+            }
+        });
         if let Some(action) = menu_action {
             let result = apply_toolbar_action(document, action, &ctx);
             if result.is_some() {
@@ -2740,15 +2757,30 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction
     doc_action
 }
 
+fn shortcut_allowed_in_view(read_only: bool, command: CommandId) -> bool {
+    !read_only || matches!(command, CommandId::Copy | CommandId::SelectAll)
+}
+
 fn process_canvas_input(document: &mut DocumentWindow, ui: &mut Ui, rect: egui::Rect) -> Option<DocAction> {
+    let read_only = document.read_only_view;
     let events = ui.input(|input| input.events.clone());
-    let shortcut = ui.input_mut(|input| crate::commands::SHORTCUT_COMMANDS.iter().copied().find(|command| consume_shortcut(input, *command)));
+    let shortcut = ui.input_mut(|input| {
+        crate::commands::SHORTCUT_COMMANDS
+            .iter()
+            .copied()
+            .find(|command| shortcut_allowed_in_view(read_only, *command) && consume_shortcut(input, *command))
+    });
     if let Some(command) = shortcut {
         return toolbar_action_for_command(command).and_then(|action| apply_toolbar_action(document, action, ui.ctx()));
     }
 
     for event in events {
         if find_owns_canvas_event(document, &event) {
+            continue;
+        }
+        // Read Mode keeps pointer selection (drag) and Copy/Select All shortcuts, but blocks
+        // text/IME/paste/key editing and formatting input.
+        if read_only && !matches!(&event, egui::Event::PointerButton { pos, .. } if rect.contains(*pos)) {
             continue;
         }
         if let egui::Event::Key { key, pressed: true, modifiers, .. } = &event {
@@ -4086,6 +4118,40 @@ mod tests {
         assert!(document.focus_mode);
         let _ = apply_toolbar_action(document, ToolbarAction::ToggleFocusMode, &ctx);
         assert!(!document.focus_mode);
+        drop(workspace);
+    }
+
+    #[test]
+    fn p4c1_review_dirty_snapshot_guard_autosave_off_source_changed_and_readonly_copy_rules() {
+        let dir = TestDir::new("p4c1-review");
+        let state_root = dir.path().join("state");
+        let mut workspace = Workspace::new(None, Some(dir.config()));
+        let path = dir.user_doc("review.odt", source_bytes());
+        let id = workspace.open_path(&path).unwrap_or_else(|error| panic!("open: {error}"));
+        let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        assert!(document.can_create_snapshot(), "clean saved document can create a snapshot");
+        document.insert_text("dirty edit").unwrap_or_else(|error| panic!("edit: {error}"));
+        assert!(!document.can_create_snapshot(), "dirty document must not silently snapshot the stale saved file");
+        document.save().unwrap_or_else(|error| panic!("save: {error}"));
+        assert!(document.can_create_snapshot());
+        assert_eq!(versions::list_snapshots(&state_root, &path).len(), 1);
+
+        assert!(shortcut_allowed_in_view(true, CommandId::Copy));
+        assert!(shortcut_allowed_in_view(true, CommandId::SelectAll));
+        assert!(!shortcut_allowed_in_view(true, CommandId::Cut));
+        assert!(!shortcut_allowed_in_view(true, CommandId::Paste));
+        assert!(!shortcut_allowed_in_view(true, CommandId::Bold));
+        assert!(shortcut_allowed_in_view(false, CommandId::Cut));
+
+        // AutoSave off also suppresses the SourceChanged safety draft and says so truthfully.
+        let mut status = None;
+        update_preferences(&workspace.prefs, Some(&state_root), &mut status, |next| next.autosave = false);
+        document.mark_edited();
+        fs::write(&path, b"changed-externally").unwrap_or_else(|error| panic!("{error}"));
+        let error = document.save().err().unwrap_or_else(|| panic!("save must refuse SourceChanged"));
+        let notice = document.handle_error(error);
+        assert!(!document.recovery_draft_exists(), "AutoSave off must not create a new recovery draft");
+        assert!(notice.body.contains("local AutoSave is off"), "{}", notice.body);
         drop(workspace);
     }
 

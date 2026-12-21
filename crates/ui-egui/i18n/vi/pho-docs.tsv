@@ -294,14 +294,13 @@
 	AutoSave: On	Tự lưu: Bật
 	Check spelling and grammar while typing	Kiểm tra chính tả và ngữ pháp khi gõ
 	Comments are disabled: pinned LibreOfficeKit exposes no non-interactive comment insertion command (P4c1 probe).	Bình luận bị tắt: LibreOfficeKit được ghim không có lệnh chèn bình luận phi tương tác (thăm dò P4c1).
-	Create snapshot	Tạo ảnh chụp
 	Disabled: pinned LibreOfficeKit exposes no working non-interactive command (P4c1 probe showed no document effect).	Bị tắt: LibreOfficeKit được ghim không có lệnh phi tương tác hoạt động (thăm dò P4c1 không thấy tác dụng trên tài liệu).
 	Draft view is planned for P4c2; pinned LibreOfficeKit does not expose a non-interactive draft layout mode.	Chế độ Nháp dự kiến ở P4c2; LibreOfficeKit được ghim không cung cấp chế độ bố cục nháp phi tương tác.
 	Enable local recovery autosave	Bật tự lưu khôi phục cục bộ
-	Exit Focus	Thoát Focus
+	Exit Focus	Thoát Tiêu điểm
 	Exit Read Mode	Thoát chế độ Đọc
 	Export format: PDF (implemented). Other export formats and options are planned for P4c2.	Định dạng xuất: PDF (đã hỗ trợ). Các định dạng và tùy chọn xuất khác dự kiến ở P4c2.
-	Focus mode	Chế độ Focus
+	Focus mode	Chế độ Tiêu điểm
 	Footnote and endnote insertion is disabled: pinned LibreOfficeKit exposes interactive-dialog-only commands with no non-interactive schema (P4c1 probe).	Chèn chú thích cuối trang/cuối tài liệu bị tắt: LibreOfficeKit được ghim chỉ có lệnh dialog tương tác, không có schema phi tương tác (thăm dò P4c1).
 	Home stays visible; tab changes apply to open document windows and are saved locally.	Tab Home luôn hiện; thay đổi tab áp dụng cho các cửa sổ tài liệu đang mở và được lưu cục bộ.
 	Local proofing is unavailable: no offline dictionary engine is wired and network proofing is never used.	Kiểm tra chính tả cục bộ không khả dụng: chưa nối engine từ điển ngoại tuyến và không bao giờ dùng kiểm tra qua mạng.
@@ -329,3 +328,14 @@
 	Version snapshot failed	Tạo ảnh chụp phiên bản thất bại
 	Visible ribbon tabs	Tab dải lệnh hiển thị
 	{size} bytes	{size} byte
+	Views	Dạng xem
+	Read Mode	Chế độ Đọc
+	Focus	Tiêu điểm
+	Outline View	Dạng xem Dàn ý
+	Draft View	Dạng xem Nháp
+	Save the document first; snapshots capture the saved file on disk.	Hãy lưu tài liệu trước; ảnh chụp chỉ lấy tệp đã lưu trên đĩa.
+	Create snapshot of saved file	Tạo ảnh chụp tệp đã lưu
+	Version snapshot skipped: file is larger than the 64 MiB snapshot cap.	Bỏ qua ảnh chụp phiên bản: tệp lớn hơn giới hạn ảnh chụp 64 MiB.
+	Version snapshot created, but cleanup failed: {detail}	Đã tạo ảnh chụp phiên bản nhưng dọn dẹp thất bại: {detail}
+	The file on disk changed after it was opened, or the destination changed before writing. Overwriting is blocked to protect external changes. Use Save As to keep your work in a new file; local AutoSave is off, so no recovery draft was written.	Tệp trên đĩa đã đổi sau khi mở, hoặc đích đã đổi trước khi ghi. Ghi đè bị chặn để bảo vệ thay đổi bên ngoài. Dùng Lưu thành để giữ công việc trong tệp mới; Tự lưu cục bộ đang tắt nên không có bản nháp khôi phục nào được ghi.
+	Saved; version snapshot skipped: file is larger than the 64 MiB snapshot cap.	Đã lưu; bỏ qua ảnh chụp phiên bản: tệp lớn hơn giới hạn ảnh chụp 64 MiB.

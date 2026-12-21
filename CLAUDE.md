@@ -67,9 +67,13 @@ enables recording without non-interactive disable; no effect for TOC/footnote/en
 page-number/bookmark/xref/symbol/equation/spell/comments/compare/restrict/GoToPage/Cover/Blank/
 FormatPainter/Styles; no proofing/selection-count callback), local Version History snapshots under
 `<state>/pho-docs/versions/doc-<hash>/` (Unix 0700/0600, O_EXCL immutable files, 64 MiB/file,
-newest 10/doc and 50 total pruning app-owned oldest only, symlink/control/traversal + post-open
-dev/inode checks; restore as unique sibling create_new copy, never overwrites original after
-SourceChanged), local recovery AutoSave indicator/toggle persisted (no cloud AutoSave claim),
+newest 10/doc and 50 total ordered by mtime pruning app-owned oldest only with just-created kept,
+mixed-case/non-UTF-8/long names, stable FNV key over OS path bytes, zero-byte allowed/large skipped
+non-error with cleanup warning, symlink/control/traversal + post-open dev/inode checks; restore
+checks canonical parent and writes unique sibling create_new copy with <=255-byte truncated name,
+never overwrites original after SourceChanged; dirty explicit snapshot disabled), local recovery
+AutoSave indicator/toggle propagated to session engine and gating SourceChanged drafts (no cloud
+AutoSave claim),
 Options Proofing (truthful disabled/no network)/Customize Ribbon (hide non-Home tabs, persisted)/
 Trust Center (local security info), Advanced/Add-ins disabled with reasons, and Read Mode/Focus
 views (read-only canvas/chrome or hidden chrome editable; Outline/Draft/Web/Split disabled P4c2).

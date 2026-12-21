@@ -396,27 +396,36 @@ placeholder nếu hiện đều disabled kèm lý do P4c/ngoài phạm vi.
   callback proofing; SelectAll chỉ phát selection/state/word-count (không payload đếm vùng chọn/
   proofing). Các lệnh này disabled kèm lý do blocker thăm dò trung thực; không thêm UI/schema giả.
 - **Version History:** snapshot local dưới `<state>/pho-docs/versions/doc-<hash>/` chỉ tạo khi người
-  dùng Lưu/Lưu thành hoặc yêu cầu rõ ở Info; Unix dir 0700/file 0600, file O_EXCL create-new bất
-  biến, cap 64 MiB/file, mới nhất 10/tài liệu và tổng 50 (xoá snapshot app-owned cũ; không đụng file
-  lạ); từ chối symlink/control/traversal và kiểm dev/inode sau mở. Info liệt kê và tạo snapshot rõ;
-  Khôi phục thành bản sao ghi file cạnh gốc unique với create_new (không ghi đè gốc kể cả sau
-  SourceChanged) và mở cửa sổ tài liệu mới. Không tự snapshot khi autosave/discard.
+  dùng Lưu/Lưu thành hoặc yêu cầu rõ ở Info cho tệp đã lưu (tài liệu dirty phải Lưu trước; nút rõ
+  bị disable kèm ghi chú khi dirty); `<hash>` là FNV-1a 64-bit ổn định trên byte đường dẫn OS
+  (chạy với tên không UTF-8; đuôi so không phân biệt hoa thường), Unix dir 0700/file 0600, file
+  O_EXCL bất biến, cap 64 MiB/file (cho file 0 byte; file lớn hơn bỏ qua snapshot kèm status không
+  phải lỗi), mới nhất 10/tài liệu và tổng 50 sắp theo mtime, loại trừ file vừa tạo khỏi prune
+  (không đụng file lạ; lỗi dọn dẹp thành cảnh báo status và snapshot vẫn giữ). Từ chối symlink/
+  control/traversal và kiểm dev/inode sau mở. Info liệt kê theo mtime và tạo snapshot rõ; Khôi phục
+  thành bản sao kiểm parent canonical với thư mục state bảo vệ canonical, cắt stem UTF-8 dài còn
+  <=255 byte, ghi file cạnh gốc unique create_new (không ghi đè gốc kể cả sau SourceChanged) và mở
+  cửa sổ tài liệu mới. Không tự snapshot khi autosave/discard.
 - **Chỉ báo/toggle AutoSave:** preference tự lưu khôi phục local lưu bền (mặc định bật) với checkbox
-  Options Save và toggle thanh trạng thái; tắt thì ngừng tạo recovery draft mới (draft an toàn
-  SourceChanged vẫn giữ) và trạng thái hiện Saved / Modified — AutoSave bật/tắt / đã lưu recovery
-  draft. Không claim AutoSave đám mây.
+  Options Save và toggle thanh trạng thái, lan tới session engine và cũng chặn draft an toàn
+  SourceChanged; tắt thì ngừng mọi recovery draft mới và trạng thái hiện Saved / Modified —
+  AutoSave bật/tắt / đã lưu recovery draft. Không claim AutoSave đám mây.
 - **Options local-only:** trang Proofing có control disabled trung thực (không dictionary offline,
   không kiểm qua mạng); Customize Ribbon ẩn/hiện tab Insert/Layout/References/Review/View (Home cố
   định, lưu bền, áp dụng cửa sổ đang mở, tab active bị ẩn fallback); Trust Center tóm tắt bảo mật
   local (macro tắt, không mạng, lõi local, không cloud/active content/add-ins); Advanced/Add-ins
   vẫn disabled kèm lý do; Save có toggle autosave. Lưu atomic rollback khi lỗi như P4b2.
-- **View:** Read Mode (tile view chỉ đọc, ẩn chrome, chặn input/context menu/palette canvas, có
-  Thoát chế độ Đọc) và Focus (ẩn ribbon/QAT/pane, canvas vẫn sửa được, có Thoát Focus) trong View >
+- **View:** Read Mode (tile view chỉ đọc, ẩn chrome; kéo chọn, Ctrl+C, Ctrl+A và menu chuột phải
+  Copy/Select All vẫn dùng được; chặn gõ/IME/paste/phím sửa, định dạng, palette và find; có Thoát
+  chế độ Đọc) và Focus (ẩn ribbon/QAT/pane, canvas vẫn sửa được, có Thoát Focus) trong View >
   Views; Outline/Draft disabled kèm lý do P4c2; Web/Split vẫn P4c2. Không chế độ giả.
-- **Nghiệm thu:** test versions phủ permission, cap/tài liệu/tổng, prune giữ file lạ, từ chối
-  symlink/traversal, restore-copy sau SourceChanged không ghi đè và bản sao unique; test state phủ
-  autosave/hidden-tab; test UI phủ Save snapshot, autosave tắt/bật, Read/Focus loại trừ nhau, ẩn tab,
-  Options trung thực; smoke LOK cache vẫn xanh; không thêm dependency.
+- **Nghiệm thu:** test versions phủ permission, cap/tài liệu/tổng, prune theo mtime giữ file mới và
+  file lạ, lỗi prune, đuôi hoa thường, vector FNV ổn định, file 0 byte/lớn bỏ qua, tên không UTF-8/dài,
+  từ chối symlink/traversal/parent state bảo vệ, restore-copy sau SourceChanged không ghi đè và bản
+  sao unique; test state phủ autosave/hidden-tab; test UI/i18n phủ Save snapshot, chặn snapshot khi
+  dirty, autosave tắt/bật và SourceChanged tắt, Read/Focus loại trừ nhau và quy tắc copy/select-all
+  ở Read, ẩn tab, Options trung thực và nhãn view/lệnh tiếng Việt; smoke LOK cache vẫn xanh; không
+  thêm dependency.
 
 ### P4 slice c2 — References/Review/chính sách Mailings/Help/contextual/pane/dialog (dự kiến)
 - References/Review sâu chỉ khi lệnh strict phi tương tác được kiểm sau này (TOC, footnote/endnote,

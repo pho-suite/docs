@@ -41,9 +41,10 @@ View; Draw/Design/Mailings/Help vẫn dự kiến/disabled), Navigation/Styles p
 untitled (bắt buộc Save As), gallery/preview mẫu local (chỉ bundled `sample/p0`), danh sách
 recent/pinned lưu bền, Inspect tài liệu, Tìm/Thay thế, PDF print preview (hộp thoại máy in OS để
 sau), Ngắt trang/Chèn bảng/Chèn ảnh, Layout Orientation/Size, các lỗ hổng Home và Ruler từ
-callback cỡ trang thật, snapshot Version History local (file app-owned có biên; khôi phục thành
-bản sao mới, không ghi đè), chỉ báo/toggle AutoSave khôi phục local (không claim AutoSave đám
-mây), view Read/Focus và Options local (General/Display/Save/Language/Keyboard+QAT/Proofing/
+callback cỡ trang thật, snapshot Version History local của tệp đã lưu (file app-owned có biên; tài liệu dirty phải Lưu
+trước khi snapshot rõ; khôi phục thành bản sao mới, không ghi đè), chỉ báo/toggle AutoSave khôi
+phục local lan tới engine (không claim AutoSave đám mây; tắt chặn mọi draft mới), view Read/
+Focus (Read giữ chọn/Copy/Select All) và Options local (General/Display/Save/Language/Keyboard+QAT/Proofing/
 Customize Ribbon/Trust Center; Advanced và Add-ins disabled kèm lý do). Blocker vẫn disabled kèm
 lý do từ thăm dò P4c1: Hyperlink, lề trang, properties tài liệu (LOK ghim không có API metadata),
 lệnh References/Review (TOC, footnote/endnote, comments, spell/grammar, compare/restrict, header/

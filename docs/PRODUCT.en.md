@@ -41,8 +41,10 @@ Review, View; Draw/Design/Mailings/Help remain planned/disabled), Navigation/Sty
 blank untitled document, local sample gallery/preview (bundled `sample/p0` only), persisted
 recent/pinned lists, Inspect Document summary, Find/Replace, PDF print preview, Insert Page
 Break/Table/Picture, Layout Orientation/Size, Home formatting gaps, Ruler from real page-size
-callbacks, local Version History snapshots (bounded app-owned files; restore as new copy, never
-overwrite), local recovery AutoSave indicator/toggle (no cloud AutoSave claim), Read/Focus views,
+callbacks, local Version History snapshots of the saved file (bounded app-owned files; dirty docs must Save
+before explicit snapshot; restore as new copy, never overwrite), local recovery AutoSave
+indicator/toggle propagated to the engine (no cloud AutoSave claim; off suppresses new drafts),
+Read/Focus views (Read keeps selection/Copy/Select All),
 and Options local pages (General/Display/Save/Language/Keyboard+QAT/Proofing/Customize Ribbon/
 Trust Center; Advanced and Add-ins disabled with reasons). Known blockers stay disabled with
 reasons from the P4c1 probe: Hyperlink, page Margins, document Properties (no pinned-LOK metadata

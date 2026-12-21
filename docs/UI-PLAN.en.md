@@ -412,30 +412,40 @@ any surfaced placeholder command is disabled with a P4c/out-of-scope reason.
   state/word-count events (no selection-count/proofing payload). These commands stay disabled with
   truthful probe blocker reasons; no fake UI or schema is added.
 - **Version History:** local snapshots under `<state>/pho-docs/versions/doc-<hash>/` created only on
-  a user Save/Save As or explicit Info request; Unix 0700 dir/0600 files, O_EXCL create-new immutable
-  files, 64 MiB per-file cap, newest 10 per document and 50 total (oldest app-owned snapshots pruned;
-  unrelated files untouched); symlink/control/traversal paths rejected and post-open dev/inode
-  checked. Info lists snapshots and creates explicit snapshots; Restore as copy writes a unique
-  sibling file with create_new (never overwrites the original even after SourceChanged) and opens
-  it in a new document window. No automatic snapshot on autosave/discard.
+  a user Save/Save As or explicit Info request of the saved file (dirty documents must Save first;
+  explicit button is disabled with a clear note while dirty); `<hash>` is a stable FNV-1a 64-bit
+  hash over OS path bytes (works for non-UTF-8 filenames; extensions matched case-insensitively),
+  Unix 0700 dir/0600 files, O_EXCL immutable files, 64 MiB per-file cap (zero-byte files allowed;
+  larger files skip snapshot with a non-error status note), newest 10 per document and 50 total
+  ordered by mtime with the just-created file excluded from pruning (unrelated files untouched;
+  cleanup failure is a status warning while the snapshot remains). Symlink/control/traversal paths
+  rejected and post-open dev/inode checked. Info lists snapshots by mtime and creates explicit
+  snapshots; Restore as copy verifies the canonical parent against canonical protected state dirs,
+  truncates long UTF-8 stems to a 255-byte filename, writes a unique sibling file with create_new
+  (never overwrites the original even after SourceChanged) and opens it in a new document window.
+  No automatic snapshot on autosave/discard.
 - **AutoSave indicator/toggle:** persisted local recovery-autosave preference (default on) with
-  Save Options checkbox and status-bar toggle; disabling stops new recovery drafts (SourceChanged
-  safety draft remains) and status shows Saved / Modified — AutoSave on/off / recovery draft saved.
-  No cloud AutoSave claim.
+  Save Options checkbox and status-bar toggle, propagated to the engine session and also gating
+  SourceChanged safety drafts; disabling stops all new recovery drafts and status shows Saved /
+  Modified — AutoSave on/off / recovery draft saved. No cloud AutoSave claim.
 - **Options local-only:** Proofing page truthful disabled control (no offline dictionary engine,
   no network proofing); Customize Ribbon hides/shows Insert/Layout/References/Review/View tabs
   (Home fixed, persisted, applied to open windows, hidden active tab falls back); Trust Center
   local security summary (macros off, no network, local core, no cloud/active content/add-ins);
   Advanced/Add-ins remain disabled with reasons; Save page autosave toggle. Persistence is saved
   atomically and rolls back on error as in P4b2.
-- **Views:** Read Mode (read-only tile view, chrome hidden, canvas input/context menu and palette
-  blocked, explicit Exit Read Mode) and Focus (ribbon/QAT/panes hidden, canvas remains editable,
-  explicit Exit Focus) in View > Views; Outline/Draft disabled with P4c2 reasons; Web/Split remain
-  P4c2. No fake layout modes.
-- **Acceptance:** versions tests cover permissions, cap per doc/total, prune leaving unrelated files,
-  symlink/traversal rejection, SourceChanged restore-as-copy no overwrite and unique copies; state
-  tests cover autosave/hidden-tab persistence; UI tests cover Save snapshot, autosave off/on,
-  Read/Focus exclusivity, hidden tabs, Options truthful pages; cached-LO smoke remains green; no new
+- **Views:** Read Mode (read-only tile view, chrome hidden; drag-selection, Ctrl+C, Ctrl+A and
+  context-menu Copy/Select All stay available; typing/IME/paste/key editing, formatting, palette
+  and find are blocked; explicit Exit Read Mode) and Focus (ribbon/QAT/panes hidden, canvas remains
+  editable, explicit Exit Focus) in View > Views; Outline/Draft disabled with P4c2 reasons;
+  Web/Split remain P4c2. No fake layout modes.
+- **Acceptance:** versions tests cover permissions, cap per doc/total, mtime prune with kept new
+  snapshot and unrelated files, prune error surface, mixed-case extensions, stable FNV key vector,
+  zero-byte/large skip, non-UTF-8/long names, symlink/traversal/protected-parent rejection,
+  SourceChanged restore-as-copy no overwrite and unique copies; state tests cover autosave/hidden-
+  tab persistence; UI/i18n tests cover Save snapshot, dirty snapshot guard, autosave off/on and
+  SourceChanged off, Read/Focus exclusivity and Read copy/select-all rules, hidden tabs, Options
+  truthful pages and Vietnamese view/command labels; cached-LO smoke remains green; no new
   dependency.
 
 ### P4 slice c2 — References/Review/Mailings policy/Help/contextual/panes/dialogs (planned)
