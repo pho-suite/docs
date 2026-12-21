@@ -775,8 +775,22 @@ enum CloseReply {
     Picked(UnsavedChoice),
 }
 
+fn modal_overlay_open(document: &DocumentWindow) -> bool {
+    document.close_dialog
+        || document.recovery_dialog
+        || document.dialog.is_some()
+        || document.action_panel.is_some()
+        || document.insert_panel.is_some()
+        || document.font_paragraph_dialog
+        || document.word_count_dialog
+}
+
 fn document_shortcuts_blocked(document: &DocumentWindow) -> bool {
-    document.read_only_view || document.outline_view || document.draft_view || document.word_count_dialog || document.font_paragraph_dialog
+    document.read_only_view || document.outline_view || document.draft_view || modal_overlay_open(document)
+}
+
+fn auxiliary_exit_blocked(document: &DocumentWindow) -> bool {
+    modal_overlay_open(document) || document.find_open || document.command_search_open
 }
 
 fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) -> Option<DocAction> {
@@ -802,6 +816,14 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         run_autosave_if_due(document, ui);
         let close = show_overlays(document, ui);
         return close.or(action);
+    }
+
+    if (document.read_only_view || document.focus_mode || document.outline_view || document.draft_view)
+        && !auxiliary_exit_blocked(document)
+        && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+    {
+        document.exit_auxiliary_views();
+        ui.ctx().request_repaint();
     }
 
     if !document_shortcuts_blocked(document) {
@@ -3459,15 +3481,131 @@ pub(crate) fn state_root() -> Result<PathBuf, EngineError> {
     Err(EngineError::Config("cannot resolve the per-user state directory (set PHO_DOCS_STATE_DIR)".into()))
 }
 
+fn regular_file_under(root: &Path, path: &Path) -> bool {
+    let Ok(rel) = path.strip_prefix(root) else { return false };
+    let Ok(root_meta) = std::fs::symlink_metadata(root) else { return false };
+    if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
+        return false;
+    }
+    let components: Vec<_> = rel.components().collect();
+    if components.is_empty() {
+        return false;
+    }
+    let mut current = root.to_path_buf();
+    for (index, component) in components.iter().enumerate() {
+        current.push(component.as_os_str());
+        let Ok(meta) = std::fs::symlink_metadata(&current) else { return false };
+        if meta.file_type().is_symlink() {
+            return false;
+        }
+        if index + 1 == components.len() {
+            if !meta.is_file() || meta.len() == 0 {
+                return false;
+            }
+        } else if !meta.is_dir() {
+            return false;
+        }
+    }
+    true
+}
+
+fn lo_install_root(program: &Path) -> Option<PathBuf> {
+    let parent = program.parent()?;
+    if program.file_name()? == "program" && parent.file_name()? == "libreoffice" && parent.parent()?.file_name()? == "lib" {
+        parent.parent()?.parent().map(Path::to_path_buf)
+    } else {
+        Some(parent.to_path_buf())
+    }
+}
+
+fn resolve_runtime_paths(
+    exe_dir: &Path,
+    dev_cache_program: Option<&Path>,
+    env_core: Option<PathBuf>,
+    env_lo: Option<PathBuf>,
+    env_fontconfig: Option<PathBuf>,
+) -> Result<(PathBuf, PathBuf, PathBuf), EngineError> {
+    let install_program = exe_dir.join("lib").join("libreoffice").join("program");
+    let (lo_program, program_overridden) = if let Some(path) = env_lo {
+        (path, true)
+    } else if install_program.is_dir() {
+        (install_program, false)
+    } else if let Some(path) = dev_cache_program.filter(|path| path.is_dir()) {
+        (path.to_path_buf(), false)
+    } else {
+        (install_program, false)
+    };
+    let bridge = env_core.unwrap_or_else(|| exe_dir.join("pho-docs-core"));
+    let program_root = lo_install_root(&lo_program);
+    let program_font = program_root.as_ref().map(|root| root.join("share").join("fonts").join("pho-fonts.conf"));
+    let fontconfig = if let Some(path) = env_fontconfig {
+        let Some(parent) = path.parent() else {
+            return Err(EngineError::Config(format!("fontconfig has no parent directory: {}", path.display())));
+        };
+        if regular_file_under(parent, &path) {
+            path
+        } else {
+            return Err(EngineError::Config(format!("fontconfig is missing, empty, non-regular or has a symlink component: {}", path.display())));
+        }
+    } else if program_overridden {
+        let (Some(root), Some(candidate)) = (program_root.as_ref(), program_font.as_ref()) else {
+            return Err(EngineError::Config("cannot resolve fontconfig for PHO_DOCS_LO_PROGRAM override".into()));
+        };
+        if regular_file_under(root, candidate) {
+            candidate.clone()
+        } else {
+            return Err(EngineError::Config(format!(
+                "bundled fontconfig for PHO_DOCS_LO_PROGRAM is missing or has a symlink component: {}",
+                candidate.display()
+            )));
+        }
+    } else {
+        let installed = exe_dir.join("share").join("fonts").join("pho-fonts.conf");
+        if regular_file_under(exe_dir, &installed) {
+            installed
+        } else if let (Some(root), Some(candidate)) = (program_root.as_ref(), program_font.as_ref())
+            && regular_file_under(root, candidate)
+        {
+            candidate.clone()
+        } else {
+            return Err(EngineError::Config(format!(
+                "bundled application-font-only Fontconfig config is missing (expected {} or derived from {})",
+                installed.display(),
+                lo_program.display()
+            )));
+        }
+    };
+    Ok((bridge, lo_program, fontconfig))
+}
+
+#[cfg(debug_assertions)]
+fn dev_cache_lo_program() -> Option<PathBuf> {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let suite_root = manifest.parent()?.parent()?.parent()?;
+    let candidate = suite_root.join(".cache/pho-docs/libreoffice-26.8.3/minimal-root-curated/opt/libreoffice26.8/program");
+    candidate.is_dir().then_some(candidate)
+}
+
+#[cfg(not(debug_assertions))]
+fn dev_cache_lo_program() -> Option<PathBuf> {
+    None
+}
+
 fn resolve_config() -> Result<EngineConfig, EngineError> {
     let state_root = state_root()?;
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|path| path.parent().map(Path::to_path_buf))
         .ok_or_else(|| EngineError::Config("cannot resolve the application directory".into()))?;
-    let bridge = env_path("PHO_DOCS_CORE").unwrap_or_else(|| exe_dir.join("pho-docs-core"));
-    let lo_program = env_path("PHO_DOCS_LO_PROGRAM").unwrap_or_else(|| exe_dir.join("lib").join("libreoffice").join("program"));
-    Ok(EngineConfig::new(state_root, bridge, lo_program))
+    let dev_cache = dev_cache_lo_program();
+    let (bridge, lo_program, fontconfig) = resolve_runtime_paths(
+        &exe_dir,
+        dev_cache.as_deref(),
+        env_path("PHO_DOCS_CORE"),
+        env_path("PHO_DOCS_LO_PROGRAM"),
+        env_path("PHO_DOCS_FONT_CONFIG"),
+    )?;
+    Ok(EngineConfig::new(state_root, bridge, lo_program).with_fontconfig(fontconfig))
 }
 
 fn sample_document() -> Option<PathBuf> {
@@ -4623,6 +4761,37 @@ mod tests {
         assert!(matches!(command_availability(CommandId::WebLayout, state), Availability::Disabled(reason) if reason.contains("Web Layout")));
         assert!(matches!(command_availability(CommandId::SideBySideView, state), Availability::Disabled(reason) if reason.contains("P5/P6")));
         assert!(matches!(command_availability(CommandId::SplitView, state), Availability::Disabled(reason) if reason.contains("P5/P6")));
+
+        // Modal/overlay gating is shared by shortcut blocking and auxiliary Escape exit.
+        document.focus_mode = true;
+        assert!(!document_shortcuts_blocked(document), "Focus keeps editing shortcuts enabled");
+        assert!(!auxiliary_exit_blocked(document));
+        document.find_open = true;
+        assert!(auxiliary_exit_blocked(document), "Escape while Find is open stays with Find");
+        document.find_open = false;
+        document.command_search_open = true;
+        assert!(auxiliary_exit_blocked(document), "Escape while command search is open stays with palette");
+        document.command_search_open = false;
+        document.close_dialog = true;
+        assert!(document_shortcuts_blocked(document) && auxiliary_exit_blocked(document));
+        document.close_dialog = false;
+        document.recovery_dialog = true;
+        assert!(document_shortcuts_blocked(document) && auxiliary_exit_blocked(document));
+        document.recovery_dialog = false;
+        document.dialog = Some(Notice { title: "x".into(), body: "y".into() });
+        assert!(document_shortcuts_blocked(document) && auxiliary_exit_blocked(document));
+        document.dialog = None;
+        document.insert_panel = Some(InsertPanel::Table { rows: "1".into(), columns: "1".into() });
+        assert!(document_shortcuts_blocked(document) && auxiliary_exit_blocked(document));
+        document.insert_panel = None;
+        document.word_count_dialog = true;
+        assert!(document_shortcuts_blocked(document) && auxiliary_exit_blocked(document));
+        document.word_count_dialog = false;
+        document.font_paragraph_dialog = true;
+        assert!(document_shortcuts_blocked(document) && auxiliary_exit_blocked(document));
+        document.font_paragraph_dialog = false;
+        assert!(!document_shortcuts_blocked(document) && !auxiliary_exit_blocked(document));
+        document.focus_mode = false;
         drop(workspace);
     }
 
@@ -4645,6 +4814,9 @@ mod tests {
         output.textures_delta.clear();
         let _ = apply_toolbar_action(document, ToolbarAction::ToggleOutlineView, &ctx);
         assert!(!document.outline_view);
+        let _ = apply_toolbar_action(document, ToolbarAction::ToggleOutlineView, &ctx);
+        assert!(document.exit_auxiliary_views(), "Escape/exit helper leaves auxiliary view");
+        assert!(!document.outline_view && !document.exit_auxiliary_views());
 
         let _ = apply_toolbar_action(document, ToolbarAction::ToggleDraftView, &ctx);
         assert!(document.draft_view && !document.outline_view);
@@ -4674,6 +4846,83 @@ mod tests {
         assert!(matches!(command_availability(CommandId::SideBySideView, state), Availability::Disabled(reason) if reason.contains("P5/P6")));
         assert!(matches!(command_availability(CommandId::SplitView, state), Availability::Disabled(reason) if reason.contains("P5/P6")));
         drop(workspace);
+    }
+
+    #[test]
+    fn p5a_runtime_paths_prefer_install_then_dev_cache_and_fail_closed_on_font_config() {
+        let dir = TestDir::new("p5a-paths");
+        let exe = dir.path().join("install");
+        fs::create_dir_all(exe.join("lib/libreoffice/program")).unwrap_or_else(|error| panic!("{error}"));
+        fs::create_dir_all(exe.join("share/fonts")).unwrap_or_else(|error| panic!("{error}"));
+        fs::write(exe.join("share/fonts/pho-fonts.conf"), b"<fontconfig/>\n").unwrap_or_else(|error| panic!("{error}"));
+        let (bridge, program, fontconfig) = resolve_runtime_paths(&exe, None, None, None, None).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(bridge, exe.join("pho-docs-core"));
+        assert_eq!(program, exe.join("lib/libreoffice/program"));
+        assert_eq!(fontconfig, exe.join("share/fonts/pho-fonts.conf"));
+
+        let broken = dir.path().join("broken");
+        fs::create_dir_all(broken.join("lib/libreoffice/program")).unwrap_or_else(|error| panic!("{error}"));
+        assert!(resolve_runtime_paths(&broken, None, None, None, None).is_err(), "missing fontconfig must fail closed");
+
+        let cache = dir.path().join("cache/opt/libreoffice26.8/program");
+        fs::create_dir_all(&cache).unwrap_or_else(|error| panic!("{error}"));
+        let cache_fonts = cache.parent().unwrap_or_else(|| panic!("cache prefix")).join("share/fonts");
+        fs::create_dir_all(&cache_fonts).unwrap_or_else(|error| panic!("{error}"));
+        fs::write(cache_fonts.join("pho-fonts.conf"), b"<fontconfig/>\n").unwrap_or_else(|error| panic!("{error}"));
+        let dev_exe = dir.path().join("dev-exe");
+        fs::create_dir_all(&dev_exe).unwrap_or_else(|error| panic!("{error}"));
+        let (_, program, fontconfig) = resolve_runtime_paths(&dev_exe, Some(&cache), None, None, None).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(program, cache);
+        assert_eq!(fontconfig, cache_fonts.join("pho-fonts.conf"));
+
+        let override_root = dir.path().join("custom-root");
+        let override_program = override_root.join("lib/libreoffice/program");
+        fs::create_dir_all(&override_program).unwrap_or_else(|error| panic!("{error}"));
+        let override_fonts = override_root.join("share/fonts");
+        fs::create_dir_all(&override_fonts).unwrap_or_else(|error| panic!("{error}"));
+        fs::write(override_fonts.join("pho-fonts.conf"), b"<fontconfig/>\n").unwrap_or_else(|error| panic!("{error}"));
+        let (_, program, fontconfig) =
+            resolve_runtime_paths(&exe, None, None, Some(override_program.clone()), None).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(program, override_program);
+        assert_eq!(fontconfig, override_fonts.join("pho-fonts.conf"), "program override derives its own install root config");
+        let bare_override = dir.path().join("bare-override/lib/libreoffice/program");
+        fs::create_dir_all(&bare_override).unwrap_or_else(|error| panic!("{error}"));
+        assert!(
+            resolve_runtime_paths(&exe, None, None, Some(bare_override), None).is_err(),
+            "program override without its own config must not mix with the exe install config"
+        );
+
+        #[cfg(unix)]
+        {
+            let outside = dir.path().join("outside-share");
+            fs::create_dir_all(outside.join("fonts")).unwrap_or_else(|error| panic!("{error}"));
+            fs::write(outside.join("fonts/pho-fonts.conf"), b"<fontconfig/>\n").unwrap_or_else(|error| panic!("{error}"));
+            let linked_exe = dir.path().join("linked-exe");
+            fs::create_dir_all(linked_exe.join("lib/libreoffice/program")).unwrap_or_else(|error| panic!("{error}"));
+            std::os::unix::fs::symlink(&outside, linked_exe.join("share")).unwrap_or_else(|error| panic!("{error}"));
+            assert!(resolve_runtime_paths(&linked_exe, None, None, None, None).is_err(), "symlinked share parent must be rejected");
+            let linked_custom_parent = dir.path().join("linked-custom-parent");
+            std::os::unix::fs::symlink(&override_fonts, &linked_custom_parent).unwrap_or_else(|error| panic!("{error}"));
+            assert!(
+                resolve_runtime_paths(&exe, None, None, None, Some(linked_custom_parent.join("pho-fonts.conf"))).is_err(),
+                "symlinked explicit fontconfig parent must be rejected"
+            );
+        }
+
+        let custom = dir.path().join("custom.conf");
+        fs::write(&custom, b"<fontconfig/>\n").unwrap_or_else(|error| panic!("{error}"));
+        let explicit_program = dir.path().join("custom-program");
+        let (_, program, fontconfig) =
+            resolve_runtime_paths(&exe, None, None, Some(explicit_program.clone()), Some(custom.clone())).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(program, explicit_program);
+        assert_eq!(fontconfig, custom);
+        assert!(resolve_runtime_paths(&exe, None, None, None, Some(dir.path().join("missing.conf"))).is_err());
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("linked.conf");
+            std::os::unix::fs::symlink(&custom, &link).unwrap_or_else(|error| panic!("{error}"));
+            assert!(resolve_runtime_paths(&exe, None, None, None, Some(link)).is_err(), "symlinked fontconfig must be rejected");
+        }
     }
 
     #[cfg(target_os = "linux")]

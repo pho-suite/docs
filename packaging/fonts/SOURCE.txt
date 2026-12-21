@@ -1,0 +1,10 @@
+Official font releases retrieved 2026-12-20 (all SIL Open Font License 1.1, unmodified):
+
+Noto Sans Symbols 2 v2.008: https://github.com/notofonts/symbols/releases/download/NotoSansSymbols2-v2.008/NotoSansSymbols2-v2.008.zip
+Noto Sans Symbols v2.003: https://github.com/notofonts/symbols/releases/download/NotoSansSymbols-v2.003/NotoSansSymbols-v2.003.zip
+Noto Sans Math v3.000: https://github.com/notofonts/math/releases/download/NotoSansMath-v3.000/NotoSansMath-v3.000.zip
+Noto Sans v2.015: https://github.com/notofonts/latin-greek-cyrillic/releases/download/NotoSans-v2.015/NotoSans-v2.015.zip
+STIXGeneral-Regular.otf (STIX Fonts v1.1.0 archive): https://github.com/stipub/stixfonts at commit ad8621d628f84cb4d2bb0cc95d1db1074eaf9273, path archive/STIXv1.1.0/Fonts/STIX-General/STIXGeneral-Regular.otf
+STIX license: archive/STIXv1.1.0/License/STIX Font License 2010.pdf (SIL OFL 1.1; Reserved Font Name STIX Fonts)
+
+Checksums: see SHA256SUMS.zip, SHA256SUMS.fonts, and audit-stripped/FONTS-2B.md.

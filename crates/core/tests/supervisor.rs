@@ -276,6 +276,58 @@ fn ensure_running_restarts_after_bridge_crash() {
 }
 
 #[test]
+fn explicit_fontconfig_is_validated_and_forwarded() {
+    let dir = TestDir::new("explicit-font");
+    let mut config = dir.config("fake_bridge_ok.py");
+    let explicit = dir.path().join("bundle-fonts.conf");
+    fs::write(&explicit, b"<fontconfig></fontconfig>\n").unwrap_or_else(|error| panic!("{error}"));
+    config.fontconfig = Some(explicit.clone());
+    let mut supervisor = Supervisor::new(config.clone());
+    supervisor.ensure_running().unwrap_or_else(|error| panic!("explicit fontconfig start: {error}"));
+    let env_json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(dir.path().join("env.json")).unwrap_or_else(|error| panic!("{error}")))
+            .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(env_json["env"]["FONTCONFIG_FILE"].as_str(), Some(explicit.to_string_lossy().as_ref()));
+    assert_eq!(env_json["env"][SAL_FONT_ENV].as_str(), Some("1"));
+    supervisor.stop().unwrap_or_else(|error| panic!("{error}"));
+
+    config.fontconfig = Some(dir.path().join("missing-explicit.conf"));
+    assert!(matches!(pho_docs_core::CoreSession::start(&config), Err(CoreError::Config(_))));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let link = dir.path().join("linked.conf");
+        symlink(&explicit, &link).unwrap_or_else(|error| panic!("{error}"));
+        config.fontconfig = Some(link);
+        assert!(matches!(pho_docs_core::CoreSession::start(&config), Err(CoreError::Config(_))));
+
+        let outside = dir.path().join("outside-fonts");
+        fs::create_dir_all(&outside).unwrap_or_else(|error| panic!("{error}"));
+        fs::write(outside.join("pho-fonts.conf"), b"<fontconfig/>\n").unwrap_or_else(|error| panic!("{error}"));
+        let external = dir.path().join("external-lo/program");
+        fs::create_dir_all(&external).unwrap_or_else(|error| panic!("{error}"));
+        fs::create_dir_all(dir.path().join("external-lo/share")).unwrap_or_else(|error| panic!("{error}"));
+        symlink(&outside, dir.path().join("external-lo/share/fonts")).unwrap_or_else(|error| panic!("{error}"));
+        let mut linked_parent = dir.config("fake_bridge_ok.py");
+        linked_parent.lo_program = external;
+        linked_parent.fontconfig = None;
+        assert!(
+            matches!(pho_docs_core::CoreSession::start(&linked_parent), Err(CoreError::Config(_))),
+            "symlinked share/fonts parent must fail closed"
+        );
+
+        let linked_config_parent = dir.path().join("config-parent-link");
+        symlink(&outside, &linked_config_parent).unwrap_or_else(|error| panic!("{error}"));
+        let mut explicit_parent = dir.config("fake_bridge_ok.py");
+        explicit_parent.fontconfig = Some(linked_config_parent.join("pho-fonts.conf"));
+        assert!(
+            matches!(pho_docs_core::CoreSession::start(&explicit_parent), Err(CoreError::Config(_))),
+            "symlinked explicit fontconfig parent must fail closed"
+        );
+    }
+}
+
+#[test]
 fn missing_fontconfig_is_rejected() {
     let dir = TestDir::new("nofont");
     let mut config = dir.config("fake_bridge_ok.py");

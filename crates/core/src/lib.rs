@@ -31,9 +31,12 @@ pub const SAL_FONT_ENV: &str = "SAL_NON_APPLICATION_FONT_USE";
 pub struct CoreConfig {
     /// Path to the C++ bridge executable (regular file; no shell).
     pub bridge: PathBuf,
-    /// LibreOffice `program/` directory (contains `libmergedlo.so`); its parent supplies
-    /// `share/fonts/pho-fonts.conf`.
+    /// LibreOffice `program/` directory (contains `libmergedlo.so`); its parent supplies the
+    /// default `share/fonts/pho-fonts.conf` when `fontconfig` is not explicitly set.
     pub lo_program: PathBuf,
+    /// Explicit application-font-only Fontconfig file (A6). When `None`, the supervisor derives
+    /// `<lo_program parent>/share/fonts/pho-fonts.conf` and still fails closed if it is missing.
+    pub fontconfig: Option<PathBuf>,
     /// State root (`<state>`); session/profile directories are created under `<state>/pho-docs/`.
     pub state_root: PathBuf,
     /// Opaque instance id (ASCII alphanumerics, `-`, `_`, `.`; no path separators).
@@ -47,10 +50,17 @@ impl CoreConfig {
         Self {
             bridge: bridge.into(),
             lo_program: lo_program.into(),
+            fontconfig: None,
             state_root: state_root.into(),
             session_id: session_id.into(),
             timeout: Duration::from_secs(5),
         }
+    }
+
+    /// Sets an explicit application-font-only Fontconfig path (validated by the supervisor).
+    pub fn with_fontconfig(mut self, fontconfig: impl Into<PathBuf>) -> Self {
+        self.fontconfig = Some(fontconfig.into());
+        self
     }
 }
 
@@ -413,6 +423,7 @@ struct PreparedPaths {
     session_dir: PathBuf,
     profile_dir: PathBuf,
     lo_program: PathBuf,
+    fontconfig: Option<PathBuf>,
 }
 
 impl PreparedPaths {
@@ -424,6 +435,7 @@ impl PreparedPaths {
             return Err(CoreError::Config("lo_program is empty".into()));
         }
         let lo_program = absolute(&config.lo_program)?;
+        let fontconfig = config.fontconfig.as_deref().map(absolute).transpose()?;
         let state_root = absolute(&config.state_root)?;
         let base = state_root.join("pho-docs");
         let session_dir = base.join("session").join(&config.session_id);
@@ -435,18 +447,53 @@ impl PreparedPaths {
         for sub in ["xdg-cache", "xdg-config", "xdg-data"] {
             create_private_dir(&session_dir.join(sub))?;
         }
-        Ok(Self { bridge, session_dir, profile_dir, lo_program })
+        Ok(Self { bridge, session_dir, profile_dir, lo_program, fontconfig })
     }
 
     fn fontconfig_file(&self) -> Result<PathBuf, CoreError> {
-        let prefix = self.lo_program.parent().ok_or_else(|| CoreError::Config("lo_program has no parent prefix".into()))?;
-        let path = prefix.join("share/fonts/pho-fonts.conf");
-        let metadata = fs::symlink_metadata(&path).map_err(|error| CoreError::Config(format!("{}: {error}", path.display())))?;
-        if metadata.file_type().is_symlink() || !metadata.is_file() {
-            return Err(CoreError::Config(format!("{} is not a regular file", path.display())));
+        let (root, path) = match &self.fontconfig {
+            Some(path) => {
+                let parent = path.parent().ok_or_else(|| CoreError::Config(format!("fontconfig has no parent: {}", path.display())))?;
+                (parent.to_path_buf(), path.clone())
+            }
+            None => {
+                let prefix = self.lo_program.parent().ok_or_else(|| CoreError::Config("lo_program has no parent prefix".into()))?;
+                (prefix.to_path_buf(), prefix.join("share/fonts/pho-fonts.conf"))
+            }
+        };
+        if !is_non_empty_regular_under(&root, &path) {
+            return Err(CoreError::Config(format!("{} is not a non-empty regular fontconfig file without symlink components", path.display())));
         }
         Ok(path)
     }
+}
+
+fn is_non_empty_regular_under(root: &Path, path: &Path) -> bool {
+    let Ok(rel) = path.strip_prefix(root) else { return false };
+    let Ok(root_meta) = fs::symlink_metadata(root) else { return false };
+    if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
+        return false;
+    }
+    let components: Vec<_> = rel.components().collect();
+    if components.is_empty() {
+        return false;
+    }
+    let mut current = root.to_path_buf();
+    for (index, component) in components.iter().enumerate() {
+        current.push(component.as_os_str());
+        let Ok(meta) = fs::symlink_metadata(&current) else { return false };
+        if meta.file_type().is_symlink() {
+            return false;
+        }
+        if index + 1 == components.len() {
+            if !meta.is_file() || meta.len() == 0 {
+                return false;
+            }
+        } else if !meta.is_dir() {
+            return false;
+        }
+    }
+    true
 }
 
 fn validate_session_id(session_id: &str) -> Result<(), CoreError> {

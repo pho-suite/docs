@@ -79,11 +79,12 @@ handle và ghi temp+rename no-follow, kiểm kích thước/mode/chủ sở hữ
 
 PHO Docs dùng **chỉ font bundle đã audit dưới OFL 1.1 hoặc Apache-2.0**; LibreOffice chạy
 application-font-only với `SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf` (không dùng cũng
-không reject font hệ thống; opt-in font hệ thống sau này là quyết định riêng). Đã cache cho
-baseline spike P0 (cache ngoài repo, chưa ship trong repo); P5 phải bundle: Noto
-Sans Symbols 2 v2.008, Noto Sans Symbols v2.003, Noto Sans Math v3.000, Noto Sans v2.015 (bản
-chính thức notofonts) và STIXGeneral v1.1.0 (archive STIX) — OFL 1.1, nguyên bản, kèm license
-text, copyright notice, tuân thủ reserved name, ghim release + checksum. Font tương thích
+không reject font hệ thống; opt-in font hệ thống sau này là quyết định riêng). **P5a bundle**
+nguyên bản trong `packaging/fonts/` (cài tại `<install>/share/fonts/`): Noto Sans Symbols 2
+v2.008, Noto Sans Symbols v2.003, Noto Sans Math v3.000, Noto Sans v2.015 (bản chính thức
+notofonts) và STIXGeneral v1.1.0 (archive STIX) — OFL 1.1, license text, copyright notice,
+tuân thủ reserved name, ghim release + checksum (`SHA256SUMS`, `SOURCE.txt`, kiểm bởi
+`scripts/check-fonts.py`). Font tương thích
 Office thêm sau (Selawik OFL 1.1, Carlito OFL 1.1, Liberation 2.x OFL 1.1, Caladea ghim
 release và license khớp — OFL 1.1 bản hiện tại, Apache-2.0 trong LO 26.8.3.1) phải OFL
 1.1/Apache-2.0 đã audit; không bao giờ font Microsoft proprietary hay GPL/LGPL/AGPL

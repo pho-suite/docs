@@ -24,6 +24,8 @@ if [ -n "$unused" ]; then
   exit 1
 fi
 
+python3 -I scripts/check-fonts.py
+python3 -I scripts/check-fonts.py --self-test
 python3 -I scripts/check-i18n.py
 
 cargo fmt --all --check

@@ -2,7 +2,7 @@
 
 **English:** [UI-PLAN.en.md](UI-PLAN.en.md)
 
-**Cập nhật:** 2026-12-21. **Trạng thái:** blueprint + nền tảng P4a/P4b1/P4b2 shell/Start/Options local. Trạng thái code ở
+**Cập nhật:** 2026-12-21. **Trạng thái:** blueprint + snapshot triển khai P4/P5a (font/a11y/perf baseline ở [PERF.vi.md](PERF.vi.md)). Trạng thái code ở
 [BUILD-PLAN.vi.md](BUILD-PLAN.vi.md), quyết định ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md),
 ranh giới sản phẩm ở [PRODUCT.vi.md](PRODUCT.vi.md).
 
@@ -495,6 +495,19 @@ placeholder nếu hiện đều disabled kèm lý do P4c/ngoài phạm vi.
   Review, sửa properties, quản lý Styles, lề trang/link, FontHeight/thụt đầu-phải/spacing riêng,
   page gaps/Go To/đếm vùng chọn/proofing, Cover/Blank/Format Painter. Đề xuất P4 gate: **chấp nhận
   kèm blocker/debt đã ghi và bằng chứng thăm dò** (người quyết định; slice này không mở P5).
+### Chia roadmap P5 (font/a11y/perf)
+- **P5a (xong):** 5 font A6 OFL đã audit bundle nguyên bản dưới `packaging/fonts/` kèm license/
+  notice/`SHA256SUMS` và `scripts/check-fonts.py`; resolve đường dẫn runtime install/dev-cache với
+  `pho-fonts.conf` fail-closed (không fallback font hệ thống), `SAL_NON_APPLICATION_FONT_USE=1` +
+  `FONTCONFIG_FILE` tường minh; baseline đo cached-LO/UI headless + ngân sách đề xuất và audit
+  a11y trong [PERF.vi.md](PERF.vi.md) (Escape thoát Read/Focus/Outline/Draft).
+- **P5b (dự kiến):** sandbox theo OS (Linux Landlock/seccomp + chặn mạng, macOS seatbelt, Windows
+  Job Object/AppContainer), cap cgroup/RSS/RLIMIT_FSIZE, crash-recovery UX và test âm; xác nhận
+  perf/RSS bản release.
+- **P5c (dự kiến):** đóng gói 3 OS với `THIRD-PARTY-LICENSES.txt`/SHA-256, workflow R3 PR riêng,
+  smoke tay 3 OS/accessibility/tương phản. Blocker pháp lý P0/TDF SBOM vẫn để sau, không claim
+  hoàn tất P0/P5.
+
 ### Ánh xạ Phase của nghiên cứu
 - **Phase A (Core Editor):** nền tảng P4a + New/Styles/Navigation/Page Break/Print preview; hoàn
   tất P4b2 local (Home/Insert/Layout cơ bản, print preview, status/zoom, QAT/search).

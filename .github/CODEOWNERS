@@ -4,6 +4,10 @@
 /apps/pho-docs/ @NCQH
 /crates/protocol/ @NCQH
 /crates/core/ @NCQH
+/packaging/fonts/ @NCQH
+/scripts/check-fonts.py @NCQH
+/docs/PERF.en.md @NCQH
+/docs/PERF.vi.md @NCQH
 /crates/engine/ @NCQH
 /core/ @NCQH
 /.clang-format @NCQH

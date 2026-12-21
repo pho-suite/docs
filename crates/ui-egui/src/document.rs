@@ -1415,6 +1415,22 @@ impl DocumentWindow {
         Ok(())
     }
 
+    /// Exits any auxiliary view (Read/Focus/Outline/Draft); returns whether one was active.
+    pub(crate) fn exit_auxiliary_views(&mut self) -> bool {
+        let active = self.read_only_view || self.focus_mode || self.outline_view || self.draft_view;
+        if self.draft_view {
+            self.draft_view = false;
+            self.draft_truncated = false;
+            self.fallback_lines.clear();
+            self.fallback_index = 0;
+            self.fallback_scroll_to = None;
+        }
+        self.read_only_view = false;
+        self.focus_mode = false;
+        self.outline_view = false;
+        active
+    }
+
     /// Toggles the bounded read-only Outline view (truthful text outline, no fake heading jump).
     pub(crate) fn toggle_outline_view(&mut self) -> Result<(), EngineError> {
         if self.outline_view {

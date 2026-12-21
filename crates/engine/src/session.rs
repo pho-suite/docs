@@ -89,6 +89,9 @@ pub struct EngineConfig {
     pub state_root: PathBuf,
     pub bridge: PathBuf,
     pub lo_program: PathBuf,
+    /// Explicit bundled A6 application-font-only Fontconfig file; `None` derives it from
+    /// `lo_program` parent (`share/fonts/pho-fonts.conf`) and fails closed if missing.
+    pub fontconfig: Option<PathBuf>,
     pub max_document_bytes: u64,
     pub bridge_timeout: Duration,
     pub recovery_limits: RecoveryLimits,
@@ -100,10 +103,17 @@ impl EngineConfig {
             state_root: state_root.into(),
             bridge: bridge.into(),
             lo_program: lo_program.into(),
+            fontconfig: None,
             max_document_bytes: DEFAULT_MAX_DOCUMENT_BYTES,
             bridge_timeout: Duration::from_secs(10),
             recovery_limits: RecoveryLimits::default(),
         }
+    }
+
+    /// Sets an explicit bundled application-font-only Fontconfig path.
+    pub fn with_fontconfig(mut self, fontconfig: impl Into<PathBuf>) -> Self {
+        self.fontconfig = Some(fontconfig.into());
+        self
     }
 }
 
@@ -277,6 +287,9 @@ impl Session {
         }
         let baseline = Baseline { identity: baseline_identity, hash };
         let mut core_config = CoreConfig::new(&config.bridge, &config.lo_program, &config.state_root, &session_id);
+        if let Some(fontconfig) = &config.fontconfig {
+            core_config.fontconfig = Some(fontconfig.clone());
+        }
         core_config.timeout = config.bridge_timeout;
         let mut supervisor = Supervisor::new(core_config);
         let bridge_info = supervisor.ensure_running()?.clone();
@@ -583,6 +596,9 @@ impl Session {
     fn restart_core_process(&mut self) -> Result<(), EngineError> {
         let _ = self.supervisor.stop();
         let mut core_config = CoreConfig::new(&self.config.bridge, &self.config.lo_program, &self.config.state_root, &self.session_id);
+        if let Some(fontconfig) = &self.config.fontconfig {
+            core_config.fontconfig = Some(fontconfig.clone());
+        }
         core_config.timeout = self.config.bridge_timeout;
         let mut supervisor = Supervisor::new(core_config);
         let bridge_info = supervisor.ensure_running()?.clone();

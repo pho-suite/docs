@@ -18,6 +18,7 @@ guards, MSRV check, fmt, clippy, tests and `cargo deny check`.
 Plan: [BUILD-PLAN.en.md](docs/BUILD-PLAN.en.md) ([Tiếng Việt](docs/BUILD-PLAN.vi.md)).
 Process: [Secure SDLC and AgentDLC](docs/SECURE-SDLC.en.md) ([Tiếng Việt](docs/SECURE-SDLC.vi.md)).
 Docs map: [docs/README.md](docs/README.md). Naming record: [docs/feature-names.md](docs/feature-names.md).
+Performance/a11y baseline: [docs/PERF.en.md](docs/PERF.en.md) ([Tiếng Việt](docs/PERF.vi.md)).
 Security policy: [SECURITY.md](SECURITY.md).
 
 ## License
