@@ -1,0 +1,348 @@
+{
+  "schema": "pho-docs-backend-spike/1",
+  "results": [
+    {
+      "id": "open-baseline-formats",
+      "workflow": "Open/baseline all fixture formats",
+      "method": "UNO desktop.loadComponentFromURL",
+      "status": "PASS",
+      "headless": "PASS",
+      "evidence": {
+        "basic-text.docx": {
+          "text_chars": 252,
+          "page_count": 1,
+          "implementation": "SwXTextDocument"
+        },
+        "basic-text.odt": {
+          "text_chars": 252,
+          "page_count": 1,
+          "implementation": "SwXTextDocument"
+        },
+        "basic-text.rtf": {
+          "text_chars": 252,
+          "page_count": 1,
+          "implementation": "SwXTextDocument"
+        },
+        "basic-text.txt": {
+          "text_chars": 175,
+          "page_count": 1,
+          "implementation": "SwXTextDocument"
+        },
+        "styles.docx": {
+          "text_chars": 157,
+          "page_count": 1,
+          "implementation": "SwXTextDocument"
+        },
+        "lists.docx": {
+          "text_chars": 126,
+          "page_count": 1,
+          "implementation": "SwXTextDocument"
+        },
+        "tables.docx": {
+          "text_chars": 127,
+          "page_count": 1,
+          "implementation": "SwXTextDocument"
+        },
+        "sections-layout.docx": {
+          "text_chars": 289,
+          "page_count": 3,
+          "implementation": "SwXTextDocument"
+        }
+      },
+      "error": null
+    },
+    {
+      "id": "pagination-pagecount",
+      "workflow": "Pagination page count / page geometry",
+      "method": "UNO XTextView PageCount + PDF export",
+      "status": "PASS",
+      "headless": "PASS",
+      "evidence": {
+        "initial_page_count": 1,
+        "after_80_lines_page_count": 5,
+        "pdf_pages": 5,
+        "sections_page_count": 3,
+        "sections_pdf_pages": 3,
+        "api": "XTextView.PageCount + pdfinfo"
+      },
+      "error": null
+    },
+    {
+      "id": "references-toc",
+      "workflow": "References: TOC",
+      "method": "UNO ContentIndex + update + dispatch",
+      "status": "PASS",
+      "headless": "PASS",
+      "evidence": {
+        "document_index_count": 1,
+        "odt_has_content_index": true,
+        "pdf_pages": 1,
+        "pdf_contains_title": true,
+        "docx_bytes": 5933,
+        "dispatch_only_index_count": 0,
+        "notes": "UNO ContentIndex API works headless; no-arg LOK dispatch probe remains dialog/context dependent"
+      },
+      "error": null
+    },
+    {
+      "id": "references-footnote-endnote",
+      "workflow": "References: footnote/endnote",
+      "method": "UNO Footnote/Endnote + insertTextContent",
+      "status": "PASS",
+      "headless": "PASS",
+      "evidence": {
+        "footnote_count": 1,
+        "endnote_count": 1,
+        "odt_has_text_note": true,
+        "attempts": {
+          "footnote_service": "FAIL: this object is invalid",
+          "endnote_service": "PASS"
+        }
+      },
+      "error": null
+    },
+    {
+      "id": "references-header-footer",
+      "workflow": "References: header/footer/page number",
+      "method": "UNO PageStyle Header/Footer + PageNumber field",
+      "status": "PASS",
+      "headless": "PASS",
+      "evidence": {
+        "odt_header": true,
+        "odt_footer": true,
+        "odt_page_number_field": true,
+        "pdf_contains_header_footer": [
+          true,
+          true
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "references-link",
+      "workflow": "References: hyperlink",
+      "method": "UNO TextField.URL",
+      "status": "PASS",
+      "headless": "PASS",
+      "evidence": {
+        "odt_has_hyperlink": true,
+        "contains_representation": true,
+        "pdf_contains_label": true
+      },
+      "error": null
+    },
+    {
+      "id": "references-bookmark-crossref",
+      "workflow": "References: bookmark/cross-reference",
+      "method": "UNO Bookmark + GetReference field",
+      "status": "PASS",
+      "headless": "PASS",
+      "evidence": {
+        "odt_has_bookmark": true,
+        "getreference_field_inserted": true,
+        "getreference_error": null,
+        "odt_has_get_reference": true
+      },
+      "error": null
+    },
+    {
+      "id": "references-symbol-equation",
+      "workflow": "References: symbol/equation",
+      "method": "UNO/dispatch InsertSymbol/InsertMath/InsertFormula",
+      "status": "FAIL",
+      "headless": "FAIL",
+      "evidence": {
+        ".uno:InsertSymbol": "dispatched",
+        ".uno:InsertMath": "dispatched",
+        ".uno:InsertObjectStarMath": "dispatched",
+        ".uno:InsertFormula": "dispatched",
+        "embedded_objects": 0,
+        "draw_page_count": 0,
+        "has_formula_object": false
+      },
+      "error": null
+    },
+    {
+      "id": "review-comments",
+      "workflow": "Review: comments",
+      "method": "UNO Annotation field + insertTextContent",
+      "status": "PASS",
+      "headless": "PASS",
+      "evidence": {
+        "odt_annotation": true,
+        "text_fields": [
+          "com.sun.star.text.TextField.Annotation"
+        ],
+        "content_present": true
+      },
+      "error": null
+    },
+    {
+      "id": "review-track-changes",
+      "workflow": "Review: track changes accept/reject",
+      "method": "UNO RecordChanges + redlines + dispatch accept/reject",
+      "status": "PASS",
+      "headless": "PASS",
+      "evidence": {
+        "redline_count_before": 1,
+        "odt_tracked_changes": true,
+        "accept_all_redlines_after": 0,
+        "reject_count_before": 1,
+        "reject_all_redlines_after": 0,
+        "rejected_text_removed": true
+      },
+      "error": null
+    },
+    {
+      "id": "review-spelling",
+      "workflow": "Review: spelling/proofing",
+      "method": "UNO LinguServiceManager + SpellCheck dispatch",
+      "status": "FAIL",
+      "headless": "FAIL",
+      "evidence": {
+        "lingu_service_manager": true,
+        "spell_checker": true,
+        "locale_count": 68,
+        "en_US_present": true,
+        "is_valid_hello_error": "com.sun.star.script.CannotConvertException: Type 17 is not supported!",
+        "is_valid_mispelled_probe_error": "com.sun.star.script.CannotConvertException: Type 17 is not supported!",
+        "spell_hello_has_alternatives_error": "com.sun.star.script.CannotConvertException: Type 17 is not supported!",
+        "spell_probe_has_alternatives_error": "com.sun.star.script.CannotConvertException: Type 17 is not supported!",
+        "dispatch": "None",
+        "note": "LinguServiceManager/SpellChecker service exists and lists locales, but spell/isValid calls throw CannotConvertException/CannotConvert type 17 and no Hunspell .aff/.dic dictionary is bundled in the curated runtime; UI proofing/callbacks and dictionary packaging/license remain open"
+      },
+      "error": null
+    },
+    {
+      "id": "review-compare-restrict",
+      "workflow": "Review: compare/restrict",
+      "method": "dispatch CompareDocuments/Protect/EditDoc",
+      "status": "FAIL",
+      "headless": "FAIL",
+      "evidence": {
+        ".uno:CompareDocuments": "dispatched: (com.sun.star.frame.DispatchResultEvent){ (com.sun.star.lang.EventObject){ Source = (com.sun.star.uno.XInterface)0x7969b80a0258{, supportedInterfaces={com.sun.star.lang.XTypeProvider,com.sun.star.frame.XNotifyingDispatch,com.sun.star.lang.XTypeProvider,com.sun.star.uno.XWeak}} }, State = (short)0x0, Result = (any){ void } }",
+        ".uno:Protect": "dispatched: (com.sun.star.frame.DispatchResultEvent){ (com.sun.star.lang.EventObject){ Source = (com.sun.star.uno.XInterface)0x7969b80a1138{, supportedInterfaces={com.sun.star.lang.XTypeProvider,com.sun.star.frame.XNotifyingDispatch,com.sun.star.lang.XTypeProvider,com.sun.star.uno.XWeak}} }, State = (short)0x0, Result = (any){ void } }",
+        ".uno:EditDoc": "dispatched: (com.sun.star.frame.DispatchResultEvent){ (com.sun.star.lang.EventObject){ Source = (com.sun.star.uno.XInterface)0x7969b80a1de8{, supportedInterfaces={com.sun.star.lang.XTypeProvider,com.sun.star.frame.XNotifyingDispatch,com.sun.star.lang.XTypeProvider,com.sun.star.uno.XWeak}} }, State = (short)0x1, Result = (any){ (boolean)true } }",
+        ".uno:SetDocumentReadOnly": "dispatched: None",
+        "note": "Compare/Permission dialogs require interactive UI; document protection is not proven through dispatch headless"
+      },
+      "error": null
+    },
+    {
+      "id": "contextual-table",
+      "workflow": "Contextual: table creation/formatting",
+      "method": "UNO TextTable + cell formatting + controller selection",
+      "status": "PASS",
+      "headless": "PASS",
+      "evidence": {
+        "text_tables_count": 1,
+        "odt_table": true,
+        "odt_shading": true,
+        "column_widths": "set",
+        "merge_result": "error: merge",
+        "controller_selection_services": [
+          "com.sun.star.text.TextRanges"
+        ]
+      },
+      "error": null
+    },
+    {
+      "id": "contextual-picture",
+      "workflow": "Contextual: picture insert/format",
+      "method": "UNO GraphicObjectProvider + TextGraphicObject",
+      "status": "PASS",
+      "headless": "PASS",
+      "evidence": {
+        "graphic_objects_count": 1,
+        "odt_draw_image": true,
+        "anchor_type": "AS_CHARACTER"
+      },
+      "error": null
+    },
+    {
+      "id": "styles-manage",
+      "workflow": "Styles: create/modify paragraph style",
+      "method": "UNO ParagraphStyles insertByName + apply",
+      "status": "PASS",
+      "headless": "PASS",
+      "evidence": {
+        "custom_style_in_odt": true,
+        "paragraph_applied": true,
+        "style_names_contains": true
+      },
+      "error": null
+    },
+    {
+      "id": "layout-margins-paragraph",
+      "workflow": "Layout: margins/paragraph indents/FontHeight",
+      "method": "UNO PageStyle + paragraph cursor properties",
+      "status": "PASS",
+      "headless": "PASS",
+      "evidence": {
+        "checks": {
+          "page_margin_top": true,
+          "page_margin_bottom": true,
+          "page_margin_left": true,
+          "page_margin_right": true,
+          "char_height_14": true,
+          "first_line_indent": true,
+          "right_margin": true,
+          "para_margins": true
+        },
+        "properties_attempted": {
+          "CharHeight": "set",
+          "ParaFirstLineIndent": "set",
+          "ParaRightMargin": "set",
+          "ParaTopMargin": "set",
+          "ParaBottomMargin": "set"
+        },
+        "has_14pt": true,
+        "has_text_indent": true,
+        "has_page_layout": true
+      },
+      "error": null
+    },
+    {
+      "id": "export-pdf-render",
+      "workflow": "Print/export: headless PDF render",
+      "method": "UNO storeToURL writer_pdf_Export",
+      "status": "PASS",
+      "headless": "PASS",
+      "evidence": {
+        "pdf_header": true,
+        "pages": 3,
+        "text_ok": true,
+        "renderer_interface": "XRenderable available"
+      },
+      "error": null
+    },
+    {
+      "id": "print-native-dialog",
+      "workflow": "Print: native printer/driver dialog",
+      "method": "UNO XPrintable/renderer + dispatch Print",
+      "status": "FAIL",
+      "headless": "FAIL",
+      "evidence": {
+        "has_xprintable": true,
+        "print_dispatch": "(com.sun.star.frame.DispatchResultEvent){ (com.sun.star.lang.EventObject){ Source = (com.sun.star.uno.XInterface)0x7969b80b1178{, supportedInterfaces={com.sun.star.lang.XTypeProvider,com.sun.star.frame.XNotifyingDispatch,com.sun.star.lang.XTypeProvider,com.sun.star.uno.XWeak}} }, State = (short)0x0, Result = (any){ void } }",
+        "note": "native printer/driver dialog is interactive/OS-specific; headless has no printer workflow proof"
+      },
+      "error": null
+    },
+    {
+      "id": "sandbox-pipe-isolation",
+      "workflow": "Sandbox/isolation: local UNO pipe",
+      "method": "Headless soffice on named pipe (no network)",
+      "status": "PASS",
+      "headless": "PASS",
+      "evidence": {
+        "pipe": "pho_spike_422180",
+        "soffice_pid": 422184,
+        "accept": "pipe (local named pipe), no TCP socket/listen URL used",
+        "sandbox": "spike ran unsandboxed headless runtime; production worker would need Landlock/seccomp/allowlist review",
+        "profile": "private temporary profile under /tmp; no repo/cache writes"
+      },
+      "error": null
+    }
+  ]
+}

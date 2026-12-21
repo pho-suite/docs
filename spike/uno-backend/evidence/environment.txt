@@ -1,0 +1,18 @@
+Spike A environment (2026-12-21)
+Runtime: cached LibreOffice 26.8.3.1 minimal-root-curated, buildid=861effc5289d539f15c4c18d1ba8579ffd78728b
+LO program: /mnt/data/NghichNgom/pho_suite/.cache/pho-docs/libreoffice-26.8.3/minimal-root-curated/opt/libreoffice26.8/program
+Font config: minimal-root-curated/opt/libreoffice26.8/share/fonts/pho-fonts.conf; SAL_NON_APPLICATION_FONT_USE=1
+UNO Python package extracted OUTSIDE repo/cache from cached full tar DEBS:
+  LibreOffice_26.8.3.1_Linux_x86-64_deb/DEBS/libobasis26.8-pyuno_26.8.3.1-1_amd64.deb
+  sha256=23c81ddb67571c43f7a542a7e13bb57a8a11b33bfd2b91d1b5ab43ef067b8a45
+  bundled python 3.13.18 + pyuno/libpython3.13.so; extraction under /tmp (not committed)
+  package licence: LibreOffice runtime MPL-2.0 (other bundled notices per P0 audit; no new product dependency)
+Transport: unmodified cached soffice --headless --accept=pipe,name=...;urp;... (local named pipe; no TCP)
+Profile: private temp profile/HOME/TMPDIR under /tmp; no repo/cache modifications
+Network: no downloads/network requests; no C++ UNO SDK headers available locally (lok-headers only LibreOfficeKit)
+Probe script: spike/uno-backend/probe_uno_capabilities.py
+Probe command (run with extracted bundled python):
+  env LD_LIBRARY_PATH="<lo_program>:<pyuno_program>" URE_BOOTSTRAP="vnd.sun.star.pathname:<lo_program>/fundamentalrc" \
+    <pyuno_program>/python spike/uno-backend/probe_uno_capabilities.py \
+    --lo-program <lo_program> --fixtures fixtures/doc-fidelity --out <out>
+Results: 19 workflows total; PASS 15, FAIL 4 (symbol/equation, spelling, compare/restrict, native print); no UNKNOWN-only rows

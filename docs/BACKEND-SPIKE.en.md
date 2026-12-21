@@ -1,0 +1,57 @@
+# Backend spike A — local UNO/LOK capability probe (2026-12-21)
+
+**Tiếng Việt:** [BACKEND-SPIKE.vi.md](BACKEND-SPIKE.vi.md)
+
+**Updated:** 2026-12-21. **Branch:** `spike/uno-backend` (separate worktree; **not merged** into `main` or PR #32). **Status:** bounded spike executed against the local cached runtime; no production code/Cargo/LO pin/workflow change; no R3 approval and no Word-parity completion claim. Parent decision: owner selected **Option A** on 2026-12-21 in [BACKEND-DECISION.en.md](BACKEND-DECISION.en.md).
+
+## 1. What was executed and limits
+
+- Cached LibreOffice **26.8.3.1** `minimal-root-curated` (`buildid=861effc5289d539f15c4c18d1ba8579ffd78728b`), A6 font config (`SAL_NON_APPLICATION_FONT_USE=1`, `FONTCONFIG_FILE=.../pho-fonts.conf`), headless `soffice` with a private temporary profile.
+- The curated runtime does not contain pyuno, so the cached full-deb tree package `LibreOffice_26.8.3.1_Linux_x86-64_deb/DEBS/libobasis26.8-pyuno_26.8.3.1-1_amd64.deb` (SHA-256 `23c81ddb67571c43f7a542a7e13bb57a8a11b33bfd2b91d1b5ab43ef067b8a45`, MPL-2.0 LibreOffice runtime component) was extracted **outside the repo/cache** under `/tmp` for the probe interpreter (bundled Python 3.13.18 + pyuno/libpython3.13). Nothing was downloaded (no network); no package was added to `Cargo.toml`/`Cargo.lock`; no product dependency/pin/workflow changed.
+- Transport: local UNO named pipe (`--accept=pipe,name=...;urp;StarOffice.ServiceManager`), not a TCP socket/listen URL. Probe code: `spike/uno-backend/probe_uno_capabilities.py` (SHA-256 `3031f56cdee3e1f86b41e1fbcd2b63fc7a12a12d04b1db55752d75a3f836035c`). Evidence: `spike/uno-backend/evidence/results.json` (SHA-256 `dd2cadb6e90556fecb9e41de694592894c9adff7e6c52c9428171f50847fe690`), `run.log`, `artifacts.sha256` and 29 saved ODT/DOCX/PDF artifacts; `soffice.err` empty.
+- **Limits:** no C++ UNO SDK headers locally (`lok-headers` has LibreOfficeKit headers only); no network download; no Windows/macOS runtime; the spike soffice process was **not** run inside the production Landlock/seccomp sandbox; probes use direct UNO document APIs, not a production bridge/protocol yet; no UI workflow or multi-OS verification is claimed. Results are capability evidence in this cached Linux runtime, not a finished feature.
+
+## 2. Capability matrix (19 workflows; 15 PASS, 4 FAIL)
+
+| Workflow | Method / API | Result | Evidence summary |
+|---|---|---|---|
+| Open baseline formats | `Desktop.loadComponentFromURL` on DOCX/ODT/RTF/TXT + styles/lists/tables/sections fixtures | **PASS** | All loaded hidden; text lengths and `PageCount` read |
+| Pagination / page count | `XTextView.PageCount` + PDF export | **PASS** | Basic doc 1 → 5 pages after 80 long lines, PDF also 5; `sections-layout` PageCount 3 and PDF 3 |
+| References: TOC | `com.sun.star.text.ContentIndex` + `insertTextContent` + index `update()`; save ODT/DOCX/PDF | **PASS** | Index count 1; ODT contains `text:table-of-content`; PDF contains "Contents Probe"; DOCX 5932 bytes. No-arg LOK dispatch `.uno:InsertTableOfContents` on a fresh doc left index count **0** |
+| References: footnote/endnote | `com.sun.star.text.Footnote` / `Endnote` + `insertTextContent` | **PASS** | Footnote count 1, endnote count 1; ODT has `text:note`/`text:note-body`; ODT/DOCX saved |
+| References: header/footer/page number | PageStyle `HeaderIsOn`/`FooterIsOn`/`HeaderText`/`FooterText` + `TextField.PageNumber` | **PASS** | ODT `style:header`/`style:footer`/`text:page-number`; PDF contains both header and footer text; DOCX saved |
+| References: hyperlink | paragraph cursor `HyperLinkURL` property | **PASS** | ODT has hyperlink; PDF contains label; note Writer rejects `TextField.URL` ("use HyperLinkURL text property") — use cursor API |
+| References: bookmark/cross-reference | `Bookmark` via `createInstanceWithArguments` + `TextField.GetReference` | **PASS** | ODT bookmark + `text:bookmark-ref`/reference field present; DOCX not needed for this pass |
+| References: symbol/equation | dispatch `.uno:InsertSymbol`/`InsertMath`/`InsertObjectStarMath`/`InsertFormula` | **FAIL** | Commands dispatched but embedded objects 0, draw page 0, no `math:math`/`draw:object` in saved ODT; API/UI interaction not proven headless |
+| Review: comments | `com.sun.star.text.textfield.Annotation` + `insertTextContent` | **PASS** | ODT `office:annotation` with probe content; ODT/DOCX saved |
+| Review: track changes accept/reject | `RecordChanges=true` + edit + `Redlines` + dispatch `.uno:AcceptAllTrackedChanges` / `.uno:RejectAllTrackedChanges` | **PASS** | Redline count 1 before; accept-all 0, reject-all 0; rejected probe text removed; ODT tracked-changes + DOCX saved |
+| Review: spelling/proofing | `LinguServiceManager`/`SpellChecker` + `.uno:SpellCheck` | **FAIL** | Service exists and exposes 68 locales incl. en-US, but `isValid`/`spell` throw `CannotConvertException: Type 17 is not supported!`; curated runtime has no Hunspell `.aff/.dic` dictionaries; UI proofing/callback integration not proven |
+| Review: compare/restrict | dispatch `.uno:CompareDocuments`/`Protect`/`EditDoc`/`SetDocumentReadOnly` | **FAIL** | Commands return dispatch events with no verifiable protection/compare result; interactive dialog/permission semantics unresolved headless |
+| Contextual: table creation/formatting | `TextTable.initialize(3,3)` + cell text/BackColor/CharWeight + `TableColumnSeparators` | **PASS (partial)** | 1 table, ODT `table:table` + shading + widths set; controller selection is `TextRanges`; ODT/DOCX saved. Cell merge API was not proven (method error) — contextual ribbon still needs selection callback |
+| Contextual: picture insert/format | `GraphicProvider` + `TextGraphicObject` with width/height/AS_CHARACTER | **PASS** | 1 graphic object; ODT `draw:image`; ODT/DOCX saved; object selection/contextual UI needs bridge callback |
+| Styles: create/modify/apply | ParagraphStyles `insertByName` + `ParagraphStyle` CharWeight/Height/Color + `ParaStyleName` | **PASS** | Custom style present and applied in ODT/DOCX (`PHO_20_Spy_20_Style`/`PHO Spy Style`) |
+| Layout: margins/paragraph/FontHeight | PageStyle margins + cursor `CharHeight`, `ParaFirstLineIndent`, `ParaRightMargin`, `ParaTopMargin`, `ParaBottomMargin` | **PASS** | All 8 checks true in ODT (margins 0.3937/0.3543/0.472/0.4331 in, 14pt, text-indent 0.1965 in, right 0.1181 in, para margins 0.0783 in); ODT/DOCX saved |
+| Export/render PDF | `storeToURL` `writer_pdf_Export` on sections fixture | **PASS** | `%PDF-`, 3 pages, PDF text contains "Portrait section"; `XRenderable` interface present |
+| Native print dialog/driver | `.uno:Print` + XPrintable check | **FAIL** | Dispatch returned but headless has no printer/driver workflow proof; OS print integration remains separate |
+| Sandbox/isolation: local pipe | Private-profile soffice on local named pipe, no TCP URL | **PASS (transport only)** | Connection works; probe ran **unsandboxed**; production requires Landlock/seccomp/allowlist/profile/crash/timeout/cap review |
+
+Full JSON details and per-check artifacts are in `spike/uno-backend/evidence/results.json`, `run.log`, `environment.txt`, `artifacts.sha256`.
+
+## 3. Isolation, licence/SBOM, cost and 3-OS assessment
+
+- **Isolation/sandbox:** the local pipe avoids a TCP listen socket, but a production UNO worker must run under the same fail-closed model as the C++ bridge: Landlock filesystem allowlist, seccomp network denial with explicit least-privilege allowance for the chosen local transport (named pipe/AF_UNIX or better a dedicated stdio IPC to avoid exposing UNO), private profile hardening, no macros/scripts/external links, bounded frame sizes/args, typed operation allowlist (never arbitrary UNO statements/scripts/URLs), process-group kill/timeout/restart/cleanup and orphan checks. Existing seccomp currently denies socket syscalls broadly; allowing only the transport requires a reviewed R3 security change and negative tests. Profile/temp dirs must stay private; session copies and `SourceChanged`/save safety remain in the engine, not the worker.
+- **Licence/SBOM delta:** the spike used the cached LibreOffice `libobasis26.8-pyuno` + bundled Python inside the cached runtime outside the repo; a production worker using pyuno/libpython adds Python runtime/pyuno components to the bundle (MPL-2.0 and bundled third-party notices; P0/TDF SBOM + human legal sign-off remain open). A C++ UNO worker would need the LO SDK/UNO headers as a build-time/R3 dependency (not present locally). No dependency or pin was changed in this spike; outdated P0 legal/SBOM blockers remain deferred.
+- **Cost/3-OS:** Linux headless probe works with cached artifacts; macOS/Windows UNO/pyuno packaging, sandbox equivalents (seatbelt/Job Object), native print dialogs, dictionaries and signing require separate platform work and manual smoke. Python worker adds runtime size/attack surface; C++ UNO worker may reduce runtime but adds SDK/build/licence work. Spell checking additionally needs audited dictionary data (license/size) and a working linguistic call path; symbol/equation needs a separate object/API probe; compare/restrict and native print need interactive/OS designs.
+
+## 4. Recommendation (spike conclusion — not a production adoption)
+
+**Conditionally adopt Option A via a bounded, sandboxed, allowlisted local UNO worker prototype** for the workflows proven above (TOC, footnotes/endnotes, header/footer/page number, hyperlink, bookmark/cross-reference, comments, track changes accept/reject, table/picture insert+basic formatting, styles create/modify/apply, margins/indent/FontHeight, page count/pagination, PDF export). Use **typed document-operation schemas** in the worker protocol (direct UNO document APIs), not arbitrary `.uno` dispatch: no-arg LOK commands failed for TOC, and unrestricted UNO is a security risk. Do **not** enable symbol/equation, spelling/proofing, compare/restrict or native print yet; keep them disabled with truthful reasons until separate probes (and dictionary/licence and OS print/security decisions) pass. Coexistence with the pinned LOK bridge must keep save/`SourceChanged`/recovery/engine safety in Rust and pass fixture/negative/sandbox gates. No Word-parity completion is claimed.
+
+**R3 follow-up plan (separate approvals required before any production change):**
+1. Decide worker implementation (C++ UNO SDK worker vs bundled pyuno/Python worker) with dependency/pin/bundle/SBOM/legal impact; update P0 SBOM/legal disposition.
+2. Write worker protocol schema/allowlist + negative tests; add fixture cases for comments/revisions/TOC/notes/headers/styles/margins/pagination and run the P0.1 harness extended accordingly.
+3. Design and test sandbox/Landlock/seccomp policy for the local transport, profile hardening, caps, crash/timeout/kill/restart and orphan cleanup; verify worker cannot run macros/scripts/external links/network.
+4. Implement UI enablement only after backend operations pass fixture + negative + sandbox tests; remove disabled reasons only then; keep i18n/AccessKit/truthful-blocker rules.
+5. Platform work: Linux first, then macOS/Windows packaging/sandbox/print/dictionary decisions; CI workflow change is a separate R3 PR.
+
+**Spike branch status:** probe code, evidence logs/artifacts and this report live only on `spike/uno-backend` (never merged). Main/PR #32 retain pinned LOK 26.8.3.1 and truthful disabled UI. No owner backend choice is silently changed; the recorded Option A decision is respected and no R3 item is auto-approved.
