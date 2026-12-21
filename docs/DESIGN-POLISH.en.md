@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [DESIGN-POLISH.vi.md](DESIGN-POLISH.vi.md)
 
-**Updated:** 2026-12-21. **Status:** P5d clean-room visual polish implemented for the local UI
+**Updated:** 2026-12-21. **Status:** P5d clean-room visual polish implemented for the local UI (merged `be2cd6d`; independent review 2026-12-21 corrections in §5, 1:1 Word parity program + fixed reference protocol in §7 and UI-PLAN §8)
 (themes/tokens, typography, code-drawn vector icons, compact ribbon/QAT/tabs, page canvas,
 Backstage/Start, Options, panes/views, dialogs and status bar); real-app screenshots are in
 [`docs/images/visual-polish/`](images/visual-polish/README.md). Remaining visual/QA gaps are
@@ -86,6 +86,19 @@ screenshot was edited or sourced externally.
 - No claim of Microsoft Word pixel parity or endorsement; no Microsoft assets, icons, fonts,
   screenshots or trademarks are included.
 
+**Independent review corrections (2026-12-21):** the handoff screenshot pack used by the
+independent review came from `5c38f69` (first P5d capture), while the merged P5d source is
+`be2cd6d` with the 90 recaptured screenshots and review fixes; any finding based on stale images
+must be re-checked against a fresh capture. The independent review's six Word reference PNGs are
+mixed language/resolution (not a fixed baseline), its 89-item inventory is a behavioural taxonomy
+(not 89 matched Word screenshots), and the prior claim that Recent/Pinned lists were missing was
+stale (source implements persisted local lists). Basic 4-format DOCX/ODT/RTF/TXT smoke is proven,
+but complex DOCX fidelity/pagination is still unproven (P0.1 corpus now covers basic text/styles/
+lists/tables/sections only; unsupported constructs remain explicitly listed). Draw/Mailings/Help/
+Developer/cloud omissions are scope decisions where recorded, not all accidental defects; missing
+References/Review/contextual workflows are pinned-LOK backend blockers (see BACKEND-DECISION).
+No live Word 365 Windows 11 fixed baseline exists yet (§7).
+
 ## 6. Detail-level + flow parity audit (expanded P5d request)
 
 This section records the expanded "detail-level and flow parity" audit requested after the first
@@ -138,3 +151,64 @@ Evidence set after the review fixes is regenerated light/dark in `docs/images/vi
 (45 screens × 2); README records capture method and per-screen descriptions. Code review fixes
 also added tests for fit-page margins, page-card gutters/narrow widths, ruler edge alignment and
 measured mini-toolbar pointer edges (including Vietnamese labels).
+
+## 7. Fixed reference environment protocol (Word 1:1 parity target, clean-room)
+
+This protocol governs any claim that PHO Docs matches Microsoft Word's desktop shell layout,
+interaction, detail or flow. It is a **measurement protocol**; it does not copy Word assets or
+fonts into the product. The independent review on 2026-12-21 found no live fixed Word baseline
+available in this Linux workspace, so all pixel/overlay claims remain pending until matched
+captures exist. The handoff screenshot pack was from `5c38f69` (before the P5d review fixes);
+the merged P5d source is `be2cd6d` (recaptured 90 screenshots) and must be the comparison source.
+
+### 7.1 Required reference environment
+
+| Parameter | Required value |
+|---|---|
+| Product | Microsoft Word for Microsoft 365, Windows desktop (reference only, never shipped) |
+| OS / scale | Windows 11; display 1920×1080 at 100% scale (record actual if different) |
+| UI language/locale | English (United States) |
+| Theme | Light first, then Dark (Office theme setting), both recorded |
+| Window | Maximized; record client size; capture client area only |
+| View | Print Layout; A4 default margins; same fixture/seed text as PHO; document fonts recorded (fallback documented) |
+| Ribbon | Expanded, Home tab active by default; note ribbon display options |
+| Account/privacy | Hide personal info/account names; notifications/other windows closed |
+| Record per capture run | Word channel/version/build from File → Account → About Word; `winver` OS build; display scale/resolution; theme; locale; date/time; capture tool |
+| PHO side record | Frozen commit SHA, cached LO build (`861effc5289d539f15c4c18d1ba8579ffd78728b`), bundled font config hash, OS/locale, display scale, viewport size, screenshots manifest SHA-256 |
+
+### 7.2 45-state capture mapping (PHO Docs ↔ Word reference state)
+
+Capture exactly these 45 logical states (same names as `docs/images/visual-polish/README.md`) in
+Light and Dark, using matched viewport/window dimensions and the same document text:
+
+| Group | PHO state names (45 total) | Word reference target / note |
+|---|---|---|
+| Start (1) | `start` | Word Start/Home backstage with local recent blank/seed; account/cloud omitted or scoped out |
+| Editor ribbon (6) | `editor-home`, `editor-insert`, `editor-layout`, `editor-references`, `editor-review`, `editor-view` | Editor with expanded ribbon on each tab; tabs/features out of scope stay disabled/omitted honestly; no fake active control |
+| Backstage (11) | `backstage-home`, `backstage-new`, `backstage-open`, `backstage-recent`, `backstage-info`, `backstage-info-history`, `backstage-save`, `backstage-saveas`, `backstage-print`, `backstage-export-pdf`, `backstage-options` | File/Backstage full-window pages; cloud/account entries out of scope; Print reference shows PDF preview-only until native print exists |
+| Options (8) | `options-general`, `options-display`, `options-save`, `options-language`, `options-keyboard`, `options-proofing`, `options-customize-ribbon`, `options-trust-center` | Word Options pages for implemented local subset; disabled/omitted pages recorded as scope/backend blockers |
+| Overlays/search (3) | `command-search`, `context-menu`, `selection-mini-toolbar` | Search/Tell Me, right-click context menu, selection mini toolbar; local-first substitution documented |
+| Dialogs (9) | `dialog-alert`, `dialog-find`, `dialog-font-paragraph`, `dialog-insert-picture`, `dialog-insert-table`, `dialog-recovery`, `dialog-replace`, `dialog-unsaved`, `dialog-word-count` | Matching dialogs/bars; fields that are backend/scope-blocked remain disabled with reasons |
+| Panes (2) | `panes-navigation-styles`, `panes-rulers` | Navigation/Styles panes and both rulers visible |
+| Views (5) | `view-read`, `view-focus`, `view-outline`, `view-draft`, `view-text-mode` | Word Read Mode, Focus, Outline, Draft, and PHO's local AccessKit text fallback (Word has no identical text-mode; record as PHO-specific) |
+
+Reference images stay in the untracked review/evidence area, never in product assets. Missing Word
+equivalents (References/Review advanced panes, contextual object tabs, native print) are recorded
+as blockers/scope, not simulated.
+
+### 7.3 Capture and comparison procedure
+
+1. Freeze the PHO commit and regenerate all 45×2 PHO screenshots from that build; record commit,
+   LO build, font config hash, OS/locale/scale and per-file SHA-256 in a manifest.
+2. On the Windows reference box, apply §7.1; record version/build/scale/theme/locale; close
+   notifications; drive Word manually (or reviewed UI automation) to each mapped state.
+3. Capture only the Word client area with `scripts/capture-word-reference.ps1 -OutDir <dir> -Name <state>-<theme>`
+   (use only on the reference machine; do not ship Word captures).
+4. Store `word-<state>-<theme>.png` alongside PHO captures in a review-only directory; verify
+   dimensions and hashes; no resizing unless explicitly marked qualitative.
+5. Run `python3 scripts/compare-word-screenshots.py --pho docs/images/visual-polish --word <word-dir> --out-dir <diffs> --metrics <jsonl>`.
+   Report measurements (chrome heights, spacing, colours, icon bounds, text metrics, diff/overlay)
+   as evidence; define and approve tolerances before calling any pair a pass.
+6. Never claim pixel identity or final 1:1 parity from qualitative pairs, mixed-language
+   screenshots or stale commits. Current blocker: no fixed Word 365 / Windows 11 baseline captured
+   yet; independent review's 6 Word references are mixed resolution/language and are qualitative only.

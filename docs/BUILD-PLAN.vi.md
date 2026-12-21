@@ -312,8 +312,10 @@ viewport eframe.
 
 - **LOK API coverage:** IME, accessible tree, track changes/comments, clipboard, print có thể thiếu
   hoặc khác phiên bản; P0 có tiêu chí go/no-go, thiếu thì xem lại UNO hoặc giảm phạm vi.
-- **"Giống y hệt Microsoft Office":** chỉ bố cục/hành vi chức năng (clean-room); không tài sản,
-  nhãn hiệu Microsoft. Rà tên/tài sản ở `docs/feature-names.md` từ P1.
+- **Mục tiêu ngang Word 1:1:** chỉ ngang bố cục/tương tác/chi tiết/flow clean-room; không copy asset/icon/logo/
+  screenshot/font/thương hiệu/code Microsoft, không gọi sản phẩm là Word. Shell P5d chưa ngang 1:1; cần môi
+  trường tham chiếu cố định + duyệt tolerance mới được claim pixel/flow (DESIGN-POLISH §7, UI-PLAN §8). Lựa chọn
+  năng lực backend vẫn là quyết định của chủ dự án (BACKEND-DECISION).
 - **Đóng gói LibreOffice (A2):** dung lượng (vài trăm MB), MPL-2.0/third-party license, phiên bản
   ghim và cập nhật — vẫn cần khảo sát/kiểm kê license ở P0.
 - **Bề mặt bảo mật:** LibreOffice là parser lớn; macro/link/`file://`/DDE/OLE/mạng tắt mặc định;
@@ -331,3 +333,43 @@ viewport eframe.
 - **An toàn:** macro không chạy, không mạng ngầm; core là tiến trình riêng, timeout/kill nhóm,
   giới hạn IPC/tài liệu; test âm tính xanh.
 - **Gate xanh:** fmt, clippy, test, ui-check, security-check; docs cập nhật cùng hành vi.
+
+## 10. Chương trình ngang Word 1:1 và baseline fidelity P0.1 (2026-12-21)
+
+Mục tiêu của chủ dự án là **ngang Microsoft Word 1:1** clean-room về bố cục, tương tác, chi tiết và
+flow (sáng + tối, môi trường tham chiếu cố định), không chỉ shell theo phong cách Office. Kế hoạch
+đầy đủ và tiêu chí nghiệm thu ở [UI-PLAN.vi.md](UI-PLAN.vi.md) §8; biên clean-room/A8 và giao thức
+chụp tham chiếu cố định ở [DESIGN-POLISH.vi.md](DESIGN-POLISH.vi.md) §7; sửa theo review độc lập và
+phương án backend ở [BACKEND-DECISION.vi.md](BACKEND-DECISION.vi.md). Cloud/account/OneDrive/Copilot/
+Mail Merge/Macros/Add-ins mặc định ngoài phạm vi; không copy asset/icon/logo/screenshot/font/thương
+hiệu/code Microsoft; không fake tính năng active; sản phẩm gọi là PHO Docs.
+
+**P0.1 triển khai trong branch này (script/fixture R2; docs R0):**
+
+- `fixtures/doc-fidelity/` — 12 file fixture gốc thuộc 5 nhóm: `basic-text` (DOCX/ODT/RTF/TXT),
+  `styles` (DOCX/ODT), `lists` (DOCX/ODT), `tables` (DOCX/ODT), `sections-layout` (DOCX/ODT), kèm
+  `manifest.json` (fixture_id/format/path/constructs/license/sha256/expected + hash golden) và
+  `README.md`; license MIT OR Apache-2.0; chuyển ODT/RTF và 16 PNG golden được tạo local bằng
+  LibreOffice 26.8.3.1 cache (`861effc5289d539f15c4c18d1ba8579ffd78728b`). Không có template/asset/font Microsoft.
+- `scripts/fidelity-check.py` — harness LOK cache local: validate manifest + test negative
+  (traversal/symlink/hash/trùng/malformed DOCX/ODT bị từ chối), mở → tile khác rỗng → PDF/header/render
+  trang gốc → marker XML/text cấu trúc → sửa cuối → lưu → Undo → Redo → kiểm từng bản lưu → mở lại
+  tiến trình mới → kiểm số trang/kích thước trang PDF → diff pixel trang golden (mean abs ≤ 2.0/255,
+  khác ≤ 2.0%). Artifact ở `target/fidelity/` + `report.json`. Nhãn trạng thái: `pass`, `known-loss`,
+  `unsupported`, `corrupt`/`fail`; cấu trúc chưa hỗ trợ liệt kê rõ (headers/footers, fields/TOC,
+  link/bookmark, note/comment/revision, equation/chart/shape, ảnh nổi, phân trang dài/hyphenation,
+  file mã hoá/macro).
+- **Kết quả thật 2026-12-21:** negative PASS; **12/12 entry pass**; 16 trang golden (sections 3 trang
+  mỗi định dạng: portrait rồi landscape); baseline vs golden mean abs diff 0.0 / khác 0.0%; mở lại giữ
+  marker/số trang/kích thước trang; workspace test 103 (61 test UI).
+- **Gate/phạm vi:** không thêm dependency, không đổi pin/workflow/CI (nối fidelity harness vào CI là R3
+  để sau); vẫn bắt buộc và đã chạy `./scripts/security-check.sh`; blocker pháp lý/TDF P0 vẫn để sau,
+  không claim P0 Go. Lựa chọn backend (A spike LOK/UNO có giới hạn vs B giữ pinned tập con vs C tự model)
+  không chọn ở đây — chủ dự án quyết định trong BACKEND-DECISION.
+
+**Roadmap nghiệm thu:** P0.1 bộ dữ liệu + harness (baseline xong; cấu trúc phức tạp/OS khác/gate CI còn
+sau); P0.2 canvas phân trang; P0.3 pháp lý/SBOM; P0.4 sandbox/package 3 OS; P0.5 an toàn lưu; P1.1 Review;
+P1.2 References; P1.3 contextual tab; P1.4 Layout/Paragraph/Link; P1.5 Navigation/Outline/Styles manage;
+P1.6 native picker (memo R3, chưa duyệt); P1.7 rich clipboard (memo R3, chưa duyệt); P1.8 in; P1.9 chi
+tiết thị giác vòng 2 ở tham chiếu cố định; P1.10 a11y/reduced motion; P2.1–P2.8 tinh chỉnh shell/dialog/
+status/platform/perf/handoff (bảng chi tiết UI-PLAN §8.3). P0/P1/P2 **chưa hoàn thành**; không claim P0 Go/P5 xong.

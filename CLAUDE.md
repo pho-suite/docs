@@ -112,9 +112,26 @@ QAT/titlebar, paper card shadow on gray workspace, card Start/Backstage/Options,
 views/dialogs/status, persisted System/Light/Dark theme preference in the existing private state
 file, WCAG AA contrast unit test, and 45 screens × 2 themes original screenshots under
 `docs/images/visual-polish/` with spec in `docs/DESIGN-POLISH.en/vi.md`; no Microsoft asset/icon/
-font/screenshot copied and no new dependency. P5c (3-OS packaging/licence bundles/workflows,
-manual a11y/contrast, release perf) remains planned.
-Remaining debt/blockers: placement restore
+font/screenshot copied and no new dependency; merged as PR #31 (`be2cd6d`). The independent
+review (2026-12-21) corrections are integrated: handoff screenshots were from `5c38f69` (stale vs
+`be2cd6d` recapture), workspace tests 103 (61 UI), Recent/Pinned exist, basic 4-format smoke is
+proven but complex DOCX fidelity/pagination is unproven, and 89 research items are a taxonomy not
+89 matched Word screenshots. The owner target is now clean-room 1:1 Word parity (layout/interaction/
+detail/flow, light+dark, fixed reference environment; no Microsoft assets/code, product always
+PHO Docs); cloud/account/OneDrive/Copilot/Mail Merge/Macros/Add-ins stay out of scope by default.
+Plan/acceptance: docs/UI-PLAN.en/vi.md §8; fixed reference protocol + 45-state mapping:
+docs/DESIGN-POLISH.en/vi.md §7; backend decision memo: docs/BACKEND-DECISION.en/vi.md (owner
+decision; no option selected). P0.1 fidelity baseline is implemented: fixtures/doc-fidelity/ has
+12 original files in 5 groups (basic-text DOCX/ODT/RTF/TXT, styles/lists/tables/sections-layout
+DOCX/ODT) + manifest + 16 golden PNGs, and scripts/fidelity-check.py runs manifest/negative checks,
+open→tile→PDF render→edit→undo/redo→save→reopen with structural/XML/text/PDF page-size/golden pixel
+checks; 12/12 pass, negative PASS, 0.0 pixel diff; unsupported constructs listed in the manifest.
+CI workflow wiring for the harness is R3 deferred; no pin/dependency/workflow change. P5c
+(3-OS packaging/licence bundles/workflows, manual a11y/contrast, release perf) remains planned.
+Remaining debt/blockers: 1:1 Word parity not yet achieved (complex DOCX fidelity/pagination, no
+fixed Word baseline capture, titlebar/overflow/command palette/dialog breadth); backend choice for
+References/Review/contextual/Styles manage/margins/print is unselected (owner decision in
+BACKEND-DECISION); placement restore
 (`Store::in_memory`, upstream R3), blocked LOK dialog-only page Margins, Link/Hyperlink and
 document metadata Properties, absolute FontHeight, first-line/right indent, separate paragraph
 before/after spacing and At least line spacing, Design/References/Review/View depth, P4c
@@ -130,6 +147,12 @@ naming/asset record is [`docs/feature-names.md`](docs/feature-names.md).
 
 Layout:
 
+- `fixtures/doc-fidelity/` — P0.1 original DOCX/ODT/RTF/TXT fidelity fixtures + manifest.json +
+  README + 16 golden page PNGs (generated with cached LibreOffice 26.8.3.1; no Microsoft assets).
+- `scripts/fidelity-check.py` — P0.1 cached-LOK fidelity harness (negative manifest/path/symlink/
+  hash/malformed tests, open/edit/undo/redo/save/reopen, XML/text/PDF/page/pixel checks, local
+  artifacts under `target/fidelity/`); `scripts/capture-word-reference.ps1` (reference Windows box
+  only) and `scripts/compare-word-screenshots.py` (matched screenshot measurement; Pillow).
 - `apps/pho-docs` — eframe launcher: CLI accepts multiple document paths (handed to the running
   UI via the Linux handoff channel or opened together); root window via eframe/winit and
   `craft-window` frame policy `policy::apply`.
@@ -198,9 +221,10 @@ Layout:
   (`ui-check.sh` + `cpp-check.sh` + MSRV check + `cargo deny check`), `check-i18n.py`,
   `check-msrv.py`, `check-bridge-handshake.py`.
 - `spike/p0-lok/` and `sample/p0/` — P0 LOK probes, glyph fixtures and original sample documents.
-- `docs/` — product, UI plan, visual polish spec/screenshots (`docs/DESIGN-POLISH.*`,
-  `docs/images/visual-polish/`), architecture, security, libraries, build plan, Secure SDLC, P0
-  spike, SBOM request and feature names.
+- `docs/` — product, UI plan (incl. §8 1:1 parity program/acceptance), visual polish spec/fixed
+  reference protocol/screenshots (`docs/DESIGN-POLISH.*`, `docs/images/visual-polish/`), backend
+  decision memo (`docs/BACKEND-DECISION.*`), architecture, security, libraries, build plan, Secure
+  SDLC, P0 spike, SBOM request and feature names.
 
 Decisions A1–A8 (approved 2026-12-17/18/20; A6 revised 2026-12-20: PHO Docs uses only audited bundled fonts under OFL 1.1/Apache-2.0, never Microsoft proprietary or GPL/LGPL/AGPL fonts; LibreOffice runs application-font-only via `SAL_NON_APPLICATION_FONT_USE=1` + `FONTCONFIG_FILE=<install>/share/fonts/pho-fonts.conf`, no system-font use or reject, and opting into system fonts is a separate decision; A7 uses `craft-window` (frame policy, window bookkeeping/menu, placement restore) alongside eframe/winit viewports for one window per document) are in [`docs/ARCHITECTURE.vi.md`](docs/ARCHITECTURE.vi.md)
 ([English](docs/ARCHITECTURE.en.md)) §7: LibreOfficeKit through a C++ bridge process, bundled pinned

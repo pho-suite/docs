@@ -39,3 +39,9 @@
 /docs/R3-RICH-CLIPBOARD.en.md @NCQH
 /docs/R3-RICH-CLIPBOARD.vi.md @NCQH
 /docs/SECURE-SDLC.vi.md @NCQH
+/fixtures/doc-fidelity/ @NCQH
+/scripts/fidelity-check.py @NCQH
+/scripts/capture-word-reference.ps1 @NCQH
+/scripts/compare-word-screenshots.py @NCQH
+/docs/BACKEND-DECISION.en.md @NCQH
+/docs/BACKEND-DECISION.vi.md @NCQH

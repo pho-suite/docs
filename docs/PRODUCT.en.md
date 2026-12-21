@@ -15,9 +15,23 @@ A **local-first, single-user** word processor for PHO Suite:
 - the processing core is **LibreOffice** running in a separate process (`pho-docs-core`), talking
   over stdio IPC; the UI makes no FFI calls;
 - the UI is written in **Rust** on the storytold egui fork + `craft-ui`/`craft-theme`/`craft-i18n`,
-  with layout and behaviour following **Microsoft Office** (Backstage, ribbon, Quick Access
-  Toolbar, key tips, shortcuts) as a clean-room implementation — no Microsoft assets or trademarks;
+  with the target of **1:1 Microsoft Word desktop parity** in layout, interaction, detail and flow
+  (light + dark, fixed reference environment) as a clean-room implementation — no Microsoft assets,
+  icons, fonts, screenshots, code or trademarks; the product is always called PHO Docs;
 - a document is a file on disk; no account, no upload; macros are always off.
+
+**Word 1:1 parity target and current truth (2026-12-21):** the owner asked for parity from the
+smallest detail to the flow, “beautiful like Word”. PHO Docs pursues that as a clean-room target
+with a fixed reference environment (Word for Microsoft 365 desktop, Windows 11 English, 1920×1080
+100% scale, Light first/Dark second, Print Layout, expanded ribbon, A4 default margins) and
+measured/approved tolerances; details are in [UI-PLAN.en.md](UI-PLAN.en.md) §8 and
+[DESIGN-POLISH.en.md](DESIGN-POLISH.en.md) §7. Current status is **not yet 1:1**: P5d gives a
+coherent Office-inspired shell and 90 light/dark app screenshots, and the P0.1 fidelity baseline
+(12 original fixture files / 5 groups) passes, but complex DOCX fidelity/pagination, References,
+Review, contextual tabs, Styles manage, margins, print-to-printer and native pickers remain
+unproven or blocked. No live fixed Word baseline has been captured yet. The backend choice is an
+owner decision in [BACKEND-DECISION.en.md](BACKEND-DECISION.en.md); no fake active features, and
+P0 legal/TDF blockers remain deferred (no P0/P5 completion claim).
 
 ## 2. Interface and experience (planned, with P2 3b/3c + P3 a/b/c + P4a prototype path)
 
@@ -88,14 +102,17 @@ non-Linux handoff and 3-OS smoke; P4 gate proposed as accepted with documented b
 | Settings | Theme, language, autosave, fonts… stored locally | Atomic bounded writes; Unix 0600 files/0700 state dir, other-platform ACL hardening deferred |
 | Safety | Macros permanently off, external links not auto-fetched, no hidden network, core in its own process | Sandbox limits stated per OS |
 
-## 4. Out of scope (decided)
+## 4. Out of scope (decided / default unless owner reopens)
 
-- Real-time collaboration, cloud/shared history, accounts.
+- Real-time collaboration, cloud/shared history, accounts, OneDrive/SharePoint sync, Copilot and
+  other cloud AI, Add-ins store; default out-of-scope unless the owner records a separate scope
+  decision. Local equivalents or disabled truthful reasons only.
 - Macros/VBA/extensions; running embedded scripts.
 - Web/mobile builds; Mail Merge.
 - AI in v1 (reopen later through `craft-ai-core` under a new scope decision).
 - Telemetry, auto-update, auto-fetching external links/embedded objects on open.
 - Multiple UI processes at once.
+- Copying Microsoft assets, icons, logos, screenshots, templates, fonts, trademarks or code.
 
 ## 5. Quality criteria
 
@@ -108,3 +125,9 @@ non-Linux handoff and 3-OS smoke; P4 gate proposed as accepted with documented b
 - Macros never run.
 - Performance follows budgets measured in P0/P2 and recorded in
   [BUILD-PLAN.en.md](BUILD-PLAN.en.md).
+- Visual/interaction parity claims require fixed-reference Word captures at the recorded
+  environment and approved tolerances; no pixel-identity claim from mixed/qualitative images or
+  stale commits. Fidelity claims require the P0.1 corpus/harness (12/12 pass baseline currently;
+  unsupported constructs explicitly listed) and no silent loss on save/reopen.
+- Disabled/out-of-scope features remain truthful; advanced References/Review/contextual/margins/
+  print workflows stay disabled until the backend decision/spike gates pass.

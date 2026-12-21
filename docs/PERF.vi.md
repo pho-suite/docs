@@ -2,7 +2,7 @@
 
 **English:** [PERF.en.md](PERF.en.md)
 
-**Cập nhật:** 2026-12-21. **Trạng thái:** baseline P5a đo trên cached-LO + test UI headless cùng sandbox/giới hạn tài nguyên Linux P5b và audit contrast tinh chỉnh giao diện P5d; ngân sách đề xuất chưa được ép trong CI, sandbox macOS/Windows và đo release/3 OS thuộc P5c.
+**Cập nhật:** 2026-12-21. **Trạng thái:** baseline P5a đo trên cached-LO + test UI headless cùng sandbox/giới hạn tài nguyên Linux P5b và audit contrast tinh chỉnh giao diện P5d cùng baseline bộ dữ liệu fidelity P0.1; ngân sách đề xuất chưa được ép trong CI, sandbox macOS/Windows và đo release/3 OS thuộc P5c.
 
 ## 1. Môi trường và phương pháp (2026-12-21)
 
@@ -86,7 +86,7 @@ vào CI trong PR này. P5b thêm giới hạn tài nguyên mặc định (dướ
   `Seccomp: 2` khi mở mẫu. Chưa có gate thời gian/RSS release/3 OS; đo lại ở P5c.
 
 
-## 6. Contrast và a11y tinh chỉnh giao diện P5d (2026-12-21)
+## 6. Contrast và a11y tinh chỉnh giao diện P5d và baseline bộ dữ liệu fidelity P0.1 (2026-12-21)
 
 P5d thêm token theme sáng/tối ngữ nghĩa trong `crates/ui-egui/src/theme.rs`, thang khoảng cách
 4/8 và typography Inter, icon vector tự vẽ (`icons.rs`), ribbon/QAT/status/tab gọn, card giấy
@@ -97,3 +97,19 @@ chữ on-accent trên accent và accent text trên raised; raw-colour guard vẫ
 61 test UI đơn vị pass headless (0.54 s trên cùng máy với baseline P5a). Bằng chứng thị giác:
 45 màn × 2 theme trong `docs/images/visual-polish/README.md`; không tuyên bố ngân sách
 timing/frame/RSS mới; đo lại release/3 OS vẫn thuộc P5c.
+
+## 7. Baseline bộ dữ liệu fidelity P0.1 (2026-12-21)
+
+- Lệnh: `python3 scripts/fidelity-check.py` với runtime LibreOffice 26.8.3.1 cache
+  (`861effc5289d539f15c4c18d1ba8579ffd78728b`) và bridge cache debug/ASan; artifact local ở `target/fidelity/`
+  + `report.json`; PNG trang golden ở `fixtures/doc-fidelity/golden/`.
+- Kết quả: test negative PASS; **12/12 entry fixture pass** (5 nhóm: basic-text DOCX/ODT/RTF/TXT,
+  styles DOCX/ODT, lists DOCX/ODT, tables DOCX/ODT, sections-layout DOCX/ODT); 16 trang golden
+  (sections-layout 3 trang mỗi định dạng); baseline vs golden mean abs diff 0.0/255, pixel khác 0.0%
+  (tolerance harness 2.0/255 và 2.0% cho rà trôi sau này); mở lại khớp số trang/kích thước trang.
+- Quan sát chạy local (không phải budget CI): ~18,5 s wall, ~11,3 s user, ~6,9 s sys, RSS tối đa ~500 MB
+  cho harness Python + bridge con (build debug/ASan), trên cùng workspace Linux với P5a.
+- Chưa phủ/không claim: headers/footers phức tạp, fields/TOC, link/bookmark, note/comment/revision,
+  equation/chart/shape, ảnh nổi wrap, phân trang dài/hyphenation và file mã hoá/macro nằm trong
+  `unsupported_constructs` của manifest; chụp tham chiếu Word 1920×1080 cố định và budget perf release
+  vẫn thuộc P1.9/P2.7. Nối CI là R3 để sau.

@@ -260,4 +260,20 @@ giá trị sai quay về System; không giả tính năng (page gaps/lề/Go To/
 (4) test phủ roundtrip theme lưu bền, dòng vi i18n, raw-colour guard, test contrast theme
 sáng/tối, map icon exhaustive/khóa memo ổn định, 61 test UI, 90 ảnh sáng/tối app thật, và smoke
 cached-LO + `./scripts/security-check.sh` vẫn xanh.
+
+**Threat check R2 P0.1 (2026-12-21, script/fixture/docs; không đổi runtime sản phẩm/dependency/workflow):**
+(1) đầu vào không tin cậy là file fixture local mà `fixtures/doc-fidelity/manifest.json` trỏ tới và ảnh local
+cho `scripts/compare-word-screenshots.py`; không thêm gọi mạng, tải xuống, thực thi nội dung fixture, bật macro
+hay kiểu IPC mới. (2) Harness (`scripts/fidelity-check.py`) validate schema manifest, regex fixture_id, path
+bằng `<id>.<format>` (không dấu phân cách/`..`), format cho phép, file regular không symlink, cap 16 MiB/không rỗng,
+khớp SHA-256 và từ chối trùng trước khi copy vào session riêng; chạy bridge hiện có với cùng hợp đồng sandbox/env/
+font-config fail-closed Linux và chỉ gửi message allowlist `open/paint_tile/key/ext_text_input/command`/`save`;
+negative test DOCX/ODT malformed, path traversal, symlink, hash mismatch và trùng chạy mỗi lần gọi. (3) Fixture là
+nội dung gốc của dự án dưới MIT OR Apache-2.0, không template/asset/font/screenshot Microsoft; artifact PNG/PDF
+golden nằm ở `fixtures/` (baseline commit) hoặc `target/fidelity/` (local); script PowerShell chụp tham chiếu là
+công cụ tay trên máy Windows, validate slug, không thực thi nội dung tài liệu; script so sánh chỉ đọc PNG local.
+(4) An toàn dữ liệu: file nguồn fixture được copy và kiểm không đổi; không ghi đè file tài liệu nguồn; không thêm
+dependency/pin/workflow/CI mới (nối CI sau là R3); không claim pháp lý/TDF P0. Test: negative harness PASS +
+12/12 round-trip fixture, 103 test workspace hiện có và `./scripts/security-check.sh` vẫn xanh.
+
 Cập nhật mục này sau mỗi đợt review và ở rà soát hàng quý.

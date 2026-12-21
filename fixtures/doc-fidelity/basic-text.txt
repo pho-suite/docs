@@ -1,0 +1,4 @@
+PHO Docs fidelity basic text — Tiếng Việt: Xin chào, thế giới!
+Symbols: & < > " ' / \ * # @
+Tab	separated	columns
+Second paragraph for selection, search and round-trip checks.

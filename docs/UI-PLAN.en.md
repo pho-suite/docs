@@ -595,3 +595,76 @@ any surfaced placeholder command is disabled with a P4c/out-of-scope reason.
 - User open/Save As/Export and handoff paths reject the app state directories (`<state>/pho-docs`
   and `<state>/pho-docs-new`), so a seed can never be overwritten/deleted through Save As; the
   shared state root keeps its existing mode and relative config roots resolve to absolute paths.
+
+## 8. Word 1:1 parity program (integrated independent review, 2026-12-21)
+
+**Goal:** achieve clean-room **1:1 Microsoft Word desktop parity** across layout, interaction, detail and
+flow (light + dark, fixed reference environment) while preserving the PHO Docs identity and local-first
+security. The product is always called PHO Docs, never Word or Microsoft Office. **A8 clean-room:** no
+Microsoft asset, icon, logo, screenshot, template, font, trademark or code is copied; Word is a
+behavioural/visual reference only. Cloud/account/OneDrive/SharePoint/Copilot/Mail Merge/Macros/VBA/
+Add-ins remain **out of scope by default** unless the owner records a separate scope decision; local
+equivalents or truthful disabled reasons only (no fake active control).
+
+### 8.1 Independent review integration and corrections
+
+The independent review (2026-12-21) reviewed source at `811c2e1` with handoff screenshots from
+`5c38f69`. The merged P5d source is currently `be2cd6d`; any screenshot-based finding in that review
+must be re-checked against fresh captures from `be2cd6d`/the final commit. Substantive corrections:
+
+- Source is available and verified: `cargo test --workspace --offline` → 103 passed (61 UI tests);
+  cached-LO `cpp-check.sh` → `SANDBOX_TEST=PASS`, `BRIDGE LOK SMOKE PASS` for 4 formats + edit/save/
+  reopen + PDF + find/replace + table/picture/layout/home gaps + negative paths.
+- Start Recent/Pinned lists are implemented in source (bounded/private local files); the handoff
+  screenshot only showed a fresh-state one-item list.
+- Basic DOCX/ODT/RTF/TXT edit/save/reopen is proven, but complex DOCX fidelity/pagination was
+  unproven — this is the largest P0 product risk (P0.1 corpus now starts closing the baseline).
+- Draw/Mailings/Developer/cloud omissions are scope decisions where recorded, not all defects;
+  References/Review/contextual/Styles/margins/print gaps are pinned-LOK backend blockers.
+- The 89 reference items are a behavioural taxonomy, not 89 matched Word screenshots; the six
+  local Word references are mixed language/resolution. There is no live fixed Word baseline yet.
+- Print is PDF preview only; Navigation/Outline are bounded read-only; Styles manage/create is
+  blocked; native picker and rich clipboard remain separate R3 memos (no approval, no new dependency).
+
+### 8.2 Fixed reference environment protocol
+
+The detailed protocol and the exact 45-state mapping (`start`, six editor tabs, 11 Backstage pages,
+8 Options pages, 3 overlays, 9 dialogs, 2 panes, 5 views) are in
+[DESIGN-POLISH.en.md](DESIGN-POLISH.en.md) §7 (Vietnamese: [DESIGN-POLISH.vi.md](DESIGN-POLISH.vi.md) §7).
+Reference environment: Microsoft Word for Microsoft 365 desktop on Windows 11, English (US), 1920×1080
+at 100% scale, maximized, Light first/Dark second, Print Layout, expanded ribbon, Home active, A4
+default margins; record Word build, Windows build, display scale, theme, locale and capture tool; PHO
+records commit, cached LO build (`861effc5289d539f15c4c18d1ba8579ffd78728b`), font-config hash, OS/
+locale/scale and viewport. Capture script: `scripts/capture-word-reference.ps1` (reference box only);
+comparison: `scripts/compare-word-screenshots.py` (measurement aid, not pixel-identity claim).
+
+### 8.3 Roadmap acceptance criteria (P0/P1/P2)
+
+| ID | Workstream | Acceptance criteria (from independent roadmap) |
+|---|---|---|
+| P0.1 | Fidelity corpus + harness **(baseline done 2026-12-21)** | `fixtures/doc-fidelity/` 12 original files (5 fixture groups: basic-text DOCX/ODT/RTF/TXT, styles DOCX/ODT, lists DOCX/ODT, tables DOCX/ODT, sections-layout DOCX/ODT) + manifest + `scripts/fidelity-check.py`; open→tile→PDF/page render→edit→undo/redo→save→reopen; structural XML/text, PDF header/page count/size, golden pixel diff; negative tests; **12/12 pass**, 16 golden PNGs, 0.0 diff, negative PASS. Unsupported constructs listed (headers/footers, fields/TOC, links/bookmarks, notes/comments/revisions, equations/shapes, floating images, long pagination/hyphenation, encrypted/macro files). CI wiring is R3 deferred. |
+| P0.2 | Pagination / paged canvas | Multi-page Print Layout, real page count/geometry, page gaps/thumbnails, 20+ page fixture matching approved tolerance; requires backend page API or model. |
+| P0.3 | Legal/SBOM (P0 deferred) | TDF SBOM/component manifest + human legal sign-off; P0 Go not claimed. |
+| P0.4 | 3-OS sandbox + packaging | Linux done; macOS/Windows per-OS sandbox, resource caps, packages with licences/SHA-256, manual smoke; workflow changes R3 separate. |
+| P0.5 | Save safety | Evaluate atomic exchange/displaced backup (renameat2/renamex_np/ReplaceFileW) with crash/TOCTOU tests on 3 OS, no unsafe/deps without R3. |
+| P1.1 | Review workflows | Comments, track changes accept/reject, reviewing pane, compare/restrict, spelling backed by real API; fixture roundtrip + UI/negative tests, else explicit scope-out. |
+| P1.2 | References | TOC, footnotes/endnotes, headers/footers/page numbers, citations/captions/cross-refs, symbols/equations; fixture roundtrip + rendered PDF; truthful enablement. |
+| P1.3 | Contextual tabs | Selection-context model/callback; Table/Picture/Shape/Chart formatting; context tab appears only on real selection and actions roundtrip. |
+| P1.4 | Layout/Paragraph/Link completeness | Margins, Link, absolute FontHeight, first-line/right indent, separate before/after spacing, At least line spacing via backend probe + dialogs/negative tests. |
+| P1.5 | Navigation/Outline/Styles manage | Heading/style/object metadata; heading jump/search; 1000-line outline test; style create/modify roundtrip. |
+| P1.6 | Native file picker (R3 memo; not approved) | Keep path validation/caps; picker acceptance/rejection tests; OS smoke. |
+| P1.7 | Rich clipboard (R3 memo; not approved) | Sanitized HTML/RTF, strip external refs/file://, caps, negative/corpus clipboard tests; no active content enters doc. |
+| P1.8 | Print workflow | Printer/copies/range/duplex/collation/preview thumbnails/driver properties via OS integration; no fake print; 3-OS smoke. |
+| P1.9 | Visual detail parity round 2 | Split shell into modules; fixed-reference Word captures for 45 states; measured chrome/spacing/type/icons/colours/states; titlebar/caption, overflow menu, command palette, dialog breadth; approved tolerances; a11y/contrast pass. |
+| P1.10 | Accessibility & reduced motion | Wire OS reduced-motion preference; keyboard-first state matrix; screen-reader/high-contrast manual audit + automated names/contrast. |
+| P2.1–P2.8 | Shell/backstage/options/dialogs/status/platform/perf/handoff | Ribbon overflow/collapse/full customize; richer local templates/recent; Options depth; dialog order/errors; loading status before callbacks; 100/125/150% DPI/native titlebar/placement (R3 Store); release perf budgets; non-Linux handoff/Window polish. |
+
+### 8.4 Backend decision and blockers
+
+The backend choice (A: bounded LOK/UNO spike, B: keep pinned LOK subset, C: own model) is an
+owner decision documented in [BACKEND-DECISION.en.md](BACKEND-DECISION.en.md) ([vi](BACKEND-DECISION.vi.md));
+no option is selected and no code/dependency/machine/workflow change is made by this plan. Until a
+decision and passing gates exist, pinned LOK 26.8.3.1 remains, advanced workflows stay disabled with
+reasons, and P0 legal/TDF blockers remain deferred (no P0/P5 completion claim). Execution order:
+freeze reference protocol + fresh evidence → P0.1 corpus (baseline done) → bounded backend spike A →
+paged canvas → approved R3 decisions → visual round 2 → 3-OS/legal → P2.

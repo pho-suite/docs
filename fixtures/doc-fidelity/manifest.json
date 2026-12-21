@@ -1,0 +1,449 @@
+{
+  "schema": "pho-docs-doc-fidelity/1",
+  "updated": "2026-12-21",
+  "license_note": "Original fixtures created for PHO Docs from plain text/OOXML/ODF; ODT/RTF conversions and golden PDFs/pages generated locally with cached LibreOffice 26.8.3.1. No Microsoft template, asset, font or screenshot is included.",
+  "golden_renderer": "LibreOffice 26.8.3.1 cached core via PHO Docs bridge; pdftoppm 72 dpi PNG",
+  "image_diff_tolerance": {
+    "mean_abs_diff_0_255_max": 2.0,
+    "differing_pixel_percent_max": 2.0
+  },
+  "unsupported_constructs": [
+    "headers-footers",
+    "fields-toc-crossrefs",
+    "hyperlinks-bookmarks",
+    "footnotes-endnotes-comments",
+    "tracked-revisions",
+    "equations-charts-shapes",
+    "floating-images-wrap",
+    "large-pagination-hyphenation",
+    "encrypted-macro-files"
+  ],
+  "fixtures": [
+    {
+      "fixture_id": "basic-text",
+      "format": "docx",
+      "path": "basic-text.docx",
+      "constructs": [
+        "paragraphs",
+        "runs",
+        "unicode-vietnamese",
+        "tabs",
+        "line-break",
+        "special-characters"
+      ],
+      "license": "MIT OR Apache-2.0 (original PHO Docs fixture; no Microsoft template/asset)",
+      "sha256": "cd4aab9986149e2f2bfd6820fed8c08ceceb18006f94361bb5b4df3fadbbf737",
+      "expected": {
+        "status": "pass",
+        "text_markers": [
+          "PHO Docs fidelity basic text",
+          "Xin chào",
+          "Second paragraph",
+          "Symbols:"
+        ],
+        "structure_tokens": [
+          "w:tab",
+          "w:br"
+        ],
+        "known_loss": [],
+        "golden": {
+          "pages": 1,
+          "files": {
+            "basic-text-docx-p1.png": "b6739ebf3e70fbe0d3087b57b93302d2b15391e665f8f920e89b2407cce86fef"
+          }
+        }
+      }
+    },
+    {
+      "fixture_id": "basic-text",
+      "format": "odt",
+      "path": "basic-text.odt",
+      "constructs": [
+        "paragraphs",
+        "runs",
+        "unicode-vietnamese",
+        "tabs",
+        "line-break",
+        "special-characters"
+      ],
+      "license": "MIT OR Apache-2.0 (original PHO Docs fixture; no Microsoft template/asset)",
+      "sha256": "72ff3484c0351123f19adc96507cb2512edf244bd8cce10cb35812d6cbd88712",
+      "expected": {
+        "status": "pass",
+        "text_markers": [
+          "PHO Docs fidelity basic text",
+          "Xin chào",
+          "Second paragraph",
+          "Symbols:"
+        ],
+        "structure_tokens": [
+          "text:tab",
+          "text:line-break"
+        ],
+        "known_loss": [],
+        "golden": {
+          "pages": 1,
+          "files": {
+            "basic-text-odt-p1.png": "b6739ebf3e70fbe0d3087b57b93302d2b15391e665f8f920e89b2407cce86fef"
+          }
+        }
+      }
+    },
+    {
+      "fixture_id": "basic-text",
+      "format": "rtf",
+      "path": "basic-text.rtf",
+      "constructs": [
+        "paragraphs",
+        "runs",
+        "unicode-vietnamese",
+        "tabs",
+        "line-break",
+        "special-characters"
+      ],
+      "license": "MIT OR Apache-2.0 (original PHO Docs fixture; no Microsoft template/asset)",
+      "sha256": "f798dc302506bf64b16ff0d0fab2c192dde3523142e226a6a691350d92771581",
+      "expected": {
+        "status": "pass",
+        "text_markers": [
+          "PHO Docs fidelity basic text",
+          "Xin chào",
+          "Second paragraph",
+          "Symbols:"
+        ],
+        "structure_tokens": [
+          "\\tab",
+          "\\line"
+        ],
+        "known_loss": [],
+        "golden": {
+          "pages": 1,
+          "files": {
+            "basic-text-rtf-p1.png": "b6739ebf3e70fbe0d3087b57b93302d2b15391e665f8f920e89b2407cce86fef"
+          }
+        }
+      }
+    },
+    {
+      "fixture_id": "basic-text",
+      "format": "txt",
+      "path": "basic-text.txt",
+      "constructs": [
+        "plain-text",
+        "unicode-vietnamese",
+        "tabs"
+      ],
+      "license": "MIT OR Apache-2.0 (original PHO Docs fixture; no Microsoft template/asset)",
+      "sha256": "1e6a7da8096a732854947c6d680c6d3a6373dbf9420ad4a3f38ec0700028fc51",
+      "expected": {
+        "status": "pass",
+        "text_markers": [
+          "PHO Docs fidelity basic text",
+          "Xin chào",
+          "Second paragraph",
+          "Symbols:"
+        ],
+        "structure_tokens": [],
+        "known_loss": [],
+        "golden": {
+          "pages": 1,
+          "files": {
+            "basic-text-txt-p1.png": "6a38eb9f7e372112a89cab6749ef955b9efe7f9b87a6b6ba4589377ff420dde1"
+          }
+        }
+      }
+    },
+    {
+      "fixture_id": "styles",
+      "format": "docx",
+      "path": "styles.docx",
+      "constructs": [
+        "built-in-styles",
+        "custom-paragraph-style",
+        "custom-character-style",
+        "based-on"
+      ],
+      "license": "MIT OR Apache-2.0 (original PHO Docs fixture; no Microsoft template/asset)",
+      "sha256": "ad72245234806cddf9e47e852444ba6c65d06b3074f04c858e23c926cf87e6c9",
+      "expected": {
+        "status": "pass",
+        "text_markers": [
+          "Document title",
+          "Custom PHO subtitle",
+          "PHO Strong",
+          "Section heading two"
+        ],
+        "structure_tokens": [
+          "PHOSubtitle",
+          "PHOStrong",
+          "Heading1",
+          "Heading2",
+          "Title",
+          "Subtitle"
+        ],
+        "known_loss": [],
+        "golden": {
+          "pages": 1,
+          "files": {
+            "styles-docx-p1.png": "29ad21b1a725d19391dd46647f47ebeb74d6b461ce3811fd594bf94e741b2ad3"
+          }
+        }
+      }
+    },
+    {
+      "fixture_id": "styles",
+      "format": "odt",
+      "path": "styles.odt",
+      "constructs": [
+        "built-in-styles",
+        "custom-paragraph-style",
+        "custom-character-style",
+        "based-on"
+      ],
+      "license": "MIT OR Apache-2.0 (original PHO Docs fixture; no Microsoft template/asset)",
+      "sha256": "e85559f6a5515f04e614479268c8b2bd88fd69b1ed906060c7dc883263311f13",
+      "expected": {
+        "status": "pass",
+        "text_markers": [
+          "Document title",
+          "Custom PHO subtitle",
+          "PHO Strong",
+          "Section heading two"
+        ],
+        "structure_tokens": [
+          "PHO_20_Subtitle",
+          "PHO_20_Strong",
+          "Heading_20_1",
+          "Heading_20_2"
+        ],
+        "known_loss": [],
+        "golden": {
+          "pages": 1,
+          "files": {
+            "styles-odt-p1.png": "29ad21b1a725d19391dd46647f47ebeb74d6b461ce3811fd594bf94e741b2ad3"
+          }
+        }
+      }
+    },
+    {
+      "fixture_id": "lists",
+      "format": "docx",
+      "path": "lists.docx",
+      "constructs": [
+        "numbered-list",
+        "bullet-list",
+        "multilevel-list"
+      ],
+      "license": "MIT OR Apache-2.0 (original PHO Docs fixture; no Microsoft template/asset)",
+      "sha256": "f18328439595e6445964e96e7e5b8bb73b0c4fb6c1df8786628b8ca11cbc5e1f",
+      "expected": {
+        "status": "pass",
+        "text_markers": [
+          "Ordered list",
+          "First ordered item",
+          "Nested ordered item",
+          "Nested bullet",
+          "Second bullet"
+        ],
+        "structure_tokens": [
+          "w:numPr",
+          "w:numId",
+          "w:ilvl",
+          "w:numbering"
+        ],
+        "known_loss": [],
+        "golden": {
+          "pages": 1,
+          "files": {
+            "lists-docx-p1.png": "dfe58ac6705e5e5f62e98060bbf0ba46b5c4f1b992adee2ae2005d0f19d769d8"
+          }
+        }
+      }
+    },
+    {
+      "fixture_id": "lists",
+      "format": "odt",
+      "path": "lists.odt",
+      "constructs": [
+        "numbered-list",
+        "bullet-list",
+        "multilevel-list"
+      ],
+      "license": "MIT OR Apache-2.0 (original PHO Docs fixture; no Microsoft template/asset)",
+      "sha256": "79cba71a729036b0ce38d3fb28df6917ee8a56879c60ca19e8814002d93748cc",
+      "expected": {
+        "status": "pass",
+        "text_markers": [
+          "Ordered list",
+          "First ordered item",
+          "Nested ordered item",
+          "Nested bullet",
+          "Second bullet"
+        ],
+        "structure_tokens": [
+          "text:list",
+          "text:list-item",
+          "text:list-style"
+        ],
+        "known_loss": [],
+        "golden": {
+          "pages": 1,
+          "files": {
+            "lists-odt-p1.png": "dfe58ac6705e5e5f62e98060bbf0ba46b5c4f1b992adee2ae2005d0f19d769d8"
+          }
+        }
+      }
+    },
+    {
+      "fixture_id": "tables",
+      "format": "docx",
+      "path": "tables.docx",
+      "constructs": [
+        "table",
+        "merged-cells",
+        "column-widths",
+        "borders",
+        "shading",
+        "header-row-repeat"
+      ],
+      "license": "MIT OR Apache-2.0 (original PHO Docs fixture; no Microsoft template/asset)",
+      "sha256": "678ce5e2606f9afeb973b31d0d1102b879df5a65aa8a628f36c9c3b155d5cece",
+      "expected": {
+        "status": "pass",
+        "text_markers": [
+          "Table fixture intro",
+          "Header 1",
+          "Merged across two columns",
+          "Cell B3",
+          "Paragraph after table"
+        ],
+        "structure_tokens": [
+          "w:tbl",
+          "w:gridSpan",
+          "w:tblHeader",
+          "w:shd",
+          "w:tblLayout"
+        ],
+        "known_loss": [],
+        "golden": {
+          "pages": 1,
+          "files": {
+            "tables-docx-p1.png": "41eb2b35a81ddef77787a84a4c1e1864d09f118d546edd7b4a02683c6bc28c19"
+          }
+        }
+      }
+    },
+    {
+      "fixture_id": "tables",
+      "format": "odt",
+      "path": "tables.odt",
+      "constructs": [
+        "table",
+        "merged-cells",
+        "column-widths",
+        "borders",
+        "shading",
+        "header-row-repeat"
+      ],
+      "license": "MIT OR Apache-2.0 (original PHO Docs fixture; no Microsoft template/asset)",
+      "sha256": "26cf5005e81b11cacd28638eb1710b79a88a701b5c9742dfd7431dad578dfdbb",
+      "expected": {
+        "status": "pass",
+        "text_markers": [
+          "Table fixture intro",
+          "Header 1",
+          "Merged across two columns",
+          "Cell B3",
+          "Paragraph after table"
+        ],
+        "structure_tokens": [
+          "table:table",
+          "number-columns-spanned",
+          "table:table-header-rows",
+          "table:table-cell"
+        ],
+        "known_loss": [],
+        "golden": {
+          "pages": 1,
+          "files": {
+            "tables-odt-p1.png": "41eb2b35a81ddef77787a84a4c1e1864d09f118d546edd7b4a02683c6bc28c19"
+          }
+        }
+      }
+    },
+    {
+      "fixture_id": "sections-layout",
+      "format": "docx",
+      "path": "sections-layout.docx",
+      "constructs": [
+        "multiple-sections",
+        "mixed-orientation",
+        "page-margins",
+        "page-break"
+      ],
+      "license": "MIT OR Apache-2.0 (original PHO Docs fixture; no Microsoft template/asset)",
+      "sha256": "9733f63bea9c5cae400e691891c100002548d92f5c04757619327985a6272e4e",
+      "expected": {
+        "status": "pass",
+        "text_markers": [
+          "Portrait section",
+          "First page content",
+          "Landscape section",
+          "Second page content",
+          "Explicit page break"
+        ],
+        "structure_tokens": [
+          "w:orient=\"landscape\"",
+          "w:pgSz",
+          "w:pgMar"
+        ],
+        "known_loss": [],
+        "golden": {
+          "pages": 3,
+          "files": {
+            "sections-layout-docx-p1.png": "44c1dc64b3f135b71ef56cd283e9ba3b09d48634534312177dad21e6fdde3de3",
+            "sections-layout-docx-p2.png": "f4f348c886b79f8f89ff8344b02098ba0a171ba938cf66005ecbe49a292d455b",
+            "sections-layout-docx-p3.png": "639aa2d35a965aa58fbe58d77e3d127a92117dd31e4de203d65910d8a0aae8a5"
+          }
+        }
+      }
+    },
+    {
+      "fixture_id": "sections-layout",
+      "format": "odt",
+      "path": "sections-layout.odt",
+      "constructs": [
+        "multiple-sections",
+        "mixed-orientation",
+        "page-margins",
+        "page-break"
+      ],
+      "license": "MIT OR Apache-2.0 (original PHO Docs fixture; no Microsoft template/asset)",
+      "sha256": "c099cd82697a76352a696f149fbbdc593c7f7c322d0b42d14868e3d4b017de34",
+      "expected": {
+        "status": "pass",
+        "text_markers": [
+          "Portrait section",
+          "First page content",
+          "Landscape section",
+          "Second page content",
+          "Explicit page break"
+        ],
+        "structure_tokens": [
+          "landscape",
+          "break-before",
+          "page-layout"
+        ],
+        "known_loss": [],
+        "golden": {
+          "pages": 3,
+          "files": {
+            "sections-layout-odt-p1.png": "44c1dc64b3f135b71ef56cd283e9ba3b09d48634534312177dad21e6fdde3de3",
+            "sections-layout-odt-p2.png": "f4f348c886b79f8f89ff8344b02098ba0a171ba938cf66005ecbe49a292d455b",
+            "sections-layout-odt-p3.png": "639aa2d35a965aa58fbe58d77e3d127a92117dd31e4de203d65910d8a0aae8a5"
+          }
+        }
+      }
+    }
+  ]
+}
