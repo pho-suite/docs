@@ -4,6 +4,9 @@
 /apps/pho-docs/ @NCQH
 /crates/protocol/ @NCQH
 /crates/core/ @NCQH
+/core/src/sandbox.hpp @NCQH
+/core/tests/ @NCQH
+/crates/core/tests/ @NCQH
 /packaging/fonts/ @NCQH
 /scripts/check-fonts.py @NCQH
 /docs/PERF.en.md @NCQH

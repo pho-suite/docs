@@ -2,10 +2,14 @@
 import json
 import os
 import struct
+import subprocess
 import sys
 from pathlib import Path
 
-Path(__file__).resolve().parent.joinpath("pid.txt").write_text(str(os.getpid()), encoding="utf-8")
+root = Path(__file__).resolve().parent
+child = subprocess.Popen(["sleep", "60"])
+(root / "pid.txt").write_text(str(os.getpid()), encoding="utf-8")
+(root / "pids.txt").write_text(f"{os.getpid()} {child.pid}\n", encoding="utf-8")
 header = sys.stdin.buffer.read(4)
 if len(header) == 4:
     length = struct.unpack(">I", header)[0]

@@ -96,8 +96,16 @@ notice files, `SOURCE.txt`, pinned `SHA256SUMS` and `scripts/check-fonts.py` (ru
 `minimal-root-curated` cache fallback and fail closed on missing/symlink config, passing
 `SAL_NON_APPLICATION_FONT_USE=1` + explicit `FONTCONFIG_FILE`; `docs/PERF.en/vi.md` records the
 measured cached-LO/UI-headless baseline, proposed budgets and accessibility audit (Escape exits
-Read/Focus/Outline/Draft). P5b (per-OS sandbox, cgroup/RSS/RLIMIT_FSIZE caps, crash recovery UX)
-and P5c (3-OS packaging/licence bundles/workflows, manual a11y/contrast, release perf) remain planned.
+Read/Focus/Outline/Draft). P5b Linux is implemented: `core/src/sandbox.hpp` applies a fail-closed
+Landlock filesystem allowlist, seccomp BPF network-deny filter and `PR_SET_NO_NEW_PRIVS` before
+`lok_init_2`; `crates/core` defaults to a 2 GiB Linux RSS monitor (`VmRSS`, 50 ms; cgroup
+`memory.max` not assumed), 1 GiB `RLIMIT_FSIZE` via `PHO_DOCS_MAX_FILE_BYTES` and a 2 GiB
+session/profile-quota monitor (kill only the core process group; scan errors fail closed; overrun
+cleans non-source private files while preserving source copies; zero limits fail closed);
+timeout/group cleanup and quota cleanup before restart are preserved, and the recovery dialog now
+blocks canvas input (`canvas_input_blocked`).
+macOS/Windows sandbox is not implemented/tested here (blocker, no fake) and P5c (3-OS
+packaging/licence bundles/workflows, manual a11y/contrast, release perf) remains planned.
 Remaining debt/blockers: placement restore
 (`Store::in_memory`, upstream R3), blocked LOK dialog-only page Margins, Link/Hyperlink and
 document metadata Properties, absolute FontHeight, first-line/right indent, separate paragraph
@@ -156,23 +164,28 @@ Layout:
 - `crates/protocol` — R2 length-prefixed IPC framing (`json`/`state`/`bytes`), caps and bounded
   queues, tile/msg validation; `crates/core` — R2 supervisor for the C++ bridge (argv no shell,
   env allowlist, per-session dirs/profile URL, per-instance `registrymodifications.xcu` profile
-  hardening, handshake, process-group kill/timeout/restart).
+  hardening, handshake, process-group kill/timeout/restart, Linux RSS/session-quota monitors and
+  forwarded `PHO_DOCS_MAX_FILE_BYTES`/`PHO_DOCS_SANDBOX=required` with zero-limit fail-closed).
 - `crates/engine` — R2 document engine: no-follow open-first session copy, baseline identity+hash,
   `SourceChanged` refusal, temp-file publish, bounded recovery drafts/crash-loop breaker, bridge
   relay, bounded `import_image`, private New blank seed helper (`<state>/pho-docs-new/`) and the
   Linux-only handoff socket server/client (`handoff.rs`); called by `crates/ui-egui` (internal
   workspace edge only, no new external deps).
-- `core/` — C++20 `pho-docs-core` LibreOfficeKit bridge (`core/src/main.cpp`): opens only session
+- `core/` — C++20 `pho-docs-core` LibreOfficeKit bridge (`core/src/main.cpp`) and Linux sandbox
+  (`core/src/sandbox.hpp`: Landlock filesystem allowlist + seccomp network deny +
+  `PR_SET_NO_NEW_PRIVS` + `RLIMIT_FSIZE` before `lok_init_2`, fail closed): opens only session
   files, forwards bounded tiles/state/callbacks, input and `postWindowExtTextInputEvent`,
   validates the `.uno:*` allowlist + arg schema (InsertTable, InsertGraphic, AttributePageSize,
   no-arg formatting/indent commands), protects callback buffering with a mutex, and
-  saves/exports under the session dir; built
+  saves/exports under the session dir; `core/tests/sandbox_test.cpp` is the C++ negative/positive
+  sandbox and `RLIMIT_FSIZE` test; built
   against cached LOK headers via `PHO_DOCS_LOK_HEADERS`/`PHO_DOCS_LO_PROGRAM` and CMake
   `-DLOK_HEADERS=...`.
 - `scripts/` — `ui-check.sh` (raw-colour guard, i18n catalog checks, fmt, clippy, tests),
-  `cpp-check.sh` (C++ ASan/UBSan build, clang-format, clang-tidy, LOK open/tile/input/save/PDF
-  smoke with negative cases), `security-check.sh` (`ui-check.sh` + `cpp-check.sh` + MSRV check +
-  `cargo deny check`), `check-i18n.py`, `check-msrv.py`, `check-bridge-handshake.py`.
+  `cpp-check.sh` (C++ ASan/UBSan build, clang-format, clang-tidy, sandbox negative/positive test,
+  LOK open/tile/input/save/PDF smoke with negative cases and sandbox env), `security-check.sh`
+  (`ui-check.sh` + `cpp-check.sh` + MSRV check + `cargo deny check`), `check-i18n.py`,
+  `check-msrv.py`, `check-bridge-handshake.py`.
 - `spike/p0-lok/` and `sample/p0/` — P0 LOK probes, glyph fixtures and original sample documents.
 - `docs/` — product, UI plan, architecture, security, libraries, build plan, Secure SDLC, P0
   spike, SBOM request and feature names.

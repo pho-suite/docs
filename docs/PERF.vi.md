@@ -1,8 +1,8 @@
-# Đường cơ sở hiệu năng và accessibility (P5a)
+# Đường cơ sở hiệu năng và accessibility (P5a + giới hạn Linux P5b)
 
 **English:** [PERF.en.md](PERF.en.md)
 
-**Cập nhật:** 2026-12-21. **Trạng thái:** baseline P5a đo trên cached-LO + test UI headless; ngân sách đề xuất chưa được ép trong CI.
+**Cập nhật:** 2026-12-21. **Trạng thái:** baseline P5a đo trên cached-LO + test UI headless cùng sandbox/giới hạn tài nguyên Linux P5b; ngân sách đề xuất chưa được ép trong CI, sandbox macOS/Windows và đo release/3 OS thuộc P5c.
 
 ## 1. Môi trường và phương pháp (2026-12-21)
 
@@ -30,12 +30,12 @@
 | Lưu PDF | 12 ms | ≤ 1000 ms |
 | Paint sau khi lưu | 17 ms | ≤ 100 ms |
 | Test UI headless (55 test, đơn luồng, debug) | 1.51 s wall | sanity gate local ≤ 10 s |
-| RSS đỉnh harness/bridge (debug ASan + một LO) | 532 MB | điều tra ở P5b; ép cap sau |
+| RSS đỉnh harness/bridge (debug ASan + một LO) | 532 MB | dưới cap RSS mặc định 2 GiB của P5b; ép ngân sách ở release/P5c |
 
 Ghi chú: zoom là scale tile/texture phía client, không gọi bridge và chưa được profile frame trực
 tiếp ở đây (ngân sách frame-time thủ công đo ở P5c). Startup chỉ gồm spawn bridge + LOK `hello`;
 startup đầy đủ app/window eframe cần display nên để smoke thủ công P5c. Chưa nối ngưỡng regression
-vào CI trong PR này.
+vào CI trong PR này. P5b thêm giới hạn tài nguyên mặc định (dưới); không tuyên bố baseline thời gian mới.
 
 ## 3. Checklist audit accessibility (UI hiện có)
 
@@ -59,3 +59,28 @@ vào CI trong PR này.
   font hệ thống. Override `PHO_DOCS_LO_PROGRAM` suy config từ install root của program đó (không
   trộn config install khác). Env truyền bridge là `SAL_NON_APPLICATION_FONT_USE=1` và
   `FONTCONFIG_FILE=<pho-fonts.conf đã resolve>` cùng allowlist đã lọc.
+
+## 5. Sandbox Linux và giới hạn tài nguyên P5b (2026-12-21)
+
+- Đã triển khai sandbox lõi chỉ Linux trước `lok_init_2` (`core/src/sandbox.hpp`):
+  `PR_SET_NO_NEW_PRIVS`; allowlist filesystem Landlock (ghi: thư mục session + profile; đọc:
+  install root LibreOffice, thư mục/file fontconfig bundled, thư viện/locale và file
+  `/etc`/device cụ thể cần cho smoke; đọc/ghi ngoài bị từ chối); bộ lọc seccomp BPF kiểm arch
+  chặn mạng (họ socket, connect/bind/listen/send/recv/io_uring → `EPERM`); fail-closed khi setup
+  lỗi hoặc thiếu đường dẫn bắt buộc. Sandbox macOS/Windows chưa triển khai/chưa test ở đây
+  (blocker, không giả); `PHO_DOCS_SANDBOX=required` fail-closed trên nền tảng khác, P5c vẫn phủ
+  đóng gói/smoke release 3 OS.
+- Mặc định supervisor (`CoreConfig`): theo dõi RSS Linux 2 GiB (`/proc/<pid>/status` `VmRSS`
+  mỗi 50 ms; kill process group lõi, không kill UI), `RLIMIT_FSIZE` 1 GiB mỗi file truyền qua
+  `PHO_DOCS_MAX_FILE_BYTES` (mặc định `SIGXFSZ` kết thúc), và hạn ngạch session/profile 2 GiB
+  theo dõi file thường trong cả hai thư mục riêng (lỗi quét fail closed; vượt thì kill group và
+  dọn file không phải source giữ bản source); giới hạn 0 fail closed. Không dùng cgroup v2
+  `memory.max` vì không giả định có delegation không đặc quyền; monitor RSS là cơ chế ban đầu.
+- Giữ timeout handshake/request và process-group kill hiện có; phát hiện thoát và terminate giờ
+  dọn nốt thành viên process group để tránh orphan. Rà crash recovery UX đã sửa canvas nhận
+  input sau dialog recovery (`canvas_input_blocked`) và giữ test Restore/Discard/Keep + breaker
+  2 crash.
+- Bằng chứng: `pho-docs-sandbox-test` C++ negative/positive và `RLIMIT_FSIZE` `SIGXFSZ` trong
+  `scripts/cpp-check.sh`; test Rust supervisor memory/quota/fsize/hang/zero-limit; smoke
+  cached-LO pass với `PHO_DOCS_SANDBOX=required`; app smoke thấy lõi `NoNewPrivs: 1` và
+  `Seccomp: 2` khi mở mẫu. Chưa có gate thời gian/RSS release/3 OS; đo lại ở P5c.

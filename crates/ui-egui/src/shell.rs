@@ -785,6 +785,10 @@ fn modal_overlay_open(document: &DocumentWindow) -> bool {
         || document.word_count_dialog
 }
 
+fn canvas_input_blocked(document: &DocumentWindow) -> bool {
+    modal_overlay_open(document) || document.command_search_open
+}
+
 fn document_shortcuts_blocked(document: &DocumentWindow) -> bool {
     document.read_only_view || document.outline_view || document.draft_view || modal_overlay_open(document)
 }
@@ -3064,13 +3068,7 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction
         canvas_rect_for_ruler = Some(rect);
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Document, ui.is_enabled(), i18n::t("Document canvas")));
 
-        let blocked = document.close_dialog
-            || document.dialog.is_some()
-            || document.action_panel.is_some()
-            || document.insert_panel.is_some()
-            || document.command_search_open
-            || document.font_paragraph_dialog
-            || document.word_count_dialog;
+        let blocked = canvas_input_blocked(document);
         let mini_state = if blocked { None } else { mini_toolbar_state(document, rect, &ctx) };
         let mini_rect = mini_state.as_ref().map(|mini| mini.rect);
         if !blocked {
@@ -4777,7 +4775,12 @@ mod tests {
         document.close_dialog = false;
         document.recovery_dialog = true;
         assert!(document_shortcuts_blocked(document) && auxiliary_exit_blocked(document));
+        assert!(canvas_input_blocked(document), "recovery dialog must block canvas input");
         document.recovery_dialog = false;
+        document.command_search_open = true;
+        assert!(canvas_input_blocked(document));
+        document.command_search_open = false;
+        assert!(!canvas_input_blocked(document));
         document.dialog = Some(Notice { title: "x".into(), body: "y".into() });
         assert!(document_shortcuts_blocked(document) && auxiliary_exit_blocked(document));
         document.dialog = None;
