@@ -342,6 +342,6 @@ only updates UI appearance (existing preferences file only), never document byte
 or recovery data; invalid values fall back to System; no feature is faked (page gaps/margins/
 Go To/disabled commands stay disabled); (4) tests cover persisted theme roundtrip, i18n/vi row,
 raw-colour guard, theme contrast test in light/dark, exhaustive icon mapping/stable memo keys,
-57 UI unit tests, 90 real light/dark screenshots, and cached-LO smoke + `./scripts/security-check.sh`
+61 UI unit tests, 90 real light/dark screenshots, and cached-LO smoke + `./scripts/security-check.sh`
 remain green.
 Update this section after every review and at the quarterly review.

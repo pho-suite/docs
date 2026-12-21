@@ -131,6 +131,7 @@ pub(crate) fn apply_preference(ctx: &egui::Context, preference: Option<&str>) {
         _ => egui::ThemePreference::System,
     };
     ctx.set_theme(theme);
+    ctx.request_repaint();
 }
 
 /// Applies the shell spacing and palette to both egui themes once at startup.
@@ -187,8 +188,8 @@ fn resolved(dark: bool) -> &'static ThemeTokens {
 
 fn resolve_theme(mode: Mode) -> ThemeTokens {
     let theme = builtins().iter().find(|theme| theme.id.as_str() == SUITE_DEFAULT).unwrap_or(&builtins()[0]);
-    // Motion durations stay gentle; egui's own animation_time can disable transitions.
-    let appearance = Appearance { mode, contrast: Contrast::Standard, size: Size::Compact, text_size: TextSize::Small, reduced_motion: false };
+    // Keep the suite reduced-motion default until an OS/preference reduction signal is wired.
+    let appearance = Appearance { mode, contrast: Contrast::Standard, size: Size::Compact, text_size: TextSize::Small, reduced_motion: true };
     resolve(theme, appearance, None).tokens
 }
 

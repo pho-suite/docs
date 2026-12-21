@@ -258,6 +258,6 @@ trung thực; contrast WCAG AA được test unit ở cả hai mode; ảnh trong
 giao diện (chỉ file preference hiện có), không đổi byte tài liệu/source/session hay recovery;
 giá trị sai quay về System; không giả tính năng (page gaps/lề/Go To/lệnh disabled vẫn disabled);
 (4) test phủ roundtrip theme lưu bền, dòng vi i18n, raw-colour guard, test contrast theme
-sáng/tối, map icon exhaustive/khóa memo ổn định, 57 test UI, 90 ảnh sáng/tối app thật, và smoke
+sáng/tối, map icon exhaustive/khóa memo ổn định, 61 test UI, 90 ảnh sáng/tối app thật, và smoke
 cached-LO + `./scripts/security-check.sh` vẫn xanh.
 Cập nhật mục này sau mỗi đợt review và ở rà soát hàng quý.

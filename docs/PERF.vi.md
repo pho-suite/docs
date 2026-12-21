@@ -94,6 +94,6 @@ trên workspace và bố cục card Start/Backstage/Options. Không thêm depend
 request mạng. Test unit `theme::tests::semantic_tokens_meet_wcag_aa_text_contrast` kiểm WCAG AA
 ≥ 4.5 ở cả light/dark cho chữ primary trên frame/raised/workspace, secondary trên frame/raised,
 chữ on-accent trên accent và accent text trên raised; raw-colour guard vẫn chỉ ở `theme.rs`.
-57 test UI đơn vị pass headless (0.48 s trên cùng máy với baseline P5a). Bằng chứng thị giác:
+61 test UI đơn vị pass headless (0.54 s trên cùng máy với baseline P5a). Bằng chứng thị giác:
 45 màn × 2 theme trong `docs/images/visual-polish/README.md`; không tuyên bố ngân sách
 timing/frame/RSS mới; đo lại release/3 OS vẫn thuộc P5c.

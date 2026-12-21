@@ -3,7 +3,7 @@
 //! The glyphs are original geometric drawings following common UI conventions (folders, magnifiers,
 //! alignment bars, etc.) and are painted in the colour the craft-ui control supplies.
 
-use egui::{Align2, Color32, FontFamily, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, pos2};
+use egui::{Color32, FontFamily, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, pos2};
 use pho_ui::contract::{MemoKey, MemoProps};
 use pho_ui::primitives::{Glyph, IconSpec};
 use pho_ui::style::UiTokens;
@@ -283,7 +283,17 @@ impl Glyph for UiIcon {
             painter.circle_stroke(p(x, y), radius * side / 24.0, stroke);
         };
         let glyph = |x: f32, y: f32, size: f32, text: &str| {
-            painter.text(p(x, y), Align2::CENTER_CENTER, text, FontId::new(side * size / 24.0, FontFamily::Proportional), color);
+            let max_width = side * 21.0 / 24.0;
+            let mut font_size = side * size / 24.0;
+            for _ in 0..4 {
+                let galley = painter.layout_no_wrap(text.to_owned(), FontId::new(font_size, FontFamily::Proportional), color);
+                if galley.size().x <= max_width {
+                    let center = p(x, y);
+                    painter.galley(center - galley.size() / 2.0, galley, color);
+                    return;
+                }
+                font_size *= (max_width / galley.size().x).max(0.1);
+            }
         };
         let hbars = |rows: &[(f32, f32, f32)]| {
             for (y, x1, x2) in rows {
@@ -373,7 +383,6 @@ impl Glyph for UiIcon {
             }
             UiIcon::Bold => {
                 glyph(12.0, 11.7, 21.0, "B");
-                painter.text(p(12.4, 11.7), Align2::CENTER_CENTER, "B", FontId::new(side * 21.0 / 24.0, FontFamily::Proportional), color);
             }
             UiIcon::Italic => {
                 line((10.0, 5.0), (16.0, 5.0));
@@ -488,7 +497,7 @@ impl Glyph for UiIcon {
                 }
             }
             UiIcon::ZoomReset => {
-                glyph(12.0, 12.0, 14.0, "1:1");
+                glyph(12.0, 12.0, 10.0, "1:1");
             }
             UiIcon::ZoomPageWidth => {
                 outline(3.0, 7.0, 18.0, 10.0);
@@ -584,7 +593,7 @@ impl Glyph for UiIcon {
                 page(5.0, 4.0, 12.0, 16.0);
                 arrow_right(13.5, 17.0, 7.0);
             }
-            UiIcon::WordCount => glyph(12.0, 12.0, 13.0, "123"),
+            UiIcon::WordCount => glyph(12.0, 12.0, 11.0, "123"),
             UiIcon::FontParagraph => {
                 glyph(10.0, 10.5, 17.0, "A");
                 glyph(17.0, 15.0, 13.0, "¶");
@@ -654,7 +663,7 @@ impl Glyph for UiIcon {
                 arrow_down(21.0, 8.0, 4.0);
             }
             UiIcon::Spelling => {
-                glyph(8.0, 12.0, 13.0, "ABC");
+                glyph(10.0, 11.0, 11.0, "ABC");
                 poly(&[(14.0, 17.0), (17.0, 20.0), (22.0, 13.0)]);
             }
             UiIcon::Ruler => {

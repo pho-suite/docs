@@ -329,7 +329,7 @@ impl Workspace {
                     let _ = Icon::new(icons::spec(UiIcon::AppMark)).show(ui);
                     ui.label(RichText::new("PHO Docs").strong().size(theme::font::TITLE).color(tokens.text_primary));
                     ui.separator();
-                    ui.label(RichText::new(i18n::t("Home")).size(theme::font::LABEL).color(tokens.text_secondary));
+                    ui.label(RichText::new(page.label()).size(theme::font::LABEL).color(tokens.text_secondary));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let output =
                             Button::new(language_label).icon(icons::spec(UiIcon::Language)).variant(Variant::GHOST).size(ControlSize::Sm).show(ui);
@@ -1165,7 +1165,9 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                 }
                 ui.separator();
                 let zoom_out = IconButton::new(icons::spec(UiIcon::ZoomOut)).label(i18n::t("Zoom out")).size(ControlSize::Sm).show(ui);
-                if zoom_out.clicked() {
+                let zoom_out_clicked = zoom_out.clicked();
+                zoom_out.response.on_hover_text(i18n::t("Zoom out"));
+                if zoom_out_clicked {
                     toolbar = Some(ToolbarAction::ZoomOut);
                 }
                 let zoom_field = pho_ui::form::SliderField::new(i18n::t("Zoom"), Bind::given(f64::from(document.zoom) * 100.0), 50.0..=300.0)
@@ -1184,7 +1186,9 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                     }
                 }
                 let zoom_in = IconButton::new(icons::spec(UiIcon::ZoomIn)).label(i18n::t("Zoom in")).size(ControlSize::Sm).show(ui);
-                if zoom_in.clicked() {
+                let zoom_in_clicked = zoom_in.clicked();
+                zoom_in.response.on_hover_text(i18n::t("Zoom in"));
+                if zoom_in_clicked {
                     toolbar = Some(ToolbarAction::ZoomIn);
                 }
                 for (label, preset, active, icon) in [
@@ -3150,51 +3154,59 @@ fn render_text_fallback(document: &mut DocumentWindow, ui: &mut Ui) {
     });
 }
 
+fn ruler_layout(viewport_width: f32, page_width: f32) -> (f32, f32) {
+    let viewport = viewport_width.max(1.0);
+    let page = page_width.max(1.0);
+    if page + 2.0 * theme::size::PAGE_MARGIN <= viewport { ((viewport - page) / 2.0, page) } else { (0.0, page.min(viewport)) }
+}
+
 fn render_ruler(document: &DocumentWindow, ui: &mut Ui) {
     let tokens = theme::tokens(ui);
-    let available = (ui.available_width() - theme::spacing::SM).max(1.0);
     let page_width = (document.document_width_px as f32 * document.zoom).max(1.0);
-    let width = page_width.min(available);
-    let pad = ((ui.available_width() - width) / 2.0).max(0.0);
-    ui.horizontal(|ui| {
-        ui.add_space(pad);
-        let (rect, response) = ui.allocate_exact_size(egui::vec2(width, theme::size::RULER), egui::Sense::hover());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), i18n::t("Ruler")));
-        response.on_hover_text(i18n::t("Ruler (page size geometry from LibreOfficeKit; margin editing is unavailable)"));
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, tokens.raised);
-        let baseline = rect.bottom() - 1.0;
-        painter.line_segment([egui::pos2(rect.left(), baseline), egui::pos2(rect.right(), baseline)], egui::Stroke::new(1.0, tokens.divider));
-        let inch = 96.0 * document.zoom;
-        if inch >= 8.0 {
-            let mut x = rect.left();
-            let mut inches: usize = 0;
-            while x <= rect.right() + 0.5 {
-                let major = inches.is_multiple_of(4);
-                let height = if major { theme::size::RULER * 0.6 } else { theme::size::RULER * 0.32 };
-                painter.line_segment(
-                    [egui::pos2(x, baseline), egui::pos2(x, baseline - height)],
-                    egui::Stroke::new(1.0, if major { tokens.border } else { tokens.divider }),
-                );
-                x += inch;
-                inches += 1;
+    let (pad, width) = ruler_layout(ui.available_width(), page_width);
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add_space(pad);
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(width, theme::size::RULER), egui::Sense::hover());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), i18n::t("Ruler")));
+            response.on_hover_text(i18n::t("Ruler (page size geometry from LibreOfficeKit; margin editing is unavailable)"));
+            let painter = ui.painter_at(rect);
+            painter.rect_filled(rect, 0.0, tokens.raised);
+            let baseline = rect.bottom() - 1.0;
+            painter.line_segment([egui::pos2(rect.left(), baseline), egui::pos2(rect.right(), baseline)], egui::Stroke::new(1.0, tokens.divider));
+            let inch = 96.0 * document.zoom;
+            if inch >= 8.0 {
+                let mut x = rect.left();
+                let mut inches: usize = 0;
+                while x <= rect.right() + 0.5 {
+                    let major = inches.is_multiple_of(4);
+                    let height = if major { theme::size::RULER * 0.6 } else { theme::size::RULER * 0.32 };
+                    painter.line_segment(
+                        [egui::pos2(x, baseline), egui::pos2(x, baseline - height)],
+                        egui::Stroke::new(1.0, if major { tokens.border } else { tokens.divider }),
+                    );
+                    x += inch;
+                    inches += 1;
+                }
             }
-        }
-        if let Some(metrics) = document.ruler_metrics
-            && metrics.page_width > 0.0
-        {
-            let width = rect.width();
-            for margin in [metrics.margin1, metrics.margin2] {
-                let x = rect.left() + (margin / metrics.page_width).clamp(0.0, 1.0) * width;
-                painter.line_segment([egui::pos2(x, rect.top() + 2.0), egui::pos2(x, baseline)], egui::Stroke::new(1.0, tokens.accent));
+            if let Some(metrics) = document.ruler_metrics
+                && metrics.page_width > 0.0
+            {
+                let width = rect.width();
+                for margin in [metrics.margin1, metrics.margin2] {
+                    let x = rect.left() + (margin / metrics.page_width).clamp(0.0, 1.0) * width;
+                    painter.line_segment([egui::pos2(x, rect.top() + 2.0), egui::pos2(x, baseline)], egui::Stroke::new(1.0, tokens.accent));
+                }
             }
-        }
+        });
     });
 }
 
 fn preset_zoom(preset: ZoomPreset, page_width: f32, page_height: f32, available_width: f32, available_height: f32) -> f32 {
-    let usable_width = (available_width - theme::spacing::MD * 2.0).max(1.0);
-    let usable_height = (available_height - theme::spacing::MD * 2.0).max(1.0);
+    let usable_width = (available_width - theme::size::PAGE_MARGIN * 2.0).max(1.0);
+    let usable_height = (available_height - theme::size::PAGE_MARGIN * 2.0).max(1.0);
     let width_zoom = usable_width / page_width.max(1.0);
     let zoom = match preset {
         ZoomPreset::PageWidth => width_zoom,
@@ -3240,8 +3252,12 @@ fn render_vertical_ruler(document: &DocumentWindow, ui: &mut Ui, ruler_rect: egu
 
 struct MiniToolbarState {
     pos: egui::Pos2,
-    rect: egui::Rect,
     entries: Vec<(CommandId, bool, bool, String)>,
+}
+
+fn mini_toolbar_estimate_width(entries: usize) -> f32 {
+    // Generous upper bound for icon + label buttons (including Vietnamese labels) plus frame padding.
+    entries as f32 * 112.0 + 32.0
 }
 
 fn mini_toolbar_state(document: &DocumentWindow, canvas_rect: egui::Rect, ctx: &egui::Context) -> Option<MiniToolbarState> {
@@ -3262,12 +3278,38 @@ fn mini_toolbar_state(document: &DocumentWindow, canvas_rect: egui::Rect, ctx: &
     let doc_pos = canvas_rect.min
         + egui::vec2(caret_x.max(0) as f32 / TWIPS_PER_PIXEL as f32 * document.zoom, caret_y.max(0) as f32 / TWIPS_PER_PIXEL as f32 * document.zoom);
     let screen = ctx.content_rect();
+    let width = mini_toolbar_estimate_width(entries.len());
     let pos = egui::pos2(
-        doc_pos.x.clamp(screen.left() + 4.0, (screen.right() - 300.0).max(screen.left() + 4.0)),
+        doc_pos.x.clamp(screen.left() + 4.0, (screen.right() - width - 4.0).max(screen.left() + 4.0)),
         (doc_pos.y - 34.0).max(screen.top() + 4.0),
     );
-    let rect = egui::Rect::from_min_size(pos, egui::vec2(entries.len() as f32 * 78.0 + 24.0, 34.0));
-    Some(MiniToolbarState { pos, rect, entries })
+    Some(MiniToolbarState { pos, entries })
+}
+
+fn show_mini_toolbar(ctx: &egui::Context, mini: &MiniToolbarState, session_id: &str) -> (egui::Rect, Option<ToolbarAction>) {
+    let mut mini_action: Option<ToolbarAction> = None;
+    let area = egui::Area::new(egui::Id::unique(("pho-docs-selection-mini-toolbar", session_id)))
+        .order(egui::Order::Foreground)
+        .fixed_pos(mini.pos)
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    for (id, enabled, active, tooltip) in &mini.entries {
+                        let variant = if *active { Variant::PRIMARY } else { Variant::GHOST };
+                        let label = i18n::t(command_spec(*id).label);
+                        let added = ui.add_enabled_ui(*enabled, |ui| {
+                            Button::new(label).icon(icons::spec(icons::for_command(*id))).variant(variant).size(ControlSize::Sm).show(ui)
+                        });
+                        let clicked = added.inner.clicked();
+                        added.response.on_hover_text(tooltip.clone());
+                        if clicked && *enabled {
+                            mini_action = toolbar_action_for_command(*id);
+                        }
+                    }
+                });
+            });
+        });
+    (area.response.rect, mini_action)
 }
 
 fn render_outline_view(document: &mut DocumentWindow, ui: &mut Ui) {
@@ -3347,9 +3389,6 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction
     if let Some(preset) = document.zoom_preset {
         document.zoom = preset_zoom(preset, document.document_width_px.max(1) as f32, document.document_height_px.max(1) as f32, fit.x, fit.y);
     }
-    if document.ruler_open {
-        render_ruler(document, ui);
-    }
     let mut vertical_ruler_rect: Option<egui::Rect> = None;
     if document.vertical_ruler_open {
         let response = egui::Panel::left(("pho-docs-vertical-ruler", &document.session_id))
@@ -3360,6 +3399,9 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction
                 ui.allocate_space(ui.available_size());
             });
         vertical_ruler_rect = Some(response.response.rect);
+    }
+    if document.ruler_open {
+        render_ruler(document, ui);
     }
     let mut canvas_rect_for_ruler: Option<egui::Rect> = None;
     egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
@@ -3379,10 +3421,6 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction
 
         let blocked = canvas_input_blocked(document);
         let mini_state = if blocked { None } else { mini_toolbar_state(document, page_rect, &ctx) };
-        let mini_rect = mini_state.as_ref().map(|mini| mini.rect);
-        if !blocked {
-            doc_action = process_canvas_input(document, ui, page_rect, mini_rect);
-        }
 
         let painter = ui.painter_at(outer_rect);
         // Soft layered page shadow and white paper on the gray workspace.
@@ -3406,34 +3444,20 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction
         if response.clicked() {
             response.request_focus();
         }
-        if let Some(mini) = mini_state {
-            let mut mini_action: Option<ToolbarAction> = None;
-            egui::Area::new(egui::Id::unique(("pho-docs-selection-mini-toolbar", &document.session_id)))
-                .order(egui::Order::Foreground)
-                .fixed_pos(mini.pos)
-                .show(&ctx, |ui| {
-                    egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            for (id, enabled, active, tooltip) in &mini.entries {
-                                let variant = if *active { Variant::PRIMARY } else { Variant::GHOST };
-                                let label = i18n::t(command_spec(*id).label);
-                                let added = ui.add_enabled_ui(*enabled, |ui| {
-                                    Button::new(label).icon(icons::spec(icons::for_command(*id))).variant(variant).size(ControlSize::Sm).show(ui)
-                                });
-                                let clicked = added.inner.clicked();
-                                added.response.on_hover_text(tooltip.clone());
-                                if clicked && *enabled {
-                                    mini_action = toolbar_action_for_command(*id);
-                                }
-                            }
-                        });
-                    });
-                });
-            if let Some(action) = mini_action {
-                let result = apply_toolbar_action(document, action, &ctx);
-                if result.is_some() {
-                    doc_action = result;
-                }
+        let mut mini_rect: Option<egui::Rect> = None;
+        let mut mini_action: Option<ToolbarAction> = None;
+        if let Some(mini) = &mini_state {
+            let (rect, action) = show_mini_toolbar(&ctx, mini, &document.session_id);
+            mini_rect = Some(rect);
+            mini_action = action;
+        }
+        if !blocked {
+            doc_action = process_canvas_input(document, ui, page_rect, mini_rect);
+        }
+        if let Some(action) = mini_action {
+            let result = apply_toolbar_action(document, action, &ctx);
+            if result.is_some() {
+                doc_action = result;
             }
         }
         let mut menu_action: Option<ToolbarAction> = None;
@@ -3799,11 +3823,18 @@ fn nav_button(ui: &mut Ui, tokens: theme::Tokens, label: &str, icon: UiIcon, act
     response.inner.clicked() && enabled
 }
 
-fn page_card(ui: &mut Ui, tokens: theme::Tokens, add: impl FnOnce(&mut Ui)) {
-    let available = ui.available_width().max(1.0);
-    let width = (available - theme::spacing::XXL).clamp(240.0, 920.0);
+fn page_card_metrics(available: f32) -> (f32, f32, f32) {
+    let available = available.max(1.0);
+    let width = (available - theme::spacing::XXL).clamp(1.0, 920.0);
     let pad = ((available - width) / 2.0).max(0.0);
+    let inner = (width - 2.0 * theme::spacing::XL).max(0.0);
+    (width, pad, inner)
+}
+
+fn page_card(ui: &mut Ui, tokens: theme::Tokens, add: impl FnOnce(&mut Ui)) {
+    let (width, pad, inner_width) = page_card_metrics(ui.available_width());
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
         ui.add_space(pad);
         ui.allocate_ui_with_layout(egui::vec2(width, ui.available_height()), Layout::top_down(Align::Min), |ui| {
             egui::Frame::new()
@@ -3813,7 +3844,7 @@ fn page_card(ui: &mut Ui, tokens: theme::Tokens, add: impl FnOnce(&mut Ui)) {
                 .inner_margin(egui::Margin::same(theme::spacing::XL as i8))
                 .shadow(egui::epaint::Shadow { offset: [0, 4], blur: 14, spread: 0, color: tokens.shadow })
                 .show(ui, |ui| {
-                    ui.set_width((width - 2.0 * theme::spacing::XL).max(220.0));
+                    ui.set_width(inner_width);
                     add(ui);
                 });
         });
@@ -5330,5 +5361,71 @@ mod tests {
         assert_eq!(workspace.root_status.as_deref(), Some("Opened a document from another launch"));
         drop(workspace);
         assert!(!socket.exists(), "workspace drop removes handoff socket");
+    }
+    #[test]
+    fn p5d_preset_zoom_accounts_page_margins_and_rulers() {
+        let scroll = egui::style::ScrollStyle::default();
+        for (horizontal, vertical) in [(false, false), (true, false), (false, true), (true, true)] {
+            let fit = canvas_fit_size(egui::vec2(1100.0, 640.0), horizontal, vertical, scroll);
+            let width_zoom = preset_zoom(ZoomPreset::PageWidth, 800.0, 1000.0, fit.x, fit.y);
+            assert!(800.0 * width_zoom + 2.0 * theme::size::PAGE_MARGIN <= fit.x + 0.01);
+            let page_zoom = preset_zoom(ZoomPreset::WholePage, 800.0, 1000.0, fit.x, fit.y);
+            assert!(800.0 * page_zoom + 2.0 * theme::size::PAGE_MARGIN <= fit.x + 0.01);
+            assert!(1000.0 * page_zoom + 2.0 * theme::size::PAGE_MARGIN <= fit.y + 0.01);
+        }
+    }
+
+    #[test]
+    fn p5d_page_card_gutters_and_narrow_widths_stay_inside() {
+        for available in [1100.0, 520.0, 360.0, 200.0, 80.0] {
+            let (width, pad, inner) = page_card_metrics(available);
+            assert!(width + 2.0 * pad <= available + 0.01, "gutter overflow at {available}");
+            assert!(inner + 2.0 * theme::spacing::XL <= width + 0.01, "inner width over card at {available}");
+            assert!((pad - ((available - width) / 2.0)).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn p5d_ruler_layout_aligns_page_edges_when_fit() {
+        for viewport in [1100.0, 868.0, 600.0] {
+            let page = 420.0;
+            let (pad, width) = ruler_layout(viewport, page);
+            assert!((width - page).abs() < 0.01);
+            assert!((pad - ((viewport - page) / 2.0)).abs() < 0.01);
+        }
+        let (pad, width) = ruler_layout(500.0, 800.0);
+        assert_eq!(pad, 0.0);
+        assert!((width - 500.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn p5d_mini_toolbar_actual_rect_is_blocked_at_edges_including_vietnamese() {
+        let _ = i18n::set_language("vi");
+        let entries: Vec<(CommandId, bool, bool, String)> =
+            [CommandId::Bold, CommandId::Italic, CommandId::Underline, CommandId::Copy, CommandId::Cut]
+                .into_iter()
+                .map(|id| (id, true, false, i18n::t(command_spec(id).label).to_owned()))
+                .collect();
+        let state = MiniToolbarState { pos: egui::pos2(120.0, 120.0), entries };
+        let ctx = egui::Context::default();
+        let input =
+            egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1100.0, 720.0))), ..Default::default() };
+        let mut actual = egui::Rect::NOTHING;
+        let mut action = Some(ToolbarAction::Save);
+        let mut output = ctx.run_ui(input, |_ui| {
+            let (rect, picked) = show_mini_toolbar(&ctx, &state, "mini-test");
+            actual = rect;
+            action = picked;
+        });
+        output.textures_delta.clear();
+        assert_eq!(action, None);
+        assert!(actual.width() > 0.0);
+        assert!(actual.width() <= mini_toolbar_estimate_width(state.entries.len()));
+        assert!(pointer_in_mini_toolbar(actual.left_center(), Some(actual)));
+        assert!(pointer_in_mini_toolbar(actual.right_center(), Some(actual)));
+        assert!(pointer_in_mini_toolbar(egui::pos2(actual.right() - 1.0, actual.center().y), Some(actual)));
+        assert!(!pointer_in_mini_toolbar(egui::pos2(actual.right() + 1.0, actual.center().y), Some(actual)));
+        assert!(!pointer_in_mini_toolbar(egui::pos2(actual.left() - 1.0, actual.center().y), Some(actual)));
+        let _ = i18n::set_language("en");
     }
 }

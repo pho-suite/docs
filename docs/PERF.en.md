@@ -102,6 +102,6 @@ adds no dependency, font file or remote request. Unit test
 `theme::tests::semantic_tokens_meet_wcag_aa_text_contrast` verifies WCAG AA ≥ 4.5 contrast in
 both light and dark for primary text on frame/raised/workspace, secondary text on frame/raised,
 on-accent text on accent and accent text on raised; raw-colour guard remains only in
-`theme.rs`. 57 UI unit tests pass headless (0.48 s on the same host as the P5a baseline).
+`theme.rs`. 61 UI unit tests pass headless (0.54 s on the same host as the P5a baseline).
 Visual evidence: 45 screens × 2 themes in `docs/images/visual-polish/README.md`; no new timing/
 frame/RSS budget is claimed and release/3-OS visual/perf re-measure remains P5c.

@@ -2,6 +2,11 @@
 
 Original screenshots of the running PHO Docs desktop app for P5d visual polish. Every screen is captured in **light and dark** themes: `<screen>-light.png` and `<screen>-dark.png` (45 screens × 2 = 90 PNG files).
 
+> Updated 2026-12-21: all 90 screenshots were recaptured after the PR #31 review fixes
+> (measured page-card gutters/fit-page margins, aligned horizontal/vertical rulers, fitted glyph
+> icons, measured mini-toolbar blocking, repaint-on-theme-switch) and the detail-level/flow
+> parity audit in `docs/DESIGN-POLISH.en/vi.md` §6.
+
 ## Capture method
 
 - App: working-tree `apps/pho-docs` built with the cached curated LibreOffice 26.8.3.1 bridge (`PHO_DOCS_CORE`, `PHO_DOCS_LO_PROGRAM`, `PHO_DOCS_FONT_CONFIG`, `PHO_DOCS_STATE_DIR`) on X11.
@@ -66,3 +71,5 @@ Original screenshots of the running PHO Docs desktop app for P5d visual polish. 
 - `panes-navigation-styles-*` shows the page narrowed by both opaque nav/style panes (horizontal scroll handles overflow at 100% zoom); `panes-rulers-*` shows both rulers enabled.
 - `dialog-recovery-*` is captured after a real edit + local recovery-draft autosave and relaunch of the same document; `dialog-unsaved-*` uses the real close request.
 - Word/page counters may read `—` in captures taken before the first local LOK state callback arrives; this is a real app state, not edited artwork.
+- `backstage-options-*` and `options-general-*` intentionally show the same Options landing page (General) reached from the File rail versus options navigation; their PNGs are identical because the state is identical.
+- `panes-rulers-*` shows the fixed ruler alignment: the horizontal ruler starts at the paper's left edge with the vertical ruler consuming its own 20 px strip and no double item spacing (pixel-verified during recapture).
