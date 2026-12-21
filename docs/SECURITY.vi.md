@@ -29,7 +29,7 @@ Anh); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).
 |---|---|---|
 | Tài liệu và file (`pho-docs-core`, `crates/core`, `engine`) | path traversal, symlink, FIFO, reparse point, TOCTOU, ghi đè ngoài file đã chọn, mất dữ liệu, macro/script nhúng, `file://`/DDE/OLE/external link, hyperlink độc hại, archive/XML bomb | một helper containment (kiểm lexical: tuyệt đối/không `..`/`.`; mở `O_NOFOLLOW` trước, không `canonicalize()` trước khi mở); mở/sao chép, load/xuất chỉ qua session, publish có điều kiện và `SourceChanged` theo [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md) §3.1, §3.3; khoá file tắt (`UseLocking=false`); macro/script tắt, không tự tải link, hyperlink chỉ `http`/`https` sau xác nhận; trần kích thước; recovery draft theo §2/§3 và [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md) §4 |
 | IPC và cầu nối LOK (`crates/protocol`, `pho-docs-core`) | khung hỏng/quá trần, tràn số, tile quá lớn, version lệch, lõi crash/treo, lệnh `.uno:*` ngoài allowlist, args bất thường, deadlock ống | handshake phiên bản, trần kích thước/số tile/số lệnh + hàng đợi có giới hạn, allowlist `.uno:*` + schema args trong cầu nối, timeout, process group + kill cây, restart lõi + recovery, đường dẫn chỉ file người dùng chọn/session/state |
-| Tiến trình ngoài (`crates/core`, `pho-docs-core`) | chạy lệnh ngoài ý muốn, không kill được cây, thừa hưởng profile/env người dùng, gọi mạng, binary hệ thống bị tráo, cạn bộ nhớ/đĩa | nhóm tiến trình riêng, argv tách rời (không shell), profile theo instance `<state>/pho-docs/lo-profile/<id>/` truyền tường minh qua `-env:UserInstallation=file://...` (không tự suy từ HOME/XDG/APPDATA), allowlist env khi spawn + pin `TMPDIR`/`TEMP`/`TMP`/`HOME`/`XDG_*` vào session, sandbox Linux P5b fail-closed trước `lok_init_2` (Landlock allowlist filesystem + seccomp BPF chặn mạng + `PR_SET_NO_NEW_PRIVS`), trần ghi mỗi file (`RLIMIT_FSIZE` 512 MiB qua `PHO_DOCS_MAX_FILE_BYTES`, mặc định `SIGXFSZ`), supervisor theo dõi RSS (2 GiB ban đầu qua `/proc/<pid>/status` `VmRSS`, 50 ms; không dùng cgroup `memory.max` vì không giả định delegation không đặc quyền), theo dõi hạn mức session (1 GiB file thường; kill process group lõi + dọn khi vượt), giới hạn 0 fail closed; sandbox macOS seatbelt `deny network`/Windows Job Object + AppContainer/Restricted Token vẫn dự kiến/blocked (không giả), kiểm tra đường dẫn/toàn vẹn binary khi nhận bản LibreOffice hệ thống, kill cả nhóm khi cancel/timeout |
+| Tiến trình ngoài (`crates/core`, `pho-docs-core`) | chạy lệnh ngoài ý muốn, không kill được cây, thừa hưởng profile/env người dùng, gọi mạng, binary hệ thống bị tráo, cạn bộ nhớ/đĩa | nhóm tiến trình riêng, argv tách rời (không shell), profile theo instance `<state>/pho-docs/lo-profile/<id>/` truyền tường minh qua `-env:UserInstallation=file://...` (không tự suy từ HOME/XDG/APPDATA), allowlist env khi spawn + pin `TMPDIR`/`TEMP`/`TMP`/`HOME`/`XDG_*` vào session, sandbox Linux P5b fail-closed trước `lok_init_2` (Landlock allowlist filesystem + seccomp BPF chặn mạng + `PR_SET_NO_NEW_PRIVS`), trần ghi mỗi file (`RLIMIT_FSIZE` 1 GiB qua `PHO_DOCS_MAX_FILE_BYTES` (biên trên trần tài liệu 512 MiB), mặc định `SIGXFSZ`), supervisor theo dõi RSS (2 GiB ban đầu qua `/proc/<pid>/status` `VmRSS`, 50 ms; không dùng cgroup `memory.max` vì không giả định delegation không đặc quyền), theo dõi hạn mức session/profile (2 GiB file thường trên cả hai thư mục; lỗi quét fail closed; kill process group lõi và dọn file không phải source giữ bản source khi vượt), giới hạn 0 fail closed; sandbox macOS seatbelt `deny network`/Windows Job Object + AppContainer/Restricted Token vẫn dự kiến/blocked (không giả), kiểm tra đường dẫn/toàn vẹn binary khi nhận bản LibreOffice hệ thống, kill cả nhóm khi cancel/timeout |
 | Lưu trữ người dùng (`recent.json`, `settings.json`, `window.json`, recovery) | symlink/FIFO/ghi đè, quyền file lộ, phình kích thước, vòng lặp crash do draft/store vị trí | 0600/0700, ghi atomic, trần kích thước (`window.json` ≤ 64 KiB; recovery mỗi draft ≤ 64 MiB, tổng ≤ 256 MiB), hardened `pho_window::restore::Store` cho `window.json` (điều kiện tiên quyết rev craft-libs R3; key mờ, chỉ hình học; Unix đọc `O_RDONLY\|O_NOFOLLOW\|O_NONBLOCK\|O_CLOEXEC`, `fstat` `S_ISREG`, `st_uid == geteuid()`, mode 0600 rộng hơn/sai chủ sở hữu → từ chối và bỏ qua, đọc có giới hạn ≤ 64 KiB trên handle; Windows `FILE_FLAG_OPEN_REPARSE_POINT`, từ chối reparse/file không thường, DACL chỉ user hiện tại+SYSTEM, đọc có giới hạn ≤ 64 KiB; ghi serialize ≤ 64 KiB (vượt trần → từ chối + cảnh báo), temp cùng thư mục tên duy nhất `O_WRONLY\|O_CREAT\|O_EXCL\|O_NOFOLLOW\|O_CLOEXEC` 0600 + fsync file + rename + fsync thư mục, xoá khi lỗi, dọn temp cũ lúc khởi động, Windows DACL temp user+SYSTEM được xác minh trước publish và kết quả sau replace (lỗi → xoá/báo file); tạm thời `Store::in_memory()` không ghi gì; không `Store::at`), tắt autosave chỉ ngừng tạo draft mới, draft chỉ xoá sau khi lưu thành công hoặc người dùng xác nhận bỏ, không tự đuổi (chạm trần → từ chối draft mới + cảnh báo), cầu dao 2 lần crash liên tiếp thì dừng tự mở lại và hỏi người dùng, không đọc symlink/FIFO |
 | Mạng/AI | gửi nội dung tài liệu ra ngoài, lộ key | không mạng ngầm; request phải xem trước + xác nhận; hyperlink chỉ `http`/`https` sau xác nhận; AI ngoài v1; khi thêm thì key chỉ từ env, không lưu/log |
 | Kênh chuyển file single-instance (`apps/pho-docs`) | tiến trình khác user/spoof gửi đường dẫn, khung hỏng/quá trần, đường dẫn traversal/symlink/FIFO | kênh chỉ per-user (macOS open-file event; Unix domain socket trong thư mục 0700 của user dưới `<state>/pho-docs/` hoặc `$XDG_RUNTIME_DIR`, `chmod 0600` sau bind, từ chối đường dẫn/socket dựng sẵn không thuộc user, kiểm peer credentials (`SO_PEERCRED`/`getpeereid`); Windows named pipe DACL per-user + `PIPE_REJECT_REMOTE_CLIENTS`), khung độ dài + trần kích thước, đường dẫn nhận phải tuyệt đối, không `..`/`.`, extension tài liệu cho phép (ODT/DOCX/RTF/TXT), không trong `<state>/pho-docs/` (kiểm lexical chuẩn hóa phân cách/hoa-thường theo OS, từ chối dạng Windows không chuẩn `\\?\`/`\\.\`/UNC/drive-relative), rồi mở trực tiếp `O_NOFOLLOW \| O_NONBLOCK \| O_CLOEXEC` + `S_ISREG` + trần (Windows: từ chối reparse point), không `canonicalize()` trước khi mở; sau khi mở xác minh từ handle/thư mục cha đã kiểm rằng file không nằm dưới `<state>/pho-docs/` |
@@ -77,11 +77,12 @@ Anh); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).
    AppContainer/Restricted Token vẫn dự kiến/blocked; không sandbox giả).
 8. Mọi đầu vào có giới hạn. Đang có hiệu lực: recovery ≤ 64 MiB mỗi draft và ≤ 256 MiB tổng
    (không bao giờ tự đuổi draft cũ; vượt trần thì từ chối draft mới + cảnh báo), recent ≤ 2 MiB,
-   settings ≤ 1 MiB, session/temp ≤ 512 MiB mỗi session và ≤ 1 GiB tổng, bộ nhớ lõi ≤ 2 GiB khởi
+   settings ≤ 1 MiB, hạn mức session/profile ≤ 2 GiB mặc định, bộ nhớ lõi ≤ 2 GiB khởi
    điểm trên RSS thực (supervisor theo dõi RSS Linux P5b, poll 50 ms, chỉ kill process group lõi
    không kill UI; Windows Job Object vẫn dự kiến; `RLIMIT_AS` chỉ là fallback rộng), trần ghi mỗi
-   file (`RLIMIT_FSIZE` 512 MiB, mặc định `SIGXFSZ`), và theo dõi hạn mức session lúc chạy (1 GiB,
-   vượt thì kill process group lõi + dọn); giới hạn 0 fail closed. P2 slice 1–2 đã thực thi cap
+   file (`RLIMIT_FSIZE` 1 GiB, mặc định `SIGXFSZ`), và theo dõi hạn mức session/profile lúc chạy
+   (2 GiB trên session+profile; lỗi quét fail closed; vượt thì kill process group lõi và dọn file
+   không phải source giữ bản source); giới hạn 0 fail closed. P2 slice 1–2 đã thực thi cap
    frame/queue IPC, cap tile/arg, file chỉ trong session dir và profile bridge đã cứng hóa; cgroup
    `memory.max` và cap macOS/Windows vẫn dự kiến/blocked P5c. Dự kiến với store vị trí đã vá (P1):
    `window.json` ≤ 64 KiB.
@@ -105,8 +106,8 @@ Anh); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md).
   script Java/Python (không được chạy); `file://`/DDE/OLE/external link/remote link update
   (không tự tải); click hyperlink `file://`/`smb://`/scheme lạ (bị chặn; `http`/`https` phải hỏi);
   tài liệu quá trần kích thước; trùng tên khác hoa/thường; zip/XML bomb làm đầy `TMPDIR`/RAM/đĩa
-  vượt trần bộ nhớ hoặc hạn mức session (theo dõi lúc chạy kill lõi + dọn; session ≤ 512 MiB/tổng
-  ≤ 1 GiB, trần recovery + dọn).
+  vượt trần bộ nhớ hoặc hạn mức session/profile (theo dõi lúc chạy kill lõi + dọn; hạn mức
+  session/profile mặc định 2 GiB, trần recovery + dọn).
 - **IPC/cầu nối:** khung thiếu/độ dài sai/quá trần; version lệch; lệnh `.uno:*` không có trong
   allowlist hoặc args sai schema; tile quá lớn/số tile quá trần; lõi crash giữa lúc load/save; lõi
   treo không trả lời (timeout + kill); lõi flood callback làm deadlock ống (hàng đợi có giới hạn,
@@ -226,9 +227,11 @@ thư viện/locale hệ thống và file `/etc`/device cụ thể; seccomp BPF k
 socket/socketpair/connect/bind/listen/accept*/send*/recv*/`io_uring_*` bằng `EPERM`;
 `PR_SET_NO_NEW_PRIVS` được đặt; `PHO_DOCS_SANDBOX` chỉ nhận `required`/vắng trên Linux và fail
 closed trên nền tảng khác; supervisor kiểm giới hạn khác 0, truyền `PHO_DOCS_MAX_FILE_BYTES`
-(mặc định 512 MiB) và `SAL_NON_APPLICATION_FONT_USE=1`/fontconfig, theo dõi `VmRSS` Linux mỗi
-50 ms cho 2 GiB và byte file thường trong session cho hạn mức 1 GiB (vượt RSS/hạn mức chỉ kill
-process group lõi), giới hạn 0 fail closed; `terminate`/phát hiện thoát gửi signal nốt thành viên
+(mặc định 1 GiB, biên trên trần tài liệu 512 MiB) và `SAL_NON_APPLICATION_FONT_USE=1`/fontconfig,
+theo dõi `VmRSS` Linux mỗi
+50 ms cho 2 GiB và byte file thường trong session+profile cho hạn mức 2 GiB (lỗi quét fail
+closed; vượt RSS/hạn mức chỉ kill process group lõi; dọn file không phải source giữ bản source),
+giới hạn 0 fail closed; giới hạn tài nguyên chỉ enforce trên Linux (không ghi violation giả ở nền tảng khác); `terminate`/phát hiện thoát gửi signal nốt thành viên
 group, giữ timeout/restart/breaker 2 crash; không thêm dependency/mạng/shell/unsafe, không commit
 binary GPL/LO; sandbox macOS/Windows chưa triển khai/test ở đây (blocker, không giả); (3) an toàn
 dữ liệu: sandbox không có đường ghi ngoài session/profile, RLIMIT_FSIZE làm write quá cỡ kết thúc
@@ -236,7 +239,10 @@ lõi bằng SIGXFSZ, quota/RSS chỉ kill lõi và supervisor reap group; recove
 và breaker 2 crash giữ nguyên, input canvas sau dialog recovery giờ bị chặn
 (`canvas_input_blocked`) để gõ không sửa tài liệu sau modal; đường dẫn/kiểm symlink/FIFO và cap
 recovery không đổi; (4) test phủ C++ sandbox negative/positive (`socket`/`socketpair`/`connect`/
-`bind` bị từ chối, đọc/ghi ngoài bị từ chối, trong allowlist được phép, thiếu đường dẫn Landlock
-fail-closed, RLIMIT_FSIZE SIGXFSZ), Rust supervisor env allowlist/key mới, memory/quota/fsize/
-hang/crash/zero-limit dọn group có kiểm con không orphan, test recovery, smoke cached-LO với env
-sandbox, và app smoke thật thấy lõi `NoNewPrivs: 1`/`Seccomp: 2`. Cập nhật mục này sau mỗi đợt review và ở rà soát hàng quý.
+`bind` bị từ chối, đọc/ghi ngoài bị từ chối, trong allowlist được phép, ghi `/dev/null` + đọc
+zoneinfo trong default allowlist, chuỗi giới hạn sai/tràn/số âm bị từ chối, thiếu đường dẫn
+Landlock fail-closed, RLIMIT_FSIZE đúng cap được phép và vượt cap SIGXFSZ), Rust supervisor env
+allowlist/key mới, memory/session+profile quota/fsize/hang/crash/zero-limit dọn group có kiểm
+con không orphan, quét quota lỗi unreadable fail-closed, dọn quota/restart không lặp ngay,
+violation map qua `recv_timeout`, `is_running` lặp idempotent, test recovery, smoke cached-LO
+với env sandbox, và app smoke thật thấy lõi `NoNewPrivs: 1`/`Seccomp: 2`. Cập nhật mục này sau mỗi đợt review và ở rà soát hàng quý.

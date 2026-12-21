@@ -51,10 +51,11 @@ class Bridge:
             "TMPDIR": str(session),
             "SAL_NON_APPLICATION_FONT_USE": "1",
             "FONTCONFIG_FILE": str(prefix / "share/fonts/pho-fonts.conf"),
-            "PHO_DOCS_SANDBOX": "required",
-            "PHO_DOCS_MAX_FILE_BYTES": str(512 * 1024 * 1024),
             "ASAN_OPTIONS": "detect_leaks=0",
         }
+        if sys.platform.startswith("linux"):
+            env["PHO_DOCS_SANDBOX"] = "required"
+            env["PHO_DOCS_MAX_FILE_BYTES"] = str(1024 * 1024 * 1024)
         profile.mkdir(parents=True, exist_ok=True)
         self.bridge = bridge
         self.lo_program = lo_program

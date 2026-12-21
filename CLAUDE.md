@@ -99,9 +99,11 @@ measured cached-LO/UI-headless baseline, proposed budgets and accessibility audi
 Read/Focus/Outline/Draft). P5b Linux is implemented: `core/src/sandbox.hpp` applies a fail-closed
 Landlock filesystem allowlist, seccomp BPF network-deny filter and `PR_SET_NO_NEW_PRIVS` before
 `lok_init_2`; `crates/core` defaults to a 2 GiB Linux RSS monitor (`VmRSS`, 50 ms; cgroup
-`memory.max` not assumed), 512 MiB `RLIMIT_FSIZE` via `PHO_DOCS_MAX_FILE_BYTES` and a 1 GiB
-session-quota monitor (kill only the core process group; zero limits fail closed); timeout/group
-cleanup is preserved, and the recovery dialog now blocks canvas input (`canvas_input_blocked`).
+`memory.max` not assumed), 1 GiB `RLIMIT_FSIZE` via `PHO_DOCS_MAX_FILE_BYTES` and a 2 GiB
+session/profile-quota monitor (kill only the core process group; scan errors fail closed; overrun
+cleans non-source private files while preserving source copies; zero limits fail closed);
+timeout/group cleanup and quota cleanup before restart are preserved, and the recovery dialog now
+blocks canvas input (`canvas_input_blocked`).
 macOS/Windows sandbox is not implemented/tested here (blocker, no fake) and P5c (3-OS
 packaging/licence bundles/workflows, manual a11y/contrast, release perf) remains planned.
 Remaining debt/blockers: placement restore

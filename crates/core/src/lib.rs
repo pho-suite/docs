@@ -33,10 +33,11 @@ pub const SANDBOX_ENV: &str = "PHO_DOCS_SANDBOX";
 pub const MAX_FILE_ENV: &str = "PHO_DOCS_MAX_FILE_BYTES";
 /// Initial Linux RSS cap (2 GiB) before tuning in later performance work.
 pub const DEFAULT_MAX_RSS_BYTES: u64 = 2 * 1024 * 1024 * 1024;
-/// Per-file write cap default (512 MiB), matching the engine document-size ceiling.
-pub const DEFAULT_MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
-/// Private runtime session directory quota default (1 GiB).
-pub const DEFAULT_SESSION_QUOTA_BYTES: u64 = 1024 * 1024 * 1024;
+/// Per-file write cap default (1 GiB), leaving margin above the 512 MiB engine document ceiling.
+pub const DEFAULT_MAX_FILE_BYTES: u64 = 1024 * 1024 * 1024;
+/// Private runtime session + profile directory quota default (2 GiB).
+pub const DEFAULT_SESSION_QUOTA_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+#[cfg(target_os = "linux")]
 const RESOURCE_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Which supervisor resource cap killed the bridge process group.
@@ -44,7 +45,8 @@ const RESOURCE_POLL_INTERVAL: Duration = Duration::from_millis(50);
 pub enum ResourceViolation {
     /// The Linux `/proc/<pid>/status` `VmRSS` reading exceeded `max_rss_bytes`.
     Memory,
-    /// Regular files under the private session directory exceeded `session_quota_bytes`.
+    /// Regular files under the private session/profile directories exceeded `session_quota_bytes`
+    /// (or the quota scan hit an unreadable path and failed closed).
     SessionQuota,
 }
 
@@ -195,19 +197,22 @@ impl From<ProtocolError> for CoreError {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn spawn_monitor(
     pid: u32,
     session_dir: PathBuf,
+    profile_dir: PathBuf,
     max_rss_bytes: u64,
     session_quota_bytes: u64,
     stop: Arc<AtomicBool>,
     violation: Arc<Mutex<Option<ResourceViolation>>>,
 ) -> io::Result<JoinHandle<()>> {
+    let roots = vec![session_dir, profile_dir];
     thread::Builder::new().name("pho-docs-core-monitor".into()).spawn(move || {
         while !stop.load(Ordering::Relaxed) {
             let detected = if process_rss_bytes(pid).is_some_and(|rss| rss > max_rss_bytes) {
                 Some(ResourceViolation::Memory)
-            } else if session_bytes(&session_dir).is_some_and(|bytes| bytes > session_quota_bytes) {
+            } else if !private_bytes(&roots).is_ok_and(|bytes| bytes <= session_quota_bytes) {
                 Some(ResourceViolation::SessionQuota)
             } else {
                 None
@@ -235,18 +240,25 @@ fn process_rss_bytes(pid: u32) -> Option<u64> {
     Some(kb.saturating_mul(1024))
 }
 
-#[cfg(not(target_os = "linux"))]
-fn process_rss_bytes(_pid: u32) -> Option<u64> {
-    None
-}
-
-fn session_bytes(root: &Path) -> Option<u64> {
+/// Sums regular files under private session/profile roots. Any scan error fails closed so a
+/// bridge cannot hide files behind an unreadable directory; symlinks are never followed.
+#[cfg(target_os = "linux")]
+fn private_bytes(roots: &[PathBuf]) -> io::Result<u64> {
     let mut total = 0_u64;
-    let mut pending = vec![root.to_path_buf()];
+    let mut pending = roots.to_vec();
     while let Some(dir) = pending.pop() {
-        let Ok(entries) = fs::read_dir(&dir) else { continue };
-        for entry in entries.flatten() {
-            let Ok(metadata) = fs::symlink_metadata(entry.path()) else { continue };
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        for entry in entries {
+            let entry = entry?;
+            let metadata = match fs::symlink_metadata(entry.path()) {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
+            };
             if metadata.file_type().is_symlink() {
                 continue;
             }
@@ -257,7 +269,60 @@ fn session_bytes(root: &Path) -> Option<u64> {
             }
         }
     }
-    Some(total)
+    Ok(total)
+}
+
+#[cfg(target_os = "linux")]
+fn process_exited(pid: u32) -> bool {
+    let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else { return true };
+    let Some((_, rest)) = stat.rsplit_once(')') else { return true };
+    matches!(rest.split_whitespace().next(), Some("Z") | Some("X") | Some("x"))
+}
+
+fn is_source_copy(entry: &fs::DirEntry) -> bool {
+    let name = entry.file_name();
+    let Some(name) = name.to_str() else { return false };
+    if !matches!(name, "source.odt" | "source.docx" | "source.rtf" | "source.txt") {
+        return false;
+    }
+    fs::symlink_metadata(entry.path()).is_ok_and(|meta| meta.is_file() && !meta.file_type().is_symlink())
+}
+
+fn remove_entry_no_follow(path: &Path) -> io::Result<()> {
+    let metadata = fs::symlink_metadata(path)?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return fs::remove_file(path);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o700 != 0o700 {
+            let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o700));
+        }
+    }
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        remove_entry_no_follow(&entry.path())?;
+    }
+    fs::remove_dir(path)
+}
+
+/// On a quota violation removes non-source private session files and profile contents before a
+/// restart so the same over-quota state cannot immediately kill the next core. Source copies
+/// (`source.odt|docx|rtf|txt`) are preserved; if a source copy alone exceeds the quota, the
+/// 2-crash breaker still stops automatic reopen.
+fn clean_private_after_quota(session_dir: &Path, profile_dir: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(session_dir)? {
+        let entry = entry?;
+        if !is_source_copy(&entry) {
+            remove_entry_no_follow(&entry.path())?;
+        }
+    }
+    for entry in fs::read_dir(profile_dir)? {
+        let entry = entry?;
+        remove_entry_no_follow(&entry.path())?;
+    }
+    Ok(())
 }
 
 /// A live bridge process with framed stdin/stdout and a background stdout reader.
@@ -273,6 +338,8 @@ pub struct CoreSession {
     monitor_stop: Arc<AtomicBool>,
     monitor: Option<JoinHandle<()>>,
     violation: Arc<Mutex<Option<ResourceViolation>>>,
+    session_dir: PathBuf,
+    profile_dir: PathBuf,
 }
 
 impl CoreSession {
@@ -339,15 +406,17 @@ impl CoreSession {
         };
         let monitor_stop = Arc::new(AtomicBool::new(false));
         let violation: Arc<Mutex<Option<ResourceViolation>>> = Arc::new(Mutex::new(None));
-        let monitor = match spawn_monitor(
+        #[cfg(target_os = "linux")]
+        let monitor: Option<JoinHandle<()>> = match spawn_monitor(
             pid,
             paths.session_dir.clone(),
+            paths.profile_dir.clone(),
             config.max_rss_bytes,
             config.session_quota_bytes,
             Arc::clone(&monitor_stop),
             Arc::clone(&violation),
         ) {
-            Ok(monitor) => monitor,
+            Ok(monitor) => Some(monitor),
             Err(error) => {
                 drop(stdin);
                 let _ = signal_group(pid, "KILL");
@@ -355,6 +424,11 @@ impl CoreSession {
                 let _ = child.wait();
                 return Err(CoreError::Io(error));
             }
+        };
+        #[cfg(not(target_os = "linux"))]
+        let monitor: Option<JoinHandle<()>> = {
+            let _ = (pid, config.max_rss_bytes, config.session_quota_bytes, Arc::clone(&monitor_stop), Arc::clone(&violation));
+            None
         };
         // Bounded queue: a flooding bridge blocks its own reader thread at the cap instead of
         // growing supervisor memory without limit.
@@ -389,8 +463,10 @@ impl CoreSession {
             timeout: config.timeout,
             terminated: false,
             monitor_stop,
-            monitor: Some(monitor),
+            monitor,
             violation,
+            session_dir: paths.session_dir,
+            profile_dir: paths.profile_dir,
         };
         if let Err(error) = session.handshake(config.timeout) {
             let violation = session.resource_violation();
@@ -415,6 +491,12 @@ impl CoreSession {
         }
     }
 
+    fn cleanup_quota_violation(&self) {
+        if self.resource_violation() == Some(ResourceViolation::SessionQuota) {
+            let _ = clean_private_after_quota(&self.session_dir, &self.profile_dir);
+        }
+    }
+
     fn handshake(&mut self, timeout: Duration) -> Result<(), CoreError> {
         let request = BridgeRequest::hello(format!("pho-docs/{}", env!("CARGO_PKG_VERSION")));
         self.send(&Frame::json(&request)?)?;
@@ -429,14 +511,15 @@ impl CoreSession {
 
     /// Writes one frame to the bridge and flushes stdin.
     pub fn send(&mut self, frame: &Frame) -> Result<(), CoreError> {
+        if let Some(violation) = self.resource_violation() {
+            return Err(CoreError::ResourceLimitExceeded(violation));
+        }
         let stdin = self.stdin.as_mut().ok_or(CoreError::ProcessExited)?;
         let result = match write_frame(stdin, frame) {
             Ok(()) => stdin.flush().map_err(CoreError::Io),
             Err(error) => Err(CoreError::Protocol(error)),
         };
-        if result.is_err()
-            && let Some(violation) = self.resource_violation()
-        {
+        if let Some(violation) = self.resource_violation() {
             return Err(CoreError::ResourceLimitExceeded(violation));
         }
         result
@@ -444,15 +527,16 @@ impl CoreSession {
 
     /// Waits for the next frame, up to `timeout`. `Ok(None)` means clean EOF.
     pub fn recv_timeout(&self, timeout: Duration) -> Result<Option<Frame>, CoreError> {
+        if let Some(violation) = self.resource_violation() {
+            return Err(CoreError::ResourceLimitExceeded(violation));
+        }
         let result = match self.incoming.recv_timeout(timeout) {
             Ok(Ok(frame)) => Ok(frame),
             Ok(Err(error)) => Err(CoreError::Protocol(error)),
             Err(RecvTimeoutError::Timeout) => Err(CoreError::HandshakeTimeout),
             Err(RecvTimeoutError::Disconnected) => Err(CoreError::ProcessExited),
         };
-        if result.is_err()
-            && let Some(violation) = self.resource_violation()
-        {
+        if let Some(violation) = self.resource_violation() {
             return Err(CoreError::ResourceLimitExceeded(violation));
         }
         result
@@ -467,17 +551,41 @@ impl CoreSession {
     }
 
     pub fn is_running(&mut self) -> Result<bool, CoreError> {
-        if self.child.try_wait()?.is_some() {
-            self.stop_monitor();
-            // The leader exited (crash or signal); clean up any remaining group members too.
-            let _ = signal_group(self.pid, "KILL");
+        if self.terminated {
+            return Ok(false);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            if !process_exited(self.pid) {
+                return Ok(true);
+            }
+            // The direct child is still an unreaped zombie here, so its PID/PGID cannot have been
+            // reused yet. Signal the remaining group exactly once, then reap/stop the monitor.
             self.terminated = true;
+            let _ = signal_group(self.pid, "KILL");
+            self.stop_monitor();
+            let _ = self.child.try_wait();
+            self.cleanup_quota_violation();
             if let Some(reader) = self.reader.take() {
                 drop(reader);
             }
-            return Ok(false);
+            Ok(false)
         }
-        Ok(true)
+        #[cfg(not(target_os = "linux"))]
+        {
+            if self.child.try_wait()?.is_some() {
+                self.terminated = true;
+                // No portable unreaped liveness check in std; signal immediately before other work.
+                let _ = signal_group(self.pid, "KILL");
+                self.stop_monitor();
+                self.cleanup_quota_violation();
+                if let Some(reader) = self.reader.take() {
+                    drop(reader);
+                }
+                return Ok(false);
+            }
+            Ok(true)
+        }
     }
 
     /// Sends SIGTERM/SIGKILL to the whole process group, then reaps the direct child.
@@ -502,6 +610,7 @@ impl CoreSession {
         if let Some(reader) = self.reader.take() {
             drop(reader);
         }
+        self.cleanup_quota_violation();
         delivered || direct
     }
 

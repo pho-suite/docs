@@ -3,10 +3,12 @@
 #ifndef PHO_DOCS_SANDBOX_HPP
 #define PHO_DOCS_SANDBOX_HPP
 
+#include <charconv>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -38,7 +40,10 @@ struct Rules {
     std::vector<std::string> writable_dirs;
     std::vector<std::string> readable_dirs;
     std::vector<std::string> readable_files;
+    std::vector<std::string> readwrite_files;
 };
+
+inline constexpr uint64_t kDefaultMaxFileBytes = 1024ULL * 1024ULL * 1024ULL;
 
 inline std::string decode_file_url(const std::string &url) {
     if (url.rfind("file://", 0) != 0)
@@ -108,6 +113,8 @@ inline uint64_t read_write_rights(uint64_t handled) {
 
 inline uint64_t read_only_file_rights(uint64_t handled) { return handled & (LANDLOCK_ACCESS_FS_EXECUTE | LANDLOCK_ACCESS_FS_READ_FILE); }
 
+inline uint64_t read_write_file_rights(uint64_t handled) { return handled & (LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_WRITE_FILE); }
+
 inline bool add_rule(int ruleset_fd, const std::string &path, uint64_t access, bool required) {
     const int fd = open(path.c_str(), O_PATH | O_CLOEXEC);
     if (fd < 0) {
@@ -151,6 +158,8 @@ inline bool apply_landlock(const Rules &rules) {
         ok = ok && add_rule(ruleset_fd, path, read_only_rights(handled), false);
     for (const auto &path : rules.readable_files)
         ok = ok && add_rule(ruleset_fd, path, read_only_file_rights(handled), false);
+    for (const auto &path : rules.readwrite_files)
+        ok = ok && add_rule(ruleset_fd, path, read_write_file_rights(handled), false);
     if (ok && prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) {
         std::perror("PR_SET_NO_NEW_PRIVS");
         ok = false;
@@ -199,13 +208,41 @@ inline bool apply_seccomp_network_filter() {
     return true;
 }
 
-inline bool set_file_size_limit(uint64_t bytes) {
+inline bool valid_file_size_limit(uint64_t bytes) {
     if (bytes == 0)
+        return false;
+    if (bytes > static_cast<uint64_t>(std::numeric_limits<rlim_t>::max()))
+        return false;
+    const rlim_t value = static_cast<rlim_t>(bytes);
+    return value != RLIM_INFINITY;
+}
+
+inline bool parse_limit_bytes(const char *text, uint64_t &out) {
+    if (text == nullptr || text[0] == '\0')
+        return false;
+    const std::size_t length = std::strlen(text);
+    if (length == 0 || length > 20)
+        return false;
+    for (std::size_t i = 0; i < length; ++i) {
+        if (text[i] < '0' || text[i] > '9')
+            return false;
+    }
+    uint64_t value = 0;
+    const auto parsed = std::from_chars(text, text + length, value);
+    if (parsed.ec != std::errc{} || parsed.ptr != text + length || !valid_file_size_limit(value))
+        return false;
+    out = value;
+    return true;
+}
+
+inline bool set_file_size_limit(uint64_t bytes) {
+    if (!valid_file_size_limit(bytes))
         return false;
     // The default SIGXFSZ action terminates the core when a write would exceed the cap; the
     // supervisor sees the exit and the UI follows the crash-recovery path (no orphan processes).
+    const rlim_t limit_value = static_cast<rlim_t>(bytes);
     struct rlimit limit {
-        bytes, bytes
+        limit_value, limit_value
     };
     if (setrlimit(RLIMIT_FSIZE, &limit) != 0) {
         std::perror("setrlimit(RLIMIT_FSIZE)");
@@ -245,8 +282,9 @@ inline bool install_default(const DefaultInputs &inputs) {
     Rules rules;
     rules.writable_dirs = {session_dir, profile_dir};
     rules.readable_dirs = {
-        prefix, "/usr/lib", "/usr/lib64", "/lib", "/lib64", "/usr/share/locale", "/etc/fonts", "/proc", "/sys",
+        prefix, "/usr/lib", "/usr/lib64", "/lib", "/lib64", "/usr/share/locale", "/usr/share/zoneinfo", "/etc/fonts", "/proc", "/sys",
     };
+    rules.readwrite_files = {"/dev/null"};
     if (fontconfig != nullptr && fontconfig[0] != '\0') {
         std::string conf = fontconfig;
         const auto slash = conf.find_last_of('/');
@@ -255,17 +293,13 @@ inline bool install_default(const DefaultInputs &inputs) {
         rules.readable_files.push_back(conf);
     }
     rules.readable_files.insert(rules.readable_files.end(), {"/etc/ld.so.cache", "/etc/localtime", "/etc/passwd", "/etc/nsswitch.conf",
-                                                             "/etc/gnutls/config", "/dev/null", "/dev/urandom", "/dev/random"});
-    uint64_t max_file = 512ULL * 1024ULL * 1024ULL;
+                                                             "/etc/gnutls/config", "/dev/urandom", "/dev/random"});
+    uint64_t max_file = kDefaultMaxFileBytes;
     if (max_file_bytes_env != nullptr && max_file_bytes_env[0] != '\0') {
-        char *end = nullptr;
-        errno = 0;
-        const unsigned long long parsed = std::strtoull(max_file_bytes_env, &end, 10);
-        if (errno != 0 || end == max_file_bytes_env || *end != '\0' || parsed == 0) {
+        if (!parse_limit_bytes(max_file_bytes_env, max_file)) {
             std::fprintf(stderr, "sandbox: invalid PHO_DOCS_MAX_FILE_BYTES\n");
             return false;
         }
-        max_file = parsed;
     }
     return install(rules, max_file);
 }

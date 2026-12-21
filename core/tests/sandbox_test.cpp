@@ -45,6 +45,7 @@ pho::sandbox::Rules test_rules(const fs::path &root) {
     pho::sandbox::Rules rules;
     rules.writable_dirs = {(root / "write").string()};
     rules.readable_dirs = {(root / "read").string()};
+    rules.readwrite_files = {"/dev/null"};
     return rules;
 }
 
@@ -128,6 +129,12 @@ int main() {
         if (write(allowed_write, "ok", 2) != 2)
             return 32;
         close(allowed_write);
+        const int devnull = open("/dev/null", O_WRONLY);
+        if (devnull < 0)
+            return 33;
+        if (write(devnull, "ok", 2) != 2)
+            return 34;
+        close(devnull);
         return 0;
     });
 
@@ -136,6 +143,77 @@ int main() {
         missing.writable_dirs.push_back((root / "missing").string());
         return pho::sandbox::install(missing, 4096) ? 40 : 0;
     });
+
+    const fs::path def_root = root / "default";
+    fs::create_directories(def_root / "install" / "program");
+    fs::create_directories(def_root / "session");
+    fs::create_directories(def_root / "profile");
+    const std::string profile_url = "file://" + (def_root / "profile").string();
+
+    check("default-allowlist-zoneinfo-and-devnull", [&] {
+        pho::sandbox::DefaultInputs inputs;
+        inputs.lo_program = (def_root / "install" / "program").string();
+        inputs.session_dir = (def_root / "session").string();
+        inputs.profile_url = profile_url;
+        if (!pho::sandbox::install_default(inputs))
+            return 60;
+        const int zone = open("/usr/share/zoneinfo/Etc/UTC", O_RDONLY);
+        if (zone < 0)
+            return 61;
+        char zone_buffer[4] = {};
+        if (read(zone, zone_buffer, sizeof(zone_buffer)) <= 0)
+            return 62;
+        close(zone);
+        const int devnull = open("/dev/null", O_WRONLY);
+        if (devnull < 0)
+            return 63;
+        if (write(devnull, "x", 1) != 1)
+            return 64;
+        close(devnull);
+        const int out = open((def_root / "session/out.txt").c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        if (out < 0)
+            return 65;
+        if (write(out, "ok", 2) != 2)
+            return 66;
+        close(out);
+        return 0;
+    });
+
+    check("invalid-max-file-env-fails-closed", [&] {
+        pho::sandbox::DefaultInputs inputs;
+        inputs.lo_program = (def_root / "install" / "program").string();
+        inputs.session_dir = (def_root / "session").string();
+        inputs.profile_url = profile_url;
+        inputs.max_file_bytes_env = "-1";
+        if (pho::sandbox::install_default(inputs))
+            return 70;
+        // The rejected setup must not leave the process half-sandboxed.
+        if (syscall(__NR_socket, AF_INET, SOCK_STREAM, 0) < 0)
+            return 71;
+        return 0;
+    });
+
+    {
+        uint64_t parsed = 0;
+        if (!pho::sandbox::parse_limit_bytes("4096", parsed) || parsed != 4096) {
+            std::fprintf(stderr, "FAIL parse-limit-valid\n");
+            ok = false;
+        } else {
+            std::fprintf(stderr, "PASS parse-limit-valid\n");
+        }
+        const char *bad_limits[] = {nullptr, "", "-1", "+1", " 1", "1 ", "1x", "0", "18446744073709551615", "99999999999999999999"};
+        bool bad_ok = true;
+        for (const char *value : bad_limits) {
+            if (pho::sandbox::parse_limit_bytes(value, parsed))
+                bad_ok = false;
+        }
+        if (!bad_ok) {
+            std::fprintf(stderr, "FAIL parse-limit-invalid\n");
+            ok = false;
+        } else {
+            std::fprintf(stderr, "PASS parse-limit-invalid\n");
+        }
+    }
 
     const int fsize_status = run_child([&] {
         if (!pho::sandbox::install(rules, 4096))
@@ -160,6 +238,54 @@ int main() {
         ok = false;
     } else {
         std::fprintf(stderr, "PASS rlimit-fsize-kills (SIGXFSZ, size=%llu)\n", static_cast<unsigned long long>(oversize_size));
+    }
+
+    const int fsize_ok_status = run_child([&] {
+        if (!pho::sandbox::install(rules, 4096))
+            return 55;
+        const int fd = open((root / "write/limit-ok.bin").c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        if (fd < 0)
+            return 56;
+        const std::vector<char> chunk(1024, 'o');
+        for (int i = 0; i < 4; ++i) {
+            if (write(fd, chunk.data(), chunk.size()) != static_cast<ssize_t>(chunk.size()))
+                return 57;
+        }
+        close(fd);
+        return 0;
+    });
+    std::error_code ok_size_error;
+    const auto ok_size = fs::file_size(root / "write/limit-ok.bin", ok_size_error);
+    if (!child_ok(fsize_ok_status) || ok_size_error || ok_size != 4096) {
+        std::fprintf(stderr, "FAIL rlimit-fsize-at-cap-allowed (status=%d size=%llu)\n", fsize_ok_status,
+                     static_cast<unsigned long long>(ok_size_error ? 0 : ok_size));
+        ok = false;
+    } else {
+        std::fprintf(stderr, "PASS rlimit-fsize-at-cap-allowed (size=%llu)\n", static_cast<unsigned long long>(ok_size));
+    }
+
+    const int fsize_edge_status = run_child([&] {
+        if (!pho::sandbox::install(rules, 4096))
+            return 58;
+        const int fd = open((root / "write/limit-over.bin").c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        if (fd < 0)
+            return 59;
+        const std::vector<char> chunk(4096, 'e');
+        if (write(fd, chunk.data(), chunk.size()) != static_cast<ssize_t>(chunk.size()))
+            return 60;
+        if (write(fd, "x", 1) != 1)
+            return 61;
+        close(fd);
+        return 0;
+    });
+    std::error_code edge_size_error;
+    const auto edge_size = fs::file_size(root / "write/limit-over.bin", edge_size_error);
+    if (!(WIFSIGNALED(fsize_edge_status) && WTERMSIG(fsize_edge_status) == SIGXFSZ) || edge_size_error || edge_size != 4096) {
+        std::fprintf(stderr, "FAIL rlimit-fsize-over-cap-kills (status=%d size=%llu)\n", fsize_edge_status,
+                     static_cast<unsigned long long>(edge_size_error ? 0 : edge_size));
+        ok = false;
+    } else {
+        std::fprintf(stderr, "PASS rlimit-fsize-over-cap-kills (SIGXFSZ, size=%llu)\n", static_cast<unsigned long long>(edge_size));
     }
 
     fs::remove_all(root);

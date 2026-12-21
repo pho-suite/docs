@@ -75,9 +75,11 @@ P5c smoke. No performance regression threshold is wired into CI in this PR. P5b 
   not implemented or tested here (blocker, no fake); `PHO_DOCS_SANDBOX=required` fails closed on
   non-Linux, and P5c still covers 3-OS packaging/release smoke.
 - Supervisor defaults (`CoreConfig`): Linux RSS monitor 2 GiB (`/proc/<pid>/status` `VmRSS`
-  every 50 ms; kills the core process group, never the UI), per-file `RLIMIT_FSIZE` 512 MiB
-  forwarded via `PHO_DOCS_MAX_FILE_BYTES` (default `SIGXFSZ` termination), and session quota
-  1 GiB monitored over regular files in the session directory; zero limits fail closed. cgroup
+  every 50 ms; kills the core process group, never the UI), per-file `RLIMIT_FSIZE` 1 GiB
+  forwarded via `PHO_DOCS_MAX_FILE_BYTES` (default `SIGXFSZ` termination), and session/profile
+  quota 2 GiB monitored over regular files in both private directories (scan errors fail closed;
+  overrun kills the group and cleans non-source private files while preserving source copies);
+  zero limits fail closed. cgroup
   v2 `memory.max` is not used because unprivileged delegation is not assumed; the RSS monitor is
   the initial mechanism.
 - Existing handshake/request timeout and process-group kill are preserved; exit detection and

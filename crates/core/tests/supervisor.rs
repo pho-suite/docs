@@ -8,12 +8,15 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use pho_docs_core::{
-    ALLOWLIST_ENV, BridgeInfo, CoreConfig, CoreError, MAX_FILE_ENV, PINNED_DIR_ENV, ResourceViolation, SAL_FONT_ENV, SANDBOX_ENV, Supervisor,
-    profile_dir, session_dir,
+    ALLOWLIST_ENV, BridgeInfo, CoreConfig, CoreError, DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_RSS_BYTES, DEFAULT_SESSION_QUOTA_BYTES, MAX_FILE_ENV,
+    PINNED_DIR_ENV, ResourceViolation, SAL_FONT_ENV, SANDBOX_ENV, Supervisor, profile_dir, session_dir,
 };
 use pho_docs_protocol::PROTOCOL_VERSION;
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+const _: () = assert!(DEFAULT_MAX_FILE_BYTES > 512 * 1024 * 1024, "file cap needs margin over the 512 MiB document ceiling");
+const _: () = assert!(DEFAULT_SESSION_QUOTA_BYTES > DEFAULT_MAX_FILE_BYTES);
 
 struct TestDir(PathBuf);
 
@@ -107,6 +110,9 @@ fn handshake_env_allowlist_and_profile_contract() {
     let dir = TestDir::new("env");
     let mut config = dir.config("fake_bridge_ok.py");
     config.timeout = Duration::from_secs(2);
+    assert_eq!(config.max_rss_bytes, DEFAULT_MAX_RSS_BYTES);
+    assert_eq!(config.max_file_bytes, DEFAULT_MAX_FILE_BYTES);
+    assert_eq!(config.session_quota_bytes, DEFAULT_SESSION_QUOTA_BYTES);
     let expected_session = session_dir(&config.state_root, &config.session_id).unwrap_or_else(|error| panic!("session dir: {error}"));
     let expected_profile = profile_dir(&config.state_root, &config.session_id).unwrap_or_else(|error| panic!("profile dir: {error}"));
     let expected_font = config.lo_program.parent().map(|p| p.join("share/fonts/pho-fonts.conf")).unwrap_or_else(|| panic!("lo prefix"));
@@ -199,6 +205,7 @@ fn wait_violation(session: &pho_docs_core::CoreSession, expected: ResourceViolat
     panic!("expected resource violation {expected:?}, got {:?}", session.resource_violation());
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn memory_limit_kills_bridge_group_without_orphans() {
     let dir = TestDir::new("memory");
@@ -207,24 +214,65 @@ fn memory_limit_kills_bridge_group_without_orphans() {
     let mut session = pho_docs_core::CoreSession::start(&config).unwrap_or_else(|error| panic!("start memory hog: {error}"));
     let (pid, child) = read_pids(&dir.path().join("pids.txt"));
     wait_violation(&session, ResourceViolation::Memory);
+    assert!(matches!(session.recv_timeout(Duration::from_millis(50)), Err(CoreError::ResourceLimitExceeded(ResourceViolation::Memory))));
     assert!(wait_dead(pid), "memory hog pid {pid} still alive");
     assert!(wait_dead(child), "memory hog child {child} still alive");
     assert!(session.is_running().is_ok_and(|running| !running));
+    assert!(session.is_running().is_ok_and(|running| !running), "repeated is_running must stay idempotent");
     drop(session);
 }
 
+#[cfg(target_os = "linux")]
 #[test]
-fn session_quota_kills_bridge_group_without_orphans() {
+fn session_quota_covers_profile_and_cleans_for_restart() {
     let dir = TestDir::new("quota");
     let mut config = dir.config("fake_bridge_quota_hog.py");
     config.session_quota_bytes = 3 * 1024 * 1024;
+    let source_path = dir.path().join("state/pho-docs/session/session-1/source.odt");
     let mut session = pho_docs_core::CoreSession::start(&config).unwrap_or_else(|error| panic!("start quota hog: {error}"));
+    fs::write(&source_path, b"keep-source").unwrap_or_else(|error| panic!("write source: {error}"));
     let (pid, child) = read_pids(&dir.path().join("pids.txt"));
     wait_violation(&session, ResourceViolation::SessionQuota);
+    assert!(matches!(session.recv_timeout(Duration::from_millis(50)), Err(CoreError::ResourceLimitExceeded(ResourceViolation::SessionQuota))));
     assert!(wait_dead(pid), "quota hog pid {pid} still alive");
     assert!(wait_dead(child), "quota hog child {child} still alive");
     assert!(session.is_running().is_ok_and(|running| !running));
+    assert!(session.is_running().is_ok_and(|running| !running), "repeated is_running must stay idempotent");
     drop(session);
+
+    assert_eq!(fs::read(&source_path).unwrap_or_default(), b"keep-source", "source copy must survive quota cleanup");
+    let session_files: Vec<_> = fs::read_dir(dir.path().join("state/pho-docs/session/session-1"))
+        .unwrap_or_else(|error| panic!("read session after cleanup: {error}"))
+        .map(|entry| entry.unwrap_or_else(|error| panic!("entry: {error}")).file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(session_files, vec!["source.odt"], "quota files must be cleaned, only source copy kept");
+    let profile_files: Vec<_> = fs::read_dir(dir.path().join("state/pho-docs/lo-profile/session-1"))
+        .unwrap_or_else(|error| panic!("read profile after cleanup: {error}"))
+        .map(|entry| entry.unwrap_or_else(|error| panic!("entry: {error}")).file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(profile_files.is_empty(), "profile files must be cleaned after quota violation: {profile_files:?}");
+
+    let mut restarted = pho_docs_core::CoreSession::start(&config).unwrap_or_else(|error| panic!("restart after cleanup: {error}"));
+    assert_eq!(restarted.info().build_id, "quota-hog");
+    assert!(restarted.is_running().unwrap_or_else(|error| panic!("running: {error}")));
+    restarted.kill_group().unwrap_or_else(|error| panic!("kill restarted: {error}"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn unreadable_private_directory_fails_quota_closed() {
+    let dir = TestDir::new("quota-denied");
+    let mut config = dir.config("fake_bridge_quota_denied.py");
+    config.session_quota_bytes = 1024 * 1024;
+    let mut session = pho_docs_core::CoreSession::start(&config).unwrap_or_else(|error| panic!("start denied hog: {error}"));
+    let (pid, child) = read_pids(&dir.path().join("pids.txt"));
+    wait_violation(&session, ResourceViolation::SessionQuota);
+    assert!(wait_dead(pid), "denied hog pid {pid} still alive");
+    assert!(wait_dead(child), "denied hog child {child} still alive");
+    assert!(session.is_running().is_ok_and(|running| !running));
+    drop(session);
+    let locked = dir.path().join("state/pho-docs/session/session-1/locked");
+    assert!(!locked.exists(), "quota cleanup must remove the unreadable private subdir");
 }
 
 #[test]
@@ -348,6 +396,7 @@ fn fsize_signal_exit_reaps_group_without_orphans() {
     let (pid, child) = read_pids(&dir.path().join("pids.txt"));
     assert!(wait_dead(pid), "fsize bridge {pid} still alive");
     assert!(!session.is_running().unwrap_or_else(|error| panic!("is_running: {error}")));
+    assert!(!session.is_running().unwrap_or_else(|error| panic!("is_running repeated: {error}")));
     assert!(wait_dead(child), "fsize bridge child {child} still alive");
     let oversize = dir.path().join("state/pho-docs/session/session-1/oversize.bin");
     let metadata = fs::symlink_metadata(&oversize).unwrap_or_else(|error| panic!("oversize file: {error}"));

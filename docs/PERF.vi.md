@@ -71,9 +71,10 @@ vào CI trong PR này. P5b thêm giới hạn tài nguyên mặc định (dướ
   (blocker, không giả); `PHO_DOCS_SANDBOX=required` fail-closed trên nền tảng khác, P5c vẫn phủ
   đóng gói/smoke release 3 OS.
 - Mặc định supervisor (`CoreConfig`): theo dõi RSS Linux 2 GiB (`/proc/<pid>/status` `VmRSS`
-  mỗi 50 ms; kill process group lõi, không kill UI), `RLIMIT_FSIZE` 512 MiB mỗi file truyền qua
-  `PHO_DOCS_MAX_FILE_BYTES` (mặc định `SIGXFSZ` kết thúc), và hạn ngạch session 1 GiB theo dõi
-  file thường trong session directory; giới hạn 0 fail closed. Không dùng cgroup v2
+  mỗi 50 ms; kill process group lõi, không kill UI), `RLIMIT_FSIZE` 1 GiB mỗi file truyền qua
+  `PHO_DOCS_MAX_FILE_BYTES` (mặc định `SIGXFSZ` kết thúc), và hạn ngạch session/profile 2 GiB
+  theo dõi file thường trong cả hai thư mục riêng (lỗi quét fail closed; vượt thì kill group và
+  dọn file không phải source giữ bản source); giới hạn 0 fail closed. Không dùng cgroup v2
   `memory.max` vì không giả định có delegation không đặc quyền; monitor RSS là cơ chế ban đầu.
 - Giữ timeout handshake/request và process-group kill hiện có; phát hiện thoát và terminate giờ
   dọn nốt thành viên process group để tránh orphan. Rà crash recovery UX đã sửa canvas nhận
