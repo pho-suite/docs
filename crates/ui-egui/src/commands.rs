@@ -421,7 +421,7 @@ pub(crate) fn command_availability(id: CommandId, state: CommandState) -> Availa
             CommandId::GoToPage => {
                 i18n::t("Go To Page is disabled: pinned LibreOfficeKit's GoToPage command had no non-interactive document effect (P4c1 probe).")
             }
-            _ => i18n::t("This command is not implemented yet (planned for P4c2 or later)."),
+            _ => i18n::t("This command is not implemented yet (planned for P4c3 or later)."),
         };
         return Availability::Disabled(reason);
     }

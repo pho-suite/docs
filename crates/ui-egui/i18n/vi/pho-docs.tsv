@@ -298,7 +298,7 @@
 	Enable local recovery autosave	Bật tự lưu khôi phục cục bộ
 	Exit Focus	Thoát Tiêu điểm
 	Exit Read Mode	Thoát chế độ Đọc
-	Export format: PDF (implemented). Other export formats and options are planned for P4c2.	Định dạng xuất: PDF (đã hỗ trợ). Các định dạng và tùy chọn xuất khác dự kiến ở P4c2.
+	Export format: PDF (implemented). Other export formats and options are planned for P4c3.	Định dạng xuất: PDF (đã hỗ trợ). Các định dạng và tùy chọn xuất khác dự kiến ở P4c3.
 	Focus mode	Chế độ Tiêu điểm
 	Footnote and endnote insertion is disabled: pinned LibreOfficeKit exposes interactive-dialog-only commands with no non-interactive schema (P4c1 probe).	Chèn chú thích cuối trang/cuối tài liệu bị tắt: LibreOfficeKit được ghim chỉ có lệnh dialog tương tác, không có schema phi tương tác (thăm dò P4c1).
 	Home stays visible; tab changes apply to open document windows and are saved locally.	Tab Home luôn hiện; thay đổi tab áp dụng cho các cửa sổ tài liệu đang mở và được lưu cục bộ.
@@ -320,7 +320,7 @@
 	Saving is explicit: Save writes to the document path; a new document uses Save As. Autosave updates only the private recovery draft; no cloud AutoSave is used.	Lưu là thao tác tường minh: Lưu ghi vào đường dẫn tài liệu; tài liệu mới dùng Lưu thành. Tự lưu chỉ cập nhật bản nháp khôi phục riêng; không dùng AutoSave đám mây.
 	Show {tab} tab	Hiện tab {tab}
 	Table of contents is disabled: pinned LibreOfficeKit's InsertTableOfContents command had no non-interactive document effect (P4c1 probe).	Mục lục bị tắt: lệnh InsertTableOfContents của LibreOfficeKit được ghim không có tác dụng trên tài liệu khi gọi phi tương tác (thăm dò P4c1).
-	This command is not implemented yet (planned for P4c2 or later).	Lệnh này chưa được làm (dự kiến P4c2 hoặc sau).
+	This command is not implemented yet (planned for P4c3 or later).	Lệnh này chưa được làm (dự kiến P4c3 hoặc sau).
 	Track changes is disabled: pinned LibreOfficeKit's command only enables recording with no non-interactive disable (P4c1 probe).	Theo dõi thay đổi bị tắt: lệnh của LibreOfficeKit được ghim chỉ bật ghi nhận mà không có cách tắt phi tương tác (thăm dò P4c1).
 	Version snapshot created: {name}	Đã tạo ảnh chụp phiên bản: {name}
 	Version snapshot failed	Tạo ảnh chụp phiên bản thất bại
@@ -356,3 +356,4 @@
 	Go To Page is disabled: pinned LibreOfficeKit's GoToPage command had no non-interactive document effect (P4c1 probe).	Đi tới trang bị tắt: lệnh GoToPage của LibreOfficeKit được ghim không có tác dụng trên tài liệu khi gọi phi tương tác (thăm dò P4c1).
 	Outline view is planned for P4c3; the Navigation Pane provides a bounded read-only text outline today.	Chế độ Dàn ý dự kiến ở P4c3; pane Điều hướng hiện cung cấp dàn ý chữ chỉ đọc có giới hạn.
 	Page gaps and multi-page indicators are disabled: pinned LibreOfficeKit reports the current page and paper size but not a total page count or per-page layout geometry.	Khoảng cách trang và chỉ báo nhiều trang bị tắt: LibreOfficeKit được ghim báo trang hiện tại và cỡ giấy nhưng không báo tổng số trang hay hình học bố cục từng trang.
+	Page Navigation	Điều hướng trang

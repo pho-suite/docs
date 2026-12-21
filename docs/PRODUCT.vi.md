@@ -80,7 +80,7 @@ Draft-Web-Split, chiều sâu References/Review, handoff ngoài Linux và smoke 
 | Layout | Margins, orientation, page size, columns | P4b1: Orientation Portrait/Landscape và cỡ A4/A5/Letter/Legal đổi hình học ODT/PDF thật; lề trang blocked (LOK dialog-only) disabled kèm lý do; cột/ngắt/hyphenation disabled P4c |
 | Tham chiếu | Mục lục (TOC), footnote/endnote | — |
 | Review | Kiểm chính tả, track changes, comments | Theo hỗ trợ của LOK; P0 xác nhận |
-| View | Ruler, Navigation pane, Styles pane, chế độ xem | Pane Điều hướng (dàn ý chữ giới hạn) và Kiểu chạy; P4b1 Ruler dùng geometry cỡ trang thật (không sửa lề); P4c1 Read Mode (chỉ đọc) và Focus chạy; Outline/Draft/Web/Split và thước dọc để P4c2 |
+| View | Ruler, Navigation pane, Styles pane, chế độ xem | Pane Điều hướng (dàn ý chữ giới hạn) và Kiểu chạy; P4b1 Ruler dùng geometry cỡ trang thật (không sửa lề); P4c1 Read Mode (chỉ đọc) và Focus chạy; P4c2 toggle Thước dọc dùng geometry chiều cao trang thật (không tay nắm lề); Outline/Draft/Web/Split để P4c3 |
 | In / PDF | Xem trước khi in, Export PDF | PDF tạo bởi lõi LibreOffice trong vùng state người dùng; hộp thoại máy in OS để sau |
 | Lưu & an toàn dữ liệu | Autosave (debounce, tắt được), recovery draft, ghi atomic, từ chối ghi đè khi file đĩa đổi (`SourceChanged`) | Không tự xoá dữ liệu; P4c1 chỉ toggle/trạng thái tự lưu khôi phục local (không AutoSave đám mây); snapshot local có biên app-owned và khôi phục thành file mới |
 | Cài đặt | Theme, ngôn ngữ, autosave, font… lưu local | Ghi atomic có giới hạn; Unix file 0600/dir state 0700, cứng hoá ACL nền tảng khác để sau |

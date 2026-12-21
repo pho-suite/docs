@@ -93,7 +93,7 @@ Add-ins (ngoài phạm vi disabled kèm lý do). Trang chưa có disabled kèm l
 | ED-10 | Thước dọc | **P4c2** toggle View vẽ vạch inch từ hình học chiều cao trang thật (`document_height_px × zoom`); không tay nắm lề (LOK chỉ cung cấp lề thước ngang), ẩn/không có khi thiếu geometry |
 | ED-11 | Dock navigation/task pane | **P4a** Navigation Pane trái, Styles Pane phải; comments/pane khác **P4c** |
 | ED-12 | Scroll bar | **P4a** scroll canvas; điều hướng trang bị disabled blocker **P4c2** (thăm dò GoToPage không có tác dụng phi tương tác) |
-| ED-13 | Status bar | **P4a** status local, đếm trang/từ (khi LOK phát), đổi ngôn ngữ, dirty; **P4b2** ký tự (khi LOK phát), chỉ báo/toggle AccessKit Text mode, ngôn ngữ lưu bền; đếm vùng chọn/proofing để **P4c2** vì LOK ghim không có callback proofing/đếm vùng chọn |
+| ED-13 | Status bar | **P4a** status local, đếm trang/từ (khi LOK phát), đổi ngôn ngữ, dirty; **P4b2** ký tự (khi LOK phát), chỉ báo/toggle AccessKit Text mode, ngôn ngữ lưu bền; đếm vùng chọn/proofing disabled blocker **P4c3** vì LOK ghim không có callback proofing/đếm vùng chọn |
 | ED-14 | View shortcuts | **P4c1** Read Mode (canvas/chrome chỉ đọc) và Focus (ẩn ribbon/pane, vẫn sửa được) trong View > Views; Outline/Draft/Web/Split để **P4c3** kèm lý do disabled trung thực |
 | ED-15 | Zoom slider / fit | **P4a** zoom in/out/reset qua Home/View/status; **P4b2** slider trạng thái 50–300% và preset Page Width/Fit Page/100% tính từ kích thước canvas thật |
 | ED-16 | Hiện diện cộng tác | Collab real-time ngoài phạm vi; chỉ đa cửa sổ/window menu local; cloud presence **disabled/ẩn** kèm lý do |
@@ -123,7 +123,7 @@ tới khi có cả phát hiện lẫn backend lệnh.
 | PN-03 Comments Pane | Nhận xét review | **P4c** comment local nếu LOK API kiểm chứng; Share/mention cloud ngoài phạm vi |
 | PN-04 Reviewing Pane | Danh sách tracked changes | **P4c** nếu LOK cho list/schema; không thì placeholder disabled |
 | PN-05 Clipboard Pane | Lịch sử clipboard | **P4c** lịch sử local trong phiên (opt-in, giới hạn, không snoop OS) |
-| PN-06 Styles Pane | Áp/quản lý style | **P4a** áp kiểu đoạn dựng sẵn trong allowlist; quản lý/tạo/sửa để **P4c2** (thăm dò cho thấy InsertStyle/StyleNewByExample/StyleUpdateByExample/EditStyle không có tác dụng phi tương tác) |
+| PN-06 Styles Pane | Áp/quản lý style | **P4a** áp kiểu đoạn dựng sẵn trong allowlist; quản lý/tạo/sửa disabled blocker **P4c3** (thăm dò cho thấy InsertStyle/StyleNewByExample/StyleUpdateByExample/EditStyle không có tác dụng phi tương tác) |
 | PN-07 Selection Pane | Danh sách đối tượng/hiện-ẩn/thứ tự | **P4c** khi có object model; disabled trước |
 | PN-08 Format Picture Pane | Định dạng ảnh | **P4c** sau backend Picture; contextual Picture Format disabled tới lúc đó |
 | PN-09 Format Shape Pane | Định dạng shape/text box | **P4c** sau backend shape; disabled |
@@ -191,7 +191,7 @@ hành vi tương đương.
 
 | Group | Lệnh tương đương | Kế hoạch / trạng thái P4a |
 |---|---|---|
-| Clipboard | Paste, Cut, Copy, Format Painter, Paste options | Paste/Cut/Copy **P4a**; Paste options (chỉ text thuần; sanitizer HTML/RTF cần backend R3) **P4c2 disabled**; Format Painter **thăm dò P4c1 không tác dụng, disabled blocker** |
+| Clipboard | Paste, Cut, Copy, Format Painter, Paste options | Paste/Cut/Copy **P4a**; **P4c2** Paste options text thuần Keep Text Only đã làm, Keep Source Formatting disabled (HTML/RTF rich cần backend R3); Format Painter **thăm dò P4c1 không tác dụng, disabled blocker** |
 | Font | Font family, cỡ tuyệt đối, Grow/Shrink, Bold/Italic/Underline/Strikethrough, Subscript/Superscript, Text Effects, Highlight, Font Color, clear formatting | Family (5 bundle), Grow/Shrink, B/I/U/S, Subscript/Superscript, Highlight kể cả xoá, màu chữ, Clear formatting (`ResetAttributes`) **P4b1**; cỡ tuyệt đối disabled kèm blocker (LOK ghim `FontHeight` no-op); Text Effects **P4c** disabled |
 | Paragraph | Bullets, Multilevel list, Numbering, Align Left/Center/Right/Justify, Indent first/hanging/left/right, Line spacing, Paragraph spacing before/after, Borders, Shading, Sort, Formatting marks | **P4b1**: Align Left/Center/Right/Justify, thêm Bullets/Numbering, Tăng/Giảm thụt lề trái, Hanging Indent, line spacing Single/1.15/1.5/Double, Tăng/Giảm khoảng cách đoạn (gộp trước/sau), Formatting marks (`ControlCodes`); first-line và right indent disabled kèm blocker; multilevel/borders/shading/sort **P4c** |
 | Styles | Styles gallery, Styles Pane, quản lý/sửa style | Normal/Title/Subtitle/Heading 1/Heading 2 + Styles Pane **P4a**; quản lý/tạo/sửa + gallery local lớn hơn để **P4c** |
@@ -418,7 +418,7 @@ placeholder nếu hiện đều disabled kèm lý do P4c/ngoài phạm vi.
 - **View:** Read Mode (tile view chỉ đọc, ẩn chrome; kéo chọn, Ctrl+C, Ctrl+A và menu chuột phải
   Copy/Select All vẫn dùng được; chặn gõ/IME/paste/phím sửa, định dạng, palette và find; có Thoát
   chế độ Đọc) và Focus (ẩn ribbon/QAT/pane, canvas vẫn sửa được, có Thoát Focus) trong View >
-  Views; Outline/Draft disabled kèm lý do P4c2; Web/Split vẫn P4c2. Không chế độ giả.
+  Views; Outline/Draft disabled kèm lý do P4c3; Web/Split vẫn P4c3. Không chế độ giả.
 - **Nghiệm thu:** test versions phủ permission, cap/tài liệu/tổng, prune theo mtime giữ file mới và
   file lạ, lỗi prune, đuôi hoa thường, vector FNV ổn định, file 0 byte/lớn bỏ qua, tên không UTF-8/dài,
   từ chối symlink/traversal/parent state bảo vệ, restore-copy sau SourceChanged không ghi đè và bản
@@ -429,11 +429,14 @@ placeholder nếu hiện đều disabled kèm lý do P4c/ngoài phạm vi.
 
 ### P4 slice c2 — parity UI local (tập đã làm) + tách P4c3
 - **Thước dọc (P4c2):** toggle View > Show > Vertical Ruler; thước bên trái vẽ vạch inch từ
-  geometry chiều cao trang thật (`document_height_px × zoom`); không dải/tay nắm lề vì LOK ghim
-  chỉ có lề thước ngang; hover ghi rõ giới hạn.
+  geometry chiều cao trang thật (`document_height_px × zoom`), neo vào canvas content rect sau
+  offset thước ngang và scroll offset canvas; preset zoom trừ độ dày thước trước khi render; không
+  dải/tay nắm lề vì LOK ghim chỉ có lề thước ngang; nhãn AccessKit/hover ghi rõ giới hạn.
 - **Công cụ vùng chọn ngữ cảnh (P4c2):** mini toolbar vùng chọn chỉ hiện khi LOK phát callback
-  TEXT_SELECTION khác rỗng kèm vị trí caret, cung cấp Bold/Italic/Underline/Copy/Cut đã kiểm
-  chứng (Read Mode chỉ Copy); menu chuột phải canvas thêm Paste options với "Chỉ giữ văn bản"
+  TEXT_SELECTION khác rỗng kèm vị trí caret (và không có modal/dialog chặn canvas), cung cấp
+  Bold/Italic/Underline/Copy/Cut đã kiểm chứng (Read Mode chỉ Copy), kèm tooltip lệnh kể cả lý do
+  disabled; pointer event canvas trong rect toolbar bị bỏ qua để click toolbar không di chuyển/thu
+  gọn vùng chọn; menu chuột phải canvas thêm Paste options với "Chỉ giữ văn bản"
   (đường Paste request, cap 1 MiB/NUL) và "Giữ định dạng nguồn" disabled trung thực (HTML/RTF rich
   vẫn blocked R3; không HTML/RTF nào vào tài liệu).
 - **Dialog Word Count (P4c2):** Review > Word Count modal hiện Words, Characters và Current page từ

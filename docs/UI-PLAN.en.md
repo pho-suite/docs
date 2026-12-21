@@ -99,7 +99,7 @@ never a fake toggle.
 | ED-10 | Vertical ruler | **P4c2** View toggle draws inch ticks from real page height geometry (`document_height_px × zoom`); no margin handles (LOK provides horizontal ruler margins only), disabled/absent when geometry unavailable |
 | ED-11 | Navigation/task pane dock | **P4a** left Navigation Pane, right Styles Pane; comments/other dock panes **P4c** |
 | ED-12 | Scroll bar | **P4a** canvas scroll area; page-aware scroll/page navigation disabled blocker **P4c2** (GoToPage probe had no non-interactive effect) |
-| ED-13 | Status bar | **P4a** local status, page/word counts (when LOK emits), language toggle, dirty; **P4b2** characters (when LOK emits), AccessKit Text mode indicator/toggle, persisted language; selection count and proofing status deferred **P4c2** because pinned LOK exposes no proofing/selection-count callback |
+| ED-13 | Status bar | **P4a** local status, page/word counts (when LOK emits), language toggle, dirty; **P4b2** characters (when LOK emits), AccessKit Text mode indicator/toggle, persisted language; selection count and proofing status disabled blocker **P4c3** because pinned LOK exposes no proofing/selection-count callback |
 | ED-14 | View shortcuts | **P4c1** Read Mode (read-only canvas/chrome) and Focus (hide ribbon/panes, editable) in View > Views; Outline/Draft/Web/Split deferred **P4c3** with truthful disabled reasons |
 | ED-15 | Zoom slider / fit controls | **P4a** zoom in/out/reset via Home/View/status; **P4b2** status zoom slider (50–300%, logarithmic) and Page Width/Fit Page/100% presets computed from real canvas size |
 | ED-16 | Collaboration presence | Out-of-scope real-time collab; local multi-window/window menu only; cloud presence **disabled/omitted** with reason |
@@ -130,7 +130,7 @@ hook and stay disabled until both subscription and command backend exist.
 | PN-03 Comments Pane | Review comments | **P4c** local comments only if LOK APIs verified; Share/mention cloud out-of-scope |
 | PN-04 Reviewing Pane | Tracked changes list | **P4c** if LOK change list/schema verified; otherwise disabled placeholder |
 | PN-05 Clipboard Pane | Clipboard history | **P4c** local in-memory/session clipboard history (opt-in, bounded, no OS snooping) |
-| PN-06 Styles Pane | Apply/manage styles | **P4a** apply allowlisted built-in paragraph styles; manage/create/modify deferred **P4c2** (probe showed InsertStyle/StyleNewByExample/StyleUpdateByExample/EditStyle no non-interactive effect) |
+| PN-06 Styles Pane | Apply/manage styles | **P4a** apply allowlisted built-in paragraph styles; manage/create/modify disabled blocker **P4c3** (probe showed InsertStyle/StyleNewByExample/StyleUpdateByExample/EditStyle no non-interactive effect) |
 | PN-07 Selection Pane | Objects list/show-hide/order | **P4c** when object model exists; disabled before |
 | PN-08 Format Picture Pane | Picture format | **P4c** after Picture backend; contextual Picture Format disabled until then |
 | PN-09 Format Shape Pane | Shape/text box format | **P4c** after shape backend; disabled |
@@ -198,7 +198,7 @@ Shipped labels are original PHO Docs labels; parity names below identify behavio
 
 | Group | Parity commands | Plan / P4a status |
 |---|---|---|
-| Clipboard | Paste, Cut, Copy, Format Painter, Paste options | Paste/Cut/Copy **P4a**; Paste options (plain text only; HTML/RTF sanitizer needs R3 backend) **P4c2 disabled**; Format Painter **P4c1 probe no effect, disabled blocker** |
+| Clipboard | Paste, Cut, Copy, Format Painter, Paste options | Paste/Cut/Copy **P4a**; **P4c2** Paste options plain-text Keep Text Only implemented, Keep Source Formatting disabled (rich HTML/RTF R3 backend blocked); Format Painter **P4c1 probe no effect, disabled blocker** |
 | Font | Font family, absolute font size, Grow/Shrink, Bold/Italic/Underline/Strikethrough, Subscript/Superscript, Text Effects, Highlight, Font Color, clear formatting | Family (bundled 5), Grow/Shrink, B/I/U/S, Subscript/Superscript, Highlight incl. clear, text colour, Clear formatting (`ResetAttributes`) **P4b1**; absolute font size disabled with blocker (pinned LOK `FontHeight` no-op); Text Effects **P4c** disabled |
 | Paragraph | Bullets, Multilevel list, Numbering, Align Left/Center/Right/Justify, Indent first/hanging/left/right, Line spacing, Paragraph spacing before/after, Borders, Shading, Sort, Formatting marks | **P4b1**: Align Left/Center/Right/Justify, Bullets/Numbering add, Increase/Decrease left indent, Hanging Indent, Single/1.15/1.5/Double line spacing, Increase/Decrease paragraph spacing (combined before/after), Formatting marks (`ControlCodes`); first-line and right indent disabled with blocker; multilevel/borders/shading/sort **P4c** |
 | Styles | Styles gallery, Styles Pane, manage/modify styles | Built-in Normal/Title/Subtitle/Heading 1/Heading 2 + Styles Pane **P4a**; manage/create/modify + larger local gallery deferred **P4c** |
@@ -437,8 +437,8 @@ any surfaced placeholder command is disabled with a P4c/out-of-scope reason.
 - **Views:** Read Mode (read-only tile view, chrome hidden; drag-selection, Ctrl+C, Ctrl+A and
   context-menu Copy/Select All stay available; typing/IME/paste/key editing, formatting, palette
   and find are blocked; explicit Exit Read Mode) and Focus (ribbon/QAT/panes hidden, canvas remains
-  editable, explicit Exit Focus) in View > Views; Outline/Draft disabled with P4c2 reasons;
-  Web/Split remain P4c2. No fake layout modes.
+  editable, explicit Exit Focus) in View > Views; Outline/Draft disabled with P4c3 reasons;
+  Web/Split remain P4c3. No fake layout modes.
 - **Acceptance:** versions tests cover permissions, cap per doc/total, mtime prune with kept new
   snapshot and unrelated files, prune error surface, mixed-case extensions, stable FNV key vector,
   zero-byte/large skip, non-UTF-8/long names, symlink/traversal/protected-parent rejection,
@@ -450,11 +450,15 @@ any surfaced placeholder command is disabled with a P4c/out-of-scope reason.
 
 ### P4 slice c2 — local UI parity (implemented subset) + P4c3 split
 - **Vertical ruler (P4c2):** View > Show > Vertical Ruler toggle; side ruler draws inch ticks from
-  real page-height geometry (`document_height_px × zoom`); no margin bands/handles because pinned
-  LOK exposes horizontal ruler margins only; hover states the limitation.
+  real page-height geometry (`document_height_px × zoom`), anchored to the canvas content rect
+  after the horizontal-ruler offset and canvas scroll offset; zoom presets subtract ruler thickness
+  before rendering; no margin bands/handles because pinned LOK exposes horizontal ruler margins
+  only; AccessKit label/hover states the limitation.
 - **Context selection tools (P4c2):** selection mini toolbar appears only when LOK emits a
-  nonempty TEXT_SELECTION callback plus caret position, offering verified Bold/Italic/Underline/
-  Copy/Cut (only Copy in Read Mode); canvas context menu adds Paste options with plain-text
+  nonempty TEXT_SELECTION callback plus caret position (and no modal/dialog blocks the canvas),
+  offering verified Bold/Italic/Underline/Copy/Cut (only Copy in Read Mode), with command
+  tooltips including disabled reasons; canvas pointer events inside the toolbar rect are ignored so
+  clicking the toolbar never moves/collapses the document selection; canvas context menu adds Paste options with plain-text
   "Keep Text Only" (Paste request path, 1 MiB/NUL caps) and truthful disabled "Keep Source
   Formatting" (rich HTML/RTF remains R3-blocked; no HTML/RTF enters the document).
 - **Word Count dialog (P4c2):** Review > Word Count modal shows Words, Characters and Current

@@ -773,6 +773,10 @@ enum CloseReply {
     Picked(UnsavedChoice),
 }
 
+fn document_shortcuts_blocked(document: &DocumentWindow) -> bool {
+    document.read_only_view || document.word_count_dialog || document.font_paragraph_dialog
+}
+
 fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) -> Option<DocAction> {
     let tokens = theme::tokens(ui);
 
@@ -798,7 +802,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         return close.or(action);
     }
 
-    if !document.read_only_view {
+    if !document_shortcuts_blocked(document) {
         let open_find = ui.input_mut(|input| consume_shortcut(input, CommandId::Find));
         let open_replace = ui.input_mut(|input| consume_shortcut(input, CommandId::Replace));
         if open_find || open_replace {
@@ -1878,7 +1882,7 @@ fn render_backstage_path(document: &mut DocumentWindow, page: BackstagePage, ui:
     }
     if !is_save_as {
         ui.label(
-            RichText::new(i18n::t("Export format: PDF (implemented). Other export formats and options are planned for P4c2."))
+            RichText::new(i18n::t("Export format: PDF (implemented). Other export formats and options are planned for P4c3."))
                 .color(tokens.text_secondary),
         );
         ui.add_space(theme::spacing::SM);
@@ -2793,9 +2797,9 @@ fn render_ruler(document: &DocumentWindow, ui: &mut Ui) {
     let inch = 96.0 * document.zoom;
     if inch >= 8.0 {
         let mut x = rect.left();
-        let mut inches = 0;
+        let mut inches: usize = 0;
         while x <= rect.right() + 0.5 {
-            let major = inches % 4 == 0;
+            let major = inches.is_multiple_of(4);
             let height = if major { theme::size::RULER * 0.55 } else { theme::size::RULER * 0.3 };
             painter.line_segment([egui::pos2(x, baseline), egui::pos2(x, baseline - height)], egui::Stroke::new(1.0, tokens.separator));
             x += inch;
@@ -2824,59 +2828,99 @@ fn preset_zoom(preset: ZoomPreset, page_width: f32, page_height: f32, available_
     zoom.clamp(0.5, 3.0)
 }
 
-fn render_vertical_ruler(document: &DocumentWindow, ui: &mut Ui) {
+fn canvas_fit_size(available: egui::Vec2, horizontal_ruler: bool, vertical_ruler: bool, scroll: egui::style::ScrollStyle) -> egui::Vec2 {
+    let bars = if scroll.floating { scroll.floating_allocated_width } else { scroll.bar_width + scroll.bar_outer_margin };
+    let horizontal = if horizontal_ruler { theme::size::RULER } else { 0.0 };
+    let vertical = if vertical_ruler { theme::size::RULER } else { 0.0 };
+    egui::vec2((available.x - vertical - bars).max(1.0), (available.y - horizontal - bars).max(1.0))
+}
+
+fn render_vertical_ruler(document: &DocumentWindow, ui: &mut Ui, ruler_rect: egui::Rect, canvas_rect: egui::Rect) {
     let tokens = theme::tokens(ui);
-    let available = (ui.available_height() - theme::spacing::SM).max(1.0);
-    let page_height = (document.document_height_px as f32 * document.zoom).max(1.0);
-    let width = ui.available_width().max(1.0);
-    let height = page_height.min(available);
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+    let response = ui.interact(ruler_rect, egui::Id::unique(("pho-docs-vertical-ruler-label", &document.session_id)), egui::Sense::hover());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), i18n::t("Vertical Ruler")));
     response.on_hover_text(i18n::t("Vertical ruler (page height geometry from LibreOfficeKit; margin handles are unavailable)"));
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 0.0, tokens.raised);
-    let baseline = rect.right() - 1.0;
-    painter.line_segment([egui::pos2(baseline, rect.top()), egui::pos2(baseline, rect.bottom())], egui::Stroke::new(1.0, tokens.separator));
+    let painter = ui.painter_at(ruler_rect);
+    painter.rect_filled(ruler_rect, 0.0, tokens.raised);
+    let baseline = ruler_rect.right() - 1.0;
+    painter
+        .line_segment([egui::pos2(baseline, ruler_rect.top()), egui::pos2(baseline, ruler_rect.bottom())], egui::Stroke::new(1.0, tokens.separator));
     let inch = 96.0 * document.zoom;
     if inch >= 8.0 {
-        let mut y = rect.top();
-        let mut inches = 0;
-        while y <= rect.bottom() + 0.5 {
-            let major = inches % 4 == 0;
-            let reach = if major { theme::size::RULER * 0.55 } else { theme::size::RULER * 0.3 };
-            painter.line_segment([egui::pos2(baseline, y), egui::pos2(baseline - reach, y)], egui::Stroke::new(1.0, tokens.separator));
+        let mut y = canvas_rect.top();
+        let mut inches: usize = 0;
+        while y <= ruler_rect.bottom() + 0.5 && inches < 10_000 {
+            if y >= ruler_rect.top() - 0.5 {
+                let major = inches.is_multiple_of(4);
+                let reach = if major { theme::size::RULER * 0.55 } else { theme::size::RULER * 0.3 };
+                painter.line_segment([egui::pos2(baseline, y), egui::pos2(baseline - reach, y)], egui::Stroke::new(1.0, tokens.separator));
+            }
             y += inch;
             inches += 1;
         }
     }
 }
 
+struct MiniToolbarState {
+    pos: egui::Pos2,
+    rect: egui::Rect,
+    entries: Vec<(CommandId, bool, bool, String)>,
+}
+
+fn mini_toolbar_state(document: &DocumentWindow, canvas_rect: egui::Rect, ctx: &egui::Context) -> Option<MiniToolbarState> {
+    let (caret_x, caret_y) = document.caret_position?;
+    if !document.has_text_selection {
+        return None;
+    }
+    let read_only = document.read_only_view;
+    let state = CommandState::for_document(document);
+    let ids: &[CommandId] =
+        if read_only { &[CommandId::Copy] } else { &[CommandId::Bold, CommandId::Italic, CommandId::Underline, CommandId::Copy, CommandId::Cut] };
+    let entries: Vec<(CommandId, bool, bool, String)> = ids
+        .iter()
+        .map(|id| {
+            (*id, matches!(command_availability(*id, state), Availability::Enabled), command_active(document, *id), command_tooltip(*id, state))
+        })
+        .collect();
+    let doc_pos = canvas_rect.min
+        + egui::vec2(caret_x.max(0) as f32 / TWIPS_PER_PIXEL as f32 * document.zoom, caret_y.max(0) as f32 / TWIPS_PER_PIXEL as f32 * document.zoom);
+    let screen = ctx.content_rect();
+    let pos = egui::pos2(
+        doc_pos.x.clamp(screen.left() + 4.0, (screen.right() - 300.0).max(screen.left() + 4.0)),
+        (doc_pos.y - 34.0).max(screen.top() + 4.0),
+    );
+    let rect = egui::Rect::from_min_size(pos, egui::vec2(entries.len() as f32 * 78.0 + 24.0, 34.0));
+    Some(MiniToolbarState { pos, rect, entries })
+}
+
 fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction> {
     let ctx = ui.ctx().clone();
     let mut doc_action: Option<DocAction> = None;
-    if document.vertical_ruler_open {
-        egui::Panel::left(("pho-docs-vertical-ruler", &document.session_id))
-            .exact_size(theme::size::RULER)
-            .resizable(false)
-            .show_separator_line(true)
-            .show(ui, |ui| render_vertical_ruler(document, ui));
+    let available = ui.available_size();
+    let fit = canvas_fit_size(available, document.ruler_open, document.vertical_ruler_open, ui.spacing().scroll);
+    if let Some(preset) = document.zoom_preset {
+        document.zoom = preset_zoom(preset, document.document_width_px.max(1) as f32, document.document_height_px.max(1) as f32, fit.x, fit.y);
     }
     if document.ruler_open {
         render_ruler(document, ui);
     }
-    let available = ui.available_size();
-    let scroll = ui.spacing().scroll;
-    let bars = if scroll.floating { scroll.floating_allocated_width } else { scroll.bar_width + scroll.bar_outer_margin };
-    let fit_width = (available.x - bars).max(1.0);
-    let fit_height = (available.y - bars).max(1.0);
-    if let Some(preset) = document.zoom_preset {
-        document.zoom =
-            preset_zoom(preset, document.document_width_px.max(1) as f32, document.document_height_px.max(1) as f32, fit_width, fit_height);
+    let mut vertical_ruler_rect: Option<egui::Rect> = None;
+    if document.vertical_ruler_open {
+        let response = egui::Panel::left(("pho-docs-vertical-ruler", &document.session_id))
+            .exact_size(theme::size::RULER)
+            .resizable(false)
+            .show_separator_line(true)
+            .show(ui, |ui| {
+                ui.allocate_space(ui.available_size());
+            });
+        vertical_ruler_rect = Some(response.response.rect);
     }
+    let mut canvas_rect_for_ruler: Option<egui::Rect> = None;
     egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
         let (extent_width, extent_height) = document.rendered_extent_px();
         let size = egui::vec2(extent_width as f32 * document.zoom, extent_height as f32 * document.zoom).max(egui::vec2(1.0, 1.0));
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
+        canvas_rect_for_ruler = Some(rect);
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Document, ui.is_enabled(), i18n::t("Document canvas")));
 
         let blocked = document.close_dialog
@@ -2886,8 +2930,10 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction
             || document.command_search_open
             || document.font_paragraph_dialog
             || document.word_count_dialog;
+        let mini_state = if blocked { None } else { mini_toolbar_state(document, rect, &ctx) };
+        let mini_rect = mini_state.as_ref().map(|mini| mini.rect);
         if !blocked {
-            doc_action = process_canvas_input(document, ui, rect);
+            doc_action = process_canvas_input(document, ui, rect, mini_rect);
         }
 
         let painter = ui.painter_at(rect);
@@ -2905,41 +2951,19 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction
         if response.clicked() {
             response.request_focus();
         }
-        if document.has_text_selection
-            && let Some((caret_x, caret_y)) = document.caret_position
-        {
-            let read_only = document.read_only_view;
-            let state = CommandState::for_document(document);
-            let ids: &[CommandId] = if read_only {
-                &[CommandId::Copy]
-            } else {
-                &[CommandId::Bold, CommandId::Italic, CommandId::Underline, CommandId::Copy, CommandId::Cut]
-            };
-            let entries: Vec<(CommandId, bool, bool)> = ids
-                .iter()
-                .map(|id| (*id, matches!(command_availability(*id, state), Availability::Enabled), command_active(document, *id)))
-                .collect();
-            let doc_pos = rect.min
-                + egui::vec2(
-                    caret_x.max(0) as f32 / TWIPS_PER_PIXEL as f32 * document.zoom,
-                    caret_y.max(0) as f32 / TWIPS_PER_PIXEL as f32 * document.zoom,
-                );
-            let screen = ctx.content_rect();
-            let pos = egui::pos2(
-                doc_pos.x.clamp(screen.left() + 4.0, (screen.right() - 260.0).max(screen.left() + 4.0)),
-                (doc_pos.y - 34.0).max(screen.top() + 4.0),
-            );
+        if let Some(mini) = mini_state {
             let mut mini_action: Option<ToolbarAction> = None;
             egui::Area::new(egui::Id::unique(("pho-docs-selection-mini-toolbar", &document.session_id)))
                 .order(egui::Order::Foreground)
-                .fixed_pos(pos)
+                .fixed_pos(mini.pos)
                 .show(&ctx, |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            for (id, enabled, active) in &entries {
+                            for (id, enabled, active, tooltip) in &mini.entries {
                                 let variant = if *active { Variant::PRIMARY } else { Variant::GHOST };
-                                let response = ui.add_enabled_ui(*enabled, |ui| button(ui, i18n::t(command_spec(*id).label), variant));
-                                if response.inner && *enabled {
+                                let added = ui.add_enabled_ui(*enabled, |ui| button(ui, i18n::t(command_spec(*id).label), variant));
+                                added.response.on_hover_text(tooltip.clone());
+                                if added.inner && *enabled {
                                     mini_action = toolbar_action_for_command(*id);
                                 }
                             }
@@ -2988,6 +3012,9 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction
             }
         }
     });
+    if let (Some(ruler_rect), Some(canvas_rect)) = (vertical_ruler_rect, canvas_rect_for_ruler) {
+        render_vertical_ruler(document, ui, ruler_rect, canvas_rect);
+    }
     doc_action
 }
 
@@ -2995,7 +3022,11 @@ fn shortcut_allowed_in_view(read_only: bool, command: CommandId) -> bool {
     !read_only || matches!(command, CommandId::Copy | CommandId::SelectAll)
 }
 
-fn process_canvas_input(document: &mut DocumentWindow, ui: &mut Ui, rect: egui::Rect) -> Option<DocAction> {
+fn pointer_in_mini_toolbar(pos: egui::Pos2, mini_toolbar: Option<egui::Rect>) -> bool {
+    mini_toolbar.is_some_and(|rect| rect.contains(pos))
+}
+
+fn process_canvas_input(document: &mut DocumentWindow, ui: &mut Ui, rect: egui::Rect, blocked_pointer_rect: Option<egui::Rect>) -> Option<DocAction> {
     let read_only = document.read_only_view;
     let events = ui.input(|input| input.events.clone());
     let shortcut = ui.input_mut(|input| {
@@ -3010,6 +3041,11 @@ fn process_canvas_input(document: &mut DocumentWindow, ui: &mut Ui, rect: egui::
 
     for event in events {
         if find_owns_canvas_event(document, &event) {
+            continue;
+        }
+        if let egui::Event::PointerButton { pos, .. } = &event
+            && pointer_in_mini_toolbar(*pos, blocked_pointer_rect)
+        {
             continue;
         }
         // Read Mode keeps pointer selection (drag) and Copy/Select All shortcuts, but blocks
@@ -3062,6 +3098,7 @@ fn process_canvas_input(document: &mut DocumentWindow, ui: &mut Ui, rect: egui::
     if ui.input(|input| input.pointer.primary_down())
         && let Some(pos) = ui.input(|input| input.pointer.interact_pos())
         && rect.contains(pos)
+        && !pointer_in_mini_toolbar(pos, blocked_pointer_rect)
     {
         let (x, y) = twips_from_pos(rect.min, pos, document.zoom);
         let modifiers = mouse_modifiers(ui.input(|input| input.modifiers));
@@ -3966,7 +4003,7 @@ mod tests {
         let mut output = ctx.run_ui(input, |ui| {
             let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
             let rect = ui.max_rect();
-            action = process_canvas_input(document, ui, rect);
+            action = process_canvas_input(document, ui, rect, None);
         });
         output.textures_delta.clear();
         assert_eq!(action, Some(DocAction::NewBlank), "Ctrl+N must propagate NewBlank from the canvas shortcut");
@@ -4403,8 +4440,24 @@ mod tests {
         assert!(command_active(document, CommandId::VerticalRuler));
         let input =
             egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 700.0))), ..Default::default() };
-        let mut output = ctx.run_ui(input.clone(), |ui| render_vertical_ruler(document, ui));
+        let mut output = ctx.run_ui(input.clone(), |ui| {
+            let ruler = egui::Rect::from_min_size(egui::pos2(0.0, 22.0), egui::vec2(24.0, 620.0));
+            let canvas = egui::Rect::from_min_size(egui::pos2(24.0, -30.0), egui::vec2(800.0, 900.0));
+            render_vertical_ruler(document, ui, ruler, canvas);
+        });
         output.textures_delta.clear();
+        document.ruler_open = true;
+        document.zoom = 1.0;
+        document.set_zoom_preset(ZoomPreset::PageWidth);
+        let small =
+            egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(500.0, 400.0))), ..Default::default() };
+        let mut output = ctx.run_ui(small, |ui| {
+            let _ = render_canvas(document, ui);
+        });
+        output.textures_delta.clear();
+        assert!(document.zoom < 1.0, "Page Width preset accounts for both rulers and scrollbars");
+        document.ruler_open = false;
+        document.reset_zoom();
         let _ = apply_toolbar_action(document, ToolbarAction::ToggleVerticalRuler, &ctx);
         assert!(!document.vertical_ruler_open);
 
@@ -4428,6 +4481,25 @@ mod tests {
 
         let state = CommandState::for_document(document);
         assert!(matches!(command_availability(CommandId::PageGaps, state), Availability::Disabled(reason) if reason.contains("total page count")));
+        let scroll = egui::style::ScrollStyle::default();
+        let plain = canvas_fit_size(egui::vec2(800.0, 600.0), false, false, scroll);
+        let ruled = canvas_fit_size(egui::vec2(800.0, 600.0), true, true, scroll);
+        assert!((plain.x - ruled.x - theme::size::RULER).abs() < 0.01);
+        assert!((plain.y - ruled.y - theme::size::RULER).abs() < 0.01);
+        let mini = egui::Rect::from_min_size(egui::pos2(100.0, 100.0), egui::vec2(240.0, 34.0));
+        assert!(pointer_in_mini_toolbar(egui::pos2(120.0, 110.0), Some(mini)));
+        assert!(!pointer_in_mini_toolbar(egui::pos2(50.0, 50.0), Some(mini)));
+        assert!(!pointer_in_mini_toolbar(egui::pos2(120.0, 110.0), None));
+        document.word_count_dialog = true;
+        assert!(document_shortcuts_blocked(document));
+        document.word_count_dialog = false;
+        document.font_paragraph_dialog = true;
+        assert!(document_shortcuts_blocked(document));
+        document.font_paragraph_dialog = false;
+        assert!(!document_shortcuts_blocked(document));
+        document.read_only_view = true;
+        assert!(document_shortcuts_blocked(document));
+        document.read_only_view = false;
         assert!(matches!(command_availability(CommandId::GoToPage, state), Availability::Disabled(reason) if reason.contains("GoToPage")));
         assert!(matches!(command_availability(CommandId::OutlineView, state), Availability::Disabled(reason) if reason.contains("P4c3")));
         assert!(matches!(command_availability(CommandId::DraftView, state), Availability::Disabled(reason) if reason.contains("P4c3")));
