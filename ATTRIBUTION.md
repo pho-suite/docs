@@ -8,12 +8,17 @@ notices are generated at packaging time.
 |---|---|---|---|
 | `apps/pho-docs/`, `crates/ui-egui/`, `scripts/` | P1 Rust scaffold and gate scripts | PHO Docs contributors | MIT OR Apache-2.0 |
 | `docs/*.md`, `sample/p0/`, `spike/p0-lok/` | Project documents, original P0 samples and probe sources | PHO Docs contributors | MIT OR Apache-2.0 |
+| `crates/ui-egui/src/icons.rs`, `crates/ui-egui/src/theme.rs` | P5d original code-drawn geometric vector icons (no image/SVG asset) and semantic theme tokens | PHO Docs contributors | MIT OR Apache-2.0 |
+| `docs/DESIGN-POLISH.en.md`, `docs/DESIGN-POLISH.vi.md`, `docs/images/visual-polish/` | P5d visual-polish specification/audit and 90 original screenshots of the running app (light/dark) | PHO Docs contributors | MIT OR Apache-2.0 |
 | `LICENSE-MIT`, `LICENSE-APACHE` | Standard licence texts | SPDX / the respective licence authors | MIT / Apache-2.0 |
 | `packaging/fonts/` | Bundled audited A6 font set: Noto Sans Symbols 2 v2.008, Noto Sans Symbols v2.003, Noto Sans Math v3.000, Noto Sans v2.015 (notofonts releases) and STIXGeneral v1.1.0 (STIX archive), unmodified; `pho-fonts.conf`, license texts and SHA256SUMS | Noto Project Authors / STIX Fonts contributors (see `packaging/fonts/SOURCE.txt` and `licenses/`) | SIL Open Font License 1.1; STIX Reserved Font Name; no Microsoft/GPL/LGPL/AGPL fonts |
 
-No third-party images, icons or templates are bundled in P1. The A6 font set is now bundled in
-`packaging/fonts/` (P5a, unmodified upstream binaries with license texts, copyright notices,
-reserved-name notices and pinned checksums verified by `scripts/check-fonts.py`).
+No third-party images, icons or templates are bundled in P1. P5d ships original code-drawn icons
+and original app screenshots (no Microsoft asset/icon/logo/screenshot/font/trademark and no
+research screenshot copied); Inter comes from the pinned craft-ui dependency, not a new bundled
+asset. The A6 font set is now bundled in `packaging/fonts/` (P5a, unmodified upstream binaries
+with license texts, copyright notices, reserved-name notices and pinned checksums verified by
+`scripts/check-fonts.py`).
 
 ## Dependencies
 

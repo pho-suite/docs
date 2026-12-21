@@ -54,7 +54,6 @@
 	Unsaved changes	Thay đổi chưa lưu
 	Zoom in	Phóng to
 	Zoom out	Thu nhỏ
-	Zoom {percent}%	Thu phóng {percent}%
 	Back	Quay lại
 	Back to document	Quay lại tài liệu
 	Backstage is the File view: open, save, export and see document information.	Backstage là màn File: mở, lưu, xuất và xem thông tin tài liệu.
@@ -370,3 +369,8 @@
 	Draft preview truncated at the 256 KiB text cap.	Xem trước Nháp bị cắt ở giới hạn văn bản 256 KiB.
 	Long outline lines were shortened to 80 characters.	Dòng dàn ý dài đã được rút gọn còn 80 ký tự.
 	Outline limited to the first 100 text lines.	Dàn ý giới hạn ở 100 dòng văn bản đầu tiên.
+	Theme	Giao diện
+	Light	Sáng
+	Dark	Tối
+	The appearance choice is saved locally and applied immediately; System follows the desktop.	Lựa chọn giao diện được lưu cục bộ và áp dụng ngay; Hệ thống theo giao diện máy tính.
+	Window menu	Menu Cửa sổ

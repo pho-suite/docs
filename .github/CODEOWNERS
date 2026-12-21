@@ -29,6 +29,10 @@
 /deny.toml @NCQH
 /SECURITY.md @NCQH
 /docs/SECURITY.vi.md @NCQH
+/docs/DESIGN-POLISH.en.md @NCQH
+/docs/DESIGN-POLISH.vi.md @NCQH
+/docs/images/visual-polish/ @NCQH
+/crates/ui-egui/src/icons.rs @NCQH
 /docs/SECURITY.en.md @NCQH
 /docs/R3-NATIVE-PICKER.en.md @NCQH
 /docs/R3-NATIVE-PICKER.vi.md @NCQH

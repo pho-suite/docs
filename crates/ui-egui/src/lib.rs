@@ -12,6 +12,7 @@ mod commands;
 mod document;
 mod handoff;
 mod i18n;
+mod icons;
 mod shell;
 mod state;
 mod theme;
@@ -68,8 +69,8 @@ pub struct PhoDocsApp {
 impl PhoDocsApp {
     /// Creates the shell and installs theme, runtime and the system language.
     pub fn new(cc: &eframe::CreationContext<'_>, decision: Decision, initial_paths: Vec<PathBuf>, handoff: Option<HandoffServer>) -> Self {
-        let saved_language = shell::state_root().ok().and_then(|root| state::load_preferences(&root).language);
-        match saved_language.as_deref() {
+        let saved = shell::state_root().ok().map(|root| state::load_preferences(&root)).unwrap_or_default();
+        match saved.language.as_deref() {
             Some(language) => {
                 if !i18n::set_language(language) {
                     i18n::use_system_language();
@@ -79,6 +80,7 @@ impl PhoDocsApp {
         }
         install_runtime(&cc.egui_ctx, decision, i18n::language());
         theme::install(&cc.egui_ctx);
+        theme::apply_preference(&cc.egui_ctx, saved.theme.as_deref());
         let mut workspace = shell::Workspace::new_with_paths(initial_paths, None);
         workspace.attach_handoff(handoff);
         Self { workspace }
