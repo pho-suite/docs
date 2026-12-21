@@ -2,7 +2,7 @@
 
 **English:** [PRODUCT.en.md](PRODUCT.en.md)
 
-**Cập nhật:** 2026-12-21. **Trạng thái:** kế hoạch/nguyên mẫu; đã có scaffold P1, P2 slice 1–3c và P3 slice a (ribbon Home, đồng bộ trạng thái, key tip, context menu, zoom/đếm từ thật) P3 slice b (chọn bàn phím modifier, AccessKit Text mode, menu Cửa sổ, nhiều đường dẫn CLI) và P3 slice c (Tìm/Thay thế, handoff chỉ Linux, bằng chứng gate P3) và P4 slice a (kế hoạch UI clean-room, command registry/placeholder disabled trung thực, tài liệu trống mới, pane Điều hướng/Kiểu, Ngắt trang, xem trước PDF) và P4 slice b1 (Chèn bảng dialog + Chèn ảnh local đã validate, Orientation/Size đổi hình học thật, Ruler từ geometry trang LOK, Home căn phải/thụt lề/khoảng cách đoạn+dòng/sub-superscript/xoá định dạng/dấu định dạng) và P4 slice b2 local (command palette, lưu bền QAT/recent/pinned/ngôn ngữ/ruler mặc định, collapse/cuộn ribbon, slider/preset zoom, gallery/preview mẫu local, Inspect tài liệu, bộ Options đầu tiên) và P4 slice c1 (thăm dò capability với blocker disabled trung thực, snapshot Version History local, chỉ báo/toggle AutoSave, Options Proofing/Customize Ribbon/Trust Center, view Read/Focus) đã có; Link/Lề/properties và phần P4c2 vẫn disabled/dự kiến kèm blocker. Mô tả PHO Docs *là gì*,
+**Cập nhật:** 2026-12-21. **Trạng thái:** kế hoạch/nguyên mẫu; đã có scaffold P1, P2 slice 1–3c và P3 slice a (ribbon Home, đồng bộ trạng thái, key tip, context menu, zoom/đếm từ thật) P3 slice b (chọn bàn phím modifier, AccessKit Text mode, menu Cửa sổ, nhiều đường dẫn CLI) và P3 slice c (Tìm/Thay thế, handoff chỉ Linux, bằng chứng gate P3) và P4 slice a (kế hoạch UI clean-room, command registry/placeholder disabled trung thực, tài liệu trống mới, pane Điều hướng/Kiểu, Ngắt trang, xem trước PDF) và P4 slice b1 (Chèn bảng dialog + Chèn ảnh local đã validate, Orientation/Size đổi hình học thật, Ruler từ geometry trang LOK, Home căn phải/thụt lề/khoảng cách đoạn+dòng/sub-superscript/xoá định dạng/dấu định dạng) và P4 slice b2 local (command palette, lưu bền QAT/recent/pinned/ngôn ngữ/ruler mặc định, collapse/cuộn ribbon, slider/preset zoom, gallery/preview mẫu local, Inspect tài liệu, bộ Options đầu tiên) P4 slice c1 (thăm dò capability với blocker disabled trung thực, snapshot Version History local, chỉ báo/toggle AutoSave, Options Proofing/Customize Ribbon/Trust Center, view Read/Focus) và P4 slice c2 local (thước dọc, mini toolbar vùng chọn, Paste options text thuần, dialog Word Count, dialog Font/Paragraph cơ bản) đã có; Link/Lề/properties/khoảng trang/Go To và phần P4c3 vẫn disabled/dự kiến kèm blocker. Mô tả PHO Docs *là gì*,
 *người dùng sẽ làm được gì* và *những gì cố ý không làm*. Kế hoạch triển khai ở
 [BUILD-PLAN.vi.md](BUILD-PLAN.vi.md); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md);
 blueprint tương đương UI ở [UI-PLAN.vi.md](UI-PLAN.vi.md); quy trình ở
@@ -45,7 +45,11 @@ callback cỡ trang thật, snapshot Version History local của tệp đã lưu
 trước khi snapshot rõ; khôi phục thành bản sao mới, không ghi đè), chỉ báo/toggle AutoSave khôi
 phục local lan tới engine (không claim AutoSave đám mây; tắt chặn mọi draft mới), view Read/
 Focus (Read giữ chọn/Copy/Select All) và Options local (General/Display/Save/Language/Keyboard+QAT/Proofing/
-Customize Ribbon/Trust Center; Advanced và Add-ins disabled kèm lý do). Blocker vẫn disabled kèm
+Customize Ribbon/Trust Center; Advanced và Add-ins disabled kèm lý do), thêm thước dọc, mini
+toolbar vùng chọn ngữ cảnh (Bold/Italic/Underline/Copy/Cut khi LOK báo selection; Read Mode chỉ
+Copy), Paste options text thuần (HTML/RTF rich R3-blocked), dialog Word Count và dialog Font và
+Paragraph cơ bản dùng control đã kiểm chứng (cỡ chữ/thụt lề/spacing không hỗ trợ hiện disabled kèm
+blocker). Blocker vẫn disabled kèm
 lý do từ thăm dò P4c1: Hyperlink, lề trang, properties tài liệu (LOK ghim không có API metadata),
 lệnh References/Review (TOC, footnote/endnote, comments, spell/grammar, compare/restrict, header/
 footer, số trang, symbol, equation; TrackChanges chỉ bật), tạo/sửa Styles, Cover/Blank Page,
@@ -53,7 +57,7 @@ Format Painter, cỡ chữ tuyệt đối, thụt đầu dòng/phải. Một c�
 + relay văn bản/IME/phím/chuột, Lưu/Lưu thành/Xuất PDF, đóng dirty với Lưu/Không lưu/Huỷ, cảnh
 báo SourceChanged/recovery/lõi dừng, status bar, Copy/Cut/Paste text qua clipboard OS (chỉ text
 thuần, cap), recovery Restore/Discard/Keep, tự restart với breaker 2 crash và lưu/xuất TXT UTF-8.
-Còn để P4c2: clipboard HTML/RTF giàu định dạng (`.uno:Paste` không dùng), gọi engine bất đồng bộ,
+Còn để P4c3: clipboard HTML/RTF giàu định dạng (`.uno:Paste` không dùng), gọi engine bất đồng bộ,
 native picker, sửa metadata/quản lý Styles/Print phong phú/khoảng trang-multi-page/view Outline-
 Draft-Web-Split, chiều sâu References/Review, handoff ngoài Linux và smoke 3 OS.
 
@@ -76,7 +80,7 @@ Draft-Web-Split, chiều sâu References/Review, handoff ngoài Linux và smoke 
 | Layout | Margins, orientation, page size, columns | P4b1: Orientation Portrait/Landscape và cỡ A4/A5/Letter/Legal đổi hình học ODT/PDF thật; lề trang blocked (LOK dialog-only) disabled kèm lý do; cột/ngắt/hyphenation disabled P4c |
 | Tham chiếu | Mục lục (TOC), footnote/endnote | — |
 | Review | Kiểm chính tả, track changes, comments | Theo hỗ trợ của LOK; P0 xác nhận |
-| View | Ruler, Navigation pane, Styles pane, chế độ xem | Pane Điều hướng (dàn ý chữ giới hạn) và Kiểu chạy; P4b1 Ruler dùng geometry cỡ trang thật (không sửa lề); P4c1 Read Mode (chỉ đọc) và Focus chạy; Outline/Draft/Web/Split và thước dọc để P4c2 |
+| View | Ruler, Navigation pane, Styles pane, chế độ xem | Pane Điều hướng (dàn ý chữ giới hạn) và Kiểu chạy; P4b1 Ruler dùng geometry cỡ trang thật (không sửa lề); P4c1 Read Mode (chỉ đọc) và Focus chạy; P4c2 toggle Thước dọc dùng geometry chiều cao trang thật (không tay nắm lề); Outline/Draft/Web/Split để P4c3 |
 | In / PDF | Xem trước khi in, Export PDF | PDF tạo bởi lõi LibreOffice trong vùng state người dùng; hộp thoại máy in OS để sau |
 | Lưu & an toàn dữ liệu | Autosave (debounce, tắt được), recovery draft, ghi atomic, từ chối ghi đè khi file đĩa đổi (`SourceChanged`) | Không tự xoá dữ liệu; P4c1 chỉ toggle/trạng thái tự lưu khôi phục local (không AutoSave đám mây); snapshot local có biên app-owned và khôi phục thành file mới |
 | Cài đặt | Theme, ngôn ngữ, autosave, font… lưu local | Ghi atomic có giới hạn; Unix file 0600/dir state 0700, cứng hoá ACL nền tảng khác để sau |

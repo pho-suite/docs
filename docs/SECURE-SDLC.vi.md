@@ -2,7 +2,7 @@
 
 **English:** [SECURE-SDLC.en.md](SECURE-SDLC.en.md)
 
-**Cập nhật:** 2026-12-21. **Trạng thái:** quy trình đang áp dụng; scaffold Rust P1, các slice P2 1–3c, P3 slice a/b/c (bridge/engine/UI Office clipboard+recovery+restart/Find-Replace/handoff), P4 slice a (UI-PLAN/command registry/tài liệu mới/pane/ngắt trang/xem trước in), P4 slice b1 (Chèn bảng/ảnh, Layout Orientation/Size, lỗ hổng Home, Ruler geometry trang, mutex callback bridge), P4 slice b2 local (state UI riêng, command search, lưu bền QAT/recent/pinned/ngôn ngữ/ruler, gallery mẫu local, bộ Options đầu tiên), P4 slice c1 local (bằng chứng thăm dò capability, snapshot Version History, toggle/trạng thái AutoSave, trang Options local, view Read/Focus) và gate máy
+**Cập nhật:** 2026-12-21. **Trạng thái:** quy trình đang áp dụng; scaffold Rust P1, các slice P2 1–3c, P3 slice a/b/c (bridge/engine/UI Office clipboard+recovery+restart/Find-Replace/handoff), P4 slice a (UI-PLAN/command registry/tài liệu mới/pane/ngắt trang/xem trước in), P4 slice b1 (Chèn bảng/ảnh, Layout Orientation/Size, lỗ hổng Home, Ruler geometry trang, mutex callback bridge), P4 slice b2 local (state UI riêng, command search, lưu bền QAT/recent/pinned/ngôn ngữ/ruler, gallery mẫu local, bộ Options đầu tiên), P4 slice c1 local (bằng chứng thăm dò capability, snapshot Version History, toggle/trạng thái AutoSave, trang Options local, view Read/Focus), P4 slice c2 local (thước dọc, mini toolbar vùng chọn, Paste options text thuần, dialog Word Count, dialog Font/Paragraph, checklist parity) và gate máy
 móc (`scripts/ui-check.sh`, `scripts/security-check.sh`, `cargo deny check`) đã có; gate cầu nối
 C++ và lõi tài liệu được thêm ở P2. Cách PHO Docs đảm bảo chất lượng và bảo mật cho mọi thay đổi,
 dù do người hay agent viết.

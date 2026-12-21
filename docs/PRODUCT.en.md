@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [PRODUCT.vi.md](PRODUCT.vi.md)
 
-**Updated:** 2026-12-21. **Status:** plan/prototype; P1 scaffold, P2 slices 1–3c and P3 slice a (Home editing ribbon/state sync/key tips/context menu/real zoom+word controls) and P3 slice b (keyboard selection modifiers, AccessKit Text mode fallback, Window menu, multi-path startup) and P3 slice c (Find/Replace via `.uno:ExecuteSearch`, Linux-only handoff channel) and P4 slice a (clean-room UI plan, command registry/truthful disabled placeholders, New blank document, Navigation/Styles panes, Insert Page Break, PDF print preview) and P4 slice b1 (Insert Table dialog + validated local Picture import, Orientation/Size real geometry, Ruler from LOK page geometry, Home right-align/indentation/paragraph+line spacing/sub-superscript/clear formatting/formatting marks) and P4 slice b2 local (command palette, persisted QAT/recent/pinned/language/ruler default, ribbon collapse/overflow, zoom slider/presets, local sample gallery/preview, Inspect summary, Options first set) and P4 slice c1 (capability probe with truthful disabled blockers, local Version History snapshots, AutoSave indicator/toggle, Proofing/Customize Ribbon/Trust Center Options, Read/Focus views) exist; Link/Margins/properties and P4c2 additions remain disabled/planned with blockers. This file says what PHO Docs *is*,
+**Updated:** 2026-12-21. **Status:** plan/prototype; P1 scaffold, P2 slices 1–3c and P3 slice a (Home editing ribbon/state sync/key tips/context menu/real zoom+word controls) and P3 slice b (keyboard selection modifiers, AccessKit Text mode fallback, Window menu, multi-path startup) and P3 slice c (Find/Replace via `.uno:ExecuteSearch`, Linux-only handoff channel) and P4 slice a (clean-room UI plan, command registry/truthful disabled placeholders, New blank document, Navigation/Styles panes, Insert Page Break, PDF print preview) and P4 slice b1 (Insert Table dialog + validated local Picture import, Orientation/Size real geometry, Ruler from LOK page geometry, Home right-align/indentation/paragraph+line spacing/sub-superscript/clear formatting/formatting marks) and P4 slice b2 local (command palette, persisted QAT/recent/pinned/language/ruler default, ribbon collapse/overflow, zoom slider/presets, local sample gallery/preview, Inspect summary, Options first set) P4 slice c1 (capability probe with truthful disabled blockers, local Version History snapshots, AutoSave indicator/toggle, Proofing/Customize Ribbon/Trust Center Options, Read/Focus views) and P4 slice c2 local (vertical ruler, selection mini toolbar, plain-text Paste options, Word Count dialog, basic Font/Paragraph dialog) exist; Link/Margins/properties/page gaps/Go To and P4c3 additions remain disabled/planned with blockers. This file says what PHO Docs *is*,
 *what users will be able to do* and *what it deliberately does not do*. The build plan is in
 [BUILD-PLAN.en.md](BUILD-PLAN.en.md); architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md);
 the UI parity blueprint is in [UI-PLAN.en.md](UI-PLAN.en.md), and the process is in
@@ -45,8 +45,11 @@ callbacks, local Version History snapshots of the saved file (bounded app-owned 
 before explicit snapshot; restore as new copy, never overwrite), local recovery AutoSave
 indicator/toggle propagated to the engine (no cloud AutoSave claim; off suppresses new drafts),
 Read/Focus views (Read keeps selection/Copy/Select All),
-and Options local pages (General/Display/Save/Language/Keyboard+QAT/Proofing/Customize Ribbon/
-Trust Center; Advanced and Add-ins disabled with reasons). Known blockers stay disabled with
+Options local pages (General/Display/Save/Language/Keyboard+QAT/Proofing/Customize Ribbon/
+Trust Center; Advanced and Add-ins disabled with reasons), plus vertical ruler, context selection
+mini toolbar (Bold/Italic/Underline/Copy/Cut when LOK reports selection; Copy only in Read Mode),
+plain-text Paste options (rich HTML/RTF R3-blocked), Word Count dialog and basic Font and Paragraph
+dialog using verified controls (unsupported size/indent/spacing shown disabled with blockers). Known blockers stay disabled with
 reasons from the P4c1 probe: Hyperlink, page Margins, document Properties (no pinned-LOK metadata
 API), References/Review commands (TOC, footnote/endnote, comments, spell/grammar, compare/restrict,
 headers/footers, page numbers, symbols, equation; TrackChanges enable-only), Styles create/modify,
@@ -54,7 +57,7 @@ Cover/Blank Page, Format Painter, absolute font size, first-line/right indent. O
 per document, tile canvas + text/IME/key/mouse relay, Save/Save As/Export PDF, dirty close with
 Save/Discard/Cancel, SourceChanged/recovery/core-crash notices, status bar, OS text Copy/Cut/Paste
 (plain text only, caps), recovery Restore/Discard/Keep, automatic restart with the 2-crash breaker,
-and UTF-8 TXT save/export exist. Deferred to P4c2: rich HTML/RTF clipboard (`.uno:Paste`
+and UTF-8 TXT save/export exist. Deferred to P4c3: rich HTML/RTF clipboard (`.uno:Paste`
 disallowed), async engine calls, native pickers, editable metadata/Styles manage/richer print/
 page gaps-multi-page/Outline-Draft-Web-Split views, References/Review depth, non-Linux handoff and
 3-OS smoke.
@@ -79,7 +82,7 @@ page gaps-multi-page/Outline-Draft-Web-Split views, References/Review depth, non
 | Layout | Margins, orientation, page size, columns | P4b1: Orientation Portrait/Landscape and page size A4/A5/Letter/Legal change real ODT/PDF geometry; page Margins blocked (LOK dialog-only) and disabled with reason; columns/breaks/hyphenation disabled P4c |
 | References | Table of contents (TOC), footnote/endnote | — |
 | Review | Spelling, track changes, comments | As supported by LOK; confirmed in P0 |
-| View | Rulers, Navigation pane, Styles pane, views | Navigation (bounded text outline) and Styles panes work; P4b1 Ruler toggle uses real page-size geometry (margin editing unavailable); P4c1 Read Mode (read-only) and Focus views work; Outline/Draft/Web/Split and vertical ruler deferred P4c2 |
+| View | Rulers, Navigation pane, Styles pane, views | Navigation (bounded text outline) and Styles panes work; P4b1 Ruler toggle uses real page-size geometry (margin editing unavailable); P4c1 Read Mode (read-only) and Focus views work; P4c2 Vertical Ruler toggle uses real page-height geometry (no margin handles); Outline/Draft/Web/Split deferred P4c3 |
 | Print / PDF | Print preview, Export PDF | PDF produced by the LibreOffice core into the per-user state area; OS printer dialog deferred |
 | Saving & data safety | Autosave (debounced, can be turned off), recovery drafts, atomic writes, refuse overwrite when the on-disk file changed (`SourceChanged`) | Never deletes data by itself; P4c1 local recovery-autosave toggle/status only (no cloud AutoSave); local snapshots are bounded app-owned copies and restore as new files |
 | Settings | Theme, language, autosave, fonts… stored locally | Atomic bounded writes; Unix 0600 files/0700 state dir, other-platform ACL hardening deferred |

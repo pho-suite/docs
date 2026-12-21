@@ -63,6 +63,11 @@ pub(crate) enum CommandId {
     FocusMode,
     OutlineView,
     DraftView,
+    VerticalRuler,
+    PageGaps,
+    GoToPage,
+    WordCountDialog,
+    FontParagraphDialog,
     InsertPagebreak,
     // Planned commands: surfaced disabled with a truthful reason (never fake working state).
     InsertTable,
@@ -236,6 +241,17 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
     CommandSpec { id: CommandId::FocusMode, label: "Focus", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
     CommandSpec { id: CommandId::OutlineView, label: "Outline View", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: false },
     CommandSpec { id: CommandId::DraftView, label: "Draft View", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: false },
+    CommandSpec { id: CommandId::VerticalRuler, label: "Vertical Ruler", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
+    CommandSpec { id: CommandId::PageGaps, label: "Page Gaps", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+    CommandSpec { id: CommandId::GoToPage, label: "Go To Page", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+    CommandSpec { id: CommandId::WordCountDialog, label: "Word Count", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
+    CommandSpec {
+        id: CommandId::FontParagraphDialog,
+        label: "Font and Paragraph…",
+        shortcuts: NO_SHORTCUTS,
+        implemented: true,
+        requires_core: false,
+    },
     CommandSpec { id: CommandId::InsertPagebreak, label: "Page Break", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
     CommandSpec { id: CommandId::InsertTable, label: "Table", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
     CommandSpec { id: CommandId::InsertPicture, label: "Picture", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
@@ -318,6 +334,9 @@ pub(crate) fn command_actionable(id: CommandId) -> bool {
             | CommandId::ToggleStylesPane
             | CommandId::ReadMode
             | CommandId::FocusMode
+            | CommandId::VerticalRuler
+            | CommandId::WordCountDialog
+            | CommandId::FontParagraphDialog
             | CommandId::InsertPagebreak
             | CommandId::InsertTable
             | CommandId::InsertPicture
@@ -391,12 +410,18 @@ pub(crate) fn command_availability(id: CommandId, state: CommandState) -> Availa
                 "Proofing is disabled: pinned LibreOfficeKit exposes no non-interactive spell/grammar engine command and this prototype uses no network proofing (P4c1 probe).",
             ),
             CommandId::OutlineView => {
-                i18n::t("Outline view is planned for P4c2; the Navigation Pane provides a bounded read-only text outline today.")
+                i18n::t("Outline view is planned for P4c3; the Navigation Pane provides a bounded read-only text outline today.")
             }
-            CommandId::DraftView => {
-                i18n::t("Draft view is planned for P4c2; pinned LibreOfficeKit does not expose a non-interactive draft layout mode.")
+            CommandId::DraftView => i18n::t(
+                "Draft view is planned for P4c3; pinned LibreOfficeKit does not expose a non-interactive draft layout mode and the read-only Text mode fallback is available from the status bar.",
+            ),
+            CommandId::PageGaps => i18n::t(
+                "Page gaps and multi-page indicators are disabled: pinned LibreOfficeKit reports the current page and paper size but not a total page count or per-page layout geometry.",
+            ),
+            CommandId::GoToPage => {
+                i18n::t("Go To Page is disabled: pinned LibreOfficeKit's GoToPage command had no non-interactive document effect (P4c1 probe).")
             }
-            _ => i18n::t("This command is not implemented yet (planned for P4c2 or later)."),
+            _ => i18n::t("This command is not implemented yet (planned for P4c3 or later)."),
         };
         return Availability::Disabled(reason);
     }
@@ -492,6 +517,7 @@ pub(crate) const RIBBON_GROUPS: &[RibbonGroup] = &[
             CommandId::SuperScript,
             CommandId::FontColor,
             CommandId::Highlight,
+            CommandId::FontParagraphDialog,
         ],
     },
     RibbonGroup {
@@ -549,14 +575,19 @@ pub(crate) const RIBBON_GROUPS: &[RibbonGroup] = &[
     RibbonGroup {
         tab: RibbonTab::Review,
         label: "Review",
-        commands: &[CommandId::ReviewComments, CommandId::ReviewTrackChanges, CommandId::Spelling],
+        commands: &[CommandId::ReviewComments, CommandId::ReviewTrackChanges, CommandId::Spelling, CommandId::WordCountDialog],
     },
     RibbonGroup {
         tab: RibbonTab::View,
         label: "Views",
         commands: &[CommandId::ReadMode, CommandId::FocusMode, CommandId::OutlineView, CommandId::DraftView],
     },
-    RibbonGroup { tab: RibbonTab::View, label: "Show", commands: &[CommandId::ToggleNavPane, CommandId::ToggleStylesPane, CommandId::Ruler] },
+    RibbonGroup {
+        tab: RibbonTab::View,
+        label: "Show",
+        commands: &[CommandId::ToggleNavPane, CommandId::ToggleStylesPane, CommandId::Ruler, CommandId::VerticalRuler],
+    },
+    RibbonGroup { tab: RibbonTab::View, label: "Page Navigation", commands: &[CommandId::GoToPage, CommandId::PageGaps] },
     RibbonGroup {
         tab: RibbonTab::View,
         label: "Zoom",
@@ -688,6 +719,9 @@ mod tests {
             CommandId::ZoomPage,
             CommandId::ReadMode,
             CommandId::FocusMode,
+            CommandId::VerticalRuler,
+            CommandId::WordCountDialog,
+            CommandId::FontParagraphDialog,
         ] {
             assert_eq!(command_availability(id, state), Availability::Enabled, "{id:?}");
         }
@@ -703,8 +737,10 @@ mod tests {
             (CommandId::InsertToc, "P4c"),
             (CommandId::ReviewComments, "P4c"),
             (CommandId::TableDesign, "P4c"),
-            (CommandId::OutlineView, "P4c2"),
-            (CommandId::DraftView, "P4c2"),
+            (CommandId::OutlineView, "P4c3"),
+            (CommandId::DraftView, "P4c3"),
+            (CommandId::PageGaps, "total page count"),
+            (CommandId::GoToPage, "GoToPage"),
         ] {
             assert!(matches!(command_availability(id, state), Availability::Disabled(reason) if reason.contains(needle)), "{id:?}");
             assert!(command_tooltip(id, state).contains(needle), "{id:?}: {}", command_tooltip(id, state));

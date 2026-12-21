@@ -76,6 +76,12 @@ mod tests {
         assert_eq!(t("Outline View"), "Dạng xem Dàn ý");
         assert_eq!(t("Draft View"), "Dạng xem Nháp");
         assert_eq!(t("Exit Focus"), "Thoát Tiêu điểm");
+        assert_eq!(t("Vertical Ruler"), "Thước dọc");
+        assert_eq!(t("Word Count"), "Đếm từ");
+        assert_eq!(t("Font and Paragraph…"), "Phông chữ và Đoạn…");
+        assert_eq!(t("Page Gaps"), "Khoảng cách trang");
+        assert_eq!(t("Go To Page"), "Đi tới trang");
+        assert_eq!(t("Page Navigation"), "Điều hướng trang");
         assert!(set_language("en"));
     }
 }

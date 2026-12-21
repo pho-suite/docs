@@ -76,7 +76,14 @@ AutoSave indicator/toggle propagated to session engine and gating SourceChanged 
 AutoSave claim),
 Options Proofing (truthful disabled/no network)/Customize Ribbon (hide non-Home tabs, persisted)/
 Trust Center (local security info), Advanced/Add-ins disabled with reasons, and Read Mode/Focus
-views (read-only canvas/chrome or hidden chrome editable; Outline/Draft/Web/Split disabled P4c2).
+views (read-only canvas/chrome or hidden chrome editable; Outline/Draft/Web/Split disabled P4c3).
+P4 slice c2 local adds the vertical ruler from page-height geometry, selection mini toolbar
+(Bold/Italic/Underline/Copy/Cut when LOK emits nonempty TEXT_SELECTION + caret; Copy only in Read
+Mode), plain-text Paste options (rich HTML/RTF still R3-blocked), Word Count dialog from real
+local stats, and a basic Font/Paragraph dialog with verified controls and disabled blockers for
+FontHeight/first-right indent/separate spacing/At least; Page Gaps and Go To Page stay disabled
+with blockers (no total page count/per-page geometry; GoToPage probe no effect); final P4c2
+parity checklist and P4c3 split recorded in UI-PLAN.
 Remaining debt/blockers: placement restore
 (`Store::in_memory`, upstream R3), blocked LOK dialog-only page Margins, Link/Hyperlink and
 document metadata Properties, absolute FontHeight, first-line/right indent, separate paragraph
