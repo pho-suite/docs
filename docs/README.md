@@ -19,8 +19,8 @@
 | R3 rich clipboard memo | [R3-RICH-CLIPBOARD.vi.md](R3-RICH-CLIPBOARD.vi.md) | [R3-RICH-CLIPBOARD.en.md](R3-RICH-CLIPBOARD.en.md) | Proposed R3 decision memo for sanitized rich HTML/RTF clipboard (docs only, no dependency) |
 | Performance & a11y baseline | [PERF.vi.md](PERF.vi.md) | [PERF.en.md](PERF.en.md) | Measured cached-LO/UI headless baseline, proposed budgets, a11y checklist |
 | Visual polish (P5d) | [DESIGN-POLISH.vi.md](DESIGN-POLISH.vi.md) | [DESIGN-POLISH.en.md](DESIGN-POLISH.en.md) | Clean-room visual parity spec, detail/flow audit, fixed reference capture protocol, light/dark screenshots index ([images/visual-polish/README.md](images/visual-polish/README.md)) |
-| Backend decision | [BACKEND-DECISION.vi.md](BACKEND-DECISION.vi.md) | [BACKEND-DECISION.en.md](BACKEND-DECISION.en.md) | Owner decision memo + bounded spike plan: LOK/UNO upgrade vs pinned subset vs own model for References/Review/contextual/Styles/margins/print |
-| Fidelity corpus | — | [fixtures/doc-fidelity/README.md](../fixtures/doc-fidelity/README.md) | P0.1 original DOCX/ODT/RTF/TXT corpus, manifest, golden pages and `scripts/fidelity-check.py` harness |
+| Backend decision | [BACKEND-DECISION.vi.md](BACKEND-DECISION.vi.md) | [BACKEND-DECISION.en.md](BACKEND-DECISION.en.md) | Owner decision recorded 2026-12-21: Option A bounded LOK/UNO spike (2–3 days, Linux-first) + scope exclusions + R3 boundaries for References/Review/contextual/Styles/margins/print |
+| Fidelity corpus | [README.vi.md](../fixtures/doc-fidelity/README.vi.md) | [README.md](../fixtures/doc-fidelity/README.md) | P0.1 original DOCX/ODT/RTF/TXT corpus, manifest, golden pages and `scripts/fidelity-check.py` harness |
 
 Security reporting policy: [`SECURITY.md`](../SECURITY.md) (English).
 

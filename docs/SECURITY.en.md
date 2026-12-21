@@ -364,4 +364,14 @@ document files are never overwritten; no new dependency/pin/workflow/CI change (
 is R3); no P0 legal/TDF claim. Tests: harness negative PASS + 12/12 fixture round-trips, existing
 103 workspace tests and `./scripts/security-check.sh` remain green.
 
+
+**Backend decision A security note (2026-12-21):** the owner selected a bounded 2–3 day Linux-first
+spike (separate `spike/uno-backend` branch, never merged, no production pin/dependency/workflow
+change) for a LOK upgrade/patch or allowlisted local UNO worker. Any spike prototype must stay
+local/headless, use no network sockets (local pipe only if later approved), keep Landlock/seccomp/
+profile hardening/allowlist/size caps/negative tests, and record license/SBOM deltas; production
+adoption requires a separate approved R3 PR and still-open P0 legal/TDF disposition. Cloud/account/
+OneDrive/SharePoint/Copilot, Mail Merge, Macros/VBA and Add-ins are out of v1; native picker/rich
+clipboard/CI wiring remain separate unapproved R3 items.
+
 Update this section after every review and at the quarterly review.

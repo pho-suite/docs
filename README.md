@@ -23,7 +23,7 @@ Process: [Secure SDLC and AgentDLC](docs/SECURE-SDLC.en.md) ([Tiếng Việt](do
 Docs map: [docs/README.md](docs/README.md). Naming record: [docs/feature-names.md](docs/feature-names.md).
 Performance/a11y baseline: [docs/PERF.en.md](docs/PERF.en.md) ([Tiếng Việt](docs/PERF.vi.md)).
 Visual polish + fixed reference protocol: [docs/DESIGN-POLISH.en.md](docs/DESIGN-POLISH.en.md).
-Backend decision memo: [docs/BACKEND-DECISION.en.md](docs/BACKEND-DECISION.en.md).
+Backend decision (Option A bounded spike, recorded 2026-12-21): [docs/BACKEND-DECISION.en.md](docs/BACKEND-DECISION.en.md).
 Fidelity corpus harness: `python3 scripts/fidelity-check.py` ([README](fixtures/doc-fidelity/README.md)).
 Security policy: [SECURITY.md](SECURITY.md).
 

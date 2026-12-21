@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [BACKEND-DECISION.vi.md](BACKEND-DECISION.vi.md)
 
-**Updated:** 2026-12-21. **Status:** decision memo + bounded spike plan (docs only; no code, database, dependency, machine or pin change in this change). **No option is selected here; the owner decides.**
+**Updated:** 2026-12-21. **Status:** decision memo + bounded spike plan, **Owner decision recorded 2026-12-21: Option A selected** (bounded spike first; Linux-first; no production pin/dependency/workflow change in this PR).
 
 ## 1. Why a decision is needed
 
@@ -57,17 +57,32 @@ spike A, timebox it (suggested 2–3 working days) and record results before cha
    tests + fixture evidence + licence/security review; otherwise record the capability as unsupported and
    fall back to B (truthful disabled UI, no fake active controls). No silent scope expansion.
 
-## 4. Decision needed from owner (not made by agents)
+## 4. Owner decision (recorded 2026-12-21) and R3 boundaries
 
-- Choose **A (bounded spike, then adopt if gates pass)** vs **B (keep pinned LOK, scope out permanent
-  blockers)** vs **C (own model, large investment)**.
-- For A, approve whether changing the LO pin/adding a UNO worker is acceptable in a separate R3 change,
-  and whether macOS/Windows runtime work is in scope for the same milestone.
-- Approve or leave out-of-scope permanently: cloud/account/OneDrive/Copilot/Mail Merge/Macros/Add-ins
-  (default out-of-scope per product boundary; local-only equivalents or disabled reasons).
-- R3 approvals needed before any implementation: dependency/pin change, workflow/CI change (e.g. wiring
-  the fidelity harness into CI), native picker (already a separate memo), and later native print/rich
-  clipboard if pursued.
+**Decided by owner (2026-12-21), based on this memo's recommendation:**
 
-Until a decision is recorded, the repository keeps pinned LOK, existing truthful disabled reasons, and
-the P0.1 fixture harness results; no Word-parity completion is claimed.
+- **Option A selected:** run a bounded **2–3 working day** backend spike, **Linux-first**, evaluating a
+  LibreOffice/LOK upgrade/patch or an allowlisted local UNO worker to unlock References, Review,
+  contextual tabs, Styles manage, margins/link/indents/FontHeight, print and pagination/page count.
+  Adopt a capability only if it passes security/sandbox, license/SBOM, negative tests and fixture
+  evidence gates; otherwise keep it unsupported/disabled with truthful reasons. **Option B is the
+  fallback; Option C (own document model) is not selected.**
+- **No production pin/dependency/workflow change during the spike.** The spike runs on a separate
+  branch/worktree (`spike/uno-backend`), never merged into main, and uses local cached runtime (or
+  external trial artifacts kept outside the repo with source/hash/license recorded). Any later LO pin
+  update, dependency, UNO worker component or workflow/CI change is a **separate R3 PR with human
+  approval**.
+- **Definitively out of scope for v1:** cloud/account/OneDrive/SharePoint/Copilot, Mail Merge, Macros/VBA
+  and Add-ins (keep local equivalents or truthful disabled reasons; never fake active controls).
+- **Still separate unapproved R3 items under this decision:** native file picker, rich HTML/RTF clipboard
+  and CI workflow wiring (including the fidelity harness); this decision does not approve them.
+- **Spike deliverables:** `docs/BACKEND-SPIKE.en.md` / `.vi.md` with an actual capability matrix probe
+  (per workflow: API, headless/non-interactive result, saved ODT/DOCX/PDF fixture evidence,
+  PASS/FAIL/UNKNOWN), sandbox/isolation assessment, license/SBOM delta, 3-OS cost, and an explicit
+  adopt/not-adopt + R3 plan; probe logs/code live only in the spike branch. If network/tool access is
+  blocked, record it and probe what the cached runtime allows. No Word-parity completion is claimed and
+  no P5c work is opened.
+
+**Baseline retained until the spike concludes:** pinned LOK 26.8.3.1 (build
+`861effc5289d539f15c4c18d1ba8579ffd78728b`), truthful disabled reasons, and the P0.1 fixture harness
+results (12/12 pass).

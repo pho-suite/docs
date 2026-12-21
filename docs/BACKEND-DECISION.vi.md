@@ -2,7 +2,7 @@
 
 **English:** [BACKEND-DECISION.en.md](BACKEND-DECISION.en.md)
 
-**Cập nhật:** 2026-12-21. **Trạng thái:** memo quyết định + kế hoạch spike có giới hạn (chỉ docs; không thêm code, database, dependency, máy mới hay đổi pin trong thay đổi này). **Không chọn phương án nào ở đây; chủ dự án quyết định.**
+**Cập nhật:** 2026-12-21. **Trạng thái:** memo quyết định + kế hoạch spike có giới hạn, **chủ dự án đã ghi nhận quyết định 2026-12-21: chọn Phương án A** (spike có giới hạn trước; ưu tiên Linux; không đổi pin/dependency/workflow production trong PR này).
 
 ## 1. Vì sao cần quyết định
 
@@ -52,13 +52,28 @@ Memo này không thêm máy mới, tải mạng, dependency hay đổi pin. Nế
    review license/bảo mật; nếu không, ghi năng lực unsupported và quay về B (UI disabled trung thực, không fake control active).
    Không tự mở rộng phạm vi âm thầm.
 
-## 4. Quyết định cần chủ dự án (agent không tự quyết)
+## 4. Quyết định của chủ dự án (ghi nhận 2026-12-21) và ranh giới R3
 
-- Chọn **A (spike có giới hạn, nhận nếu qua gate)** vs **B (giữ LOK pinned, scope-out blocker cố định)** vs **C (tự model, đầu tư lớn)**.
-- Với A, duyệt có chấp nhận đổi pin LO/thêm UNO worker trong thay đổi R3 riêng không, và runtime macOS/Windows có trong cùng milestone không.
-- Duyệt hoặc loại hẳn khỏi phạm vi: cloud/account/OneDrive/Copilot/Mail Merge/Macros/Add-ins (mặc định ngoài phạm vi theo biên sản phẩm;
-  chỉ tương đương local hoặc disabled kèm lý do).
-- Phê duyệt R3 trước mọi triển khai: đổi dependency/pin, đổi workflow/CI (vd nối fidelity harness vào CI), native picker (đã có memo riêng),
-  và sau này native print/rich clipboard nếu làm.
+**Chủ dự án quyết định (2026-12-21), theo đề xuất của memo:**
 
-Tới khi có quyết định được ghi, repo giữ LOK pinned, lý do disabled trung thực hiện tại và kết quả harness P0.1; không claim hoàn thành parity Word.
+- **Chọn Phương án A:** chạy spike backend có giới hạn **2–3 ngày làm việc**, **ưu tiên Linux**, đánh giá nâng cấp/vá
+  LibreOffice/LOK hoặc UNO worker allowlist local để mở References, Review, contextual tab, quản lý Styles,
+  lề/link/thụt lề/FontHeight, in và phân trang/page count. Chỉ nhận năng lực nếu qua gate bảo mật/sandbox,
+  license/SBOM, test negative và bằng chứng fixture; nếu không thì giữ unsupported/disabled kèm lý do trung thực.
+  **Phương án B là dự phòng; Phương án C (tự model tài liệu) không được chọn.**
+- **Không đổi pin/dependency/workflow production trong spike.** Spike chạy ở branch/worktree riêng
+  (`spike/uno-backend`), không merge vào main, dùng runtime cache local (hoặc artifact thử nghiệm ngoài repo có ghi
+  nguồn/hash/license). Mọi lần đổi pin LO, dependency, thành phần UNO worker hay workflow/CI sau này là **PR R3 riêng
+  có người duyệt**.
+- **Loại hẳn khỏi v1:** cloud/account/OneDrive/SharePoint/Copilot, Mail Merge, Macros/VBA và Add-ins (giữ tương đương
+  local hoặc disabled kèm lý do trung thực; không fake control active).
+- **Vẫn là R3 riêng chưa duyệt trong quyết định này:** native file picker, rich HTML/RTF clipboard và nối workflow/CI
+  (gồm fidelity harness).
+- **Deliverable spike:** `docs/BACKEND-SPIKE.en.md` / `.vi.md` với ma trận probe năng lực thật (từng workflow: API,
+  kết quả headless/non-interactive, bằng chứng fixture ODT/DOCX/PDF đã lưu, PASS/FAIL/UNKNOWN), đánh giá sandbox/cô lập,
+  chênh lệch license/SBOM, chi phí 3 OS, và đề xuất adopt/not-adopt + kế hoạch R3 rõ ràng; log/code probe chỉ nằm trong
+  branch spike. Nếu mạng/công cụ bị chặn, ghi rõ và probe những gì runtime cache làm được. Không claim hoàn thành parity
+  Word và không mở việc P5c.
+
+**Baseline giữ tới khi spike kết luận:** LOK pinned 26.8.3.1 (build
+`861effc5289d539f15c4c18d1ba8579ffd78728b`), lý do disabled trung thực và kết quả harness P0.1 (12/12 pass).

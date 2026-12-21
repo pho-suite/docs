@@ -629,9 +629,15 @@ Script chụp: `scripts/capture-word-reference.ps1` (chỉ máy tham chiếu); s
 
 ### 8.4 Quyết định backend và blocker
 
-Lựa chọn backend (A: spike LOK/UNO có giới hạn, B: giữ LOK pinned tập con, C: tự model) là quyết định của chủ dự án,
-ghi ở [BACKEND-DECISION.vi.md](BACKEND-DECISION.vi.md) ([en](BACKEND-DECISION.en.md)); chưa chọn phương án nào và plan
-không thêm code/dependency/máy/workflow. Tới khi có quyết định và gate qua, LOK pinned 26.8.3.1 vẫn giữ, workflow nâng cao
-disabled kèm lý do, blocker pháp lý/TDF P0 vẫn để sau (không claim hoàn thành P0/P5). Thứ tự thực hiện: đóng băng giao thức
-tham chiếu + bằng chứng mới → bộ P0.1 (baseline xong) → spike backend A có giới hạn → canvas nhiều trang → quyết định R3
-được duyệt → thị giác vòng 2 → 3 OS/pháp lý → P2.
+**Chủ dự án đã ghi nhận quyết định 2026-12-21** ([BACKEND-DECISION.vi.md](BACKEND-DECISION.vi.md),
+[en](BACKEND-DECISION.en.md)): **chọn Phương án A** — spike **2–3 ngày làm việc, ưu tiên Linux** đánh giá nâng cấp/vá LOK
+hoặc UNO worker allowlist local cho References/Review/contextual/Styles/lề/link/in/phân trang; chỉ nhận nếu qua gate
+bảo mật/license/negative test/fixture, nếu không giữ unsupported/disabled (Phương án B dự phòng; Phương án C tự model
+không chọn). Không đổi pin/dependency/workflow production trong spike; spike chạy ở branch/worktree riêng
+`spike/uno-backend` (không merge, deliverable `docs/BACKEND-SPIKE.en/vi.md` + bằng chứng); mọi thay đổi pin/UNO/R3 sau
+này là PR riêng được duyệt. **Loại hẳn khỏi v1:** cloud/account/OneDrive/SharePoint/Copilot, Mail Merge, Macros/VBA,
+Add-ins (tương đương local hoặc disabled kèm lý do trung thực, không fake). Native picker, rich clipboard và workflow CI
+vẫn là R3 riêng chưa duyệt. Tới khi spike kết luận, LOK pinned 26.8.3.1 vẫn giữ, workflow nâng cao disabled kèm lý do,
+blocker pháp lý/TDF P0 vẫn để sau (không claim hoàn thành P0/P5). Thứ tự: đóng băng giao thức tham chiếu + bằng chứng
+mới → bộ P0.1 (baseline xong) → spike backend A → canvas nhiều trang → quyết định R3 được duyệt → thị giác vòng 2 →
+3 OS/pháp lý → P2.

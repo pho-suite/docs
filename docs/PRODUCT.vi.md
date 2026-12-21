@@ -27,9 +27,10 @@ rộng, A4 lề mặc định) và tolerance đo/duyệt; chi tiết ở [UI-PLA
 [DESIGN-POLISH.vi.md](DESIGN-POLISH.vi.md) §7. Hiện **chưa ngang 1:1**: P5d cho shell theo phong cách Office nhất
 quán và 90 ảnh app sáng/tối, baseline fidelity P0.1 (12 file fixture gốc / 5 nhóm) pass, nhưng fidelity/phân trang
 DOCX phức tạp, References, Review, contextual tab, quản lý Styles, lề, in ra máy in và native picker vẫn chưa
-chứng minh hoặc bị blocker. Chưa chụp baseline Word cố định. Quyết định backend là của chủ dự án trong
-[BACKEND-DECISION.vi.md](BACKEND-DECISION.vi.md); không fake tính năng active, blocker pháp lý/TDF P0 vẫn để sau
-(không claim hoàn thành P0/P5).
+chứng minh hoặc bị blocker. Chưa chụp baseline Word cố định. Chủ dự án quyết định (2026-12-21) **Phương án A**: spike backend có giới hạn 2–3 ngày
+làm việc ưu tiên Linux cho năng lực LOK/UNO ([BACKEND-DECISION.vi.md](BACKEND-DECISION.vi.md)); không đổi pin/dependency
+production trong spike và không claim hoàn thành parity Word. Không fake tính năng active, blocker pháp lý/TDF P0 vẫn
+để sau (không claim hoàn thành P0/P5).
 
 ## 2. Giao diện và trải nghiệm (dự kiến, có đường nguyên mẫu P2 3b/3c + P3 a/b/c + P4a)
 
@@ -102,10 +103,10 @@ Linux và smoke 3 OS; đề xuất P4 gate chấp nhận kèm blocker/debt đã 
 ## 4. Ngoài phạm vi (đã chốt / mặc định trừ khi chủ dự án mở lại)
 
 - Cộng tác realtime, cloud/lịch sử chia sẻ, tài khoản, OneDrive/SharePoint sync, Copilot và cloud AI khác,
-  Add-ins store; mặc định ngoài phạm vi trừ khi chủ dự án ghi quyết định phạm vi riêng. Chỉ tương đương local
-  hoặc disabled kèm lý do trung thực.
-- Macro/VBA/extension; chạy script nhúng.
-- Bản web/mobile; Mail Merge.
+  Add-ins store — **loại hẳn khỏi v1 (quyết định chủ dự án 2026-12-21)**. Chỉ tương đương local hoặc disabled
+  kèm lý do trung thực; không fake control active.
+- Macro/VBA/extension; chạy script nhúng — **loại khỏi v1 (2026-12-21)**.
+- Bản web/mobile; Mail Merge — **loại khỏi v1 (2026-12-21)**.
 - AI trong v1 (mở lại sau qua `craft-ai-core` nếu có scope mới).
 - Telemetry, auto-update, tự tải external link/đối tượng nhúng khi mở tài liệu.
 - Nhiều tiến trình UI cùng lúc.

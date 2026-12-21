@@ -108,7 +108,7 @@ frame/RSS budget is claimed and release/3-OS visual/perf re-measure remains P5c.
 
 ## 7. P0.1 fidelity corpus baseline (2026-12-21)
 
-- Command: `python3 scripts/fidelity-check.py` against the cached LibreOffice 26.8.3.1 runtime
+- Command: `python3 scripts/fidelity-check.py` (requires Pillow for the golden pixel gate; missing Pillow fails preflight) against the cached LibreOffice 26.8.3.1 runtime
   (`861effc5289d539f15c4c18d1ba8579ffd78728b`) and debug/ASan cached bridge; local-only artifacts
   in `target/fidelity/` + `report.json`; golden page PNGs in `fixtures/doc-fidelity/golden/`.
 - Result: negative tests PASS; **12/12 fixture entries pass** (5 groups: basic-text DOCX/ODT/RTF/TXT,

@@ -41,10 +41,12 @@
           "Second paragraph",
           "Symbols:"
         ],
-        "structure_tokens": [
-          "w:tab",
-          "w:br"
-        ],
+        "structure_tokens": {
+          "document": [
+            "w:tab",
+            "w:br"
+          ]
+        },
         "known_loss": [],
         "golden": {
           "pages": 1,
@@ -76,10 +78,12 @@
           "Second paragraph",
           "Symbols:"
         ],
-        "structure_tokens": [
-          "text:tab",
-          "text:line-break"
-        ],
+        "structure_tokens": {
+          "document": [
+            "text:tab",
+            "text:line-break"
+          ]
+        },
         "known_loss": [],
         "golden": {
           "pages": 1,
@@ -111,10 +115,12 @@
           "Second paragraph",
           "Symbols:"
         ],
-        "structure_tokens": [
-          "\\tab",
-          "\\line"
-        ],
+        "structure_tokens": {
+          "file": [
+            "\\tab",
+            "\\line"
+          ]
+        },
         "known_loss": [],
         "golden": {
           "pages": 1,
@@ -143,7 +149,7 @@
           "Second paragraph",
           "Symbols:"
         ],
-        "structure_tokens": [],
+        "structure_tokens": {},
         "known_loss": [],
         "golden": {
           "pages": 1,
@@ -173,14 +179,24 @@
           "PHO Strong",
           "Section heading two"
         ],
-        "structure_tokens": [
-          "PHOSubtitle",
-          "PHOStrong",
-          "Heading1",
-          "Heading2",
-          "Title",
-          "Subtitle"
-        ],
+        "structure_tokens": {
+          "document": [
+            "PHOSubtitle",
+            "PHOStrong",
+            "Heading1",
+            "Heading2",
+            "Title",
+            "Subtitle"
+          ],
+          "styles": [
+            "PHOSubtitle",
+            "PHOStrong",
+            "Heading1",
+            "Heading2",
+            "Title",
+            "Subtitle"
+          ]
+        },
         "known_loss": [],
         "golden": {
           "pages": 1,
@@ -210,12 +226,20 @@
           "PHO Strong",
           "Section heading two"
         ],
-        "structure_tokens": [
-          "PHO_20_Subtitle",
-          "PHO_20_Strong",
-          "Heading_20_1",
-          "Heading_20_2"
-        ],
+        "structure_tokens": {
+          "document": [
+            "PHO_20_Subtitle",
+            "PHO_20_Strong",
+            "Heading_20_1",
+            "Heading_20_2"
+          ],
+          "styles": [
+            "PHO_20_Subtitle",
+            "PHO_20_Strong",
+            "Heading_20_1",
+            "Heading_20_2"
+          ]
+        },
         "known_loss": [],
         "golden": {
           "pages": 1,
@@ -245,12 +269,16 @@
           "Nested bullet",
           "Second bullet"
         ],
-        "structure_tokens": [
-          "w:numPr",
-          "w:numId",
-          "w:ilvl",
-          "w:numbering"
-        ],
+        "structure_tokens": {
+          "document": [
+            "w:numPr",
+            "w:numId",
+            "w:ilvl"
+          ],
+          "numbering": [
+            "w:numbering"
+          ]
+        },
         "known_loss": [],
         "golden": {
           "pages": 1,
@@ -280,11 +308,15 @@
           "Nested bullet",
           "Second bullet"
         ],
-        "structure_tokens": [
-          "text:list",
-          "text:list-item",
-          "text:list-style"
-        ],
+        "structure_tokens": {
+          "document": [
+            "text:list",
+            "text:list-item"
+          ],
+          "styles": [
+            "text:list-style"
+          ]
+        },
         "known_loss": [],
         "golden": {
           "pages": 1,
@@ -317,13 +349,15 @@
           "Cell B3",
           "Paragraph after table"
         ],
-        "structure_tokens": [
-          "w:tbl",
-          "w:gridSpan",
-          "w:tblHeader",
-          "w:shd",
-          "w:tblLayout"
-        ],
+        "structure_tokens": {
+          "document": [
+            "w:tbl",
+            "w:gridSpan",
+            "w:tblHeader",
+            "w:shd",
+            "w:tblLayout"
+          ]
+        },
         "known_loss": [],
         "golden": {
           "pages": 1,
@@ -356,12 +390,14 @@
           "Cell B3",
           "Paragraph after table"
         ],
-        "structure_tokens": [
-          "table:table",
-          "number-columns-spanned",
-          "table:table-header-rows",
-          "table:table-cell"
-        ],
+        "structure_tokens": {
+          "document": [
+            "table:table",
+            "number-columns-spanned",
+            "table:table-header-rows",
+            "table:table-cell"
+          ]
+        },
         "known_loss": [],
         "golden": {
           "pages": 1,
@@ -392,11 +428,13 @@
           "Second page content",
           "Explicit page break"
         ],
-        "structure_tokens": [
-          "w:orient=\"landscape\"",
-          "w:pgSz",
-          "w:pgMar"
-        ],
+        "structure_tokens": {
+          "document": [
+            "w:orient=\"landscape\"",
+            "w:pgSz",
+            "w:pgMar"
+          ]
+        },
         "known_loss": [],
         "golden": {
           "pages": 3,
@@ -429,11 +467,15 @@
           "Second page content",
           "Explicit page break"
         ],
-        "structure_tokens": [
-          "landscape",
-          "break-before",
-          "page-layout"
-        ],
+        "structure_tokens": {
+          "document": [
+            "landscape",
+            "break-before"
+          ],
+          "styles": [
+            "page-layout"
+          ]
+        },
         "known_loss": [],
         "golden": {
           "pages": 3,

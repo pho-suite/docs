@@ -272,11 +272,14 @@ The architecture keeps the existing Rust/egui shell + C++ LOK bridge + engine/su
 split the `shell.rs` monolith into focused modules (chrome/ribbon/backstage/canvas/status/panes/
 dialogs) while keeping the command registry as source of truth; introduce an explicit document
 interface at the engine/UI boundary for pages/geometry, selection context, styles/headings and
-object selection; and add a document fidelity regression layer. Backend capability choice for
-References/Review/contextual tabs/Styles manage/margins/print is **not selected**: compare
-[BACKEND-DECISION.en.md](BACKEND-DECISION.en.md) (A bounded LOK/UNO spike, B pinned subset, C own
-model; owner decides). Pinned LOK 26.8.3.1 remains until an approved R3 change and passing sandbox/
-allowlist/fixture gates.
+object selection; and add a document fidelity regression layer. **Owner decision 2026-12-21:** Option A selected — a bounded 2–3 working-day Linux-first spike of a LOK
+upgrade/patch or allowlisted UNO worker in separate branch `spike/uno-backend` (never merged; deliverable
+`docs/BACKEND-SPIKE.en/vi.md` + evidence), adopting only after sandbox/license/negative/fixture gates;
+B is fallback and C not selected. Pinned LOK 26.8.3.1 remains during the spike, no production pin/
+dependency/workflow change is approved, and any later change is a separate R3 PR
+([BACKEND-DECISION.en.md](BACKEND-DECISION.en.md)). Cloud/account/OneDrive/SharePoint/Copilot, Mail
+Merge, Macros/VBA and Add-ins are definitively out of v1; native picker/rich clipboard/CI remain
+separate unapproved R3 items.
 
 P0.1 fidelity harness architecture: `fixtures/doc-fidelity/` (12 original files, 5 groups +
 manifest + 16 golden page PNGs) and `scripts/fidelity-check.py` drive the cached C++ bridge over

@@ -257,9 +257,12 @@ Kiến trúc giữ shell Rust/egui + bridge LOK C++ + engine/supervisor hiện c
 và thêm lớp có giới hạn trước khi mô phỏng thị giác: tách monolith `shell.rs` thành module (chrome/ribbon/backstage/
 canvas/status/panes/dialogs) nhưng giữ command registry là nguồn sự thật; thêm interface tài liệu tường minh ở biên
 engine/UI cho trang/geometry, selection context, style/heading và chọn đối tượng; thêm lớp hồi quy fidelity tài liệu.
-Lựa chọn backend cho References/Review/contextual tabs/Styles manage/margins/print **chưa chốt**: xem
-[BACKEND-DECISION.vi.md](BACKEND-DECISION.vi.md) (A spike LOK/UNO có giới hạn, B tập con pinned, C tự model; chủ dự
-án quyết định). LOK pinned 26.8.3.1 giữ nguyên tới khi có thay đổi R3 được duyệt và qua gate sandbox/allowlist/fixture.
+**Chủ dự án quyết định 2026-12-21:** chọn Phương án A — spike 2–3 ngày ưu tiên Linux về nâng cấp/vá LOK hoặc UNO worker
+allowlist ở branch riêng `spike/uno-backend` (không merge; deliverable `docs/BACKEND-SPIKE.en/vi.md` + bằng chứng), chỉ
+nhận sau gate sandbox/license/negative/fixture; B là dự phòng, C không chọn. LOK pinned 26.8.3.1 giữ nguyên trong spike,
+không duyệt đổi pin/dependency/workflow production, mọi thay đổi sau là PR R3 riêng
+([BACKEND-DECISION.vi.md](BACKEND-DECISION.vi.md)). Cloud/account/OneDrive/SharePoint/Copilot, Mail Merge, Macros/VBA và
+Add-ins bị loại hẳn khỏi v1; native picker/rich clipboard/CI vẫn là R3 riêng chưa duyệt.
 
 Kiến trúc harness fidelity P0.1: `fixtures/doc-fidelity/` (12 file gốc, 5 nhóm + manifest + 16 PNG golden) và
 `scripts/fidelity-check.py` điều khiển bridge C++ cache qua stdio giống app (session/profile cô lập, bắt buộc sandbox

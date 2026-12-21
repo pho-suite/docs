@@ -276,4 +276,12 @@ công cụ tay trên máy Windows, validate slug, không thực thi nội dung t
 dependency/pin/workflow/CI mới (nối CI sau là R3); không claim pháp lý/TDF P0. Test: negative harness PASS +
 12/12 round-trip fixture, 103 test workspace hiện có và `./scripts/security-check.sh` vẫn xanh.
 
+
+**Ghi chú bảo mật quyết định backend A (2026-12-21):** chủ dự án chọn spike 2–3 ngày ưu tiên Linux (branch riêng
+`spike/uno-backend`, không merge, không đổi pin/dependency/workflow production) cho nâng cấp/vá LOK hoặc UNO worker
+allowlist local. Prototype spike phải giữ local/headless, không socket mạng (chỉ local pipe nếu sau này được duyệt), giữ
+Landlock/seccomp/profile hardening/allowlist/size cap/test negative và ghi chênh lệch license/SBOM; đưa vào production cần
+PR R3 riêng được duyệt và vẫn xử lý blocker pháp lý/TDF P0. Cloud/account/OneDrive/SharePoint/Copilot, Mail Merge,
+Macros/VBA và Add-ins bị loại khỏi v1; native picker/rich clipboard/CI vẫn là R3 riêng chưa duyệt.
+
 Cập nhật mục này sau mỗi đợt review và ở rà soát hàng quý.

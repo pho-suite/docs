@@ -27,6 +27,47 @@ ALLOWED_FORMATS = {"docx", "odt", "rtf", "txt"}
 FIXTURE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 EDIT_MARKER = "PHOEDIT"
+ALLOWED_PARTS = {
+    "docx": {"document", "styles", "numbering"},
+    "odt": {"document", "styles"},
+    "rtf": {"file"},
+    "txt": {"file"},
+}
+HARD_FAILURES = {
+    "source_unchanged",
+    "reopen_document_opened",
+    "reopen_has_marker",
+    "reopen_text_markers",
+    "edited_marker_present",
+    "undo_marker_removed",
+}
+
+def require_pillow():
+    try:
+        import PIL  # noqa: F401
+        from PIL import Image, ImageChops, ImageStat  # noqa: F401
+    except Exception as error:
+        raise RuntimeError(f"Pillow is required for the golden pixel gate: {error}") from error
+
+def classify_status(expected, failures):
+    """Classify fixture status from expected manifest metadata and failed check names.
+
+    - Hard integrity failures always corrupt, even if a manifest tries to list them as known loss.
+    - Unexpected failures always fail; known-loss only covers explicitly listed check names.
+    - unsupported is skipped before running (non-blocking, not claimed).
+    """
+    status = expected.get("status", "pass")
+    if status == "unsupported":
+        return "unsupported"
+    if any(failure in HARD_FAILURES for failure in failures):
+        return "corrupt"
+    allowed = set(expected.get("known_loss", [])) if status == "known-loss" else set()
+    unexpected = [failure for failure in failures if failure not in allowed]
+    if unexpected:
+        return "fail"
+    if failures:
+        return "known-loss"
+    return "pass" if status == "pass" else ("corrupt" if status == "corrupt" else "pass")
 
 def read_exact(fd, count, deadline):
     data = b""
@@ -177,8 +218,26 @@ def validate_entry(entry, root, seen):
         return f"invalid sha256 for {fid}.{fmt}"
     if not isinstance(entry["constructs"], list) or not all(isinstance(c, str) for c in entry["constructs"]):
         return f"invalid constructs for {fid}.{fmt}"
-    if not isinstance(entry["expected"], dict) or entry["expected"].get("status") not in ("pass", "known-loss", "unsupported", "corrupt"):
+    expected = entry["expected"]
+    if not isinstance(expected, dict) or expected.get("status") not in ("pass", "known-loss", "unsupported", "corrupt"):
         return f"invalid expected.status for {fid}.{fmt}"
+    if not isinstance(expected.get("text_markers"), list) or not all(isinstance(m, str) for m in expected["text_markers"]):
+        return f"invalid expected.text_markers for {fid}.{fmt}"
+    structure = expected.get("structure_tokens")
+    if not isinstance(structure, dict):
+        return f"expected.structure_tokens must be a part-scoped mapping for {fid}.{fmt}"
+    for part, tokens in structure.items():
+        if part not in ALLOWED_PARTS[fmt]:
+            return f"unknown structure part {part!r} for {fid}.{fmt}"
+        if not isinstance(tokens, list) or not all(isinstance(t, str) for t in tokens):
+            return f"invalid structure tokens for {fid}.{fmt} part {part}"
+    if not isinstance(expected.get("known_loss", []), list) or not all(isinstance(x, str) for x in expected.get("known_loss", [])):
+        return f"invalid expected.known_loss for {fid}.{fmt}"
+    golden = expected.get("golden", {})
+    if not isinstance(golden, dict) or not isinstance(golden.get("files", {}), dict):
+        return f"invalid expected.golden for {fid}.{fmt}"
+    if not all(isinstance(k, str) and isinstance(v, str) and SHA256_RE.fullmatch(v) for k, v in golden.get("files", {}).items()):
+        return f"invalid golden file hashes for {fid}.{fmt}"
     key = (fid, fmt)
     if key in seen:
         return f"duplicate fixture {fid}.{fmt}"
@@ -233,21 +292,50 @@ def extract_text(path, fmt):
             return text
         if fmt == "txt":
             return path.read_text(encoding="utf-8")
-        return path.read_bytes().decode("latin1", errors="replace")
+        return rtf_text(path.read_bytes().decode("latin1", errors="replace"))
     except Exception as error:
         raise RuntimeError(f"cannot extract {fmt} text from {path.name}: {error}") from error
 
-def structure_blob(path, fmt):
-    if fmt in ("docx", "odt"):
+def rtf_text(raw):
+    # Decode RTF escapes emitted by LibreOffice: \'hh hex bytes, \uN unicode with fallback,
+    # paragraph/tab controls; strip remaining controls/groups to approximate visible text.
+    text = re.sub(r"\\u(-?\d+)(?:\\'[0-9a-fA-F]{2}|[ ?])?", lambda m: chr(int(m.group(1)) % 65536), raw)
+    text = re.sub(r"\\'([0-9a-fA-F]{2})", lambda m: chr(int(m.group(1), 16)), text)
+    text = re.sub(r"\\par[d]?\b", "\n", text)
+    text = re.sub(r"\\tab\b", "\t", text)
+    text = re.sub(r"\\[a-zA-Z]+-?\d* ?", "", text)
+    return text.replace("{", "").replace("}", "")
+
+def structure_parts(path, fmt):
+    if fmt == "docx":
+        names = {"document": "word/document.xml", "styles": "word/styles.xml", "numbering": "word/numbering.xml"}
         with zipfile.ZipFile(path) as z:
-            if fmt == "docx":
-                names = [n for n in z.namelist() if n.startswith("word/") and n.endswith(".xml")]
-            else:
-                names = [n for n in ("content.xml", "styles.xml") if n in z.namelist()]
-            if not names:
-                raise RuntimeError(f"{fmt} output lacks XML parts")
-            return "\n".join(z.read(n).decode("utf-8", errors="replace") for n in names)
-    return path.read_bytes().decode("latin1" if fmt == "rtf" else "utf-8", errors="replace")
+            available = set(z.namelist())
+            parts = {part: z.read(name).decode("utf-8", errors="replace") for part, name in names.items() if name in available}
+        if "document" not in parts:
+            raise RuntimeError("docx output lacks word/document.xml")
+        return parts
+    if fmt == "odt":
+        names = {"document": "content.xml", "styles": "styles.xml"}
+        with zipfile.ZipFile(path) as z:
+            available = set(z.namelist())
+            parts = {part: z.read(name).decode("utf-8", errors="replace") for part, name in names.items() if name in available}
+        if "document" not in parts:
+            raise RuntimeError("odt output lacks content.xml")
+        return parts
+    return {"file": path.read_bytes().decode("latin1" if fmt == "rtf" else "utf-8", errors="replace")}
+
+def missing_structure_tokens(parts, mapping):
+    missing = []
+    for part, tokens in mapping.items():
+        blob = parts.get(part)
+        if blob is None:
+            missing.append(f"{part}:(missing_part)")
+            continue
+        for token in tokens:
+            if token not in blob:
+                missing.append(f"{part}:{token}")
+    return missing
 
 def normalize(text):
     return " ".join(text.split()).casefold()
@@ -287,8 +375,8 @@ def pdf_info(pdf_path):
 def image_diff(path_a, path_b):
     try:
         from PIL import Image, ImageChops, ImageStat
-    except Exception:
-        return {"status": "skipped_no_pillow"}
+    except Exception as error:
+        return {"status": "pillow_missing", "error": str(error)}
     a = Image.open(path_a).convert("RGB")
     b = Image.open(path_b).convert("RGB")
     if a.size != b.size:
@@ -296,15 +384,19 @@ def image_diff(path_a, path_b):
     diff = ImageChops.difference(a, b)
     stat = ImageStat.Stat(diff)
     mean_abs = sum(stat.mean) / 3.0
-    gray = diff.convert("L")
-    hist = gray.histogram()
+    r, g, b = diff.split()
+    hist = ImageChops.lighter(ImageChops.lighter(r, g), b).histogram()
     total = a.size[0] * a.size[1]
-    differing = sum(hist[17:])
-    return {"status": "compared", "mean_abs_diff_0_255": round(mean_abs, 3), "differing_pixel_percent": round(100.0 * differing / total, 3)}
+    differing = sum(hist[1:])
+    return {"status": "compared", "mean_abs_diff_0_255": round(mean_abs, 3), "differing_pixel_percent": round(100.0 * differing / total, 4)}
 
 def run_negative_tests(bridge_bin, lo_program, fixtures_dir, tmp):
-    # Manifest path/symlink/hash/duplicate validation must fail closed.
-    base = {"fixture_id": "safe", "format": "txt", "path": "safe.txt", "constructs": ["plain-text"], "license": "MIT", "sha256": "0" * 64, "expected": {"status": "pass"}}
+    # Manifest path/symlink/hash/duplicate/part-scope validation must fail closed.
+    base = {
+        "fixture_id": "safe", "format": "txt", "path": "safe.txt", "constructs": ["plain-text"],
+        "license": "MIT", "sha256": "0" * 64,
+        "expected": {"status": "pass", "text_markers": ["safe"], "structure_tokens": {}, "known_loss": [], "golden": {"pages": 0, "files": {}}},
+    }
     neg_dir = tmp / "negative-fixtures"
     neg_dir.mkdir()
     (neg_dir / "safe.txt").write_text("safe\n", encoding="utf-8")
@@ -315,11 +407,12 @@ def run_negative_tests(bridge_bin, lo_program, fixtures_dir, tmp):
         ("wrong extension", dict(good, format="docx")),
         ("bad format", dict(good, format="zip")),
         ("sha mismatch", dict(good, sha256="0" * 64)),
-        ("bad expected status", dict(good, expected={"status": "maybe"})),
+        ("bad expected status", dict(good, expected=dict(good["expected"], status="maybe"))),
+        ("unscoped tokens", dict(good, expected=dict(good["expected"], structure_tokens=["w:tab"]))),
+        ("unknown part", dict(good, expected=dict(good["expected"], structure_tokens={"styles": ["w:tab"]}))),
     ]
     for name, entry in cases:
-        seen = set()
-        err = validate_entry(entry, neg_dir, seen)
+        err = validate_entry(entry, neg_dir, set())
         if not err:
             raise RuntimeError(f"negative manifest case accepted: {name}")
     if validate_entry(good, neg_dir, set()) is not None:
@@ -329,11 +422,48 @@ def run_negative_tests(bridge_bin, lo_program, fixtures_dir, tmp):
     link = neg_dir / "linked.txt"
     try:
         link.symlink_to(neg_dir / "safe.txt")
-        linked = dict(good, fixture_id="linked", path="linked.txt", sha256=good["sha256"])
-        if validate_entry(linked, neg_dir, set()) is None:
-            raise RuntimeError("symlink fixture accepted")
-    except OSError:
-        pass
+    except OSError as error:
+        raise RuntimeError(f"symlink negative test could not be created (explicit failure): {error}") from error
+    linked = dict(good, fixture_id="linked", path="linked.txt", sha256=good["sha256"])
+    if validate_entry(linked, neg_dir, set()) is None:
+        raise RuntimeError("symlink fixture accepted")
+    # Pure helper self-tests (part scope, status classifier, RTF decode, all-pixel diff).
+    missing = missing_structure_tokens({"document": "<w:document/>", "styles": "w:tab"}, {"document": ["w:tab"]})
+    if missing != ["document:w:tab"]:
+        raise RuntimeError(f"structure token scope test failed: {missing}")
+    if missing_structure_tokens({"document": ""}, {"styles": ["w:tab"]}) != ["styles:(missing_part)"]:
+        raise RuntimeError("missing structure part was not reported")
+    status_cases = [
+        ({"status": "pass", "known_loss": []}, [], "pass"),
+        ({"status": "pass", "known_loss": []}, ["golden_pixel_p1"], "fail"),
+        ({"status": "known-loss", "known_loss": ["baseline_text_markers"]}, ["baseline_text_markers"], "known-loss"),
+        ({"status": "known-loss", "known_loss": ["baseline_text_markers"]}, ["golden_pixel_p1"], "fail"),
+        ({"status": "known-loss", "known_loss": ["source_unchanged"]}, ["source_unchanged"], "corrupt"),
+        ({"status": "unsupported", "known_loss": []}, [], "unsupported"),
+    ]
+    for expected, failures, want in status_cases:
+        got = classify_status(expected, failures)
+        if got != want:
+            raise RuntimeError(f"status classifier test failed: expected={expected} failures={failures} got={got} want={want}")
+    decoded = normalize(rtf_text(r"Xin ch\u224\'e0o"))
+    if "Xin chào" not in decoded and "xin chào" not in decoded:
+        raise RuntimeError(f"RTF decode test failed: {decoded!r}")
+    try:
+        from PIL import Image
+    except Exception as error:
+        raise RuntimeError(f"Pillow missing in negative/self-test (golden gate must not pass): {error}") from error
+    low_a = tmp / "low-a.png"
+    low_b = tmp / "low-b.png"
+    Image.new("RGB", (4, 4), (255, 255, 255)).save(low_a)
+    Image.new("RGB", (4, 4), (243, 243, 243)).save(low_b)
+    low_diff = image_diff(low_a, low_b)
+    if low_diff.get("status") != "compared" or low_diff.get("differing_pixel_percent", 0.0) <= 0.0:
+        raise RuntimeError(f"low-level pixel diff test failed: {low_diff}")
+    low_c = tmp / "low-c.png"
+    Image.new("RGB", (4, 4), (254, 255, 255)).save(low_c)
+    colored_diff = image_diff(low_a, low_c)
+    if colored_diff.get("status") != "compared" or colored_diff.get("differing_pixel_percent", 0.0) <= 0.0:
+        raise RuntimeError(f"1/255 channel diff test failed: {colored_diff}")
     # Malformed documents must be rejected by the bridge (no crash/acceptance).
     bad_session = tmp / "negative-bridge-session"
     bad_session.mkdir(mode=0o700)
@@ -351,7 +481,7 @@ def run_negative_tests(bridge_bin, lo_program, fixtures_dir, tmp):
         bridge.shutdown()
     finally:
         bridge.close()
-    return "NEGATIVE PASS: traversal/symlink/hash/duplicate/malformed fixtures rejected"
+    return "NEGATIVE PASS: traversal/symlink/hash/duplicate/malformed fixtures rejected; helper self-tests PASS"
 
 def run_fixture(entry, data, fixtures_dir, bridge_bin, lo_program, out_dir, tmp, update_golden):
     fid, fmt, expected = entry["fixture_id"], entry["format"], entry["expected"]
@@ -403,11 +533,16 @@ def run_fixture(entry, data, fixtures_dir, bridge_bin, lo_program, out_dir, tmp,
             golden_dir.mkdir(exist_ok=True)
             golden_files = expected.get("golden", {}).get("files", {})
             if update_golden:
+                for stale in golden_dir.glob(f"{fid}-{fmt}-p*.png"):
+                    stale.unlink()
+                updated_files = {}
                 for index, page in enumerate(base_pages, 1):
                     target = golden_dir / f"{fid}-{fmt}-p{index}.png"
                     shutil.copyfile(page, target)
+                    updated_files[target.name] = sha256_file(target)
                     check(f"golden_written_p{index}", True, target.name)
-                check("golden_updated", True, {"pages": len(base_pages)})
+                expected["golden"] = {"pages": len(base_pages), "files": updated_files}
+                check("golden_updated", True, {"pages": len(base_pages), "files": updated_files})
             else:
                 missing = []
                 page_diffs = []
@@ -422,13 +557,12 @@ def run_fixture(entry, data, fixtures_dir, bridge_bin, lo_program, out_dir, tmp,
                         check(f"golden_hash_p{index}", False, "golden sha256 mismatch")
                     diff = image_diff(page, golden)
                     page_diffs.append(diff)
-                    if diff.get("status") == "size_mismatch":
-                        check(f"golden_size_p{index}", False, diff)
-                    elif diff.get("status") == "compared":
+                    if diff.get("status") == "compared":
                         ok = diff["mean_abs_diff_0_255"] <= tol.get("mean_abs_diff_0_255_max", 2.0) and diff["differing_pixel_percent"] <= tol.get("differing_pixel_percent_max", 2.0)
                         check(f"golden_pixel_p{index}", ok, diff)
-                    elif diff.get("status") == "skipped_no_pillow":
-                        check(f"golden_pixel_p{index}", True, diff)
+                    else:
+                        # Missing Pillow, size mismatch or any non-comparison must never pass the gate.
+                        check(f"golden_pixel_p{index}", False, diff)
                 check("golden_pages_present", not missing, {"missing": missing, "page_count": len(base_pages)})
                 if golden_files:
                     expected_count = len(golden_files)
@@ -454,23 +588,18 @@ def run_fixture(entry, data, fixtures_dir, bridge_bin, lo_program, out_dir, tmp,
         bridge.shutdown()
     finally:
         bridge.close()
-    # Structural + text checks on saved outputs.
-    tokens = expected.get("structure_tokens", [])
+    # Part-scoped structural + decoded text checks on saved outputs.
+    token_map = expected.get("structure_tokens", {})
     markers = expected.get("text_markers", [])
     for stage in ("edited", "undo", "redo"):
         path = session / f"{stage}.{fmt}"
-        blob = structure_blob(path, fmt)
-        missing_tokens = [t for t in tokens if t not in blob]
+        parts = structure_parts(path, fmt)
+        missing_tokens = missing_structure_tokens(parts, token_map)
         check(f"{stage}_structure_tokens", not missing_tokens, {"missing": missing_tokens})
         text = extract_text(path, fmt)
-        if fmt == "rtf":
-            # RTF text may encode non-ASCII; marker checks are still ASCII-visible.
-            has_marker = EDIT_MARKER in text
-            missing_markers = []
-        else:
-            norm = normalize(text)
-            missing_markers = [m for m in markers if normalize(m) not in norm]
-            has_marker = EDIT_MARKER in text
+        norm = normalize(text)
+        missing_markers = [m for m in markers if normalize(m) not in norm]
+        has_marker = EDIT_MARKER in text
         if stage == "undo":
             check(f"{stage}_marker_removed", not has_marker, {"has_marker": has_marker})
         else:
@@ -515,22 +644,16 @@ def run_fixture(entry, data, fixtures_dir, bridge_bin, lo_program, out_dir, tmp,
     for name in sorted(session.glob("*")):
         if name.is_file() and not name.name.startswith("."):
             shutil.copyfile(name, artifacts / name.name)
-    if update_golden and failures:
-        result["status"] = "corrupt"
-    elif failures:
-        unexpected = [f for f in failures if f not in known_loss]
-        if not unexpected:
-            result["status"] = "known-loss"
-        elif any(f in ("baseline_text_markers", "reopen_document_opened", "reopen_text_markers", "reopen_has_marker", "edited_marker_present", "undo_marker_removed", "source_unchanged") for f in failures):
-            result["status"] = "corrupt"
-        else:
-            result["status"] = "known-loss" if expected.get("status") == "known-loss" else "fail"
-    elif expected.get("status") == "unsupported":
-        result["status"] = "unsupported"
-    else:
-        result["status"] = "pass"
+    allowed_known = set(expected.get("known_loss", [])) if expected.get("status") == "known-loss" else set()
+    result["status"] = classify_status(expected, failures)
     result["failures"] = failures
+    result["unexpected_failures"] = [f for f in failures if f not in allowed_known]
     return result
+
+def write_manifest_atomic(path, data):
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
 
 def main():
     repo = Path(__file__).resolve().parent.parent
@@ -546,6 +669,11 @@ def main():
         return 2
     if not (args.lo_program.is_dir() and (args.lo_program.parent / "share" / "fonts" / "pho-fonts.conf").is_file()):
         sys.stderr.write(f"cached LO program/font config missing: {args.lo_program}\n")
+        return 2
+    try:
+        require_pillow()
+    except RuntimeError as error:
+        sys.stderr.write(f"FIDELITY PREFLIGHT ERROR: {error}\n")
         return 2
     args.out_dir.mkdir(parents=True, exist_ok=True)
     try:
@@ -565,19 +693,28 @@ def main():
         if data.get("unsupported_constructs"):
             print("FIDELITY UNSUPPORTED CONSTRUCTS (not tested/claimed): " + ", ".join(data["unsupported_constructs"]))
         for entry in entries:
-            try:
-                result = run_fixture(entry, data, args.fixtures, args.bridge, args.lo_program, args.out_dir, tmp, args.update_golden)
-            except Exception as error:
-                result = {"fixture_id": entry["fixture_id"], "format": entry["format"], "status": "corrupt", "error": str(error), "failures": ["exception"]}
+            if entry["expected"]["status"] == "unsupported":
+                result = {
+                    "fixture_id": entry["fixture_id"], "format": entry["format"],
+                    "constructs": entry["constructs"], "status": "unsupported", "skipped": True,
+                    "checks": {}, "failures": [], "unexpected_failures": [],
+                }
+            else:
+                try:
+                    result = run_fixture(entry, data, args.fixtures, args.bridge, args.lo_program, args.out_dir, tmp, args.update_golden)
+                except Exception as error:
+                    result = {"fixture_id": entry["fixture_id"], "format": entry["format"], "status": "corrupt", "error": str(error), "failures": ["exception"], "unexpected_failures": ["exception"]}
             results.append(result)
             print(json.dumps(result, ensure_ascii=False))
+        if args.update_golden:
+            write_manifest_atomic(args.fixtures / "manifest.json", data)
     summary = {"schema": "pho-docs-fidelity-report/1", "updated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "results": results}
     (args.out_dir / "report.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     counts = {}
     for r in results:
         counts[r["status"]] = counts.get(r["status"], 0) + 1
     print("FIDELITY SUMMARY", counts)
-    return 0 if all(r["status"] in ("pass", "known-loss") for r in results) else 1
+    return 0 if all(r["status"] in ("pass", "known-loss", "unsupported") for r in results) else 1
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -203,12 +203,19 @@ as blockers/scope, not simulated.
 2. On the Windows reference box, apply §7.1; record version/build/scale/theme/locale; close
    notifications; drive Word manually (or reviewed UI automation) to each mapped state.
 3. Capture only the Word client area with `scripts/capture-word-reference.ps1 -OutDir <dir> -Name <state>-<theme>`
-   (use only on the reference machine; do not ship Word captures).
+   (use only on the reference machine; do not ship Word captures). The script resolves the client
+   origin via `GetClientRect` + `ClientToScreen` and requires Word to be the verified foreground window
+   (`SetForegroundWindow`/`GetForegroundWindow`), refusing to capture another window or frame bounds.
 4. Store `word-<state>-<theme>.png` alongside PHO captures in a review-only directory; verify
    dimensions and hashes; no resizing unless explicitly marked qualitative.
 5. Run `python3 scripts/compare-word-screenshots.py --pho docs/images/visual-polish --word <word-dir> --out-dir <diffs> --metrics <jsonl>`.
-   Report measurements (chrome heights, spacing, colours, icon bounds, text metrics, diff/overlay)
-   as evidence; define and approve tolerances before calling any pair a pass.
+   For matched comparisons, recapture PHO at the Word client size (e.g. 1920×1080 client) so
+   image sizes match. Existing PHO captures are 1100×684 (document) / 1280×684 (Start): comparing
+   those directly with 1920×1080 Word captures requires explicit `--allow-resize` and is
+   **qualitative only**; without it the script reports `size_mismatch` and exits non-zero (missing
+   or Pillow-skipped pairs also exit non-zero). Report measurements (chrome heights, spacing,
+   colours, icon bounds, text metrics, diff/overlay) as evidence; define and approve tolerances
+   before calling any pair a pass.
 6. Never claim pixel identity or final 1:1 parity from qualitative pairs, mixed-language
    screenshots or stale commits. Current blocker: no fixed Word 365 / Windows 11 baseline captured
    yet; independent review's 6 Word references are mixed resolution/language and are qualitative only.

@@ -86,7 +86,7 @@ vào CI trong PR này. P5b thêm giới hạn tài nguyên mặc định (dướ
   `Seccomp: 2` khi mở mẫu. Chưa có gate thời gian/RSS release/3 OS; đo lại ở P5c.
 
 
-## 6. Contrast và a11y tinh chỉnh giao diện P5d và baseline bộ dữ liệu fidelity P0.1 (2026-12-21)
+## 6. Contrast và a11y tinh chỉnh giao diện P5d (2026-12-21)
 
 P5d thêm token theme sáng/tối ngữ nghĩa trong `crates/ui-egui/src/theme.rs`, thang khoảng cách
 4/8 và typography Inter, icon vector tự vẽ (`icons.rs`), ribbon/QAT/status/tab gọn, card giấy
@@ -100,7 +100,7 @@ timing/frame/RSS mới; đo lại release/3 OS vẫn thuộc P5c.
 
 ## 7. Baseline bộ dữ liệu fidelity P0.1 (2026-12-21)
 
-- Lệnh: `python3 scripts/fidelity-check.py` với runtime LibreOffice 26.8.3.1 cache
+- Lệnh: `python3 scripts/fidelity-check.py` (bắt buộc Pillow cho cổng pixel golden; thiếu Pillow fail preflight) với runtime LibreOffice 26.8.3.1 cache
   (`861effc5289d539f15c4c18d1ba8579ffd78728b`) và bridge cache debug/ASan; artifact local ở `target/fidelity/`
   + `report.json`; PNG trang golden ở `fixtures/doc-fidelity/golden/`.
 - Kết quả: test negative PASS; **12/12 entry fixture pass** (5 nhóm: basic-text DOCX/ODT/RTF/TXT,

@@ -381,8 +381,11 @@ is copied; no fake active feature; product is called PHO Docs.
   reopen retains marker/page count/page dimensions; workspace tests 103 (61 UI tests).
 - **Gates/scope:** no new dependency, no pin/workflow/CI change (wiring fidelity harness into CI is
   R3 deferred); `./scripts/security-check.sh` still required and run; P0 legal/TDF blockers remain
-  deferred with P0 Go not claimed. Backend choice (A bounded LOK/UNO spike vs B pinned subset vs C
-  own model) is not selected here — owner decision in BACKEND-DECISION.
+  deferred with P0 Go not claimed. **Owner decided 2026-12-21: Option A** — bounded 2–3 day Linux-first
+  LOK/UNO spike in separate `spike/uno-backend` branch (no production pin/dependency/workflow change;
+  adopt only after security/license/fixture/negative gates; B fallback, C not selected) per
+  BACKEND-DECISION. Cloud/account/OneDrive/SharePoint/Copilot, Mail Merge, Macros/VBA and Add-ins are
+  definitively out of v1; native picker/rich clipboard/CI wiring remain separate unapproved R3.
 
 **Acceptance roadmap:** P0.1 corpus + harness (baseline done; complex constructs/other OS/CI gate
 pending); P0.2 paged canvas/pagination; P0.3 legal/SBOM; P0.4 3-OS sandbox/packaging; P0.5 save

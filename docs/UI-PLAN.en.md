@@ -661,10 +661,17 @@ comparison: `scripts/compare-word-screenshots.py` (measurement aid, not pixel-id
 
 ### 8.4 Backend decision and blockers
 
-The backend choice (A: bounded LOK/UNO spike, B: keep pinned LOK subset, C: own model) is an
-owner decision documented in [BACKEND-DECISION.en.md](BACKEND-DECISION.en.md) ([vi](BACKEND-DECISION.vi.md));
-no option is selected and no code/dependency/machine/workflow change is made by this plan. Until a
-decision and passing gates exist, pinned LOK 26.8.3.1 remains, advanced workflows stay disabled with
-reasons, and P0 legal/TDF blockers remain deferred (no P0/P5 completion claim). Execution order:
-freeze reference protocol + fresh evidence → P0.1 corpus (baseline done) → bounded backend spike A →
-paged canvas → approved R3 decisions → visual round 2 → 3-OS/legal → P2.
+**Owner decision recorded 2026-12-21** ([BACKEND-DECISION.en.md](BACKEND-DECISION.en.md),
+[vi](BACKEND-DECISION.vi.md)): **Option A selected** — bounded **2–3 working-day, Linux-first** spike
+evaluating a LOK upgrade/patch or allowlisted local UNO worker for References/Review/contextual/
+Styles/margins/link/print/pagination; adopt only if security/license/negative-test/fixture gates pass,
+otherwise keep unsupported/disabled (Option B fallback; Option C own model not selected). No production
+pin/dependency/workflow change during the spike; it runs in separate branch/worktree `spike/uno-backend`
+(never merged, deliverable `docs/BACKEND-SPIKE.en/vi.md` + evidence), and any later pin/UNO/R3 change is
+a separate approved PR. **Out of v1 definitively:** cloud/account/OneDrive/SharePoint/Copilot, Mail
+Merge, Macros/VBA, Add-ins (local equivalents or truthful disabled reasons, no fake). Native picker,
+rich clipboard and CI workflow remain separate unapproved R3 items. Until the spike concludes, pinned
+LOK 26.8.3.1 remains, advanced workflows stay disabled with reasons, and P0 legal/TDF blockers remain
+deferred (no P0/P5 completion claim). Execution order: freeze reference protocol + fresh evidence →
+P0.1 corpus (baseline done) → bounded backend spike A → paged canvas → approved R3 decisions → visual
+round 2 → 3-OS/legal → P2.

@@ -364,8 +364,10 @@ hiệu/code Microsoft; không fake tính năng active; sản phẩm gọi là PH
   marker/số trang/kích thước trang; workspace test 103 (61 test UI).
 - **Gate/phạm vi:** không thêm dependency, không đổi pin/workflow/CI (nối fidelity harness vào CI là R3
   để sau); vẫn bắt buộc và đã chạy `./scripts/security-check.sh`; blocker pháp lý/TDF P0 vẫn để sau,
-  không claim P0 Go. Lựa chọn backend (A spike LOK/UNO có giới hạn vs B giữ pinned tập con vs C tự model)
-  không chọn ở đây — chủ dự án quyết định trong BACKEND-DECISION.
+  không claim P0 Go. **Chủ dự án quyết định 2026-12-21: Phương án A** — spike LOK/UNO 2–3 ngày ưu tiên Linux ở branch
+  riêng `spike/uno-backend` (không đổi pin/dependency/workflow production; chỉ nhận sau gate bảo mật/license/fixture/
+  negative; B dự phòng, C không chọn) theo BACKEND-DECISION. Cloud/account/OneDrive/SharePoint/Copilot, Mail Merge,
+  Macros/VBA và Add-ins bị loại hẳn khỏi v1; native picker/rich clipboard/CI vẫn là R3 riêng chưa duyệt.
 
 **Roadmap nghiệm thu:** P0.1 bộ dữ liệu + harness (baseline xong; cấu trúc phức tạp/OS khác/gate CI còn
 sau); P0.2 canvas phân trang; P0.3 pháp lý/SBOM; P0.4 sandbox/package 3 OS; P0.5 an toàn lưu; P1.1 Review;

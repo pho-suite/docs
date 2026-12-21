@@ -10,7 +10,7 @@ from pathlib import Path
 
 def diff_for(pho_path, word_path, out_dir, allow_resize):
     try:
-        from PIL import Image, ImageChops, ImageOps
+        from PIL import Image, ImageChops, ImageStat
     except Exception:
         return {"pho": str(pho_path), "word": str(word_path), "status": "skipped_no_pillow"}
     pho = Image.open(pho_path).convert("RGB")
@@ -22,15 +22,17 @@ def diff_for(pho_path, word_path, out_dir, allow_resize):
         word = word.resize(pho.size, Image.Resampling.LANCZOS)
         resized = True
     diff = ImageChops.difference(pho, word)
-    gray = ImageOps.grayscale(diff)
-    hist = gray.histogram()
+    stat = ImageStat.Stat(diff)
+    mean_abs = sum(stat.mean) / 3.0
+    r, g, b = diff.split()
+    mask = ImageChops.lighter(ImageChops.lighter(r, g), b)
+    hist = mask.histogram()
     total = pho.size[0] * pho.size[1]
     differing = sum(hist[1:])
-    mean_abs = sum(i * n for i, n in enumerate(hist)) / total
     out_dir.mkdir(parents=True, exist_ok=True)
     stem = pho_path.stem
     diff_path = out_dir / f"{stem}.diff.png"
-    gray.point(lambda v: min(255, v * 4)).save(diff_path)
+    mask.point(lambda v: min(255, v * 4)).save(diff_path)
     overlay_path = out_dir / f"{stem}.overlay.png"
     Image.blend(pho, word, 0.5).save(overlay_path)
     return {
@@ -38,7 +40,7 @@ def diff_for(pho_path, word_path, out_dir, allow_resize):
         "pho_size": list(pho.size), "word_size": list(Image.open(word_path).size),
         "resized_word_for_diff": resized,
         "mean_abs_diff_0_255": round(mean_abs, 3),
-        "differing_pixel_percent": round(100.0 * differing / total, 2),
+        "differing_pixel_percent": round(100.0 * differing / total, 4),
         "diff_png": str(diff_path), "overlay_png": str(overlay_path),
     }
 
@@ -64,7 +66,9 @@ def main():
         print(json.dumps(r, ensure_ascii=False))
     if args.metrics:
         Path(args.metrics).write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in results) + "\n", encoding="utf-8")
-    return 0
+    if not results:
+        return 1
+    return 0 if all(r.get("status") == "compared" for r in results) else 1
 
 if __name__ == "__main__":
     raise SystemExit(main())

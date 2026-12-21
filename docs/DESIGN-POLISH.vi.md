@@ -4,7 +4,7 @@
 
 **Cập nhật:** 2026-12-21. **Trạng thái:** P5d đã triển khai tinh chỉnh giao diện clean-room
 cho UI local (đã merge `be2cd6d`; sửa theo review độc lập 2026-12-21 ở §5, chương trình ngang Word 1:1
-+ giao thức tham chiếu cố định ở §7 và UI-PLAN §8) (token/theme, typography, icon vector tự vẽ, ribbon/QAT/tab gọn, canvas trang,
+giao thức tham chiếu cố định ở §7 và UI-PLAN §8) (token/theme, typography, icon vector tự vẽ, ribbon/QAT/tab gọn, canvas trang,
 Start/Backstage, Options, pane/view, dialog và thanh trạng thái); ảnh chụp app thật ở
 [`docs/images/visual-polish/`](images/visual-polish/README.md). Khoảng trống còn lại ghi ở §5
 (không sao chép asset/icon/font của Microsoft).
@@ -190,8 +190,10 @@ cùng kích thước viewport/cửa sổ và cùng text tài liệu:
 2. Trên máy tham chiếu Windows, áp dụng §7.1; ghi version/build/scale/theme/locale; đóng thông báo;
    điều khiển Word thủ công (hoặc UI automation đã review) tới từng trạng thái ánh xạ.
 3. Chỉ chụp vùng client Word bằng `scripts/capture-word-reference.ps1 -OutDir <dir> -Name <state>-<theme>`
-   (chỉ dùng trên máy tham chiếu; không ship ảnh Word).
+   (chỉ dùng trên máy tham chiếu; không ship ảnh Word). Script lấy gốc vùng client qua `GetClientRect` + `ClientToScreen`
+   và yêu cầu Word đang là cửa sổ foreground đã kiểm (`SetForegroundWindow`/`GetForegroundWindow`), từ chối chụp cửa sổ khác
+   hoặc biên frame.
 4. Lưu `word-<state>-<theme>.png` cạnh ảnh PHO trong thư mục review-only; kiểm kích thước/hash; không resize trừ khi ghi là qualitative.
 5. Chạy `python3 scripts/compare-word-screenshots.py --pho docs/images/visual-polish --word <word-dir> --out-dir <diffs> --metrics <jsonl>`.
-   Báo số đo (chiều cao chrome, spacing, màu, biên icon, metric chữ, diff/overlay) làm bằng chứng; định nghĩa và duyệt tolerance trước khi gọi cặp nào pass.
+   Để so sánh khớp kích thước, chụp lại PHO ở đúng kích thước client của Word (vd 1920×1080 client). Ảnh PHO hiện có là 1100×684 (tài liệu) / 1280×684 (Start): so trực tiếp với Word 1920×1080 cần truyền rõ `--allow-resize` và chỉ là **qualitative**; thiếu cờ đó script báo `size_mismatch` và exit khác 0 (cặp thiếu hoặc Pillow bị bỏ qua cũng exit khác 0). Báo số đo (chiều cao chrome, spacing, màu, biên icon, metric chữ, diff/overlay) làm bằng chứng; định nghĩa và duyệt tolerance trước khi gọi cặp nào pass.
 6. Không claim pixel identity hay 1:1 hoàn tất từ cặp qualitative, ảnh đa ngôn ngữ hoặc commit cũ. Blocker hiện tại: chưa chụp baseline Word 365 / Windows 11 cố định; 6 ảnh Word tham chiếu của review độc lập khác kích thước/ngôn ngữ, chỉ qualitative.

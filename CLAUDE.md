@@ -121,7 +121,10 @@ detail/flow, light+dark, fixed reference environment; no Microsoft assets/code, 
 PHO Docs); cloud/account/OneDrive/Copilot/Mail Merge/Macros/Add-ins stay out of scope by default.
 Plan/acceptance: docs/UI-PLAN.en/vi.md §8; fixed reference protocol + 45-state mapping:
 docs/DESIGN-POLISH.en/vi.md §7; backend decision memo: docs/BACKEND-DECISION.en/vi.md (owner
-decision; no option selected). P0.1 fidelity baseline is implemented: fixtures/doc-fidelity/ has
+decided Option A on 2026-12-21: bounded 2–3 working-day Linux-first LOK/UNO spike in separate
+`spike/uno-backend` branch, no production pin/dependency/workflow change; B fallback, C not
+selected; cloud/account/OneDrive/SharePoint/Copilot/Mail Merge/Macros/VBA/Add-ins definitively out
+of v1; native picker/rich clipboard/CI remain separate unapproved R3). P0.1 fidelity baseline is implemented: fixtures/doc-fidelity/ has
 12 original files in 5 groups (basic-text DOCX/ODT/RTF/TXT, styles/lists/tables/sections-layout
 DOCX/ODT) + manifest + 16 golden PNGs, and scripts/fidelity-check.py runs manifest/negative checks,
 open→tile→PDF render→edit→undo/redo→save→reopen with structural/XML/text/PDF page-size/golden pixel
@@ -129,9 +132,9 @@ checks; 12/12 pass, negative PASS, 0.0 pixel diff; unsupported constructs listed
 CI workflow wiring for the harness is R3 deferred; no pin/dependency/workflow change. P5c
 (3-OS packaging/licence bundles/workflows, manual a11y/contrast, release perf) remains planned.
 Remaining debt/blockers: 1:1 Word parity not yet achieved (complex DOCX fidelity/pagination, no
-fixed Word baseline capture, titlebar/overflow/command palette/dialog breadth); backend choice for
-References/Review/contextual/Styles manage/margins/print is unselected (owner decision in
-BACKEND-DECISION); placement restore
+fixed Word baseline capture, titlebar/overflow/command palette/dialog breadth); backend Option A spike for
+References/Review/contextual/Styles manage/margins/print is pending (owner decision recorded in
+BACKEND-DECISION; branch `spike/uno-backend` separate, not merged); placement restore
 (`Store::in_memory`, upstream R3), blocked LOK dialog-only page Margins, Link/Hyperlink and
 document metadata Properties, absolute FontHeight, first-line/right indent, separate paragraph
 before/after spacing and At least line spacing, Design/References/Review/View depth, P4c

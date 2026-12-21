@@ -29,9 +29,11 @@ measured/approved tolerances; details are in [UI-PLAN.en.md](UI-PLAN.en.md) §8 
 coherent Office-inspired shell and 90 light/dark app screenshots, and the P0.1 fidelity baseline
 (12 original fixture files / 5 groups) passes, but complex DOCX fidelity/pagination, References,
 Review, contextual tabs, Styles manage, margins, print-to-printer and native pickers remain
-unproven or blocked. No live fixed Word baseline has been captured yet. The backend choice is an
-owner decision in [BACKEND-DECISION.en.md](BACKEND-DECISION.en.md); no fake active features, and
-P0 legal/TDF blockers remain deferred (no P0/P5 completion claim).
+unproven or blocked. No live fixed Word baseline has been captured yet. The owner decided
+(2026-12-21) **Option A**: a bounded 2–3 working-day Linux-first backend spike for LOK/UNO capability
+unlocks ([BACKEND-DECISION.en.md](BACKEND-DECISION.en.md)); no production pin/dependency change occurs
+during the spike and no Word-parity completion is claimed. No fake active features, and P0 legal/TDF
+blockers remain deferred (no P0/P5 completion claim).
 
 ## 2. Interface and experience (planned, with P2 3b/3c + P3 a/b/c + P4a prototype path)
 
@@ -105,10 +107,10 @@ non-Linux handoff and 3-OS smoke; P4 gate proposed as accepted with documented b
 ## 4. Out of scope (decided / default unless owner reopens)
 
 - Real-time collaboration, cloud/shared history, accounts, OneDrive/SharePoint sync, Copilot and
-  other cloud AI, Add-ins store; default out-of-scope unless the owner records a separate scope
-  decision. Local equivalents or disabled truthful reasons only.
-- Macros/VBA/extensions; running embedded scripts.
-- Web/mobile builds; Mail Merge.
+  other cloud AI, Add-ins store — **definitively out of v1 (owner decision 2026-12-21)**. Local
+  equivalents or truthful disabled reasons only; no fake active controls.
+- Macros/VBA/extensions; running embedded scripts — **out of v1 (2026-12-21)**.
+- Web/mobile builds; Mail Merge — **out of v1 (2026-12-21)**.
 - AI in v1 (reopen later through `craft-ai-core` under a new scope decision).
 - Telemetry, auto-update, auto-fetching external links/embedded objects on open.
 - Multiple UI processes at once.
