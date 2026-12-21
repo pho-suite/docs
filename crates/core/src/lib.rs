@@ -451,19 +451,49 @@ impl PreparedPaths {
     }
 
     fn fontconfig_file(&self) -> Result<PathBuf, CoreError> {
-        let path = match &self.fontconfig {
-            Some(path) => path.clone(),
+        let (root, path) = match &self.fontconfig {
+            Some(path) => {
+                let parent = path.parent().ok_or_else(|| CoreError::Config(format!("fontconfig has no parent: {}", path.display())))?;
+                (parent.to_path_buf(), path.clone())
+            }
             None => {
                 let prefix = self.lo_program.parent().ok_or_else(|| CoreError::Config("lo_program has no parent prefix".into()))?;
-                prefix.join("share/fonts/pho-fonts.conf")
+                (prefix.to_path_buf(), prefix.join("share/fonts/pho-fonts.conf"))
             }
         };
-        let metadata = fs::symlink_metadata(&path).map_err(|error| CoreError::Config(format!("{}: {error}", path.display())))?;
-        if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() == 0 {
-            return Err(CoreError::Config(format!("{} is not a non-empty regular fontconfig file", path.display())));
+        if !is_non_empty_regular_under(&root, &path) {
+            return Err(CoreError::Config(format!("{} is not a non-empty regular fontconfig file without symlink components", path.display())));
         }
         Ok(path)
     }
+}
+
+fn is_non_empty_regular_under(root: &Path, path: &Path) -> bool {
+    let Ok(rel) = path.strip_prefix(root) else { return false };
+    let Ok(root_meta) = fs::symlink_metadata(root) else { return false };
+    if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
+        return false;
+    }
+    let components: Vec<_> = rel.components().collect();
+    if components.is_empty() {
+        return false;
+    }
+    let mut current = root.to_path_buf();
+    for (index, component) in components.iter().enumerate() {
+        current.push(component.as_os_str());
+        let Ok(meta) = fs::symlink_metadata(&current) else { return false };
+        if meta.file_type().is_symlink() {
+            return false;
+        }
+        if index + 1 == components.len() {
+            if !meta.is_file() || meta.len() == 0 {
+                return false;
+            }
+        } else if !meta.is_dir() {
+            return false;
+        }
+    }
+    true
 }
 
 fn validate_session_id(session_id: &str) -> Result<(), CoreError> {

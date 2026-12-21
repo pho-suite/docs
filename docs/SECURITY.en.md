@@ -271,12 +271,15 @@ reasons and cached-LO smoke remains green; full
 `PHO_DOCS_FONT_CONFIG`), executable/install layout paths and font-config presence; research pack
 and external caches are not runtime inputs; (2) `scripts/check-fonts.py` pins the exact five
 audited SIL OFL 1.1 fonts (unmodified hashes from the audited cache), licence texts/copyright/
-reserved-name PDF, `pho-fonts.conf` hash and `SHA256SUMS`; rejects missing/extra fonts, symlinks,
-bad/mismatched hashes, forbidden font names and GPL/LGPL/AGPL license texts; launcher
+reserved-name PDF, `pho-fonts.conf` hash and `SHA256SUMS`; rejects missing/extra files/dirs or symlink components, bad/mismatched hashes, forbidden font
+names and GPL/LGPL/AGPL license texts; `pho-fonts.conf` is parsed as XML with an exact allowlist
+(relative `truetype` dir, known `/etc/fonts/fonts.conf` include only, audited strong aliases) and a
+self-test covers extra files, symlinked parents, absolute dirs and extra includes; launcher
 `resolve_runtime_paths` prefers exe-relative install layout (`lib/libreoffice/program`,
-`share/fonts/pho-fonts.conf`), allows a debug-only `minimal-root-curated` dev-cache fallback, honors
-explicit env overrides, rejects symlink/non-regular font config and fails closed when no
-application-font-only config exists; `EngineConfig`/`CoreConfig` carry explicit `fontconfig` and the
+`share/fonts/pho-fonts.conf`), allows a debug-only `minimal-root-curated` dev-cache fallback,
+rejects symlink components in every path segment under the trusted root, derives the config from a
+`PHO_DOCS_LO_PROGRAM` override's own install root (never mixing another install's config), and
+fails closed when no application-font-only config exists; `EngineConfig`/`CoreConfig` carry explicit `fontconfig` and the
 supervisor validates non-empty regular non-symlink config before spawn, always passing
 `SAL_NON_APPLICATION_FONT_USE=1` and explicit `FONTCONFIG_FILE`; no new dependency/network/shell/
 unsafe; (3) data safety: bundling copies the exact audited release binaries plus licenses with no

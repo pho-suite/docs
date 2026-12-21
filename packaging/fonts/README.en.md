@@ -1,5 +1,9 @@
 # Bundled audited fonts (A6)
 
+**Tiếng Việt:** [README.vi.md](README.vi.md)
+
+**Updated:** 2026-12-21.
+
 This directory is the canonical P5 font bundle and mirrors the installed layout:
 `<install>/share/fonts/pho-fonts.conf` plus `<install>/share/fonts/truetype/pho/*`.
 

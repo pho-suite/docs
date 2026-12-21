@@ -1,5 +1,9 @@
 # Font đã audit đi kèm (A6)
 
+**English:** [README.en.md](README.en.md)
+
+**Cập nhật:** 2026-12-21.
+
 Thư mục này là bundle font chuẩn của P5 và phản chiếu layout cài đặt:
 `<install>/share/fonts/pho-fonts.conf` cùng `<install>/share/fonts/truetype/pho/*`.
 

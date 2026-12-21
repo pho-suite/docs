@@ -10,10 +10,6 @@
 /docs/PERF.vi.md @NCQH
 /crates/engine/ @NCQH
 /core/ @NCQH
-/packaging/fonts/ @NCQH
-/scripts/check-fonts.py @NCQH
-/docs/PERF.en.md @NCQH
-/docs/PERF.vi.md @NCQH
 /.clang-format @NCQH
 /.clang-tidy @NCQH
 /crates/ui-egui/src/theme.rs @NCQH

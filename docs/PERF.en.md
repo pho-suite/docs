@@ -43,7 +43,7 @@ P5c smoke. No performance regression threshold is wired into CI in this PR.
 | Area | Check | Finding / action |
 |---|---|---|
 | AccessKit names/roles | Canvas has `Document` role; rulers/vertical ruler have labeled roles; craft-ui buttons/dialogs/tabs expose labels; Text mode fallback has line labels and bounded read | Existing tests cover fallback AccessKit labels; P5a adds explicit Escape exit for auxiliary views. No fake headings in Outline/Draft. |
-| Keyboard paths | File/ribbon shortcuts, Ctrl+F/H, Alt+Q, dialog modal gating, Read/Focus/Outline/Draft exit | **Fixed P5a:** Escape now exits Read/Focus/Outline/Draft and restores canvas chrome; modal dialogs block canvas/find/palette shortcuts. Full OS screen-reader pass remains manual/P5c. |
+| Keyboard paths | File/ribbon shortcuts, Ctrl+F/H, Alt+Q, dialog modal gating, Read/Focus/Outline/Draft exit | **Fixed P5a:** Escape exits Read/Focus/Outline/Draft and restores canvas chrome only when no Find, command palette, modal dialog, recovery/close dialog, insert panel or action panel is open; those overlays keep their own Escape handling, and modal overlays block canvas/find/palette shortcuts. Full OS screen-reader pass remains manual/P5c. |
 | Focus visibility/trap | craft-ui controls focus ring; canvas requests focus on click; dialogs use craft-ui `Dialog` | No focus-trap regression found in headless checks; manual keyboard-only pass on Linux/macOS/Windows remains P5c. |
 | Contrast/themes | All UI colors come from `theme.rs` tokens; raw colour guard in `scripts/ui-check.sh`; tokens resolve in light/dark (`theme::tests`) | Token guard passes; automated contrast ratio measurement is not yet wired (manual audit P5c). |
 | Status/dialog text | Live status labels, disabled reasons, local-only notes, truncation notices | Outline/Draft truncation notices added in P4c3; reload/reopen flows report errors via craft-ui Alert. |
@@ -55,7 +55,11 @@ P5c smoke. No performance regression threshold is wired into CI in this PR.
   `pho-fonts.conf`, `SOURCE.txt` and pinned `SHA256SUMS`; `scripts/check-fonts.py` runs in
   `scripts/ui-check.sh` and verifies hashes, set, license/forbidden checks.
 - Launcher/core resolve install-local paths (`<exe_dir>/lib/libreoffice/program`,
-  `<exe_dir>/share/fonts/pho-fonts.conf`) or dev cache fallback in debug builds; missing or
-  symlinked config fails closed instead of falling back to system fonts. Env passed to bridge is
-  `SAL_NON_APPLICATION_FONT_USE=1` and `FONTCONFIG_FILE=<resolved pho-fonts.conf>` plus the scrubbed
-  allowlist.
+  `<exe_dir>/share/fonts/pho-fonts.conf`) or dev-cache fallback in debug builds; a missing config
+  or symlink in any path component under the trusted root fails closed instead of falling back to
+  system fonts. A `PHO_DOCS_LO_PROGRAM` override derives its config from that program's install
+  root (and must not mix with another install's config). `check-fonts.py` validates the exact file
+  tree and XML config allowlist (relative `truetype` dir, known include only, strong audited
+  aliases) plus a self-test for extra files, symlinked parents, absolute dirs and extra includes.
+  Env passed to bridge is `SAL_NON_APPLICATION_FONT_USE=1` and
+  `FONTCONFIG_FILE=<resolved pho-fonts.conf>` plus the scrubbed allowlist.
