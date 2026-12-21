@@ -1,0 +1,74 @@
+# Bộ dữ liệu fidelity tài liệu PHO Docs (P0.1)
+
+**English:** [README.md](README.md)
+
+**Cập nhật:** 2026-12-21.
+
+Fixture nguyên bản clean-room tương thích Word cho cổng fidelity P0.1. Không chứa template, asset,
+font, icon hay screenshot Microsoft. Toàn bộ nội dung fixture được viết cho PHO Docs từ text/OOXML/ODF
+thuần; chuyển đổi ODT/RTF và PDF/trang ảnh golden được tạo local bằng bản LibreOffice 26.8.3.1 cache
+(`buildid=861effc5289d539f15c4c18d1ba8579ffd78728b`).
+
+## Nhóm fixture (12 file, 5 nhóm)
+
+| Fixture ID | Định dạng | Construct được phủ (đã test) |
+|---|---|---|
+| `basic-text` | DOCX, ODT, RTF, TXT | đoạn, run, Unicode tiếng Việt, tab, xuống dòng, ký tự đặc biệt |
+| `styles` | DOCX, ODT | Title/Subtitle/Heading 1/Heading 2 dựng sẵn, style đoạn tùy chỉnh `PHOSubtitle` based on Subtitle, style ký tự tùy chỉnh `PHOStrong` based on DefaultParagraphFont |
+| `lists` | DOCX, ODT | danh sách số, bullet, mục lồng nhiều cấp (cấp 0/1) |
+| `tables` | DOCX, ODT | bảng, ô gộp (gridSpan / number-columns-spanned), độ rộng cột, viền, shading, hàng header lặp |
+| `sections-layout` | DOCX, ODT | nhiều section, A4 trộn portrait/landscape, lề trang, page break rõ ràng |
+
+`manifest.json` là nguồn sự thật: mỗi entry ghi `fixture_id`, `format`, `path`, `constructs`,
+`license`, `sha256`, `expected` (`status`, `text_markers`, `structure_tokens` theo part,
+`known_loss`, hash trang `golden`) và manifest liệt kê `unsupported_constructs` **không test/không claim**
+(headers/footers, fields/TOC/cross-refs, hyperlink/bookmark, footnote/endnote/comment, revision theo dõi,
+equation/chart/shape, ảnh nổi wrap, phân trang dài/hyphenation, file mã hoá/macro).
+
+`structure_tokens` được scope theo part XML phải chứa construct (`document` = `word/document.xml`
+hoặc `content.xml`; `styles` = `word/styles.xml` hoặc `styles.xml`; `numbering` = `word/numbering.xml`;
+`file` = RTF/TXT thô). Token chỉ có trong `styles.xml` không thể thoả check áp dụng vào tài liệu.
+
+License: fixture gốc của PHO Docs dưới `MIT OR Apache-2.0` (như code dự án).
+
+## Harness
+
+```sh
+# Cần Pillow + công cụ PATH pdfinfo/pdftoppm nếu có.
+python3 scripts/fidelity-check.py
+```
+
+Yêu cầu và gate:
+
+- **Bắt buộc Pillow** cho cổng pixel golden; thiếu Pillow fail preflight khác 0 (không bao giờ coi là skip pass).
+  `pdfinfo`/`pdftoppm` được dùng khi có để kiểm số trang và render trang.
+- Validate manifest fail closed: path traversal/lệch `<id>.<format>`, sai format/đuôi, symlink/không phải
+  file thường, file rỗng/quá cỡ, lệch SHA-256, fixture trùng, expected field sai hoặc part structure
+  chưa scope/không hợp lệ. Tạo symlink lỗi là negative test fail rõ ràng (không skip im lặng). DOCX/ODT
+  malformed phải bị bridge từ chối. Mỗi lần chạy còn self-test status classifier, check token theo part,
+  decoder RTF và diff pixel mức thấp (1..255).
+- Mỗi fixture: mở → tile khác rỗng → render PDF/header/trang gốc → marker text/structure → sửa cuối xác
+  định → lưu → Undo → Redo → kiểm cấu trúc theo part + text giải mã trên từng bản lưu → mở lại tiến trình
+  mới → kiểm số trang/kích thước trang PDF → diff pixel golden dùng **mọi pixel khác 0** (`hist[1:]`;
+  mean abs ≤ 2.0/255, pixel khác ≤ 2.0% trong `image_diff_tolerance`). Marker text RTF được giải mã từ
+  escape `\uN`/`\'hh` và cũng được kiểm.
+- Ngữ nghĩa trạng thái: `pass` = mọi check qua; `known-loss` = expected status `known-loss` và **chỉ**
+  failure nằm trong `expected.known_loss`; mọi failure bất ngờ (kể cả `golden_pixel_p*`) là `fail`, exit khác 0;
+  failure toàn vẹn (`source_unchanged`, check mở lại/marker) luôn `corrupt` dù có liệt kê known loss;
+  entry `unsupported` được bỏ qua không chặn và ghi là không claim. `fail`/`corrupt` exit khác 0.
+- Artifact ghi ở `target/fidelity/<fixture>-<format>/` và `target/fidelity/report.json`; PNG golden nằm ở
+  `golden/` kèm SHA-256 trong manifest.
+- `--update-golden` tạo lại PNG golden, xoá trang cũ của fixture/format, cập nhật atomic pages/hash
+  `expected.golden` trong manifest rồi ghi `manifest.json`; chạy mode thường sau đó để kiểm hash/diff.
+
+## Kết quả thật 2026-12-21 (LO cache 26.8.3.1)
+
+- Negative test + self-test helper: PASS (từ chối traversal, symlink, lệch hash, trùng, sai đuôi/format/part
+  chưa scope, DOCX/ODT malformed; decoder RTF/scope part/diff pixel thấp/classifier pass).
+- Cả 12 entry fixture: **pass**; 16 trang golden (sections-layout 3 trang mỗi định dạng; trang 1 portrait,
+  trang 2–3 landscape); baseline vs golden mean abs diff 0.0, pixel khác 0.0%.
+- `sections-layout` nhiều section/trộn hướng được kiểm cấu trúc và kích thước render trang; mở lại giữ marker
+  đã sửa, số trang/kích thước trang.
+- Giới hạn đã biết: đây chỉ là baseline Linux/LOK cache; chưa có oracle Word/Windows trực tiếp; chưa phủ
+  headers/footers/fields/comments/revisions/equations/images phức tạp — các mục đó nằm trong
+  `unsupported_constructs` và phải giữ disabled trung thực trong UI. Nối CI để sau vì đổi workflow là R3.

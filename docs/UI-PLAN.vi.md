@@ -566,3 +566,78 @@ placeholder nếu hiện đều disabled kèm lý do P4c/ngoài phạm vi.
 - Đường mở/Save As/Export và handoff từ chối thư mục state của app (`<state>/pho-docs` và
   `<state>/pho-docs-new`) để seed không bị ghi đè/xoá qua Save As; state root dùng chung giữ nguyên
   mode hiện có và state root tương đối trong config được resolve thành tuyệt đối.
+
+## 8. Chương trình ngang Word 1:1 (tích hợp review độc lập, 2026-12-21)
+
+**Mục tiêu:** đạt **ngang Microsoft Word desktop 1:1** clean-room về layout, tương tác, chi tiết và flow
+(sáng + tối, môi trường tham chiếu cố định) nhưng giữ bản sắc PHO Docs và bảo mật local-first. Sản phẩm luôn
+gọi là PHO Docs, không phải Word hay Microsoft Office. **Clean-room A8:** không sao chép asset, icon, logo,
+screenshot, template, font, thương hiệu hay code Microsoft; Word chỉ là tham chiếu hành vi/thị giác.
+Cloud/account/OneDrive/SharePoint/Copilot/Mail Merge/Macros/VBA/Add-ins mặc định **ngoài phạm vi** trừ khi chủ
+dự án ghi quyết định phạm vi riêng; chỉ tương đương local hoặc disabled kèm lý do trung thực (không fake control active).
+
+### 8.1 Tích hợp và sửa review độc lập
+
+Review độc lập (2026-12-21) xem source `811c2e1` với ảnh handoff từ `5c38f69`. Source P5d đã merge hiện là
+`be2cd6d`; mọi finding dựa trên ảnh của review phải kiểm lại bằng ảnh mới từ `be2cd6d`/commit cuối. Các điểm sửa chính:
+
+- Source có sẵn và đã kiểm: `cargo test --workspace --offline` → 103 pass (61 test UI); cached-LO `cpp-check.sh`
+  → `SANDBOX_TEST=PASS`, `BRIDGE LOK SMOKE PASS` cho 4 định dạng + sửa/lưu/mở lại + PDF + find/replace +
+  table/picture/layout/home gaps + đường âm.
+- Danh sách Recent/Pinned của Start đã có trong source (file local riêng tư có giới hạn); ảnh handoff chỉ là
+  state mới với một mục.
+- DOCX/ODT/RTF/TXT sửa/lưu/mở lại cơ bản đã chứng minh, nhưng fidelity/phân trang DOCX phức tạp chưa — rủi ro
+  P0 lớn nhất (bộ P0.1 bắt đầu chốt baseline).
+- Thiếu Draw/Mailings/Developer/cloud là quyết định phạm vi đã ghi, không phải tất cả lỗi; thiếu References/
+  Review/contextual/Styles/margins/print là blocker backend LOK pinned.
+- 89 mục tham chiếu là taxonomy hành vi, không phải 89 ảnh Word khớp; 6 ảnh Word local khác ngôn ngữ/độ phân giải.
+  Chưa có baseline Word cố định trực tiếp.
+- Print chỉ là PDF preview; Navigation/Outline đọc giới hạn; Styles manage/create blocked; native picker và rich
+  clipboard vẫn là memo R3 riêng (chưa duyệt, không thêm dependency).
+
+### 8.2 Giao thức môi trường tham chiếu cố định
+
+Giao thức chi tiết và ánh xạ đúng 45 trạng thái (`start`, 6 tab editor, 11 trang Backstage, 8 trang Options,
+3 overlay, 9 dialog, 2 pane, 5 view) nằm ở [DESIGN-POLISH.vi.md](DESIGN-POLISH.vi.md) §7 (English:
+[DESIGN-POLISH.en.md](DESIGN-POLISH.en.md) §7). Môi trường tham chiếu: Microsoft Word cho Microsoft 365 desktop
+trên Windows 11, English (US), 1920×1080 scale 100%, maximize, Light trước/Dark sau, Print Layout, ribbon mở rộng,
+Home active, A4 lề mặc định; ghi build Word, build Windows, display scale, theme, locale và công cụ chụp; phía PHO
+ghi commit, build LO cache (`861effc5289d539f15c4c18d1ba8579ffd78728b`), hash font config, OS/locale/scale và viewport.
+Script chụp: `scripts/capture-word-reference.ps1` (chỉ máy tham chiếu); so sánh: `scripts/compare-word-screenshots.py`
+(hỗ trợ đo, không phải claim pixel-identity).
+
+### 8.3 Tiêu chí nghiệm thu roadmap (P0/P1/P2)
+
+| ID | Hạng mục | Tiêu chí nghiệm thu (từ roadmap độc lập) |
+|---|---|---|
+| P0.1 | Bộ fixture fidelity + harness **(baseline xong 2026-12-21)** | `fixtures/doc-fidelity/` 12 file gốc (5 nhóm: basic-text DOCX/ODT/RTF/TXT, styles DOCX/ODT, lists DOCX/ODT, tables DOCX/ODT, sections-layout DOCX/ODT) + manifest + `scripts/fidelity-check.py`; mở→tile→render PDF/trang→sửa→undo/redo→lưu→mở lại; kiểm XML/text cấu trúc, header/số trang/kích thước trang PDF, diff pixel golden; test negative; **12/12 pass**, 16 PNG golden, diff 0.0, negative PASS. Cấu trúc chưa hỗ trợ ghi rõ (headers/footers, fields/TOC, link/bookmark, note/comment/revision, equation/shape, ảnh nổi, phân trang dài/hyphenation, file mã hoá/macro). Nối CI là R3 để sau. |
+| P0.2 | Phân trang / canvas nhiều trang | Print Layout nhiều trang, page count/geometry thật, page gaps/thumbnail, fixture 20+ trang khớp tolerance đã duyệt; cần backend page API hoặc model. |
+| P0.3 | Pháp lý/SBOM (P0 để sau) | TDF SBOM/component manifest + chữ ký pháp lý người; chưa claim P0 Go. |
+| P0.4 | Sandbox + package 3 OS | Linux xong; sandbox từng OS macOS/Windows, resource caps, package có license/SHA-256, smoke tay; đổi workflow là R3 riêng. |
+| P0.5 | An toàn lưu | Đánh giá atomic exchange/backup (renameat2/renamex_np/ReplaceFileW) với test crash/TOCTOU trên 3 OS, không unsafe/dependency nếu chưa R3. |
+| P1.1 | Quy trình Review | Comments, track changes accept/reject, pane review, compare/restrict, spelling bằng API thật; roundtrip fixture + test UI/negative, nếu không thì scope-out rõ. |
+| P1.2 | References | TOC, footnote/endnote, header/footer/số trang, citation/caption/cross-ref, symbol/equation; roundtrip fixture + PDF render; chỉ enable khi thật. |
+| P1.3 | Tab contextual | Model/callback selection; định dạng Table/Picture/Shape/Chart; tab chỉ hiện khi có selection thật và thao tác roundtrip. |
+| P1.4 | Đủ Layout/Paragraph/Link | Margins, Link, FontHeight tuyệt đối, thụt đầu/phải, khoảng cách trước/sau riêng, At least spacing qua probe backend + dialog/test negative. |
+| P1.5 | Navigation/Outline/Styles manage | Metadata heading/style/object; nhảy heading/tìm kiếm; test outline 1000 dòng; roundtrip tạo/sửa style. |
+| P1.6 | Native file picker (memo R3; chưa duyệt) | Giữ validate path/caps; test chấp nhận/từ chối picker; smoke OS. |
+| P1.7 | Rich clipboard (memo R3; chưa duyệt) | HTML/RTF đã sanitize, bỏ ref ngoài/file://, caps, test negative/corpus; không để nội dung active vào tài liệu. |
+| P1.8 | Quy trình in | Máy in/bản sao/page range/duplex/collation/thumbnail preview/driver properties qua OS; không fake print; smoke 3 OS. |
+| P1.9 | Chi tiết thị giác vòng 2 | Tách shell thành module; chụp Word tham chiếu cố định cho 45 trạng thái; đo chrome/spacing/type/icon/màu/state; titlebar/caption, overflow menu, command palette, độ rộng dialog; tolerance đã duyệt; a11y/contrast pass. |
+| P1.10 | Accessibility & reduced motion | Nối preference reduced-motion OS; ma trận state keyboard-first; audit tay screen-reader/high-contrast + test tự động tên/contrast. |
+| P2.1–P2.8 | Shell/backstage/options/dialog/status/platform/perf/handoff | Ribbon overflow/collapse/customize đầy đủ; template/recent local phong phú; độ sâu Options; thứ tự/lỗi dialog; loading status trước callback; DPI 100/125/150%/native titlebar/placement (R3 Store); budget perf release; handoff/Window ngoài Linux. |
+
+### 8.4 Quyết định backend và blocker
+
+**Chủ dự án đã ghi nhận quyết định 2026-12-21** ([BACKEND-DECISION.vi.md](BACKEND-DECISION.vi.md),
+[en](BACKEND-DECISION.en.md)): **chọn Phương án A** — spike **2–3 ngày làm việc, ưu tiên Linux** đánh giá nâng cấp/vá LOK
+hoặc UNO worker allowlist local cho References/Review/contextual/Styles/lề/link/in/phân trang; chỉ nhận nếu qua gate
+bảo mật/license/negative test/fixture, nếu không giữ unsupported/disabled (Phương án B dự phòng; Phương án C tự model
+không chọn). Không đổi pin/dependency/workflow production trong spike; spike chạy ở branch/worktree riêng
+`spike/uno-backend` (không merge, deliverable `docs/BACKEND-SPIKE.en/vi.md` + bằng chứng); mọi thay đổi pin/UNO/R3 sau
+này là PR riêng được duyệt. **Loại hẳn khỏi v1:** cloud/account/OneDrive/SharePoint/Copilot, Mail Merge, Macros/VBA,
+Add-ins (tương đương local hoặc disabled kèm lý do trung thực, không fake). Native picker, rich clipboard và workflow CI
+vẫn là R3 riêng chưa duyệt. Tới khi spike kết luận, LOK pinned 26.8.3.1 vẫn giữ, workflow nâng cao disabled kèm lý do,
+blocker pháp lý/TDF P0 vẫn để sau (không claim hoàn thành P0/P5). Thứ tự: đóng băng giao thức tham chiếu + bằng chứng
+mới → bộ P0.1 (baseline xong) → spike backend A → canvas nhiều trang → quyết định R3 được duyệt → thị giác vòng 2 →
+3 OS/pháp lý → P2.

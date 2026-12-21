@@ -1,0 +1,83 @@
+# PHO Docs document fidelity corpus (P0.1)
+
+**Tiếng Việt:** [README.vi.md](README.vi.md)
+
+**Updated:** 2026-12-21.
+
+Original clean-room Word-compatible fixtures for the P0.1 fidelity gate. No Microsoft template,
+asset, font, icon or screenshot is included. All fixture content was written for PHO Docs from
+plain text/OOXML/ODF; ODT/RTF conversions and golden PDF/page images were generated locally with
+the cached LibreOffice 26.8.3.1 build (`buildid=861effc5289d539f15c4c18d1ba8579ffd78728b`).
+
+## Fixture families (12 files, 5 cases)
+
+| Fixture ID | Formats | Constructs covered (tested) |
+|---|---|---|
+| `basic-text` | DOCX, ODT, RTF, TXT | paragraphs, runs, Vietnamese Unicode, tabs, line break, special characters |
+| `styles` | DOCX, ODT | built-in Title/Subtitle/Heading 1/Heading 2, custom paragraph style `PHOSubtitle` based on Subtitle, custom character style `PHOStrong` based on DefaultParagraphFont |
+| `lists` | DOCX, ODT | numbered list, bullet list, multilevel nested items (levels 0/1) |
+| `tables` | DOCX, ODT | table, merged cells (gridSpan / number-columns-spanned), column widths, borders, shading, repeating header row |
+| `sections-layout` | DOCX, ODT | multiple sections, mixed portrait/landscape A4, page margins, explicit page break |
+
+`manifest.json` is the source of truth: each entry records `fixture_id`, `format`, `path`,
+`constructs`, `license`, `sha256`, `expected` (`status`, `text_markers`, part-scoped
+`structure_tokens` mapping, `known_loss`, `golden` page hashes) and the manifest lists
+`unsupported_constructs` that are **not tested and not claimed** (headers/footers, fields/TOC/
+cross-refs, hyperlinks/bookmarks, footnotes/endnotes/comments, tracked revisions, equations/
+charts/shapes, floating image wrap, long-pagination/hyphenation, encrypted/macro files).
+
+`structure_tokens` is scoped to the XML part that must contain the construct (`document` =
+`word/document.xml` or `content.xml`; `styles` = `word/styles.xml` or `styles.xml`; `numbering` =
+`word/numbering.xml`; `file` = raw RTF/TXT). A token present only in `styles.xml` cannot satisfy a
+document-application check.
+
+License: original PHO Docs fixtures under `MIT OR Apache-2.0` (same as project code).
+
+## Harness
+
+```sh
+# Requires Pillow + optional PATH tools pdfinfo/pdftoppm.
+python3 scripts/fidelity-check.py
+```
+
+Requirements and gates:
+
+- **Pillow is required** for the golden pixel gate; a missing Pillow fails preflight non-zero
+  (it is never treated as a skipped pass). `pdfinfo`/`pdftoppm` are used when available for PDF
+  page count and page rendering.
+- Manifest validation fails closed on path traversal/`<id>.<format>` mismatch, wrong
+  format/extension, symlink/regular-file violation, empty/oversized file, SHA-256 mismatch,
+  duplicate fixture, invalid expected fields or unscoped/unknown structure parts. Symlink test
+  creation failure is an explicit negative-test failure (not a silent skip). Malformed DOCX/ODT
+  must be rejected by the bridge. Each harness run also self-tests the status classifier,
+  part-scoped token check, RTF decoder and low-level (1..255) pixel diff.
+- Per fixture: open → non-empty tile → baseline PDF/header/page render → text/structure markers →
+  deterministic end edit → save → Undo → Redo → part-scoped structural + decoded text checks on
+  each save → fresh-process reopen → PDF page count/size check → golden pixel diff using **all
+  non-zero** differing pixels (`hist[1:]`; mean abs ≤ 2.0/255, differing pixels ≤ 2.0% in
+  `image_diff_tolerance`). RTF text markers are decoded from `\uN`/`\'hh` escapes and checked too.
+- Status semantics: `pass` = all checks pass; `known-loss` = expected status `known-loss` and
+  **only** failures explicitly listed in `expected.known_loss`; any unexpected failure (including
+  `golden_pixel_p*`) is `fail` and exits non-zero; integrity failures (`source_unchanged`,
+  reopen/marker checks) are always `corrupt` even if listed as known loss; `unsupported` manifest
+  entries are skipped non-blocking and listed as not claimed. `fail`/`corrupt` exit non-zero.
+- Artifacts are written to `target/fidelity/<fixture>-<format>/` and
+  `target/fidelity/report.json`; golden PNGs live in `golden/` and carry SHA-256 hashes in the
+  manifest.
+- `--update-golden` regenerates golden PNGs, removes stale pages for the fixture/format, updates
+  the manifest `expected.golden` pages/hashes atomically, then writes `manifest.json`; run normal
+  mode afterwards to verify hashes and diffs.
+
+## Current verified result (2026-12-21, cached LO 26.8.3.1)
+
+- Negative tests + helper self-tests: PASS (traversal, symlink, hash mismatch, duplicate, wrong
+  extension/format/unscoped part, malformed DOCX/ODT rejected; RTF decode/part scope/low-pixel diff/
+  status classifier pass).
+- All 12 fixture entries: **pass**; 16 golden pages (sections-layout: 3 pages each; page 1
+  portrait, pages 2–3 landscape); baseline vs golden mean abs diff 0.0, differing pixels 0.0%.
+- `sections-layout` multi-section/mixed orientation verified structurally and by page render
+  dimensions; reopen retains edited marker and page count/size.
+- Known limits: this is a Linux/cached-LOK baseline only; no live Word/Windows oracle, no complex
+  headers/footers/fields/comments/revisions/equations/images yet; those remain in
+  `unsupported_constructs` and must stay disabled/truthful in UI. CI wiring is deferred because
+  workflow changes are R3.

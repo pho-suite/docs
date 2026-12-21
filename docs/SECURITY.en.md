@@ -344,4 +344,34 @@ Go To/disabled commands stay disabled); (4) tests cover persisted theme roundtri
 raw-colour guard, theme contrast test in light/dark, exhaustive icon mapping/stable memo keys,
 61 UI unit tests, 90 real light/dark screenshots, and cached-LO smoke + `./scripts/security-check.sh`
 remain green.
+
+**P0.1 R2 threat check (2026-12-21, scripts/fixtures/docs; no product runtime/dependency/workflow change):**
+(1) untrusted inputs are local fixture files referenced by `fixtures/doc-fidelity/manifest.json`
+and local images to `scripts/compare-word-screenshots.py`; no network call, download, shell
+execution of fixture content, macro enablement or new IPC request type is added. (2) The inline
+harness (`scripts/fidelity-check.py`) validates manifest schema, fixture_id regex, path equals
+`<id>.<format>` (no separators/`..`), allowed format, regular non-symlink file, 16 MiB/empty cap,
+SHA-256 match and duplicate rejection before copying to a private session; it runs the existing
+bridge with the same Linux sandbox/env/font-config fail-closed contract and passes only
+allowlisted `open/paint_tile/key/ext_text_input/command`/`save` messages; malformed DOCX/ODT,
+path traversal, symlink, hash-mismatch and duplicate negative tests run every invocation. (3)
+Fixtures are original project content under MIT OR Apache-2.0 with no Microsoft template/asset/
+font/screenshot; golden PNG/PDF artifacts stay under `fixtures/` (committed baseline) or
+`target/fidelity/` (local); the reference capture PowerShell script is a manual Windows reference
+tool with slug validation and no execution of document content; screenshot comparison only reads
+local PNGs. (4) Data safety: fixture source files are copied and asserted unchanged; source
+document files are never overwritten; no new dependency/pin/workflow/CI change (CI wiring later
+is R3); no P0 legal/TDF claim. Tests: harness negative PASS + 12/12 fixture round-trips, existing
+103 workspace tests and `./scripts/security-check.sh` remain green.
+
+
+**Backend decision A security note (2026-12-21):** the owner selected a bounded 2–3 day Linux-first
+spike (separate `spike/uno-backend` branch, never merged, no production pin/dependency/workflow
+change) for a LOK upgrade/patch or allowlisted local UNO worker. Any spike prototype must stay
+local/headless, use no network sockets (local pipe only if later approved), keep Landlock/seccomp/
+profile hardening/allowlist/size caps/negative tests, and record license/SBOM deltas; production
+adoption requires a separate approved R3 PR and still-open P0 legal/TDF disposition. Cloud/account/
+OneDrive/SharePoint/Copilot, Mail Merge, Macros/VBA and Add-ins are out of v1; native picker/rich
+clipboard/CI wiring remain separate unapproved R3 items.
+
 Update this section after every review and at the quarterly review.

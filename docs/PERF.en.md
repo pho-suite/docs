@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [PERF.vi.md](PERF.vi.md)
 
-**Updated:** 2026-12-21. **Status:** measured P5a baseline on cached-LO + headless UI tests plus P5b Linux sandbox/resource caps and P5d visual-polish contrast audit; proposed budgets are not enforced in CI yet, and macOS/Windows sandbox + release/3-OS measurement remain P5c.
+**Updated:** 2026-12-21. **Status:** measured P5a baseline on cached-LO + headless UI tests plus P5b Linux sandbox/resource caps and P5d visual-polish contrast audit and P0.1 fidelity corpus baseline; proposed budgets are not enforced in CI yet, and macOS/Windows sandbox + release/3-OS measurement remain P5c.
 
 ## 1. Environment and method (2026-12-21)
 
@@ -105,3 +105,19 @@ on-accent text on accent and accent text on raised; raw-colour guard remains onl
 `theme.rs`. 61 UI unit tests pass headless (0.54 s on the same host as the P5a baseline).
 Visual evidence: 45 screens × 2 themes in `docs/images/visual-polish/README.md`; no new timing/
 frame/RSS budget is claimed and release/3-OS visual/perf re-measure remains P5c.
+
+## 7. P0.1 fidelity corpus baseline (2026-12-21)
+
+- Command: `python3 scripts/fidelity-check.py` (requires Pillow for the golden pixel gate; missing Pillow fails preflight) against the cached LibreOffice 26.8.3.1 runtime
+  (`861effc5289d539f15c4c18d1ba8579ffd78728b`) and debug/ASan cached bridge; local-only artifacts
+  in `target/fidelity/` + `report.json`; golden page PNGs in `fixtures/doc-fidelity/golden/`.
+- Result: negative tests PASS; **12/12 fixture entries pass** (5 groups: basic-text DOCX/ODT/RTF/TXT,
+  styles DOCX/ODT, lists DOCX/ODT, tables DOCX/ODT, sections-layout DOCX/ODT); 16 golden pages
+  (sections-layout 3 pages each); baseline vs golden mean abs diff 0.0/255, differing pixels 0.0%
+  (harness tolerance 2.0/255 and 2.0% for future drift review); reopened page count/size matches.
+- Local run observation (not a CI budget): ~18.5 s wall, ~11.3 s user, ~6.9 s sys, max RSS ~500 MB
+  for the Python harness plus child bridge (debug/ASan build), on the same Linux workspace as P5a.
+- Not covered/claimed: complex headers/footers, fields/TOC, links/bookmarks, notes/comments/
+  revisions, equations/charts/shapes, floating image wrap, long-pagination/hyphenation and
+  encrypted/macro files are listed in manifest `unsupported_constructs`; fixed 1920×1080 Word
+  reference capture and release-build perf budgets remain P1.9/P2.7. CI workflow wiring is R3 deferred.

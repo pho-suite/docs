@@ -15,9 +15,22 @@ blueprint tương đương UI ở [UI-PLAN.vi.md](UI-PLAN.vi.md); quy trình ở
 - lõi xử lý là **LibreOffice** chạy trong tiến trình riêng (`pho-docs-core`), giao tiếp qua IPC
   stdio; UI không gọi FFI;
 - giao diện viết bằng **Rust** trên egui fork storytold + `craft-ui`/`craft-theme`/`craft-i18n`,
-  bố cục và hành vi theo **Microsoft Office** (Backstage, ribbon, Quick Access Toolbar, key tips,
-  phím tắt) theo hướng clean-room — không dùng tài sản/nhãn hiệu Microsoft;
+  mục tiêu **ngang Microsoft Word desktop 1:1** về bố cục, tương tác, chi tiết và flow (sáng + tối,
+  môi trường tham chiếu cố định) theo hướng clean-room — không copy asset, icon, font, screenshot,
+  code hay nhãn hiệu Microsoft; sản phẩm luôn gọi là PHO Docs;
 - tài liệu là file trên đĩa; không tài khoản, không upload; macro luôn tắt.
+
+**Mục tiêu ngang Word 1:1 và thực tế hiện tại (2026-12-21):** chủ dự án yêu cầu ngang Word từ chi tiết nhỏ nhất
+đến flow, “đẹp như Word”. PHO Docs theo đuổi mục tiêu clean-room với môi trường tham chiếu cố định (Word cho
+Microsoft 365 desktop, Windows 11 English, 1920×1080 scale 100%, Light trước/Dark sau, Print Layout, ribbon mở
+rộng, A4 lề mặc định) và tolerance đo/duyệt; chi tiết ở [UI-PLAN.vi.md](UI-PLAN.vi.md) §8 và
+[DESIGN-POLISH.vi.md](DESIGN-POLISH.vi.md) §7. Hiện **chưa ngang 1:1**: P5d cho shell theo phong cách Office nhất
+quán và 90 ảnh app sáng/tối, baseline fidelity P0.1 (12 file fixture gốc / 5 nhóm) pass, nhưng fidelity/phân trang
+DOCX phức tạp, References, Review, contextual tab, quản lý Styles, lề, in ra máy in và native picker vẫn chưa
+chứng minh hoặc bị blocker. Chưa chụp baseline Word cố định. Chủ dự án quyết định (2026-12-21) **Phương án A**: spike backend có giới hạn 2–3 ngày
+làm việc ưu tiên Linux cho năng lực LOK/UNO ([BACKEND-DECISION.vi.md](BACKEND-DECISION.vi.md)); không đổi pin/dependency
+production trong spike và không claim hoàn thành parity Word. Không fake tính năng active, blocker pháp lý/TDF P0 vẫn
+để sau (không claim hoàn thành P0/P5).
 
 ## 2. Giao diện và trải nghiệm (dự kiến, có đường nguyên mẫu P2 3b/3c + P3 a/b/c + P4a)
 
@@ -87,14 +100,17 @@ Linux và smoke 3 OS; đề xuất P4 gate chấp nhận kèm blocker/debt đã 
 | Cài đặt | Theme, ngôn ngữ, autosave, font… lưu local | Ghi atomic có giới hạn; Unix file 0600/dir state 0700, cứng hoá ACL nền tảng khác để sau |
 | An toàn | Macro tắt vĩnh viễn, external link không tự tải, không mạng ngầm, lõi tách tiến trình | Giới hạn sandbox ghi rõ theo OS |
 
-## 4. Ngoài phạm vi (đã chốt)
+## 4. Ngoài phạm vi (đã chốt / mặc định trừ khi chủ dự án mở lại)
 
-- Cộng tác realtime, cloud/lịch sử chia sẻ, tài khoản.
-- Macro/VBA/extension; chạy script nhúng.
-- Bản web/mobile; Mail Merge.
+- Cộng tác realtime, cloud/lịch sử chia sẻ, tài khoản, OneDrive/SharePoint sync, Copilot và cloud AI khác,
+  Add-ins store — **loại hẳn khỏi v1 (quyết định chủ dự án 2026-12-21)**. Chỉ tương đương local hoặc disabled
+  kèm lý do trung thực; không fake control active.
+- Macro/VBA/extension; chạy script nhúng — **loại khỏi v1 (2026-12-21)**.
+- Bản web/mobile; Mail Merge — **loại khỏi v1 (2026-12-21)**.
 - AI trong v1 (mở lại sau qua `craft-ai-core` nếu có scope mới).
 - Telemetry, auto-update, tự tải external link/đối tượng nhúng khi mở tài liệu.
 - Nhiều tiến trình UI cùng lúc.
+- Sao chép asset, icon, logo, screenshot, template, font, thương hiệu hay code của Microsoft.
 
 ## 5. Tiêu chí chất lượng
 
@@ -106,3 +122,8 @@ Linux và smoke 3 OS; đề xuất P4 gate chấp nhận kèm blocker/debt đã 
 - Không có gì đi ra mạng khi người dùng chưa xem và xác nhận.
 - Macro không bao giờ chạy.
 - Hiệu năng theo budget đo được ở P0/P2 và ghi vào [BUILD-PLAN.vi.md](BUILD-PLAN.vi.md).
+- Tuyên bố ngang thị giác/tương tác cần ảnh Word tham chiếu cố định ở môi trường đã ghi và tolerance được duyệt;
+  không claim pixel-identity từ ảnh qualitative/khác ngôn ngữ hoặc commit cũ. Tuyên bố fidelity cần bộ P0.1/harness
+  (baseline hiện 12/12 pass; cấu trúc chưa hỗ trợ liệt kê rõ) và không mất dữ liệu âm thầm khi lưu/mở lại.
+- Tính năng disabled/ngoài phạm vi luôn trung thực; workflow nâng cao References/Review/contextual/margins/print vẫn
+  disabled tới khi quyết định/spike backend qua gate.

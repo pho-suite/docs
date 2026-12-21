@@ -3,7 +3,8 @@
 **English:** [DESIGN-POLISH.en.md](DESIGN-POLISH.en.md)
 
 **Cập nhật:** 2026-12-21. **Trạng thái:** P5d đã triển khai tinh chỉnh giao diện clean-room
-cho UI local (token/theme, typography, icon vector tự vẽ, ribbon/QAT/tab gọn, canvas trang,
+cho UI local (đã merge `be2cd6d`; sửa theo review độc lập 2026-12-21 ở §5, chương trình ngang Word 1:1
+giao thức tham chiếu cố định ở §7 và UI-PLAN §8) (token/theme, typography, icon vector tự vẽ, ribbon/QAT/tab gọn, canvas trang,
 Start/Backstage, Options, pane/view, dialog và thanh trạng thái); ảnh chụp app thật ở
 [`docs/images/visual-polish/`](images/visual-polish/README.md). Khoảng trống còn lại ghi ở §5
 (không sao chép asset/icon/font của Microsoft).
@@ -81,6 +82,15 @@ tài liệu chụp như cửa sổ client riêng. Không ảnh nào bị chỉnh
 - Không tuyên bố giống Microsoft Word từng pixel hay được Microsoft bảo trợ; không chứa asset,
   icon, font, screenshot hay thương hiệu Microsoft.
 
+**Sửa theo review độc lập (2026-12-21):** gói ảnh handoff review độc lập dùng đến từ `5c38f69` (lần chụp P5d đầu),
+trong khi nguồn P5d đã merge là `be2cd6d` với 90 ảnh chụp lại và sửa review; finding dựa trên ảnh cũ phải
+kiểm lại bằng ảnh mới. Sáu ảnh Word tham chiếu của review độc lập khác ngôn ngữ/độ phân giải (không phải baseline cố định),
+danh mục 89 mục là taxonomy hành vi (không phải 89 ảnh Word khớp), và nhận định cũ Recent/Pinned thiếu đã lỗi thời
+(source có danh sách local lưu bền). Smoke 4 định dạng DOCX/ODT/RTF/TXT cơ bản đã chứng minh, nhưng fidelity/phân trang
+DOCX phức tạp vẫn chưa chứng minh (bộ P0.1 hiện chỉ phủ text/style/list/table/section cơ bản; cấu trúc chưa hỗ trợ vẫn liệt kê rõ).
+Việc thiếu Draw/Mailings/Help/Developer/cloud là quyết định phạm vi đã ghi, không phải tất cả đều lỗi; thiếu References/Review/
+contextual là blocker backend LOK pinned (xem BACKEND-DECISION). Chưa có baseline Word 365 Windows 11 cố định trực tiếp (§7).
+
 ## 6. Audit chi tiết + flow parity (yêu cầu mở rộng P5d)
 
 Mục này ghi audit "detail-level và flow parity" mở rộng sau bộ ảnh P5d đầu tiên. Chỉ so sánh
@@ -130,3 +140,60 @@ code Microsoft, và không gọi PHO Docs là Word.
 Bộ ảnh sau sửa review được tạo lại sáng/tối trong `docs/images/visual-polish/` (45 màn × 2);
 README ghi cách chụp và mô tả từng màn. Sửa review cũng thêm test fit-page margins, gutter card/
 màn hẹp, canh biên ruler và biên pointer mini-toolbar đo thật (gồm nhãn tiếng Việt).
+
+## 7. Giao thức môi trường tham chiếu cố định (mục tiêu ngang Word 1:1, clean-room)
+
+Giao thức này chi phối mọi tuyên bố PHO Docs khớp shell/layout/tương tác/chi tiết/flow desktop của Microsoft Word.
+Đây là **giao thức đo lường**; không sao chép asset hay font Word vào sản phẩm. Review độc lập ngày 2026-12-21
+ghi nhận chưa có baseline Word cố định trực tiếp trong workspace Linux này, nên mọi tuyên bố pixel/overlay vẫn chờ
+tới khi có cặp ảnh khớp. Gói ảnh handoff lấy từ `5c38f69` (trước sửa review P5d); nguồn P5d đã merge là `be2cd6d`
+(90 ảnh chụp lại) và phải là nguồn so sánh.
+
+### 7.1 Môi trường tham chiếu bắt buộc
+
+| Tham số | Giá trị bắt buộc |
+|---|---|
+| Sản phẩm | Microsoft Word cho Microsoft 365, desktop Windows (chỉ tham chiếu, không bao giờ ship) |
+| OS / scale | Windows 11; màn hình 1920×1080 scale 100% (ghi thực tế nếu khác) |
+| Ngôn ngữ/locale UI | English (United States) |
+| Theme | Light trước, rồi Dark (thiết lập Office theme), ghi cả hai |
+| Cửa sổ | Maximize; ghi kích thước client; chỉ chụp vùng client |
+| View | Print Layout; A4 lề mặc định; cùng text fixture/seed với PHO; ghi font tài liệu (fallback ghi rõ) |
+| Ribbon | Mở rộng, tab Home active mặc định; ghi ribbon display options |
+| Tài khoản/riêng tư | Ẩn tên/account cá nhân; đóng thông báo/cửa sổ khác |
+| Ghi mỗi lần chụp | Kênh/version/build Word từ File → Account → About Word; OS build `winver`; scale/độ phân giải; theme; locale; ngày giờ; công cụ chụp |
+| Ghi phía PHO | Commit SHA đóng băng, build LO cache (`861effc5289d539f15c4c18d1ba8579ffd78728b`), hash font config bundled, OS/locale, display scale, kích thước viewport, SHA-256 manifest ảnh |
+
+### 7.2 Ánh xạ 45 trạng thái chụp (PHO Docs ↔ trạng thái tham chiếu Word)
+
+Chụp đúng 45 trạng thái logic này (cùng tên như `docs/images/visual-polish/README.md`) ở Light và Dark,
+cùng kích thước viewport/cửa sổ và cùng text tài liệu:
+
+| Nhóm | Tên trạng thái PHO (tổng 45) | Đích tham chiếu Word / ghi chú |
+|---|---|---|
+| Start (1) | `start` | Start/Home backstage Word với recent blank/seed local; account/cloud bỏ hoặc ngoài phạm vi |
+| Ribbon editor (6) | `editor-home`, `editor-insert`, `editor-layout`, `editor-references`, `editor-review`, `editor-view` | Editor với ribbon mở rộng từng tab; tab/tính năng ngoài phạm vi giữ disabled/bỏ trung thực; không fake control active |
+| Backstage (11) | `backstage-home`, `backstage-new`, `backstage-open`, `backstage-recent`, `backstage-info`, `backstage-info-history`, `backstage-save`, `backstage-saveas`, `backstage-print`, `backstage-export-pdf`, `backstage-options` | Trang File/Backstage toàn cửa sổ; mục cloud/account ngoài phạm vi; Print tham chiếu chỉ có PDF preview tới khi có in native |
+| Options (8) | `options-general`, `options-display`, `options-save`, `options-language`, `options-keyboard`, `options-proofing`, `options-customize-ribbon`, `options-trust-center` | Trang Options Word cho tập local đã làm; trang disabled/bỏ ghi là blocker phạm vi/backend |
+| Overlay/tìm (3) | `command-search`, `context-menu`, `selection-mini-toolbar` | Search/Tell Me, context menu chuột phải, mini toolbar vùng chọn; ghi rõ thay thế local-first |
+| Dialog (9) | `dialog-alert`, `dialog-find`, `dialog-font-paragraph`, `dialog-insert-picture`, `dialog-insert-table`, `dialog-recovery`, `dialog-replace`, `dialog-unsaved`, `dialog-word-count` | Dialog/bar tương ứng; field bị chặn backend/phạm vi vẫn disabled kèm lý do |
+| Pane (2) | `panes-navigation-styles`, `panes-rulers` | Pane Navigation/Styles và cả hai ruler hiển thị |
+| View (5) | `view-read`, `view-focus`, `view-outline`, `view-draft`, `view-text-mode` | Word Read Mode, Focus, Outline, Draft và fallback text AccessKit local của PHO (Word không có text-mode y hệt; ghi là PHO-specific) |
+
+Ảnh tham chiếu ở vùng review/evidence untracked, không vào asset sản phẩm. Các mục Word chưa có tương đương
+(References/Review nâng cao, contextual tab, in native) ghi thành blocker/phạm vi, không mô phỏng.
+
+### 7.3 Quy trình chụp và so sánh
+
+1. Đóng băng commit PHO và chụp lại đủ 45×2 ảnh từ build đó; ghi commit, build LO, hash font config,
+   OS/locale/scale và SHA-256 từng file vào manifest.
+2. Trên máy tham chiếu Windows, áp dụng §7.1; ghi version/build/scale/theme/locale; đóng thông báo;
+   điều khiển Word thủ công (hoặc UI automation đã review) tới từng trạng thái ánh xạ.
+3. Chỉ chụp vùng client Word bằng `scripts/capture-word-reference.ps1 -OutDir <dir> -Name <state>-<theme>`
+   (chỉ dùng trên máy tham chiếu; không ship ảnh Word). Script lấy gốc vùng client qua `GetClientRect` + `ClientToScreen`
+   và yêu cầu Word đang là cửa sổ foreground đã kiểm (`SetForegroundWindow`/`GetForegroundWindow`), từ chối chụp cửa sổ khác
+   hoặc biên frame.
+4. Lưu `word-<state>-<theme>.png` cạnh ảnh PHO trong thư mục review-only; kiểm kích thước/hash; không resize trừ khi ghi là qualitative.
+5. Chạy `python3 scripts/compare-word-screenshots.py --pho docs/images/visual-polish --word <word-dir> --out-dir <diffs> --metrics <jsonl>`.
+   Để so sánh khớp kích thước, chụp lại PHO ở đúng kích thước client của Word (vd 1920×1080 client). Ảnh PHO hiện có là 1100×684 (tài liệu) / 1280×684 (Start): so trực tiếp với Word 1920×1080 cần truyền rõ `--allow-resize` và chỉ là **qualitative**; thiếu cờ đó script báo `size_mismatch` và exit khác 0 (cặp thiếu hoặc Pillow bị bỏ qua cũng exit khác 0). Báo số đo (chiều cao chrome, spacing, màu, biên icon, metric chữ, diff/overlay) làm bằng chứng; định nghĩa và duyệt tolerance trước khi gọi cặp nào pass.
+6. Không claim pixel identity hay 1:1 hoàn tất từ cặp qualitative, ảnh đa ngôn ngữ hoặc commit cũ. Blocker hiện tại: chưa chụp baseline Word 365 / Windows 11 cố định; 6 ảnh Word tham chiếu của review độc lập khác kích thước/ngôn ngữ, chỉ qualitative.

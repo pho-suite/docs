@@ -326,8 +326,10 @@ replace eframe viewports.
 
 - **LOK API coverage:** IME, accessible tree, track changes/comments, clipboard and printing may be
   missing or vary by version; P0 has go/no-go criteria; if missing, revisit UNO or cut scope.
-- **"Exactly like Microsoft Office":** functional layout/behaviour only (clean-room), no Microsoft
-  assets or trademarks. Review names/assets in `docs/feature-names.md` from P1.
+- **Word 1:1 parity target:** clean-room layout/interaction/detail/flow parity only; never copy Microsoft
+  assets/icons/logos/screenshots/fonts/trademarks/code, never call the product Word. P5d shell is not
+  yet 1:1; fixed reference environment + approvals required for pixel/flow claims (DESIGN-POLISH §7,
+  UI-PLAN §8). Backend capability choice remains an owner decision (BACKEND-DECISION).
 - **Bundled LibreOffice (A2):** size (hundreds of MB), MPL-2.0/third-party licences, pinned
   version and updates — still need a survey/licence audit in P0.
 - **Security surface:** LibreOffice is a large parser; macros/links/`file://`/DDE/OLE/network off
@@ -346,3 +348,49 @@ replace eframe viewports.
 - **Safety:** macros never run, no hidden network; core is a separate process, timeout/kill group,
   IPC/document caps; negative tests green.
 - **Gates green:** fmt, clippy, tests, ui-check, security-check; docs updated with behaviour.
+
+## 10. Word 1:1 parity program and P0.1 fidelity baseline (2026-12-21)
+
+The owner target is clean-room **1:1 Microsoft Word parity** across layout, interaction, detail and
+flow (light + dark, fixed reference environment), not just an Office-inspired shell. The full plan
+and acceptance criteria are in [UI-PLAN.en.md](UI-PLAN.en.md) §8; clean-room boundary/A8 and the
+fixed reference capture protocol are in [DESIGN-POLISH.en.md](DESIGN-POLISH.en.md) §7; the
+independent-review corrections and backend options are in
+[BACKEND-DECISION.en.md](BACKEND-DECISION.en.md). Cloud/account/OneDrive/Copilot/Mail Merge/Macros/
+Add-ins remain out of scope by default; no Microsoft asset/icon/logo/screenshot/font/trademark/code
+is copied; no fake active feature; product is called PHO Docs.
+
+**P0.1 implemented in this branch (R2 scripts/fixtures; docs R0):**
+
+- `fixtures/doc-fidelity/` — 12 original fixture files in 5 groups: `basic-text` (DOCX/ODT/RTF/TXT),
+  `styles` (DOCX/ODT), `lists` (DOCX/ODT), `tables` (DOCX/ODT), `sections-layout` (DOCX/ODT), with
+  `manifest.json` (fixture_id/format/path/constructs/license/sha256/expected + golden hashes) and
+  `README.md`; license MIT OR Apache-2.0; ODT/RTF conversions and 16 golden page PNGs generated
+  locally with cached LibreOffice 26.8.3.1 (`861effc5289d539f15c4c18d1ba8579ffd78728b`). No
+  Microsoft template/asset/font.
+- `scripts/fidelity-check.py` — local cached-LOK harness: manifest validation + negative tests
+  (traversal/symlink/hash/duplicate/malformed DOCX/ODT rejected), open → non-empty tile → baseline
+  PDF/header/page render → structural XML/text markers → end edit → save → Undo → Redo → checks on
+  each save → fresh-process reopen → PDF page count/size check → golden page pixel diff
+  (mean abs ≤ 2.0/255, differing ≤ 2.0%). Artifacts under `target/fidelity/` + `report.json`.
+  Status labels: `pass`, `known-loss`, `unsupported`, `corrupt`/`fail`; unsupported constructs
+  are listed explicitly (headers/footers, fields/TOC, links/bookmarks, notes/comments/revisions,
+  equations/charts/shapes, floating images, long pagination/hyphenation, encrypted/macro files).
+- **Verified result 2026-12-21:** negative PASS; **12/12 entries pass**; 16 golden pages (sections
+  3 pages each: portrait then landscape); baseline vs golden mean abs diff 0.0 / differing 0.0%;
+  reopen retains marker/page count/page dimensions; workspace tests 103 (61 UI tests).
+- **Gates/scope:** no new dependency, no pin/workflow/CI change (wiring fidelity harness into CI is
+  R3 deferred); `./scripts/security-check.sh` still required and run; P0 legal/TDF blockers remain
+  deferred with P0 Go not claimed. **Owner decided 2026-12-21: Option A** — bounded 2–3 day Linux-first
+  LOK/UNO spike in separate `spike/uno-backend` branch (no production pin/dependency/workflow change;
+  adopt only after security/license/fixture/negative gates; B fallback, C not selected) per
+  BACKEND-DECISION. Cloud/account/OneDrive/SharePoint/Copilot, Mail Merge, Macros/VBA and Add-ins are
+  definitively out of v1; native picker/rich clipboard/CI wiring remain separate unapproved R3.
+
+**Acceptance roadmap:** P0.1 corpus + harness (baseline done; complex constructs/other OS/CI gate
+pending); P0.2 paged canvas/pagination; P0.3 legal/SBOM; P0.4 3-OS sandbox/packaging; P0.5 save
+safety; P1.1 Review; P1.2 References; P1.3 contextual tabs; P1.4 Layout/Paragraph/Link; P1.5
+Navigation/Outline/Styles manage; P1.6 native picker (R3 memo, not approved); P1.7 rich clipboard
+(R3 memo, not approved); P1.8 print; P1.9 visual detail round 2 at fixed reference; P1.10
+a11y/reduced motion; P2.1–P2.8 shell/dialogs/status/platform/perf/handoff polish (details table in
+UI-PLAN §8.3). P0/P1/P2 are **not complete**; P0 Go/P5 completion not claimed.
