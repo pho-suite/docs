@@ -86,6 +86,11 @@ int main() {
 
     const pho::sandbox::Rules rules = test_rules(root);
     check("sandbox-network-and-filesystem", [&] {
+        // Create a valid socket before the sandbox so connect/bind can be tested with a real fd;
+        // the seccomp filter must still deny them with EPERM.
+        const int precreated_socket = socket(AF_INET, SOCK_STREAM, 0);
+        if (precreated_socket < 0)
+            return 19;
         if (!pho::sandbox::install(rules, 4096))
             return 20;
         errno = 0;
@@ -101,11 +106,12 @@ int main() {
         struct sockaddr_in addr = {};
         addr.sin_family = AF_INET;
         errno = 0;
-        if (connect(-1, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) != -1 || errno != EPERM)
+        if (connect(precreated_socket, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) != -1 || errno != EPERM)
             return 24;
         errno = 0;
-        if (bind(-1, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) != -1 || errno != EPERM)
+        if (bind(precreated_socket, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) != -1 || errno != EPERM)
             return 25;
+        close(precreated_socket);
         errno = 0;
         const int denied = open((root / "outside/secret.txt").c_str(), O_RDONLY);
         if (denied != -1 || errno != EACCES)
