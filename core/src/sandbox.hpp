@@ -123,7 +123,7 @@ inline bool add_rule(int ruleset_fd, const std::string &path, uint64_t access, b
         std::perror(("landlock open " + path).c_str());
         return false;
     }
-    struct landlock_path_beneath_attr attr {};
+    struct landlock_path_beneath_attr attr = {};
     attr.allowed_access = access;
     attr.parent_fd = fd;
     const long result = syscall(__NR_landlock_add_rule, ruleset_fd, LANDLOCK_RULE_PATH_BENEATH, &attr, 0);
@@ -144,7 +144,7 @@ inline bool apply_landlock(const Rules &rules) {
         return false;
     }
     const uint64_t handled = handled_rights(abi);
-    struct landlock_ruleset_attr attr {};
+    struct landlock_ruleset_attr attr = {};
     attr.handled_access_fs = handled;
     const int ruleset_fd = static_cast<int>(syscall(__NR_landlock_create_ruleset, &attr, sizeof(attr), 0));
     if (ruleset_fd < 0) {
@@ -198,9 +198,7 @@ inline bool apply_seccomp_network_filter() {
         std::perror("PR_SET_NO_NEW_PRIVS");
         return false;
     }
-    struct sock_fprog program {
-        static_cast<unsigned short>(filter.size()), filter.data()
-    };
+    struct sock_fprog program = {static_cast<unsigned short>(filter.size()), filter.data()};
     if (prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program) != 0) {
         std::perror("PR_SET_SECCOMP");
         return false;
@@ -241,9 +239,7 @@ inline bool set_file_size_limit(uint64_t bytes) {
     // The default SIGXFSZ action terminates the core when a write would exceed the cap; the
     // supervisor sees the exit and the UI follows the crash-recovery path (no orphan processes).
     const rlim_t limit_value = static_cast<rlim_t>(bytes);
-    struct rlimit limit {
-        limit_value, limit_value
-    };
+    struct rlimit limit = {limit_value, limit_value};
     if (setrlimit(RLIMIT_FSIZE, &limit) != 0) {
         std::perror("setrlimit(RLIMIT_FSIZE)");
         return false;

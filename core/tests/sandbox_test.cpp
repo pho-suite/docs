@@ -98,7 +98,7 @@ int main() {
         errno = 0;
         if (syscall(__NR_socketpair, AF_UNIX, SOCK_STREAM, 0, pair) != -1 || errno != EPERM)
             return 23;
-        struct sockaddr_in addr {};
+        struct sockaddr_in addr = {};
         addr.sin_family = AF_INET;
         errno = 0;
         if (connect(-1, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) != -1 || errno != EPERM)
