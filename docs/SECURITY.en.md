@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [SECURITY.vi.md](SECURITY.vi.md)
 
-**Updated:** 2026-12-21. **Status:** model with P3 slices a/b/c, P4 slice b1 and P4 slice b2 local prototype; P1 UI scaffold, P2 slices 1–3c, P3 slice a (Home ribbon/strict schemas/state sync/key tips/context menu/word+zoom), P3 slice b (keyboard modifiers, AccessKit Text mode, Window menu/multi-path), P3 slice c (Find/Replace, Linux-only handoff), P4b1 (Insert Table/Picture, Layout Orientation/Size, Home gaps, Ruler geometry, callback mutex) and P4b2 local (private UI state, command search, persisted QAT/recent/pinned/language/ruler, local sample gallery/preview, Options first set) exist. PHO Docs' threat model,
+**Updated:** 2026-12-21. **Status:** model with P3 slices a/b/c, P4 slice b1, P4 slice b2 local and P4 slice c1 local prototype; P1 UI scaffold, P2 slices 1–3c, P3 slice a (Home ribbon/strict schemas/state sync/key tips/context menu/word+zoom), P3 slice b (keyboard modifiers, AccessKit Text mode, Window menu/multi-path), P3 slice c (Find/Replace, Linux-only handoff), P4b1 (Insert Table/Picture, Layout Orientation/Size, Home gaps, Ruler geometry, callback mutex) P4b2 local (private UI state, command search, persisted QAT/recent/pinned/language/ruler, local sample gallery/preview, Options first set) and P4c1 local (capability probe evidence, Version History snapshots, AutoSave toggle/status, Proofing/Customize Ribbon/Trust Center Options, Read/Focus views) exist. PHO Docs' threat model,
 the invariants that must hold and the abuse-case groups to test. The working process is in
 [SECURE-SDLC.en.md](SECURE-SDLC.en.md); report bugs per [`SECURITY.md`](../SECURITY.md);
 architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
@@ -237,4 +237,27 @@ Properties/Version History remain disabled and create no files; (4) tests cover 
 recent/pinned filtering/bounds/whitespace/control/payload budget, options truthful enabled/disabled, empty-QAT sentinel/actionable QAT/rollback, UI state persistence/QAT/
 recent/pinned/search/collapse/zoom/language/ruler, headless Options render, local sample gallery,
 no snapshot creation, and cached-LO smoke remains green (`BRIDGE LOK SMOKE PASS`); full
-`security-check.sh` passes (fmt/clippy/tests/MSRV/cargo-deny/C++ smoke); the bridge shutdown explicitly destroys doc/office, sends a flushed bye, then calls `std::_Exit` (avoiding third-party atexit teardown hangs under ASan). Update this section after every review and at the quarterly review.
+`security-check.sh` passes (fmt/clippy/tests/MSRV/cargo-deny/C++ smoke); the bridge shutdown explicitly destroys doc/office, sends a flushed bye, then calls `std::_Exit` (avoiding third-party atexit teardown hangs under ASan). P4c1 local R2 threat check (2026-12-21): (1) untrusted input is local document paths/content for
+snapshot copying, existing snapshot files/names, state directories, local Preferences/Options
+values (autosave, hidden ribbon tabs) and probe commands; the research pack remains external
+behavioural context only; (2) `crates/ui-egui/src/versions.rs` validates the absolute document path
+(no `./..`/control, allowed ODT/DOCX/RTF/TXT extension), creates only app-owned snapshot files under
+`<state>/pho-docs/versions/doc-<hash>/` (Unix 0700 dir/0600 files, create_new/O_EXCL, 64 MiB/file,
+regular no-symlink + post-open device/inode check, immutable names), rejects symlink/traversal/
+control snapshot selections, never follows state/versions symlinks, and keeps restore-as-copy
+inside the source document's parent with a generated unique name via create_new (no overwrite of
+existing user files even after SourceChanged; never writes into `<state>/pho-docs` or
+`<state>/pho-docs-new`). Pruning removes only oldest files matching the app-owned snapshot naming
+pattern inside the versions directory (per-document 10, total 50); unrelated files are untouched.
+Options persist autosave/hidden non-Home tabs through the same private 0600 state file with
+save-before-commit rollback; Customize Ribbon can never hide Home. No new dependency, network,
+shell, unsafe, or fake remote feature; C++ bridge allowlist is unchanged (probe harness was a
+temporary local tool, not shipped); (3) data safety: snapshots are created only on user Save/Save
+As or explicit Info request, never on autosave/discard; restore never modifies the original and
+opens a sibling copy; autosave off stops only new recovery drafts while SourceChanged safety draft
+handling remains; disabled references/review/styles/cover/blank/format-painter commands remain
+disabled with probe blocker reasons; (4) tests cover versions permissions/caps/per-doc/total prune/
+unrelated file preservation/symlink/traversal/restore-copy after SourceChanged/unique copies, state
+autosave/hidden-tab roundtrip, UI Save snapshot/autosave off-on/Read-Focus exclusivity/hidden tabs/
+Options truthful pages, command search/registry reasons and cached-LO smoke remains green; full
+`security-check.sh` passes. Update this section after every review and at the quarterly review.

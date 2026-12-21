@@ -5,7 +5,8 @@
 Word processor prototype for PHO Suite (LibreOffice core, Rust UI). The clean-room Office-style
 shell currently opens per-document windows with Backstage, ribbon, status bar, clean-room tiles,
 find/replace, table/picture insertion, layout orientation/size, Ruler, command search, persisted
-QAT/recent/pinned preferences, local sample gallery and the first local Options set; P2/P3 slices
+QAT/recent/pinned preferences, local sample gallery, local Version History snapshots, AutoSave
+indicator/toggle, Read/Focus views and local Options pages; P2/P3 slices
 provide the protocol, supervisor, hardened C++ LOK bridge, Rust engine and recovery/restart flow.
 The P0 final SBOM/legal review is deferred with its blockers open (see
 `docs/P0-SPIKE.en.md` §7.1); P0 Go is not claimed.

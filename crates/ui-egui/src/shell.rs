@@ -27,6 +27,7 @@ use crate::document::{
 use crate::i18n;
 use crate::state::{self, OptionsPage, UiPreferences};
 use crate::theme;
+use crate::versions;
 
 /// The root window is the Home/Backstage launcher; each document gets its own viewport.
 pub(crate) struct Workspace {
@@ -743,6 +744,8 @@ enum ToolbarAction {
     Orientation(PageOrientation),
     PageSize(PageSize),
     ToggleRuler,
+    ToggleReadMode,
+    ToggleFocusMode,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -792,22 +795,30 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         return close.or(action);
     }
 
-    let open_find = ui.input_mut(|input| consume_shortcut(input, CommandId::Find));
-    let open_replace = ui.input_mut(|input| consume_shortcut(input, CommandId::Replace));
-    if open_find || open_replace {
-        document.open_find(open_replace);
-        ui.ctx().request_repaint();
-    }
-    let open_search = ui.input_mut(|input| input.consume_key(egui::Modifiers::ALT, egui::Key::Q));
-    if open_search {
-        document.open_command_search();
-        ui.ctx().request_repaint();
+    if !document.read_only_view {
+        let open_find = ui.input_mut(|input| consume_shortcut(input, CommandId::Find));
+        let open_replace = ui.input_mut(|input| consume_shortcut(input, CommandId::Replace));
+        if open_find || open_replace {
+            document.open_find(open_replace);
+            ui.ctx().request_repaint();
+        }
+        let open_search = ui.input_mut(|input| input.consume_key(egui::Modifiers::ALT, egui::Key::Q));
+        if open_search {
+            document.open_command_search();
+            ui.ctx().request_repaint();
+        }
     }
 
     let mut toolbar: Option<ToolbarAction> = None;
     let mut window_focus: Option<WindowId> = None;
     let mut tab_request: Option<RibbonTab> = None;
     let mut backstage_request: Option<BackstagePage> = None;
+    let compact_chrome = document.read_only_view || document.focus_mode;
+    let hidden_tabs = document.prefs.lock().unwrap_or_else(|poison| poison.into_inner()).hidden_tabs.clone();
+    let visible_tabs = visible_ribbon_tabs(&hidden_tabs);
+    if !visible_tabs.contains(&document.active_tab) {
+        document.active_tab = visible_tabs.first().copied().unwrap_or(RibbonTab::Home);
+    }
     let active_tab = document.active_tab;
 
     // Office-style Quick Access Toolbar row (top of the document window).
@@ -815,25 +826,42 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         ui.horizontal_centered(|ui| {
             ui.label(RichText::new(&document.name).strong().color(tokens.text_primary));
             ui.separator();
-            for command in document.qat_commands() {
-                let active = command == CommandId::Save;
-                if command_button(ui, document, command, active)
-                    && let Some(action) = toolbar_action_for_command(command)
-                {
-                    toolbar = Some(action);
+            if compact_chrome {
+                if document.read_only_view {
+                    if button(ui, i18n::t("Exit Read Mode"), Variant::PRIMARY) {
+                        document.read_only_view = false;
+                        ui.ctx().request_repaint();
+                    }
+                    ui.label(RichText::new(i18n::t("Read-only view")).color(tokens.text_secondary));
                 }
-            }
-            if button(ui, i18n::t("Search commands (Alt+Q)"), Variant::GHOST) {
-                document.open_command_search();
-                ui.ctx().request_repaint();
+                if document.focus_mode {
+                    if button(ui, i18n::t("Exit Focus"), Variant::PRIMARY) {
+                        document.focus_mode = false;
+                        ui.ctx().request_repaint();
+                    }
+                    ui.label(RichText::new(i18n::t("Focus mode")).color(tokens.text_secondary));
+                }
+            } else {
+                for command in document.qat_commands() {
+                    let active = command == CommandId::Save;
+                    if command_button(ui, document, command, active)
+                        && let Some(action) = toolbar_action_for_command(command)
+                    {
+                        toolbar = Some(action);
+                    }
+                }
+                if button(ui, i18n::t("Search commands (Alt+Q)"), Variant::GHOST) {
+                    document.open_command_search();
+                    ui.ctx().request_repaint();
+                }
+                let ribbon_label = if document.ribbon_collapsed { i18n::t("Expand ribbon") } else { i18n::t("Collapse ribbon") };
+                if button(ui, ribbon_label, Variant::GHOST) {
+                    document.toggle_ribbon();
+                    ui.ctx().request_repaint();
+                }
             }
             if document.is_dirty() {
                 ui.label(RichText::new(i18n::t("Modified")).color(tokens.text_secondary));
-            }
-            let ribbon_label = if document.ribbon_collapsed { i18n::t("Expand ribbon") } else { i18n::t("Collapse ribbon") };
-            if button(ui, ribbon_label, Variant::GHOST) {
-                document.toggle_ribbon();
-                ui.ctx().request_repaint();
             }
             ui.menu_button(i18n::t("Window"), |ui| {
                 for entry in menu.entries() {
@@ -847,35 +875,38 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     });
 
     // Ribbon tab row: File opens Backstage; other tabs select the ribbon.
-    egui::Panel::top(("pho-docs-doc-tabs", &document.session_id)).exact_size(theme::size::TAB_BAR).show_separator_line(true).show(ui, |ui| {
-        egui::ScrollArea::horizontal().id_salt(("pho-docs-doc-tabs-scroll", &document.session_id)).auto_shrink([false, false]).show(ui, |ui| {
-            ui.horizontal_centered(|ui| {
-                let file_label = if document.key_tips { format!("{} [F]", i18n::t("File")) } else { i18n::t("File").to_owned() };
-                if button(ui, &file_label, Variant::GHOST) {
-                    backstage_request = Some(BackstagePage::Home);
-                }
-                for tab in RibbonTab::ALL {
-                    let variant = if tab == active_tab { Variant::PRIMARY } else { Variant::GHOST };
-                    let label = if document.key_tips { format!("{} [{}]", tab.label(), tab_key(tab)) } else { tab.label().to_owned() };
-                    if button(ui, &label, variant) {
-                        tab_request = Some(tab);
+    if !compact_chrome {
+        egui::Panel::top(("pho-docs-doc-tabs", &document.session_id)).exact_size(theme::size::TAB_BAR).show_separator_line(true).show(ui, |ui| {
+            egui::ScrollArea::horizontal().id_salt(("pho-docs-doc-tabs-scroll", &document.session_id)).auto_shrink([false, false]).show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    let file_label = if document.key_tips { format!("{} [F]", i18n::t("File")) } else { i18n::t("File").to_owned() };
+                    if button(ui, &file_label, Variant::GHOST) {
+                        backstage_request = Some(BackstagePage::Home);
                     }
-                }
-                let contextual = contextual_tabs(document.selection_context);
-                let state = CommandState::for_document(document);
-                for tab in &contextual {
-                    let reason = command_tooltip(tab.commands[0], state);
-                    let label = i18n::t(tab.label);
-                    let response = ui.add_enabled_ui(false, |ui| button(ui, label, Variant::GHOST));
-                    response.response.on_hover_text(reason);
-                }
+                    for tab in &visible_tabs {
+                        let tab = *tab;
+                        let variant = if tab == active_tab { Variant::PRIMARY } else { Variant::GHOST };
+                        let label = if document.key_tips { format!("{} [{}]", tab.label(), tab_key(tab)) } else { tab.label().to_owned() };
+                        if button(ui, &label, variant) {
+                            tab_request = Some(tab);
+                        }
+                    }
+                    let contextual = contextual_tabs(document.selection_context);
+                    let state = CommandState::for_document(document);
+                    for tab in &contextual {
+                        let reason = command_tooltip(tab.commands[0], state);
+                        let label = i18n::t(tab.label);
+                        let response = ui.add_enabled_ui(false, |ui| button(ui, label, Variant::GHOST));
+                        response.response.on_hover_text(reason);
+                    }
+                });
             });
         });
-    });
+    }
 
     // Ribbon body: rendered from the command registry (implemented commands plus truthful
     // disabled placeholders with their reason tooltip).
-    if !document.ribbon_collapsed {
+    if !compact_chrome && !document.ribbon_collapsed {
         egui::Panel::top(("pho-docs-doc-ribbon", &document.session_id)).exact_size(theme::size::RIBBON).show_separator_line(true).show(ui, |ui| {
             egui::ScrollArea::horizontal().id_salt(("pho-docs-doc-ribbon-scroll", &document.session_id)).auto_shrink([false, false]).show(ui, |ui| {
                 ui.add_space(theme::spacing::XS);
@@ -976,6 +1007,8 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
 
     // Status bar: status, real LOK page/word callbacks, real zoom controls, language and dirty state.
     let mut language_change: Option<String> = None;
+    let mut autosave_toggle = false;
+    let autosave_on = document.autosave_enabled();
     egui::Panel::bottom(("pho-docs-doc-status", &document.session_id)).exact_size(theme::size::STATUS_BAR).show_separator_line(true).show(ui, |ui| {
         ui.horizontal_centered(|ui| {
             let status = document.status.clone().unwrap_or_else(|| i18n::t("Ready").to_owned());
@@ -1045,11 +1078,26 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                 language_change = Some(next_language.to_owned());
             }
             ui.separator();
-            if document.is_dirty() {
-                ui.label(RichText::new(i18n::t("Modified")).color(tokens.text_secondary));
-            } else {
-                ui.label(i18n::t("Saved"));
+            let autosave_label = if autosave_on { i18n::t("AutoSave: On") } else { i18n::t("AutoSave: Off") };
+            let autosave_button = Button::new(autosave_label).variant(Variant::GHOST).size(ControlSize::Sm).show(ui);
+            let autosave_clicked = autosave_button.clicked();
+            autosave_button.response.on_hover_text(i18n::t("Local recovery-draft autosave (no cloud AutoSave)"));
+            if autosave_clicked {
+                autosave_toggle = true;
             }
+            ui.separator();
+            let state_label = if document.is_dirty() {
+                if document.recovery_draft_present {
+                    i18n::t("Modified — recovery draft saved")
+                } else if autosave_on {
+                    i18n::t("Modified — AutoSave on")
+                } else {
+                    i18n::t("Modified — AutoSave off")
+                }
+            } else {
+                i18n::t("Saved")
+            };
+            ui.label(state_label);
             if document.tile_truncated {
                 ui.separator();
                 ui.label(RichText::new(i18n::t("Only part of the document is rendered (tile limit).")).color(tokens.text_secondary));
@@ -1057,6 +1105,14 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         });
     });
 
+    if autosave_toggle {
+        let prefs = Arc::clone(&document.prefs);
+        let root = document.file_root.clone();
+        let mut status = document.status.clone();
+        update_preferences(&prefs, root.as_deref(), &mut status, |next| next.autosave = !next.autosave);
+        document.status = status;
+        ui.ctx().request_repaint();
+    }
     if let Some(language) = language_change {
         let prefs = Arc::clone(&document.prefs);
         let root = document.file_root.clone();
@@ -1065,14 +1121,14 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         document.status = status;
         apply_language_preference(Some(&language), ui.ctx());
     }
-    if document.nav_open {
+    if !compact_chrome && document.nav_open {
         egui::Panel::left(("pho-docs-nav-pane", &document.session_id))
             .exact_size(theme::size::NAV)
             .resizable(false)
             .show_separator_line(true)
             .show(ui, |ui| render_navigation_pane(document, ui));
     }
-    if document.styles_open {
+    if !compact_chrome && document.styles_open {
         egui::Panel::right(("pho-docs-styles-pane", &document.session_id))
             .exact_size(theme::size::NAV)
             .resizable(false)
@@ -1244,6 +1300,9 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
     } else {
         (Vec::new(), Vec::new())
     };
+    let snapshot_root = document.version_root().to_path_buf();
+    let snapshot_doc = document.destination_path().to_path_buf();
+    let snapshots = if page == BackstagePage::Info { versions::list_snapshots(&snapshot_root, &snapshot_doc) } else { Vec::new() };
 
     egui::CentralPanel::default().frame(egui::Frame::new().fill(tokens.surface)).show(ui, |ui| {
         ui.add_space(theme::spacing::XL);
@@ -1380,10 +1439,39 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
                 ui.heading(i18n::t("Version History"));
                 ui.label(
                     RichText::new(i18n::t(
-                        "Local version snapshots are planned for P4c; no snapshot is created, restored or copied in this prototype.",
+                        "Local snapshots are created on a user Save or on request; only the newest 10 per document and 50 total are kept under the private state area.",
                     ))
                     .color(tokens.text_secondary),
                 );
+                if document.is_untitled() {
+                    ui.label(RichText::new(i18n::t("Save As this new document before creating or restoring snapshots.")).color(tokens.text_secondary));
+                } else if button(ui, i18n::t("Create snapshot"), Variant::PRIMARY) {
+                    match versions::create_snapshot(&snapshot_root, &snapshot_doc) {
+                        Ok(snapshot) => document.status = Some(i18n::tf("Version snapshot created: {name}", &[("name", &snapshot.file_name)])),
+                        Err(error) => {
+                            document.dialog = Some(Notice { title: i18n::t("Version snapshot failed").to_owned(), body: error });
+                        }
+                    }
+                }
+                if snapshots.is_empty() {
+                    ui.label(RichText::new(i18n::t("No version snapshots for this document.")).color(tokens.text_secondary));
+                } else {
+                    for snapshot in &snapshots {
+                        ui.horizontal(|ui| {
+                            ui.label(&snapshot.file_name);
+                            let bytes = snapshot.bytes.to_string();
+                            ui.label(RichText::new(i18n::tf("{size} bytes", &[("size", &bytes)])).color(tokens.text_secondary));
+                            if button(ui, i18n::t("Restore as copy"), Variant::GHOST) {
+                                match versions::restore_copy(&snapshot_root, &snapshot_doc, &snapshot.file_name) {
+                                    Ok(path) => action = Some(DocAction::OpenPath(path)),
+                                    Err(error) => {
+                                        document.dialog = Some(Notice { title: i18n::t("Restore from snapshot failed").to_owned(), body: error });
+                                    }
+                                }
+                            }
+                        });
+                    }
+                }
             }
             BackstagePage::Save => {
                 if document.is_untitled() {
@@ -1635,7 +1723,16 @@ fn render_options_page(
             ui.label(RichText::new(i18n::t("Zoom presets (Page Width, Fit Page, 100%) are on the status bar.")).color(tokens.text_secondary));
         }
         OptionsPage::Save => {
-            ui.label(RichText::new(i18n::t("Saving is explicit: Save writes to the document path; a new document uses Save As. Autosave updates only the private recovery draft.")).color(tokens.text_secondary));
+            let autosave = current.autosave;
+            let shown = pho_ui::choice::Checkbox::new(Bind::given(autosave))
+                .label(i18n::t("Enable local recovery autosave"))
+                .id_salt("pho-docs-options-autosave")
+                .show(ui);
+            let next = shown.value().copied().unwrap_or(autosave);
+            if next != autosave {
+                update_preferences(prefs, file_root, status, |next_prefs| next_prefs.autosave = next);
+            }
+            ui.label(RichText::new(i18n::t("Saving is explicit: Save writes to the document path; a new document uses Save As. Autosave updates only the private recovery draft; no cloud AutoSave is used.")).color(tokens.text_secondary));
             ui.label(
                 RichText::new(i18n::t("Save locations, backup copies and cloud storage are not part of this local-first prototype."))
                     .color(tokens.text_secondary),
@@ -1701,6 +1798,50 @@ fn render_options_page(
                     .color(tokens.text_secondary),
             );
         }
+        OptionsPage::Proofing => {
+            let reason = i18n::t("Local proofing is unavailable: no offline dictionary engine is wired and network proofing is never used.");
+            ui.label(RichText::new(reason).color(tokens.text_secondary));
+            let disabled = ui.add_enabled_ui(false, |ui| {
+                pho_ui::choice::Checkbox::new(Bind::given(false))
+                    .label(i18n::t("Check spelling and grammar while typing"))
+                    .id_salt("pho-docs-options-proofing")
+                    .show(ui)
+            });
+            disabled.response.on_hover_text(reason);
+        }
+        OptionsPage::CustomizeRibbon => {
+            ui.label(RichText::new(i18n::t("Visible ribbon tabs")).strong().color(tokens.text_primary));
+            for (key, label) in [
+                ("Insert", i18n::t("Insert")),
+                ("Layout", i18n::t("Layout")),
+                ("References", i18n::t("References")),
+                ("Review", i18n::t("Review")),
+                ("View", i18n::t("View")),
+            ] {
+                let visible = !current.hidden_tabs.iter().any(|hidden| hidden == key);
+                let shown = pho_ui::choice::Checkbox::new(Bind::given(visible))
+                    .label(i18n::tf("Show {tab} tab", &[("tab", label)]))
+                    .id_salt(("pho-docs-options-tab", key))
+                    .show(ui);
+                let next = shown.value().copied().unwrap_or(visible);
+                if next != visible {
+                    update_preferences(prefs, file_root, status, |next_prefs| next_prefs.set_tab_hidden(key, !next));
+                }
+            }
+            ui.label(
+                RichText::new(i18n::t("Home stays visible; tab changes apply to open document windows and are saved locally."))
+                    .color(tokens.text_secondary),
+            );
+        }
+        OptionsPage::TrustCenter => {
+            ui.label(RichText::new(i18n::t("Local security model")).strong().color(tokens.text_primary));
+            ui.label(
+                RichText::new(i18n::t(
+                    "Macros are disabled, no network requests are made, and documents are processed by the local LibreOfficeKit core. Cloud accounts, active content and add-ins are not used.",
+                ))
+                .color(tokens.text_secondary),
+            );
+        }
         _ => {}
     }
 }
@@ -1719,7 +1860,7 @@ fn render_backstage_path(document: &mut DocumentWindow, page: BackstagePage, ui:
     }
     if !is_save_as {
         ui.label(
-            RichText::new(i18n::t("Export format: PDF (implemented). Other export formats and options are planned for P4c."))
+            RichText::new(i18n::t("Export format: PDF (implemented). Other export formats and options are planned for P4c2."))
                 .color(tokens.text_secondary),
         );
         ui.add_space(theme::spacing::SM);
@@ -1757,6 +1898,9 @@ fn render_backstage_path(document: &mut DocumentWindow, page: BackstagePage, ui:
 }
 
 fn run_autosave_if_due(document: &mut DocumentWindow, ui: &mut Ui) {
+    if !document.autosave_enabled() {
+        return;
+    }
     if let Some(now) = document.last_edit {
         let wait = AUTOSAVE_DELAY.saturating_sub(Instant::now().saturating_duration_since(now));
         ui.ctx().request_repaint_after(wait);
@@ -2021,6 +2165,22 @@ fn apply_toolbar_action(document: &mut DocumentWindow, action: ToolbarAction, ct
             document.toggle_ruler();
             ctx.request_repaint();
         }
+        ToolbarAction::ToggleReadMode => {
+            document.read_only_view = !document.read_only_view;
+            if document.read_only_view {
+                document.focus_mode = false;
+                document.close_command_search();
+                document.close_find();
+            }
+            ctx.request_repaint();
+        }
+        ToolbarAction::ToggleFocusMode => {
+            document.focus_mode = !document.focus_mode;
+            if document.focus_mode {
+                document.read_only_view = false;
+            }
+            ctx.request_repaint();
+        }
     }
     None
 }
@@ -2054,6 +2214,21 @@ fn after_format(document: &mut DocumentWindow, change: impl FnOnce(&mut Document
         document.handle_error(error);
     } else {
         paint_if_needed(document);
+    }
+}
+
+fn visible_ribbon_tabs(hidden: &[String]) -> Vec<RibbonTab> {
+    RibbonTab::ALL.iter().copied().filter(|tab| *tab == RibbonTab::Home || !hidden.iter().any(|entry| entry == tab_name(*tab))).collect()
+}
+
+fn tab_name(tab: RibbonTab) -> &'static str {
+    match tab {
+        RibbonTab::Home => "Home",
+        RibbonTab::Insert => "Insert",
+        RibbonTab::Layout => "Layout",
+        RibbonTab::References => "References",
+        RibbonTab::Review => "Review",
+        RibbonTab::View => "View",
     }
 }
 
@@ -2100,6 +2275,8 @@ fn command_active(document: &DocumentWindow, id: CommandId) -> bool {
         CommandId::ToggleNavPane => document.nav_open,
         CommandId::ToggleStylesPane => document.styles_open,
         CommandId::Ruler => document.ruler_open,
+        CommandId::ReadMode => document.read_only_view,
+        CommandId::FocusMode => document.focus_mode,
         _ => false,
     }
 }
@@ -2144,6 +2321,8 @@ fn toolbar_action_for_command(id: CommandId) -> Option<ToolbarAction> {
         CommandId::PageSizeA5 => ToolbarAction::PageSize(PageSize::A5),
         CommandId::PageSizeLegal => ToolbarAction::PageSize(PageSize::Legal),
         CommandId::Ruler => ToolbarAction::ToggleRuler,
+        CommandId::ReadMode => ToolbarAction::ToggleReadMode,
+        CommandId::FocusMode => ToolbarAction::ToggleFocusMode,
         CommandId::ZoomOut => ToolbarAction::ZoomOut,
         CommandId::ZoomIn => ToolbarAction::ZoomIn,
         CommandId::ZoomReset => ToolbarAction::ZoomReset,
@@ -2512,7 +2691,8 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction
             || document.dialog.is_some()
             || document.action_panel.is_some()
             || document.insert_panel.is_some()
-            || document.command_search_open;
+            || document.command_search_open
+            || document.read_only_view;
         if !blocked {
             doc_action = process_canvas_input(document, ui, rect);
         }
@@ -2533,21 +2713,23 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction
             response.request_focus();
         }
         let mut menu_action: Option<ToolbarAction> = None;
-        response.context_menu(|ui| {
-            ui.label(RichText::new(i18n::t("Clipboard")).strong());
-            if button(ui, i18n::t("Cut"), Variant::GHOST) {
-                menu_action = Some(ToolbarAction::Cut);
-            }
-            if button(ui, i18n::t("Copy"), Variant::GHOST) {
-                menu_action = Some(ToolbarAction::Copy);
-            }
-            if button(ui, i18n::t("Paste"), Variant::GHOST) {
-                menu_action = Some(ToolbarAction::Paste);
-            }
-            if button(ui, i18n::t("Select All"), Variant::GHOST) {
-                menu_action = Some(ToolbarAction::SelectAll);
-            }
-        });
+        if !document.read_only_view {
+            response.context_menu(|ui| {
+                ui.label(RichText::new(i18n::t("Clipboard")).strong());
+                if button(ui, i18n::t("Cut"), Variant::GHOST) {
+                    menu_action = Some(ToolbarAction::Cut);
+                }
+                if button(ui, i18n::t("Copy"), Variant::GHOST) {
+                    menu_action = Some(ToolbarAction::Copy);
+                }
+                if button(ui, i18n::t("Paste"), Variant::GHOST) {
+                    menu_action = Some(ToolbarAction::Paste);
+                }
+                if button(ui, i18n::t("Select All"), Variant::GHOST) {
+                    menu_action = Some(ToolbarAction::SelectAll);
+                }
+            });
+        }
         if let Some(action) = menu_action {
             let result = apply_toolbar_action(document, action, &ctx);
             if result.is_some() {
@@ -3700,7 +3882,13 @@ mod tests {
         let dir = TestDir::new("p4b2-local");
         let state_root = dir.path().join("state");
         let doc = dir.user_doc("p4b2.odt", source_bytes());
-        let prefs = UiPreferences { language: Some("en".into()), ruler_default: true, qat: vec![CommandId::Bold, CommandId::Save] };
+        let prefs = UiPreferences {
+            language: Some("en".into()),
+            ruler_default: true,
+            autosave: true,
+            hidden_tabs: Vec::new(),
+            qat: vec![CommandId::Bold, CommandId::Save],
+        };
         state::save_preferences(&state_root, &prefs).unwrap_or_else(|error| panic!("save prefs: {error}"));
         state::save_pinned(&state_root, std::slice::from_ref(&doc)).unwrap_or_else(|error| panic!("save pinned: {error}"));
         state::save_recent(&state_root, std::slice::from_ref(&doc)).unwrap_or_else(|error| panic!("save recent: {error}"));
@@ -3810,7 +3998,16 @@ mod tests {
         let input =
             egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 700.0))), ..Default::default() };
         let state_root = dir.path().join("state");
-        for page_value in [OptionsPage::General, OptionsPage::Display, OptionsPage::Save, OptionsPage::Language, OptionsPage::Keyboard] {
+        for page_value in [
+            OptionsPage::General,
+            OptionsPage::Display,
+            OptionsPage::Save,
+            OptionsPage::Language,
+            OptionsPage::Keyboard,
+            OptionsPage::Proofing,
+            OptionsPage::CustomizeRibbon,
+            OptionsPage::TrustCenter,
+        ] {
             let mut page = page_value;
             let mut ruler_change = |value: bool| ruler = Some(value);
             let mut output = ctx.run_ui(input.clone(), |ui| {
@@ -3820,20 +4017,76 @@ mod tests {
             output.textures_delta.clear();
             assert_eq!(page, page_value, "enabled page remains selectable");
         }
-        for disabled in [OptionsPage::Proofing, OptionsPage::Advanced, OptionsPage::CustomizeRibbon, OptionsPage::AddIns, OptionsPage::TrustCenter] {
+        for disabled in [OptionsPage::Advanced, OptionsPage::AddIns] {
             assert!(disabled.disabled_reason().is_some_and(|reason| !reason.is_empty()));
         }
-        let mut page = OptionsPage::Proofing;
+        let mut page = OptionsPage::Advanced;
         let mut ruler_change = |value: bool| ruler = Some(value);
         let mut output = ctx.run_ui(input, |ui| {
             let options_ctx = ui.ctx().clone();
             render_options_page(ui, &mut page, &prefs, Some(&state_root), &mut status, &options_ctx, &mut ruler_change);
         });
         output.textures_delta.clear();
-        assert_eq!(page, OptionsPage::Proofing);
+        assert_eq!(page, OptionsPage::Advanced);
         assert!(status.is_none());
         assert_eq!(ruler, None);
         assert!(!state_root.join("pho-docs/ui/preferences.txt").exists(), "just rendering Options must not write state");
+    }
+
+    #[test]
+    fn p4c1_versions_autosave_hidden_tabs_and_read_focus_views_are_local_and_safe() {
+        let dir = TestDir::new("p4c1-local");
+        let state_root = dir.path().join("state");
+        let mut workspace = Workspace::new(None, Some(dir.config()));
+        let doc = dir.user_doc("p4c1.odt", source_bytes());
+        let id = workspace.open_path(&doc).unwrap_or_else(|error| panic!("open: {error}"));
+        let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        assert_eq!(visible_ribbon_tabs(&[]).len(), 6);
+        let filtered = visible_ribbon_tabs(&["Review".into(), "Home".into()]);
+        assert!(filtered.contains(&RibbonTab::Home) && !filtered.contains(&RibbonTab::Review));
+        assert_eq!(filtered.len(), 5);
+
+        document.insert_text("saved snapshot body").unwrap_or_else(|error| panic!("edit: {error}"));
+        document.save().unwrap_or_else(|error| panic!("save: {error}"));
+        let snapshots = versions::list_snapshots(&state_root, &doc);
+        assert_eq!(snapshots.len(), 1, "user Save records one local snapshot");
+        let restored = versions::restore_copy(&state_root, &doc, &snapshots[0].file_name).unwrap_or_else(|error| panic!("restore copy: {error}"));
+        assert_ne!(restored, doc);
+        assert!(restored.exists() && doc.exists());
+        let restored_again =
+            versions::restore_copy(&state_root, &doc, &snapshots[0].file_name).unwrap_or_else(|error| panic!("restore copy 2: {error}"));
+        assert_ne!(restored_again, restored);
+
+        // Disabling local autosave stops recovery-draft creation until re-enabled.
+        let mut no_status = None;
+        update_preferences(&workspace.prefs, Some(&state_root), &mut no_status, |next| next.autosave = false);
+        assert!(!document.autosave_enabled());
+        document.mark_edited();
+        document.last_edit = Some(Instant::now() - AUTOSAVE_DELAY);
+        assert!(!document.autosave_if_due(Instant::now()).unwrap_or_else(|error| panic!("autosave off: {error}")));
+        assert!(!document.recovery_draft_present);
+        update_preferences(&workspace.prefs, Some(&state_root), &mut no_status, |next| next.autosave = true);
+        assert!(document.autosave_enabled());
+        assert!(document.autosave_if_due(Instant::now()).unwrap_or_else(|error| panic!("autosave on: {error}")));
+        assert!(document.recovery_draft_present);
+
+        // Read/Focus are local truthful chrome/read-only modes, mutually exclusive, and exit cleanly.
+        let ctx = egui::Context::default();
+        let _ = apply_toolbar_action(document, ToolbarAction::ToggleReadMode, &ctx);
+        assert!(document.read_only_view && !document.focus_mode);
+        let _ = apply_toolbar_action(document, ToolbarAction::ToggleFocusMode, &ctx);
+        assert!(document.focus_mode && !document.read_only_view);
+        let _ = apply_toolbar_action(document, ToolbarAction::ToggleFocusMode, &ctx);
+        assert!(!document.focus_mode && !document.read_only_view);
+        assert!(matches!(
+            crate::commands::command_availability(CommandId::OutlineView, crate::commands::CommandState::for_document(document)),
+            Availability::Disabled(reason) if reason.contains("P4c2")
+        ));
+        let _ = apply_toolbar_action(document, ToolbarAction::ToggleFocusMode, &ctx);
+        assert!(document.focus_mode);
+        let _ = apply_toolbar_action(document, ToolbarAction::ToggleFocusMode, &ctx);
+        assert!(!document.focus_mode);
+        drop(workspace);
     }
 
     #[cfg(target_os = "linux")]

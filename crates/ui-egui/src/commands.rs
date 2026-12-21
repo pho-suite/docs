@@ -59,6 +59,10 @@ pub(crate) enum CommandId {
     PrintPreview,
     ToggleNavPane,
     ToggleStylesPane,
+    ReadMode,
+    FocusMode,
+    OutlineView,
+    DraftView,
     InsertPagebreak,
     // Planned commands: surfaced disabled with a truthful reason (never fake working state).
     InsertTable,
@@ -228,6 +232,10 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
     CommandSpec { id: CommandId::PrintPreview, label: "Print preview", shortcuts: &[CTRL_P], implemented: true, requires_core: true },
     CommandSpec { id: CommandId::ToggleNavPane, label: "Navigation Pane", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
     CommandSpec { id: CommandId::ToggleStylesPane, label: "Styles Pane", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
+    CommandSpec { id: CommandId::ReadMode, label: "Read Mode", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
+    CommandSpec { id: CommandId::FocusMode, label: "Focus", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
+    CommandSpec { id: CommandId::OutlineView, label: "Outline View", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: false },
+    CommandSpec { id: CommandId::DraftView, label: "Draft View", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: false },
     CommandSpec { id: CommandId::InsertPagebreak, label: "Page Break", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
     CommandSpec { id: CommandId::InsertTable, label: "Table", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
     CommandSpec { id: CommandId::InsertPicture, label: "Picture", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
@@ -308,6 +316,8 @@ pub(crate) fn command_actionable(id: CommandId) -> bool {
             | CommandId::PrintPreview
             | CommandId::ToggleNavPane
             | CommandId::ToggleStylesPane
+            | CommandId::ReadMode
+            | CommandId::FocusMode
             | CommandId::InsertPagebreak
             | CommandId::InsertTable
             | CommandId::InsertPicture
@@ -363,9 +373,30 @@ pub(crate) fn command_availability(id: CommandId, state: CommandState) -> Availa
                 i18n::t("Page margins are disabled: pinned LibreOfficeKit exposes margin controls only through an interactive dialog.")
             }
             CommandId::InsertCoverPage | CommandId::InsertBlankPage | CommandId::FormatPainter => {
-                i18n::t("This command is planned for P4c and is not wired yet.")
+                i18n::t("Disabled: pinned LibreOfficeKit exposes no working non-interactive command (P4c1 probe showed no document effect).")
             }
-            _ => i18n::t("This command is not implemented yet (planned for P4c or later)."),
+            CommandId::ReviewTrackChanges => i18n::t(
+                "Track changes is disabled: pinned LibreOfficeKit's command only enables recording with no non-interactive disable (P4c1 probe).",
+            ),
+            CommandId::InsertToc => i18n::t(
+                "Table of contents is disabled: pinned LibreOfficeKit's InsertTableOfContents command had no non-interactive document effect (P4c1 probe).",
+            ),
+            CommandId::InsertFootnote => i18n::t(
+                "Footnote and endnote insertion is disabled: pinned LibreOfficeKit exposes interactive-dialog-only commands with no non-interactive schema (P4c1 probe).",
+            ),
+            CommandId::ReviewComments => {
+                i18n::t("Comments are disabled: pinned LibreOfficeKit exposes no non-interactive comment insertion command (P4c1 probe).")
+            }
+            CommandId::Spelling => i18n::t(
+                "Proofing is disabled: pinned LibreOfficeKit exposes no non-interactive spell/grammar engine command and this prototype uses no network proofing (P4c1 probe).",
+            ),
+            CommandId::OutlineView => {
+                i18n::t("Outline view is planned for P4c2; the Navigation Pane provides a bounded read-only text outline today.")
+            }
+            CommandId::DraftView => {
+                i18n::t("Draft view is planned for P4c2; pinned LibreOfficeKit does not expose a non-interactive draft layout mode.")
+            }
+            _ => i18n::t("This command is not implemented yet (planned for P4c2 or later)."),
         };
         return Availability::Disabled(reason);
     }
@@ -520,6 +551,11 @@ pub(crate) const RIBBON_GROUPS: &[RibbonGroup] = &[
         label: "Review",
         commands: &[CommandId::ReviewComments, CommandId::ReviewTrackChanges, CommandId::Spelling],
     },
+    RibbonGroup {
+        tab: RibbonTab::View,
+        label: "Views",
+        commands: &[CommandId::ReadMode, CommandId::FocusMode, CommandId::OutlineView, CommandId::DraftView],
+    },
     RibbonGroup { tab: RibbonTab::View, label: "Show", commands: &[CommandId::ToggleNavPane, CommandId::ToggleStylesPane, CommandId::Ruler] },
     RibbonGroup {
         tab: RibbonTab::View,
@@ -650,6 +686,8 @@ mod tests {
             CommandId::Ruler,
             CommandId::ZoomPageWidth,
             CommandId::ZoomPage,
+            CommandId::ReadMode,
+            CommandId::FocusMode,
         ] {
             assert_eq!(command_availability(id, state), Availability::Enabled, "{id:?}");
         }
@@ -665,6 +703,8 @@ mod tests {
             (CommandId::InsertToc, "P4c"),
             (CommandId::ReviewComments, "P4c"),
             (CommandId::TableDesign, "P4c"),
+            (CommandId::OutlineView, "P4c2"),
+            (CommandId::DraftView, "P4c2"),
         ] {
             assert!(matches!(command_availability(id, state), Availability::Disabled(reason) if reason.contains(needle)), "{id:?}");
             assert!(command_tooltip(id, state).contains(needle), "{id:?}: {}", command_tooltip(id, state));

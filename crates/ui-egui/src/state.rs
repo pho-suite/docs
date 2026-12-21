@@ -54,12 +54,18 @@ impl OptionsPage {
 
     pub(crate) fn disabled_reason(self) -> Option<&'static str> {
         match self {
-            Self::General | Self::Display | Self::Save | Self::Language | Self::Keyboard => None,
-            Self::Proofing => Some(crate::i18n::t("Proofing settings are planned for P4c.")),
-            Self::Advanced => Some(crate::i18n::t("Advanced settings are planned for P4c.")),
-            Self::CustomizeRibbon => Some(crate::i18n::t("Ribbon customization is planned for P4c.")),
+            Self::General
+            | Self::Display
+            | Self::Save
+            | Self::Language
+            | Self::Keyboard
+            | Self::Proofing
+            | Self::CustomizeRibbon
+            | Self::TrustCenter => None,
+            Self::Advanced => {
+                Some(crate::i18n::t("Advanced compatibility settings are not available in this prototype; no unverified options are exposed."))
+            }
             Self::AddIns => Some(crate::i18n::t("Add-ins are disabled in this local-first prototype.")),
-            Self::TrustCenter => Some(crate::i18n::t("Trust Center settings are planned for P4c.")),
         }
     }
 }
@@ -74,12 +80,34 @@ const MAX_PATH_BYTES: usize = 4096;
 pub(crate) struct UiPreferences {
     pub(crate) language: Option<String>,
     pub(crate) ruler_default: bool,
+    pub(crate) autosave: bool,
+    pub(crate) hidden_tabs: Vec<String>,
     pub(crate) qat: Vec<CommandId>,
 }
 
+pub(crate) const HIDEABLE_RIBBON_TABS: [&str; 5] = ["Insert", "Layout", "References", "Review", "View"];
+
 impl Default for UiPreferences {
     fn default() -> Self {
-        Self { language: None, ruler_default: false, qat: vec![CommandId::Save, CommandId::Undo, CommandId::Redo] }
+        Self {
+            language: None,
+            ruler_default: false,
+            autosave: true,
+            hidden_tabs: Vec::new(),
+            qat: vec![CommandId::Save, CommandId::Undo, CommandId::Redo],
+        }
+    }
+}
+
+impl UiPreferences {
+    pub(crate) fn set_tab_hidden(&mut self, tab: &str, hidden: bool) {
+        if !HIDEABLE_RIBBON_TABS.contains(&tab) {
+            return;
+        }
+        self.hidden_tabs.retain(|entry| entry != tab);
+        if hidden {
+            self.hidden_tabs.push(tab.to_owned());
+        }
     }
 }
 
@@ -201,7 +229,7 @@ pub(crate) fn load_preferences(state_root: &Path) -> UiPreferences {
     let Some(text) = read_private(state_root, "preferences.txt").ok().flatten() else {
         return UiPreferences::default();
     };
-    let mut prefs = UiPreferences { language: None, ruler_default: false, qat: Vec::new() };
+    let mut prefs = UiPreferences { language: None, ruler_default: false, autosave: true, hidden_tabs: Vec::new(), qat: Vec::new() };
     let mut saw_qat = false;
     for line in text.lines() {
         let Some((key, value)) = line.split_once('=') else { continue };
@@ -210,6 +238,12 @@ pub(crate) fn load_preferences(state_root: &Path) -> UiPreferences {
                 prefs.language = matches!(value, "en" | "vi").then(|| value.to_owned());
             }
             "ruler_default" => prefs.ruler_default = value == "1",
+            "autosave" => prefs.autosave = value != "0",
+            "hidden_tab" => {
+                if HIDEABLE_RIBBON_TABS.contains(&value) && !prefs.hidden_tabs.iter().any(|entry| entry == value) {
+                    prefs.hidden_tabs.push(value.to_owned());
+                }
+            }
             "qat" => {
                 saw_qat = true;
                 if let Some(id) = command_from_key(value)
@@ -233,6 +267,12 @@ pub(crate) fn save_preferences(state_root: &Path, prefs: &UiPreferences) -> Resu
     let mut text = String::new();
     text.push_str(&format!("language={}\n", prefs.language.as_deref().filter(|lang| matches!(*lang, "en" | "vi")).unwrap_or("system")));
     text.push_str(&format!("ruler_default={}\n", if prefs.ruler_default { 1 } else { 0 }));
+    text.push_str(&format!("autosave={}\n", if prefs.autosave { 1 } else { 0 }));
+    for tab in HIDEABLE_RIBBON_TABS {
+        if prefs.hidden_tabs.iter().any(|entry| entry == tab) {
+            text.push_str(&format!("hidden_tab={tab}\n"));
+        }
+    }
     let mut wrote_qat = false;
     for command in prefs.qat.iter().take(MAX_QAT) {
         if command_actionable(*command) {
@@ -315,7 +355,13 @@ mod tests {
     #[test]
     fn preferences_roundtrip_private_permissions_and_validation() {
         let state = temp_state("prefs");
-        let prefs = UiPreferences { language: Some("vi".into()), ruler_default: true, qat: vec![CommandId::Bold, CommandId::Save] };
+        let prefs = UiPreferences {
+            language: Some("vi".into()),
+            ruler_default: true,
+            autosave: false,
+            hidden_tabs: vec!["Review".into()],
+            qat: vec![CommandId::Bold, CommandId::Save],
+        };
         save_preferences(&state, &prefs).unwrap_or_else(|error| panic!("save: {error}"));
         #[cfg(unix)]
         {
@@ -326,10 +372,11 @@ mod tests {
         assert_eq!(load_preferences(&state), prefs);
 
         // Explicitly empty QAT survives restart (sentinel line), not reloaded as default.
-        let empty_qat = UiPreferences { language: None, ruler_default: false, qat: Vec::new() };
+        let empty_qat = UiPreferences { language: None, ruler_default: false, autosave: true, hidden_tabs: Vec::new(), qat: Vec::new() };
         save_preferences(&state, &empty_qat).unwrap_or_else(|error| panic!("save empty qat: {error}"));
         assert!(fs::read_to_string(state.join("pho-docs/ui/preferences.txt")).unwrap_or_default().contains("qat=\n"));
         assert_eq!(load_preferences(&state), empty_qat);
+        assert!(load_preferences(&state).autosave, "legacy files without autosave keep local autosave enabled");
         // Invalid/non-actionable entries are ignored and QAT is bounded.
         fs::write(state.join("pho-docs/ui/preferences.txt"), "language=xx\nruler_default=1\nqat=Save\nqat=FontFamily\nqat=Unknown\nqat=Save\n")
             .unwrap_or_else(|e| panic!("{e}"));
@@ -373,8 +420,20 @@ mod tests {
     #[test]
     fn options_pages_are_truthful_about_supported_first_set() {
         let enabled: Vec<_> = OptionsPage::ALL.iter().copied().filter(|page| page.disabled_reason().is_none()).collect();
-        assert_eq!(enabled, vec![OptionsPage::General, OptionsPage::Display, OptionsPage::Save, OptionsPage::Language, OptionsPage::Keyboard]);
-        for page in [OptionsPage::Proofing, OptionsPage::Advanced, OptionsPage::CustomizeRibbon, OptionsPage::AddIns, OptionsPage::TrustCenter] {
+        assert_eq!(
+            enabled,
+            vec![
+                OptionsPage::General,
+                OptionsPage::Display,
+                OptionsPage::Save,
+                OptionsPage::Language,
+                OptionsPage::Keyboard,
+                OptionsPage::Proofing,
+                OptionsPage::CustomizeRibbon,
+                OptionsPage::TrustCenter
+            ]
+        );
+        for page in [OptionsPage::Advanced, OptionsPage::AddIns] {
             assert!(page.disabled_reason().is_some_and(|reason| !reason.is_empty()), "{page:?}");
         }
     }

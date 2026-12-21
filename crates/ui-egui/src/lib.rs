@@ -15,6 +15,7 @@ mod i18n;
 mod shell;
 mod state;
 mod theme;
+mod versions;
 
 /// Technical application id used by the window and the craft-ui runtime.
 pub const APP_ID: &str = "pho-docs";

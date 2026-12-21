@@ -202,7 +202,6 @@
 	Ruler (page size geometry from LibreOfficeKit; margin editing is unavailable)	Thước (hình học cỡ trang từ LibreOfficeKit; không sửa lề được)
 	Table inserted	Đã chèn bảng
 	The image is copied into the private session before insertion.	Ảnh được sao chép vào phiên riêng trước khi chèn.
-	This command is not implemented yet (planned for P4c or later).	Lệnh này chưa được làm (dự kiến P4c hoặc sau).
 	Right	Phải
 	Increase Indent	Tăng thụt lề
 	Decrease Indent	Giảm thụt lề
@@ -232,7 +231,6 @@
 	Add-ins	Tiện ích bổ sung
 	Add-ins are disabled in this local-first prototype.	Tiện ích bổ sung bị tắt trong bản thử nghiệm ưu tiên cục bộ này.
 	Advanced	Nâng cao
-	Advanced settings are planned for P4c.	Cài đặt nâng cao dự kiến ở P4c.
 	Author	Tác giả
 	Characters: {count}	Ký tự: {count}
 	Choose this list command from the ribbon.	Hãy chọn lệnh danh sách này từ dải lệnh.
@@ -243,7 +241,6 @@
 	Document core: {value}	Lõi tài liệu: {value}
 	Document properties are unavailable: pinned LibreOfficeKit exposes no ODT metadata read/write API.	Thuộc tính tài liệu không khả dụng: LibreOfficeKit được ghim không cung cấp API đọc/ghi siêu dữ liệu ODT.
 	Expand ribbon	Mở rộng dải lệnh
-	Export format: PDF (implemented). Other export formats and options are planned for P4c.	Định dạng xuất: PDF (đã hỗ trợ). Các định dạng và tùy chọn xuất khác dự kiến ở P4c.
 	Fit Page	Vừa trang
 	General	Chung
 	Inspect Document	Kiểm tra tài liệu
@@ -251,7 +248,6 @@
 	Keyboard and QAT	Bàn phím và thanh truy cập nhanh
 	Local sample gallery (bundled sample/p0 files only)	Thư viện mẫu cục bộ (chỉ tệp sample/p0 đi kèm)
 	Local state directory: {path}	Thư mục trạng thái cục bộ: {path}
-	Local version snapshots are planned for P4c; no snapshot is created, restored or copied in this prototype.	Ảnh chụp phiên bản cục bộ dự kiến ở P4c; bản thử nghiệm này không tạo, khôi phục hay sao chép ảnh chụp nào.
 	Local-first prototype: document processing runs through the bundled LibreOfficeKit core; no network access, accounts or automatic macros.	Bản thử nghiệm ưu tiên cục bộ: xử lý tài liệu chạy qua lõi LibreOfficeKit đi kèm; không truy cập mạng, tài khoản hay macro tự động.
 	Location: {value}	Vị trí: {value}
 	Name: {value}	Tên: {value}
@@ -267,16 +263,13 @@
 	On Unix, preferences and lists are stored only under the per-user state directory with private permissions (0700 directory, 0600 files, bounded size); other platforms use the per-user state directory ACLs until platform hardening.	Trên Unix, tùy chọn và danh sách chỉ được lưu trong thư mục trạng thái của người dùng với quyền riêng (thư mục 0700, tệp 0600, dung lượng có giới hạn); nền tảng khác dùng ACL thư mục trạng thái của người dùng cho tới khi cứng hoá theo nền tảng.
 	Preview	Xem trước
 	Proofing	Kiểm tra chính tả
-	Proofing settings are planned for P4c.	Cài đặt kiểm tra chính tả dự kiến ở P4c.
 	Properties	Thuộc tính
 	Quick Access Toolbar	Thanh truy cập nhanh
 	Quick Access Toolbar changes apply to open document windows and are saved locally.	Thay đổi thanh truy cập nhanh áp dụng cho các cửa sổ tài liệu đang mở và được lưu cục bộ.
 	Remove	Gỡ
 	Reset Quick Access Toolbar	Đặt lại thanh truy cập nhanh
-	Ribbon customization is planned for P4c.	Tùy chỉnh dải lệnh dự kiến ở P4c.
 	Sample preview	Xem trước mẫu
 	Save locations, backup copies and cloud storage are not part of this local-first prototype.	Vị trí lưu, bản sao lưu và lưu trữ đám mây không thuộc bản thử nghiệm ưu tiên cục bộ này.
-	Saving is explicit: Save writes to the document path; a new document uses Save As. Autosave updates only the private recovery draft.	Lưu là thao tác tường minh: Lưu ghi vào đường dẫn tài liệu; tài liệu mới dùng Lưu thành. Tự lưu chỉ cập nhật bản nháp khôi phục riêng.
 	Search commands (Alt+Q)	Tìm lệnh (Alt+Q)
 	Search commands and shortcuts	Tìm lệnh và phím tắt
 	Search the command registry; Ctrl+F finds document text.	Tìm trong danh mục lệnh; Ctrl+F tìm văn bản trong tài liệu.
@@ -285,9 +278,7 @@
 	System	Hệ thống
 	Tags	Thẻ
 	The language choice is saved locally and applied immediately.	Lựa chọn ngôn ngữ được lưu cục bộ và áp dụng ngay.
-	This command is planned for P4c and is not wired yet.	Lệnh này dự kiến ở P4c và chưa được nối.
 	Trust Center	Trung tâm tin cậy
-	Trust Center settings are planned for P4c.	Cài đặt Trung tâm tin cậy dự kiến ở P4c.
 	Unavailable	Không khả dụng
 	Unpin	Bỏ ghim
 	Version History	Lịch sử phiên bản
@@ -298,3 +289,43 @@
 	stopped	đã dừng
 	{format}, {size} bytes — {path}	{format}, {size} byte — {path}
 	UI preferences cannot be saved: a private state directory is unavailable.	Không thể lưu tùy chọn giao diện: thư mục trạng thái riêng không khả dụng.
+	Advanced compatibility settings are not available in this prototype; no unverified options are exposed.	Cài đặt tương thích nâng cao không khả dụng trong bản thử nghiệm này; không hiển thị tùy chọn chưa kiểm chứng.
+	AutoSave: Off	Tự lưu: Tắt
+	AutoSave: On	Tự lưu: Bật
+	Check spelling and grammar while typing	Kiểm tra chính tả và ngữ pháp khi gõ
+	Comments are disabled: pinned LibreOfficeKit exposes no non-interactive comment insertion command (P4c1 probe).	Bình luận bị tắt: LibreOfficeKit được ghim không có lệnh chèn bình luận phi tương tác (thăm dò P4c1).
+	Create snapshot	Tạo ảnh chụp
+	Disabled: pinned LibreOfficeKit exposes no working non-interactive command (P4c1 probe showed no document effect).	Bị tắt: LibreOfficeKit được ghim không có lệnh phi tương tác hoạt động (thăm dò P4c1 không thấy tác dụng trên tài liệu).
+	Draft view is planned for P4c2; pinned LibreOfficeKit does not expose a non-interactive draft layout mode.	Chế độ Nháp dự kiến ở P4c2; LibreOfficeKit được ghim không cung cấp chế độ bố cục nháp phi tương tác.
+	Enable local recovery autosave	Bật tự lưu khôi phục cục bộ
+	Exit Focus	Thoát Focus
+	Exit Read Mode	Thoát chế độ Đọc
+	Export format: PDF (implemented). Other export formats and options are planned for P4c2.	Định dạng xuất: PDF (đã hỗ trợ). Các định dạng và tùy chọn xuất khác dự kiến ở P4c2.
+	Focus mode	Chế độ Focus
+	Footnote and endnote insertion is disabled: pinned LibreOfficeKit exposes interactive-dialog-only commands with no non-interactive schema (P4c1 probe).	Chèn chú thích cuối trang/cuối tài liệu bị tắt: LibreOfficeKit được ghim chỉ có lệnh dialog tương tác, không có schema phi tương tác (thăm dò P4c1).
+	Home stays visible; tab changes apply to open document windows and are saved locally.	Tab Home luôn hiện; thay đổi tab áp dụng cho các cửa sổ tài liệu đang mở và được lưu cục bộ.
+	Local proofing is unavailable: no offline dictionary engine is wired and network proofing is never used.	Kiểm tra chính tả cục bộ không khả dụng: chưa nối engine từ điển ngoại tuyến và không bao giờ dùng kiểm tra qua mạng.
+	Local recovery-draft autosave (no cloud AutoSave)	Tự lưu bản nháp khôi phục cục bộ (không phải AutoSave đám mây)
+	Local security model	Mô hình bảo mật cục bộ
+	Local snapshots are created on a user Save or on request; only the newest 10 per document and 50 total are kept under the private state area.	Ảnh chụp cục bộ được tạo khi người dùng Lưu hoặc theo yêu cầu; chỉ giữ 10 ảnh mới nhất mỗi tài liệu và tổng 50 ảnh trong vùng trạng thái riêng.
+	Macros are disabled, no network requests are made, and documents are processed by the local LibreOfficeKit core. Cloud accounts, active content and add-ins are not used.	Macro bị tắt, không có yêu cầu mạng và tài liệu được xử lý bởi lõi LibreOfficeKit cục bộ. Không dùng tài khoản đám mây, nội dung hoạt động hay tiện ích bổ sung.
+	Modified — AutoSave off	Đã sửa — Tự lưu tắt
+	Modified — AutoSave on	Đã sửa — Tự lưu bật
+	Modified — recovery draft saved	Đã sửa — đã lưu bản nháp khôi phục
+	No version snapshots for this document.	Không có ảnh chụp phiên bản cho tài liệu này.
+	Outline view is planned for P4c2; the Navigation Pane provides a bounded read-only text outline today.	Chế độ Dàn ý dự kiến ở P4c2; pane Điều hướng hiện cung cấp dàn ý chữ chỉ đọc có giới hạn.
+	Proofing is disabled: pinned LibreOfficeKit exposes no non-interactive spell/grammar engine command and this prototype uses no network proofing (P4c1 probe).	Kiểm tra chính tả bị tắt: LibreOfficeKit được ghim không có lệnh engine chính tả/ngữ pháp phi tương tác và bản thử nghiệm không dùng kiểm tra qua mạng (thăm dò P4c1).
+	Read-only view	Chế độ chỉ đọc
+	Restore as copy	Khôi phục thành bản sao
+	Restore from snapshot failed	Khôi phục từ ảnh chụp thất bại
+	Save As this new document before creating or restoring snapshots.	Hãy Lưu thành tài liệu mới này trước khi tạo hoặc khôi phục ảnh chụp.
+	Saved; version snapshot failed: {detail}	Đã lưu; tạo ảnh chụp phiên bản thất bại: {detail}
+	Saving is explicit: Save writes to the document path; a new document uses Save As. Autosave updates only the private recovery draft; no cloud AutoSave is used.	Lưu là thao tác tường minh: Lưu ghi vào đường dẫn tài liệu; tài liệu mới dùng Lưu thành. Tự lưu chỉ cập nhật bản nháp khôi phục riêng; không dùng AutoSave đám mây.
+	Show {tab} tab	Hiện tab {tab}
+	Table of contents is disabled: pinned LibreOfficeKit's InsertTableOfContents command had no non-interactive document effect (P4c1 probe).	Mục lục bị tắt: lệnh InsertTableOfContents của LibreOfficeKit được ghim không có tác dụng trên tài liệu khi gọi phi tương tác (thăm dò P4c1).
+	This command is not implemented yet (planned for P4c2 or later).	Lệnh này chưa được làm (dự kiến P4c2 hoặc sau).
+	Track changes is disabled: pinned LibreOfficeKit's command only enables recording with no non-interactive disable (P4c1 probe).	Theo dõi thay đổi bị tắt: lệnh của LibreOfficeKit được ghim chỉ bật ghi nhận mà không có cách tắt phi tương tác (thăm dò P4c1).
+	Version snapshot created: {name}	Đã tạo ảnh chụp phiên bản: {name}
+	Version snapshot failed	Tạo ảnh chụp phiên bản thất bại
+	Visible ribbon tabs	Tab dải lệnh hiển thị
+	{size} bytes	{size} byte
