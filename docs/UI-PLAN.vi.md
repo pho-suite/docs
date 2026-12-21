@@ -481,8 +481,9 @@ placeholder nếu hiện đều disabled kèm lý do P4c/ngoài phạm vi.
 ### P4 slice c3 — đóng parity UI (view đã làm + blocker; đề xuất P4 gate)
 - **Outline View & Draft View (P4c3 đã làm):** View > Views > Outline View và Draft View là view chữ
   chỉ đọc có giới hạn: Outline dùng cùng trích xuất SelectAll+State ≤256 KiB giới hạn như pane Điều
-  hướng với Refresh và Thoát rõ (không cấp tiêu đề/điều hướng click từ LOK ghim); Draft hiện xem
-  trước chữ chỉ đọc có giới hạn với Thoát rõ (không engine bố cục nháp giả). Cả hai ẩn ribbon/QAT
+  hướng với Refresh và Thoát rõ, hiện cảnh báo cap byte, giới hạn 100 dòng và rút gọn 80 ký tự
+  (không cấp tiêu đề/điều hướng click từ LOK ghim); Draft hiện xem trước chữ chỉ đọc có giới hạn
+  với Thoát rõ và cảnh báo cắt 256 KiB (không engine bố cục nháp giả). Cả hai ẩn ribbon/QAT
   sửa khi bật; Read Mode/Focus xoá chúng.
 - **Web Layout / Side-by-Side / Split (disabled blocker trung thực):** Web Layout disabled vì không
   có renderer bố cục web riêng; Side-by-Side và Split disabled, để P5/P6 vì chưa làm view/pane độc

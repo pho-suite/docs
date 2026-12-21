@@ -347,24 +347,35 @@ pub(crate) fn fallback_lines_from_text(text: &str) -> Vec<String> {
     lines
 }
 
-/// Bounded read-only outline lines for the Navigation Pane fallback (no heading semantics).
-pub(crate) fn outline_lines_from_text(text: &str) -> Vec<String> {
+/// Bounded read-only outline extraction with explicit truncation flags (no heading semantics).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OutlineExtraction {
+    pub(crate) lines: Vec<String>,
+    pub(crate) truncated_lines: bool,
+    pub(crate) truncated_chars: bool,
+}
+
+pub(crate) fn outline_lines_from_text(text: &str) -> OutlineExtraction {
     const MAX_OUTLINE_LINES: usize = 100;
     const MAX_LINE_CHARS: usize = 80;
-    text.lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .take(MAX_OUTLINE_LINES)
-        .map(|line| {
-            if line.chars().count() > MAX_LINE_CHARS {
-                let mut shortened: String = line.chars().take(MAX_LINE_CHARS - 1).collect();
-                shortened.push('…');
-                shortened
-            } else {
-                line.to_owned()
-            }
-        })
-        .collect()
+    let mut lines = Vec::new();
+    let mut truncated_lines = false;
+    let mut truncated_chars = false;
+    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        if lines.len() >= MAX_OUTLINE_LINES {
+            truncated_lines = true;
+            break;
+        }
+        if line.chars().count() > MAX_LINE_CHARS {
+            truncated_chars = true;
+            let mut shortened: String = line.chars().take(MAX_LINE_CHARS - 1).collect();
+            shortened.push('…');
+            lines.push(shortened);
+        } else {
+            lines.push(line.to_owned());
+        }
+    }
+    OutlineExtraction { lines, truncated_lines, truncated_chars }
 }
 
 fn parse_true(value: &str) -> bool {
@@ -544,6 +555,9 @@ pub(crate) struct DocumentWindow {
     pub(crate) nav_outline: Vec<String>,
     pub(crate) nav_loaded: bool,
     pub(crate) nav_truncated: bool,
+    pub(crate) nav_lines_truncated: bool,
+    pub(crate) nav_chars_truncated: bool,
+    pub(crate) draft_truncated: bool,
     pub(crate) print_preview: Option<PathBuf>,
     pub(crate) untitled_seed: Option<PathBuf>,
     pub(crate) prefs: Arc<Mutex<UiPreferences>>,
@@ -663,6 +677,9 @@ impl DocumentWindow {
             nav_outline: Vec::new(),
             nav_loaded: false,
             nav_truncated: false,
+            nav_lines_truncated: false,
+            nav_chars_truncated: false,
+            draft_truncated: false,
             print_preview: None,
             untitled_seed: None,
             prefs,
@@ -863,6 +880,9 @@ impl DocumentWindow {
         self.last_edit = Some(Instant::now());
         self.nav_loaded = false;
         self.nav_outline.clear();
+        self.nav_truncated = false;
+        self.nav_lines_truncated = false;
+        self.nav_chars_truncated = false;
         self.needs_paint = true;
     }
 
@@ -1377,15 +1397,17 @@ impl DocumentWindow {
     pub(crate) fn toggle_draft_view(&mut self) -> Result<(), EngineError> {
         if self.draft_view {
             self.draft_view = false;
+            self.draft_truncated = false;
             self.fallback_lines.clear();
             self.fallback_index = 0;
             self.fallback_scroll_to = None;
             return Ok(());
         }
-        let (text, _truncated) = self.read_bounded_document_text()?;
+        let (text, truncated) = self.read_bounded_document_text()?;
         self.fallback_lines = fallback_lines_from_text(&text);
         self.fallback_index = 0;
         self.fallback_scroll_to = Some(0);
+        self.draft_truncated = truncated;
         self.draft_view = true;
         self.outline_view = false;
         self.text_fallback = false;
@@ -1704,8 +1726,11 @@ impl DocumentWindow {
     /// read-only text outline rather than fake navigation.
     pub(crate) fn refresh_navigation_outline(&mut self) -> Result<(), EngineError> {
         let (text, truncated) = self.read_bounded_document_text()?;
-        self.nav_outline = outline_lines_from_text(&text);
+        let extraction = outline_lines_from_text(&text);
+        self.nav_outline = extraction.lines;
         self.nav_truncated = truncated;
+        self.nav_lines_truncated = extraction.truncated_lines;
+        self.nav_chars_truncated = extraction.truncated_chars;
         self.nav_loaded = true;
         self.needs_paint = true;
         Ok(())
@@ -2054,13 +2079,22 @@ mod tests {
     }
     #[test]
     fn outline_lines_are_trimmed_bounded_and_truncated() {
-        assert_eq!(outline_lines_from_text("  first \n\n second  "), vec!["first", "second"]);
+        let plain = outline_lines_from_text("  first \n\n second  ");
+        assert_eq!(plain.lines, vec!["first", "second"]);
+        assert!(!plain.truncated_lines && !plain.truncated_chars);
         let long = "a".repeat(200);
-        let short = &outline_lines_from_text(&long)[0];
+        let long_extract = outline_lines_from_text(&long);
+        let short = &long_extract.lines[0];
         assert_eq!(short.chars().count(), 80);
         assert!(short.ends_with('…'));
+        assert!(long_extract.truncated_chars);
+        assert!(!long_extract.truncated_lines);
         let many: String = (0..150).map(|i| format!("line {i}\n")).collect();
-        assert_eq!(outline_lines_from_text(&many).len(), 100);
+        let many_extract = outline_lines_from_text(&many);
+        assert_eq!(many_extract.lines.len(), 100);
+        assert!(many_extract.truncated_lines, "line cap truncation must be reported");
+        let exactly: String = (0..100).map(|i| format!("line {i}\n")).collect();
+        assert!(!outline_lines_from_text(&exactly).truncated_lines);
     }
     #[test]
     fn fallback_lines_navigation_and_key_modifier_bits() {

@@ -472,8 +472,9 @@ any surfaced placeholder command is disabled with a P4c/out-of-scope reason.
   disabled blockers; Styles create/modify is not offered (P4c1 probe no effect).
 - **Truthful blockers/P4c3 split (P4c2):** Page Gaps/multi-page indicators disabled because pinned
   LOK reports current page/paper size but not total page count/per-page geometry; Go To Page
-  disabled because GoToPage probe had no non-interactive effect; Outline View and Draft View
-  disabled with P4c3 reasons (Text mode fallback remains available from status bar); Web Layout/Side-by-Side/Split disabled with truthful blockers (split views P5/P6); remaining
+  disabled because GoToPage probe had no non-interactive effect; Outline View and Draft View were
+  later implemented in P4c3 as bounded read-only text views with explicit truncation notices;
+  Web Layout/Side-by-Side/Split disabled with truthful blockers (split views P5/P6); remaining
   blockers/out-of-scope (References/Review depth, editable Properties, Styles manage, richer Print
   preview, native pickers, extra panes/dialogs/contextual tabs, Mailings) are documented, never fake.
 - **Final parity checklist (P4c3 closure snapshot, per UI-PLAN research groups):**
@@ -506,8 +507,9 @@ any surfaced placeholder command is disabled with a P4c/out-of-scope reason.
 ### P4 slice c3 — UI parity closure (implemented views + blockers; P4 gate proposal)
 - **Outline View & Draft View (P4c3 implemented):** View > Views > Outline View and Draft View are
   bounded read-only text views: Outline uses the same limited SelectAll+State ≤256 KiB extraction
-  as the Navigation Pane with Refresh and explicit Exit (no heading levels/click navigation from
-  pinned LOK); Draft shows a bounded read-only text preview with explicit Exit (no fake draft
+  as the Navigation Pane with Refresh and explicit Exit, surfacing byte-cap, 100-line and 80-char-
+  shortening truncation notices (no heading levels/click navigation from pinned LOK); Draft shows a
+  bounded read-only text preview with explicit Exit and a 256 KiB truncation notice (no fake draft
   layout engine). Both hide ribbon/QAT edit controls while active; Read Mode/Focus clear them.
 - **Web Layout / Side-by-Side / Split (disabled truthful blockers):** Web Layout disabled because
   no distinct web-layout renderer exists; Side-by-Side and Split disabled and deferred to P5/P6

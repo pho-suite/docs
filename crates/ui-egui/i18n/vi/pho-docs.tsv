@@ -367,3 +367,6 @@
 	Web Layout	Bố cục Web
 	Side-by-Side	Cạnh nhau
 	Split	Chia đôi
+	Draft preview truncated at the 256 KiB text cap.	Xem trước Nháp bị cắt ở giới hạn văn bản 256 KiB.
+	Long outline lines were shortened to 80 characters.	Dòng dàn ý dài đã được rút gọn còn 80 ký tự.
+	Outline limited to the first 100 text lines.	Dàn ý giới hạn ở 100 dòng văn bản đầu tiên.

@@ -2685,6 +2685,12 @@ fn render_navigation_pane(document: &mut DocumentWindow, ui: &mut Ui) {
     if document.nav_truncated {
         ui.label(RichText::new(i18n::t("Outline truncated at the 256 KiB text cap.")).color(tokens.text_secondary));
     }
+    if document.nav_lines_truncated {
+        ui.label(RichText::new(i18n::t("Outline limited to the first 100 text lines.")).color(tokens.text_secondary));
+    }
+    if document.nav_chars_truncated {
+        ui.label(RichText::new(i18n::t("Long outline lines were shortened to 80 characters.")).color(tokens.text_secondary));
+    }
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         if document.nav_outline.is_empty() {
             ui.label(RichText::new(i18n::t("The document has no text.")).color(tokens.text_secondary));
@@ -2966,6 +2972,12 @@ fn render_outline_view(document: &mut DocumentWindow, ui: &mut Ui) {
     if document.nav_truncated {
         ui.label(RichText::new(i18n::t("Outline truncated at the 256 KiB text cap.")).color(tokens.text_secondary));
     }
+    if document.nav_lines_truncated {
+        ui.label(RichText::new(i18n::t("Outline limited to the first 100 text lines.")).color(tokens.text_secondary));
+    }
+    if document.nav_chars_truncated {
+        ui.label(RichText::new(i18n::t("Long outline lines were shortened to 80 characters.")).color(tokens.text_secondary));
+    }
     ui.separator();
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         if document.nav_outline.is_empty() {
@@ -2985,6 +2997,9 @@ fn render_draft_view(document: &DocumentWindow, ui: &mut Ui) {
         RichText::new(i18n::t("Read-only bounded text preview; pinned LibreOfficeKit does not expose a non-interactive draft layout mode."))
             .color(tokens.text_secondary),
     );
+    if document.draft_truncated {
+        ui.label(RichText::new(i18n::t("Draft preview truncated at the 256 KiB text cap.")).color(tokens.text_secondary));
+    }
     ui.separator();
     egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(ui, 20.0, document.fallback_lines.len(), |ui, row_range| {
         if document.fallback_lines.is_empty() {
@@ -4643,7 +4658,16 @@ mod tests {
         let _ = apply_toolbar_action(document, ToolbarAction::ToggleDraftView, &ctx);
         assert!(document.draft_view);
         let _ = apply_toolbar_action(document, ToolbarAction::ToggleDraftView, &ctx);
-        assert!(!document.draft_view && document.fallback_lines.is_empty());
+        assert!(!document.draft_view && document.fallback_lines.is_empty() && !document.draft_truncated);
+
+        // Bounded read truncation is surfaced in Draft View rather than looking complete.
+        document.send_command(".uno:TestStateTruncated", None).unwrap_or_else(|error| panic!("truncated setup: {error}"));
+        let _ = apply_toolbar_action(document, ToolbarAction::ToggleDraftView, &ctx);
+        assert!(document.draft_view && document.draft_truncated, "Draft View records 256 KiB truncation");
+        let mut output = ctx.run_ui(input.clone(), |ui| render_draft_view(document, ui));
+        output.textures_delta.clear();
+        let _ = apply_toolbar_action(document, ToolbarAction::ToggleDraftView, &ctx);
+        assert!(!document.draft_view && !document.draft_truncated);
 
         let state = CommandState::for_document(document);
         assert!(matches!(command_availability(CommandId::WebLayout, state), Availability::Disabled(reason) if reason.contains("Web Layout")));
