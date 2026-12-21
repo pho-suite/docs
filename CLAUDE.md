@@ -51,7 +51,7 @@ with tracked size) and Size (A4/A5/Letter/Legal via `AttributePageSize` PaperFor
 paragraph spacing increase/decrease, 1.15/Double line spacing, SubScript/SuperScript,
 ResetAttributes clear formatting, ControlCodes formatting marks), Ruler from real LOK
 DOCUMENT_SIZE_CHANGED geometry (margin bands only from nonzero RULER_UPDATE; no fake handles),
-and a C++ callback event mutex fixing an ASan callback/save race; RightPara/SpacePara2/SubScript/
+a C++ callback event mutex fixing an ASan callback/save race (bridge shutdown destroys doc/office, sends flushed bye then `std::_Exit`); RightPara/SpacePara2/SubScript/
 SuperScript/SpacePara115 now work reliably. P4 slice b2 local adds command search/Tell Me
 (Alt+Q/QAT button; registry/localized labels, shortcuts, disabled reasons; separated from Ctrl+F),
 QAT add/remove/reset persisted under private `<state>/pho-docs/ui/` state (on Unix 0700 dir/0600 atomic files; other platforms use state-directory ACLs with Windows

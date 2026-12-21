@@ -237,4 +237,4 @@ Properties/Version History remain disabled and create no files; (4) tests cover 
 recent/pinned filtering/bounds/whitespace/control/payload budget, options truthful enabled/disabled, empty-QAT sentinel/actionable QAT/rollback, UI state persistence/QAT/
 recent/pinned/search/collapse/zoom/language/ruler, headless Options render, local sample gallery,
 no snapshot creation, and cached-LO smoke remains green (`BRIDGE LOK SMOKE PASS`); full
-`security-check.sh` passes (fmt/clippy/tests/MSRV/cargo-deny/C++ smoke). Update this section after every review and at the quarterly review.
+`security-check.sh` passes (fmt/clippy/tests/MSRV/cargo-deny/C++ smoke); the bridge shutdown explicitly destroys doc/office, sends a flushed bye, then calls `std::_Exit` (avoiding third-party atexit teardown hangs under ASan). Update this section after every review and at the quarterly review.
