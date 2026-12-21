@@ -1642,6 +1642,7 @@ impl DocumentWindow {
                         Ok(recovered) => {
                             self.core_crashed = false;
                             self.last_edit = None;
+                            self.recovery_draft_present = self.session.recovery_draft_exists();
                             if let Err(error) = self.refresh_geometry() {
                                 self.core_crashed = true;
                                 Notice {

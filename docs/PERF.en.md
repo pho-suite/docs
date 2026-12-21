@@ -1,8 +1,8 @@
-# Performance and accessibility baseline (P5a)
+# Performance and accessibility baseline (P5a + P5b Linux caps)
 
 **Tiếng Việt:** [PERF.vi.md](PERF.vi.md)
 
-**Updated:** 2026-12-21. **Status:** measured P5a baseline on cached-LO + headless UI tests; proposed budgets are not enforced in CI yet.
+**Updated:** 2026-12-21. **Status:** measured P5a baseline on cached-LO + headless UI tests plus P5b Linux sandbox/resource caps; proposed budgets are not enforced in CI yet, and macOS/Windows sandbox + release/3-OS measurement remain P5c.
 
 ## 1. Environment and method (2026-12-21)
 
@@ -31,12 +31,12 @@
 | Save PDF | 12 ms | ≤ 1000 ms |
 | Paint after save | 17 ms | ≤ 100 ms |
 | Headless UI tests (55 tests, single thread, debug) | 1.51 s wall | ≤ 10 s local gate sanity |
-| Harness/bridge peak RSS (debug ASan + one LO) | 532 MB | investigate in P5b; enforce caps later |
+| Harness/bridge peak RSS (debug ASan + one LO) | 532 MB | below P5b default 2 GiB RSS cap; enforce budgets in release/P5c |
 
 Notes: zoom is client-side tile/texture scaling; it performs no bridge request and was not directly
 frame-profiled here (manual frame-time budget to be measured in P5c). Startup includes only bridge
 spawn + LOK `hello`; full app window/eframe startup requires a display and is deferred to manual
-P5c smoke. No performance regression threshold is wired into CI in this PR.
+P5c smoke. No performance regression threshold is wired into CI in this PR. P5b adds default resource caps (below); it does not claim a new timing baseline.
 
 ## 3. Accessibility audit checklist (current UI)
 
@@ -63,3 +63,29 @@ P5c smoke. No performance regression threshold is wired into CI in this PR.
   aliases) plus a self-test for extra files, symlinked parents, absolute dirs and extra includes.
   Env passed to bridge is `SAL_NON_APPLICATION_FONT_USE=1` and
   `FONTCONFIG_FILE=<resolved pho-fonts.conf>` plus the scrubbed allowlist.
+
+## 5. P5b Linux sandbox and resource caps (2026-12-21)
+
+- Implemented Linux-only core sandbox before `lok_init_2` (`core/src/sandbox.hpp`):
+  `PR_SET_NO_NEW_PRIVS`; Landlock filesystem allowlist (write: session + profile directories;
+  read: LibreOffice install root, bundled fontconfig parent/file, runtime system libraries,
+  locale and specific `/etc`/device files needed by smoke; outside read/write denied); seccomp
+  BPF arch-checked network-deny filter (socket family, connect/bind/listen/send/recv/io_uring →
+  `EPERM`); fail-closed on setup failure or a missing required path. macOS/Windows sandbox is
+  not implemented or tested here (blocker, no fake); `PHO_DOCS_SANDBOX=required` fails closed on
+  non-Linux, and P5c still covers 3-OS packaging/release smoke.
+- Supervisor defaults (`CoreConfig`): Linux RSS monitor 2 GiB (`/proc/<pid>/status` `VmRSS`
+  every 50 ms; kills the core process group, never the UI), per-file `RLIMIT_FSIZE` 512 MiB
+  forwarded via `PHO_DOCS_MAX_FILE_BYTES` (default `SIGXFSZ` termination), and session quota
+  1 GiB monitored over regular files in the session directory; zero limits fail closed. cgroup
+  v2 `memory.max` is not used because unprivileged delegation is not assumed; the RSS monitor is
+  the initial mechanism.
+- Existing handshake/request timeout and process-group kill are preserved; exit detection and
+  termination now also clean remaining group members to avoid orphans. The crash-recovery UX
+  audit fixed canvas input leaking behind the recovery modal (`canvas_input_blocked`) while
+  keeping Restore/Discard/Keep and the 2-crash breaker tests.
+- Evidence: C++ `pho-docs-sandbox-test` negative/positive checks and `RLIMIT_FSIZE` `SIGXFSZ`
+  in `scripts/cpp-check.sh`; Rust supervisor memory/quota/fsize/hang/zero-limit tests; cached-LO
+  smoke passes with `PHO_DOCS_SANDBOX=required`; app smoke showed core `NoNewPrivs: 1` and
+  `Seccomp: 2` while opening the sample. No release/3-OS timing or RSS gate yet; re-measure in
+  P5c.

@@ -13,7 +13,9 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -25,6 +27,35 @@ pub const ALLOWLIST_ENV: [&str; 5] = ["PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ"
 pub const PINNED_DIR_ENV: [&str; 7] = ["HOME", "TMPDIR", "TEMP", "TMP", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"];
 /// Application-font-only switch required by decision A6.
 pub const SAL_FONT_ENV: &str = "SAL_NON_APPLICATION_FONT_USE";
+/// Requested Linux sandbox mode; the bridge always fails closed if it cannot install it.
+pub const SANDBOX_ENV: &str = "PHO_DOCS_SANDBOX";
+/// Per-file write cap forwarded to the C++ bridge's `RLIMIT_FSIZE`.
+pub const MAX_FILE_ENV: &str = "PHO_DOCS_MAX_FILE_BYTES";
+/// Initial Linux RSS cap (2 GiB) before tuning in later performance work.
+pub const DEFAULT_MAX_RSS_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// Per-file write cap default (512 MiB), matching the engine document-size ceiling.
+pub const DEFAULT_MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
+/// Private runtime session directory quota default (1 GiB).
+pub const DEFAULT_SESSION_QUOTA_BYTES: u64 = 1024 * 1024 * 1024;
+const RESOURCE_POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+/// Which supervisor resource cap killed the bridge process group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResourceViolation {
+    /// The Linux `/proc/<pid>/status` `VmRSS` reading exceeded `max_rss_bytes`.
+    Memory,
+    /// Regular files under the private session directory exceeded `session_quota_bytes`.
+    SessionQuota,
+}
+
+impl fmt::Display for ResourceViolation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Memory => f.write_str("bridge memory limit exceeded"),
+            Self::SessionQuota => f.write_str("session directory quota exceeded"),
+        }
+    }
+}
 
 /// Configuration for one bridge instance.
 #[derive(Clone, Debug)]
@@ -43,6 +74,12 @@ pub struct CoreConfig {
     pub session_id: String,
     /// Bound for the bridge handshake and shutdown replies.
     pub timeout: Duration,
+    /// Linux RSS monitor cap in bytes; the supervisor kills the core process group (never the UI).
+    pub max_rss_bytes: u64,
+    /// Per-file `RLIMIT_FSIZE` cap forwarded to the bridge.
+    pub max_file_bytes: u64,
+    /// Session-directory regular-file quota monitored by the supervisor.
+    pub session_quota_bytes: u64,
 }
 
 impl CoreConfig {
@@ -54,7 +91,18 @@ impl CoreConfig {
             state_root: state_root.into(),
             session_id: session_id.into(),
             timeout: Duration::from_secs(5),
+            max_rss_bytes: DEFAULT_MAX_RSS_BYTES,
+            max_file_bytes: DEFAULT_MAX_FILE_BYTES,
+            session_quota_bytes: DEFAULT_SESSION_QUOTA_BYTES,
         }
+    }
+
+    /// Overrides the resource caps (values must be non-zero; zero fails closed).
+    pub fn with_resource_limits(mut self, max_rss_bytes: u64, max_file_bytes: u64, session_quota_bytes: u64) -> Self {
+        self.max_rss_bytes = max_rss_bytes;
+        self.max_file_bytes = max_file_bytes;
+        self.session_quota_bytes = session_quota_bytes;
+        self
     }
 
     /// Sets an explicit application-font-only Fontconfig path (validated by the supervisor).
@@ -105,6 +153,7 @@ pub enum CoreError {
     ShutdownTimeout,
     InvalidBridge(String),
     Signal(String),
+    ResourceLimitExceeded(ResourceViolation),
 }
 
 impl fmt::Display for CoreError {
@@ -119,6 +168,7 @@ impl fmt::Display for CoreError {
             Self::ShutdownTimeout => write!(f, "bridge shutdown timed out"),
             Self::InvalidBridge(message) => write!(f, "invalid bridge: {message}"),
             Self::Signal(message) => write!(f, "could not signal bridge process group: {message}"),
+            Self::ResourceLimitExceeded(violation) => write!(f, "core resource limit exceeded: {violation}"),
         }
     }
 }
@@ -145,6 +195,71 @@ impl From<ProtocolError> for CoreError {
     }
 }
 
+fn spawn_monitor(
+    pid: u32,
+    session_dir: PathBuf,
+    max_rss_bytes: u64,
+    session_quota_bytes: u64,
+    stop: Arc<AtomicBool>,
+    violation: Arc<Mutex<Option<ResourceViolation>>>,
+) -> io::Result<JoinHandle<()>> {
+    thread::Builder::new().name("pho-docs-core-monitor".into()).spawn(move || {
+        while !stop.load(Ordering::Relaxed) {
+            let detected = if process_rss_bytes(pid).is_some_and(|rss| rss > max_rss_bytes) {
+                Some(ResourceViolation::Memory)
+            } else if session_bytes(&session_dir).is_some_and(|bytes| bytes > session_quota_bytes) {
+                Some(ResourceViolation::SessionQuota)
+            } else {
+                None
+            };
+            if let Some(violation_kind) = detected {
+                if let Ok(mut slot) = violation.lock()
+                    && slot.is_none()
+                {
+                    *slot = Some(violation_kind);
+                }
+                // Kill the bridge process group, not the UI. CoreSession reaps and reports it.
+                let _ = signal_group(pid, "KILL");
+                break;
+            }
+            thread::sleep(RESOURCE_POLL_INTERVAL);
+        }
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn process_rss_bytes(pid: u32) -> Option<u64> {
+    let status = fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    let line = status.lines().find_map(|line| line.strip_prefix("VmRSS:"))?;
+    let kb = line.split_whitespace().next()?.parse::<u64>().ok()?;
+    Some(kb.saturating_mul(1024))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn process_rss_bytes(_pid: u32) -> Option<u64> {
+    None
+}
+
+fn session_bytes(root: &Path) -> Option<u64> {
+    let mut total = 0_u64;
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let Ok(metadata) = fs::symlink_metadata(entry.path()) else { continue };
+            if metadata.file_type().is_symlink() {
+                continue;
+            }
+            if metadata.is_dir() {
+                pending.push(entry.path());
+            } else if metadata.is_file() {
+                total = total.saturating_add(metadata.len());
+            }
+        }
+    }
+    Some(total)
+}
+
 /// A live bridge process with framed stdin/stdout and a background stdout reader.
 pub struct CoreSession {
     child: Child,
@@ -155,6 +270,9 @@ pub struct CoreSession {
     info: BridgeInfo,
     timeout: Duration,
     terminated: bool,
+    monitor_stop: Arc<AtomicBool>,
+    monitor: Option<JoinHandle<()>>,
+    violation: Arc<Mutex<Option<ResourceViolation>>>,
 }
 
 impl CoreSession {
@@ -175,6 +293,7 @@ impl CoreSession {
             .env_clear()
             .env(SAL_FONT_ENV, "1")
             .env("FONTCONFIG_FILE", &fontconfig)
+            .env(MAX_FILE_ENV, config.max_file_bytes.to_string())
             .env("HOME", &paths.session_dir)
             .env("TMPDIR", &paths.session_dir)
             .env("TEMP", &paths.session_dir)
@@ -185,6 +304,8 @@ impl CoreSession {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        #[cfg(target_os = "linux")]
+        command.env(SANDBOX_ENV, "required");
         for key in ALLOWLIST_ENV {
             if let Some(value) = std::env::var_os(key) {
                 command.env(key, value);
@@ -197,8 +318,44 @@ impl CoreSession {
         }
         let mut child = command.spawn()?;
         let pid = child.id();
-        let stdin = child.stdin.take().ok_or_else(|| CoreError::Config("bridge stdin unavailable".into()))?;
-        let stdout = child.stdout.take().ok_or_else(|| CoreError::Config("bridge stdout unavailable".into()))?;
+        let stdin = match child.stdin.take() {
+            Some(stdin) => stdin,
+            None => {
+                let _ = signal_group(pid, "KILL");
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(CoreError::Config("bridge stdin unavailable".into()));
+            }
+        };
+        let stdout = match child.stdout.take() {
+            Some(stdout) => stdout,
+            None => {
+                drop(stdin);
+                let _ = signal_group(pid, "KILL");
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(CoreError::Config("bridge stdout unavailable".into()));
+            }
+        };
+        let monitor_stop = Arc::new(AtomicBool::new(false));
+        let violation: Arc<Mutex<Option<ResourceViolation>>> = Arc::new(Mutex::new(None));
+        let monitor = match spawn_monitor(
+            pid,
+            paths.session_dir.clone(),
+            config.max_rss_bytes,
+            config.session_quota_bytes,
+            Arc::clone(&monitor_stop),
+            Arc::clone(&violation),
+        ) {
+            Ok(monitor) => monitor,
+            Err(error) => {
+                drop(stdin);
+                let _ = signal_group(pid, "KILL");
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(CoreError::Io(error));
+            }
+        };
         // Bounded queue: a flooding bridge blocks its own reader thread at the cap instead of
         // growing supervisor memory without limit.
         let (sender, incoming) = mpsc::sync_channel(8);
@@ -231,12 +388,31 @@ impl CoreSession {
             info: BridgeInfo { protocol: 0, product: String::new(), version: String::new(), build_id: String::new(), lok_ready: false },
             timeout: config.timeout,
             terminated: false,
+            monitor_stop,
+            monitor: Some(monitor),
+            violation,
         };
         if let Err(error) = session.handshake(config.timeout) {
+            let violation = session.resource_violation();
             session.terminate();
+            if let Some(violation) = violation {
+                return Err(CoreError::ResourceLimitExceeded(violation));
+            }
             return Err(error);
         }
         Ok(session)
+    }
+
+    /// Returns the resource cap that killed the bridge, if any.
+    pub fn resource_violation(&self) -> Option<ResourceViolation> {
+        self.violation.lock().ok().and_then(|guard| *guard)
+    }
+
+    fn stop_monitor(&mut self) {
+        self.monitor_stop.store(true, Ordering::Relaxed);
+        if let Some(monitor) = self.monitor.take() {
+            let _ = monitor.join();
+        }
     }
 
     fn handshake(&mut self, timeout: Duration) -> Result<(), CoreError> {
@@ -254,19 +430,32 @@ impl CoreSession {
     /// Writes one frame to the bridge and flushes stdin.
     pub fn send(&mut self, frame: &Frame) -> Result<(), CoreError> {
         let stdin = self.stdin.as_mut().ok_or(CoreError::ProcessExited)?;
-        write_frame(stdin, frame)?;
-        stdin.flush()?;
-        Ok(())
+        let result = match write_frame(stdin, frame) {
+            Ok(()) => stdin.flush().map_err(CoreError::Io),
+            Err(error) => Err(CoreError::Protocol(error)),
+        };
+        if result.is_err()
+            && let Some(violation) = self.resource_violation()
+        {
+            return Err(CoreError::ResourceLimitExceeded(violation));
+        }
+        result
     }
 
     /// Waits for the next frame, up to `timeout`. `Ok(None)` means clean EOF.
     pub fn recv_timeout(&self, timeout: Duration) -> Result<Option<Frame>, CoreError> {
-        match self.incoming.recv_timeout(timeout) {
+        let result = match self.incoming.recv_timeout(timeout) {
             Ok(Ok(frame)) => Ok(frame),
             Ok(Err(error)) => Err(CoreError::Protocol(error)),
             Err(RecvTimeoutError::Timeout) => Err(CoreError::HandshakeTimeout),
             Err(RecvTimeoutError::Disconnected) => Err(CoreError::ProcessExited),
+        };
+        if result.is_err()
+            && let Some(violation) = self.resource_violation()
+        {
+            return Err(CoreError::ResourceLimitExceeded(violation));
         }
+        result
     }
 
     pub fn info(&self) -> &BridgeInfo {
@@ -279,6 +468,9 @@ impl CoreSession {
 
     pub fn is_running(&mut self) -> Result<bool, CoreError> {
         if self.child.try_wait()?.is_some() {
+            self.stop_monitor();
+            // The leader exited (crash or signal); clean up any remaining group members too.
+            let _ = signal_group(self.pid, "KILL");
             self.terminated = true;
             if let Some(reader) = self.reader.take() {
                 drop(reader);
@@ -297,6 +489,7 @@ impl CoreSession {
     /// Best-effort process-group termination; returns whether the group signal was delivered.
     /// Idempotent: after the child is reaped, Drop never signals the old PID/PGID again.
     fn terminate(&mut self) -> bool {
+        self.stop_monitor();
         if self.terminated {
             return true;
         }
@@ -433,6 +626,9 @@ impl PreparedPaths {
         validate_bridge(&bridge)?;
         if config.lo_program.as_os_str().is_empty() {
             return Err(CoreError::Config("lo_program is empty".into()));
+        }
+        if config.max_rss_bytes == 0 || config.max_file_bytes == 0 || config.session_quota_bytes == 0 {
+            return Err(CoreError::Config("resource limits must be non-zero".into()));
         }
         let lo_program = absolute(&config.lo_program)?;
         let fontconfig = config.fontconfig.as_deref().map(absolute).transpose()?;

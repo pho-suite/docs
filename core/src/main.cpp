@@ -7,6 +7,10 @@
 #include <LibreOfficeKit/LibreOfficeKitEnums.h>
 #include <LibreOfficeKit/LibreOfficeKitInit.h>
 
+#if defined(__linux__)
+#include "sandbox.hpp"
+#endif
+
 #include <algorithm>
 #include <charconv>
 #include <cstdint>
@@ -1069,6 +1073,29 @@ int main(int argc, char **argv) {
         std::fprintf(stderr, "session dir is not a directory: %s\n", session_dir.c_str());
         return 2;
     }
+
+#if defined(__linux__)
+    const char *sandbox_mode = std::getenv("PHO_DOCS_SANDBOX");
+    if (sandbox_mode != nullptr && std::strcmp(sandbox_mode, "required") != 0) {
+        std::fprintf(stderr, "sandbox: unsupported PHO_DOCS_SANDBOX mode\n");
+        return 1;
+    }
+    pho::sandbox::DefaultInputs sandbox_inputs;
+    sandbox_inputs.lo_program = lo_program;
+    sandbox_inputs.session_dir = session_dir.string();
+    sandbox_inputs.profile_url = profile_url;
+    sandbox_inputs.fontconfig = std::getenv("FONTCONFIG_FILE");
+    sandbox_inputs.max_file_bytes_env = std::getenv("PHO_DOCS_MAX_FILE_BYTES");
+    if (!pho::sandbox::install_default(sandbox_inputs)) {
+        std::fprintf(stderr, "sandbox: failed to install Linux sandbox\n");
+        return 1;
+    }
+#else
+    if (const char *sandbox_mode = std::getenv("PHO_DOCS_SANDBOX"); sandbox_mode != nullptr && sandbox_mode[0] != '\0') {
+        std::fprintf(stderr, "sandbox: requested sandbox is unsupported on this platform\n");
+        return 1;
+    }
+#endif
 
     LibreOfficeKit *office = lok_init_2(lo_program.c_str(), profile_url.c_str());
     if (office == nullptr) {

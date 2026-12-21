@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [SECURITY.vi.md](SECURITY.vi.md)
 
-**Updated:** 2026-12-21. **Status:** model with P3 slices a/b/c, P4 slice b1, P4 slice b2 local, P4 slice c1 local, P4 slice c2 local, P4 slice c3 closure and P5 slice a prototype; P1 UI scaffold, P2 slices 1–3c, P3 slice a (Home ribbon/strict schemas/state sync/key tips/context menu/word+zoom), P3 slice b (keyboard modifiers, AccessKit Text mode, Window menu/multi-path), P3 slice c (Find/Replace, Linux-only handoff), P4b1 (Insert Table/Picture, Layout Orientation/Size, Home gaps, Ruler geometry, callback mutex) P4b2 local (private UI state, command search, persisted QAT/recent/pinned/language/ruler, local sample gallery/preview, Options first set), P4c1 local (capability probe evidence, Version History snapshots, AutoSave toggle/status, Proofing/Customize Ribbon/Trust Center Options, Read/Focus views) and P4c2 local (vertical ruler, selection mini toolbar, plain-text Paste options, Word Count dialog, Font/Paragraph dialog) plus P4c3 closure (bounded read-only Outline/Draft views, Web/Side/Split disabled blockers, R3 decision memos) and P5a (bundled audited A6 fonts, fail-closed app-font-only config resolution, a11y/perf baseline) exist. PHO Docs' threat model,
+**Updated:** 2026-12-21. **Status:** model with P3 slices a/b/c, P4 slice b1, P4 slice b2 local, P4 slice c1 local, P4 slice c2 local, P4 slice c3 closure and P5 slices a/b (Linux) prototype; P1 UI scaffold, P2 slices 1–3c, P3 slice a (Home ribbon/strict schemas/state sync/key tips/context menu/word+zoom), P3 slice b (keyboard modifiers, AccessKit Text mode, Window menu/multi-path), P3 slice c (Find/Replace, Linux-only handoff), P4b1 (Insert Table/Picture, Layout Orientation/Size, Home gaps, Ruler geometry, callback mutex) P4b2 local (private UI state, command search, persisted QAT/recent/pinned/language/ruler, local sample gallery/preview, Options first set), P4c1 local (capability probe evidence, Version History snapshots, AutoSave toggle/status, Proofing/Customize Ribbon/Trust Center Options, Read/Focus views) and P4c2 local (vertical ruler, selection mini toolbar, plain-text Paste options, Word Count dialog, Font/Paragraph dialog) plus P4c3 closure (bounded read-only Outline/Draft views, Web/Side/Split disabled blockers, R3 decision memos) and P5a (bundled audited A6 fonts, fail-closed app-font-only config resolution, a11y/perf baseline) exist. PHO Docs' threat model,
 the invariants that must hold and the abuse-case groups to test. The working process is in
 [SECURE-SDLC.en.md](SECURE-SDLC.en.md); report bugs per [`SECURITY.md`](../SECURITY.md);
 architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
@@ -29,7 +29,7 @@ architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
 |---|---|---|
 | Documents and files (`pho-docs-core`, `crates/core`, `engine`) | path traversal, symlink, FIFO, reparse point, TOCTOU, overwriting outside the chosen file, data loss, embedded macros/scripts, `file://`/DDE/OLE/external links, hostile hyperlinks, archive/XML bombs | one containment helper (lexical check: absolute/no `..`/`.`; open `O_NOFOLLOW` first, no `canonicalize()` before open); open-first copy, session-only load/export, conditional publish and `SourceChanged` per [ARCHITECTURE.en.md](ARCHITECTURE.en.md) §3.1, §3.3; file locking off (`UseLocking=false`); macros/scripts off, no auto-fetch, hyperlinks `http`/`https` only after confirmation; size caps; recovery drafts per §2/§3 and [ARCHITECTURE.en.md](ARCHITECTURE.en.md) §4 |
 | IPC and LOK bridge (`crates/protocol`, `pho-docs-core`) | malformed/oversized frames, integer overflow, oversized tiles, version mismatch, core crash/hang, `.uno:*` command outside the allowlist, abnormal args, pipe deadlock | version handshake, caps on size/tile count/command count + bounded queues, `.uno:*` allowlist + arg schema inside the bridge, timeout, process group + kill tree, core restart + recovery, paths restricted to user-chosen file/session/state |
-| External process (`crates/core`, `pho-docs-core`) | running unintended commands, failing to kill the tree, inheriting the user's profile/env, network access, trojaned system binary, memory/disk exhaustion | own process group, separate argv (no shell), per-instance profile `<state>/pho-docs/lo-profile/<id>/` passed explicitly via `-env:UserInstallation=file://...` (never derived from HOME/XDG/APPDATA), env allowlist on spawn + `TMPDIR`/`TEMP`/`TMP`/`HOME`/`XDG_*` pinned to the session dir, memory cap on RSS (Linux cgroup `memory.max`/RSS monitor, Windows Job Object, initial 2 GiB; `RLIMIT_AS` only as a generous fallback), per-file write cap (`RLIMIT_FSIZE`), runtime session-quota monitoring (kill core + clean on overrun), per-OS sandbox denying network (Linux Landlock/seccomp + deny network; macOS seatbelt `deny network`; Windows Job Object + AppContainer/Restricted Token — evaluated in P0), path/integrity check for a system LibreOffice fallback, cancel/timeout kills the whole group |
+| External process (`crates/core`, `pho-docs-core`) | running unintended commands, failing to kill the tree, inheriting the user's profile/env, network access, trojaned system binary, memory/disk exhaustion | own process group, separate argv (no shell), per-instance profile `<state>/pho-docs/lo-profile/<id>/` passed explicitly via `-env:UserInstallation=file://...` (never derived from HOME/XDG/APPDATA), env allowlist on spawn + `TMPDIR`/`TEMP`/`TMP`/`HOME`/`XDG_*` pinned to the session dir, Linux P5b fail-closed sandbox before `lok_init_2` (Landlock filesystem allowlist + seccomp BPF network deny + `PR_SET_NO_NEW_PRIVS`), per-file write cap (`RLIMIT_FSIZE` 512 MiB via `PHO_DOCS_MAX_FILE_BYTES`, default `SIGXFSZ`), supervisor RSS monitor (2 GiB initial via `/proc/<pid>/status` `VmRSS`, 50 ms; cgroup `memory.max` not used because unprivileged delegation is not assumed), session-quota monitor (1 GiB regular files; kill core process group + clean on overrun), zero limits fail closed; macOS seatbelt `deny network` and Windows Job Object + AppContainer/Restricted Token remain planned/blocked (no fake), path/integrity check for a system LibreOffice fallback, cancel/timeout kills the whole group |
 | User storage (`recent.json`, `settings.json`, `window.json`, recovery) | symlink/FIFO/overwrite, file-permission leaks, size growth, crash loop from a draft or placement store | 0600/0700, atomic writes, caps (`window.json` ≤ 64 KiB; recovery ≤ 64 MiB per draft, ≤ 256 MiB total), hardened `pho_window::restore::Store` for `window.json` (R3 craft-libs rev prerequisite; opaque keys, geometry only; Unix read `O_RDONLY\|O_NOFOLLOW\|O_NONBLOCK\|O_CLOEXEC`, `fstat` `S_ISREG`, `st_uid == geteuid()`, mode 0600 wider/wrong owner → refuse and ignore, bounded read ≤ 64 KiB on handle; Windows `FILE_FLAG_OPEN_REPARSE_POINT`, refuse reparse/non-regular, DACL only current user+SYSTEM, bounded ≤ 64 KiB; write serialized ≤ 64 KiB (over cap → refuse + warn), unique same-dir temp `O_WRONLY\|O_CREAT\|O_EXCL\|O_NOFOLLOW\|O_CLOEXEC` 0600 + fsync file + rename + fsync dir, unlink on failure, startup temp cleanup, Windows current-user+SYSTEM temp DACL verified before publish and result after replace (failure → remove/report file); interim `Store::in_memory()` writes nothing; no `Store::at`), autosave off only stops new drafts, drafts removed only after successful save or explicit user discard, never evict silently (over cap → refuse new draft + warning), breaker after 2 consecutive crashes stops auto-reopen and asks the user, never read symlinks/FIFOs |
 | Network/AI | sending document content out, leaking keys | no hidden network; request must be previewed + confirmed; hyperlinks `http`/`https` only after confirmation; AI outside v1; when added, keys only from env and never stored/logged |
 | Single-instance handoff (`apps/pho-docs`) | another user/spoofed sender passing paths, malformed/oversized frames, traversal/symlink/FIFO paths | per-user-only channel (macOS open-file event; Unix domain socket in a user-owned 0700 directory under `<state>/pho-docs/` or `$XDG_RUNTIME_DIR`, `chmod 0600` after bind, reject pre-existing paths/sockets not owned by the user, verify peer credentials (`SO_PEERCRED`/`getpeereid`); Windows named pipe per-user DACL + `PIPE_REJECT_REMOTE_CLIENTS`), length framing + size cap, received paths must be absolute, without `..`/`.`, with an allowed document extension (ODT/DOCX/RTF/TXT), not inside `<state>/pho-docs/` (lexical check with OS separator/case normalisation, reject non-canonical Windows `\\?\`/`\\.\`/UNC/drive-relative forms), then opened directly with `O_NOFOLLOW \| O_NONBLOCK \| O_CLOEXEC` + `S_ISREG` + size cap (Windows: refuse reparse points), no `canonicalize()` before open; after open, verify from the checked handle/parent directory that the file is not under `<state>/pho-docs/` |
@@ -69,17 +69,24 @@ architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
 7. Every child process runs in its own process group, spawned with the env **allowlist** in
    [ARCHITECTURE.en.md](ARCHITECTURE.en.md) §5 (only the named variables pass; everything else is
    dropped; `HOME`/`TMPDIR`/`TEMP`/`TMP`/`XDG_*` are pinned to the session dir); cancel/timeout
-   kills the whole group; the per-OS sandbox denies network (Linux Landlock/seccomp + deny
-   network; macOS seatbelt `deny network`; Windows Job Object + AppContainer/Restricted Token —
-   evaluated in P0; Landlock alone does not block network).
+   kills the whole group; Linux P5b installs fail-closed Landlock filesystem allowlist (session +
+   profile writable; LO install root/fontconfig/runtime allowlisted read-only; outside denied)
+   plus seccomp BPF network denial (socket family/connect/bind/listen/send/recv/io_uring →
+   `EPERM`) and `PR_SET_NO_NEW_PRIVS` before `lok_init_2`; env allowlist adds
+   `PHO_DOCS_MAX_FILE_BYTES` and Linux `PHO_DOCS_SANDBOX=required` (non-Linux requested sandbox
+   fails closed; macOS seatbelt `deny network` and Windows Job Object + AppContainer/Restricted
+   Token remain planned/blocked; no fake sandbox).
 8. Every input has a cap. Binding now: recovery ≤ 64 MiB per draft and ≤ 256 MiB total (never
    evict existing drafts; over cap refuses the new draft with a warning), recent ≤ 2 MiB,
    settings ≤ 1 MiB, session/temp ≤ 512 MiB per session and ≤ 1 GiB total, core memory ≤ 2 GiB
-   initial on actual RSS (Linux cgroup `memory.max`/RSS monitor, Windows Job Object; `RLIMIT_AS` only as a generous fallback), per-file write cap (`RLIMIT_FSIZE`), with
-   **runtime** session-quota monitoring that kills the core and cleans up on overrun. P2 slices
-   1–2 implement IPC frame/queue caps, tile/arg caps, session-directory-only files and the
-   hardened bridge profile; runtime session quotas remain planned. Planned with the hardened
-   placement store (P1): `window.json` ≤ 64 KiB.
+   initial on actual RSS (Linux P5b supervisor RSS monitor, 50 ms poll, kills core process group
+   and never UI; Windows Job Object remains planned; `RLIMIT_AS` only as a generous fallback),
+   per-file write cap (`RLIMIT_FSIZE` 512 MiB, default `SIGXFSZ` termination), and runtime
+   session-quota monitoring (1 GiB; kills core process group and cleans on overrun); zero
+   limits fail closed. P2 slices 1–2 implement IPC frame/queue caps, tile/arg caps,
+   session-directory-only files and the hardened bridge profile; cgroup `memory.max` and
+   macOS/Windows caps remain planned/blocked P5c. Planned with the hardened placement store
+   (P1): `window.json` ≤ 64 KiB.
 9. Licence: PHO Docs code (Rust, C++, docs) is `MIT OR Apache-2.0` with no GPL/LGPL/AGPL linked;
    P0 audits LibreOffice + bundled component licences — exclude GPL components from the bundled
    runtime, handle LGPL (dynamic link + notice + source), provide the MPL/CPL/CC-BY-SA/BSD/ICU/Apache/OpenLDAP notices per P0-SPIKE §7 for
@@ -112,10 +119,13 @@ architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
   `JAVA_HOME`, `PYTHONPATH`, `USERPROFILE`, `APPDATA`) — must be dropped, not just filtered;
   `TMPDIR`/`TEMP`/`TMP`/`HOME`/`XDG_*` not pointing into the session dir; core attempting to load
   its profile from HOME/XDG/APPDATA instead of the explicit `-env:UserInstallation` path (test
-  must confirm the intended profile is used); core exceeding memory/per-file/quota limits
-  (killed + cleaned); core attempting network (sandbox blocks: Linux Landlock/seccomp + deny
-  network, macOS seatbelt, Windows Job Object + AppContainer/Restricted Token); system LibreOffice
-  at a wrong path/bad checksum (refused).
+  must confirm the intended profile is used); core exceeding Linux memory (RSS > cap), per-file
+  (`RLIMIT_FSIZE` / `SIGXFSZ`) or session-quota limits (monitor kills whole group; no orphan
+  child); core attempting network (Linux seccomp denies socket family/connect/bind/io_uring with
+  `EPERM`) or reading/writing outside the Landlock allowlist (`EACCES`); sandbox setup/missing
+  required path/unsupported mode fails closed; macOS seatbelt and Windows Job Object +
+  AppContainer/Restricted Token remain planned/blocked; system LibreOffice at a wrong path/bad
+  checksum (refused).
 - **Single-instance handoff:** another user/spoofed sender passing paths (bad DACL/socket
   `0600`); missing/oversized frames; relative/`..`/`.` paths, odd extensions, or paths inside
   `<state>/pho-docs/`; non-canonical Windows forms (`\\?\`, `\\.\`, UNC, drive-relative); symlinked parent
@@ -287,4 +297,29 @@ modification; missing config cannot silently fall back to system fonts (A6); no 
 written by font/config wiring; (4) tests cover font hash/set/licence gate, runtime path precedence
 (install, explicit env, debug cache, missing/symlink fail-closed), supervisor explicit fontconfig
 forwarding and missing/symlink rejection, existing engine/UI negative tests, and cached-LO smoke
-still passes. Update this section after every review and at the quarterly review.
+still passes. P5b R2 threat check (2026-12-21): (1) untrusted inputs are document content/paths and LOK
+callbacks passed to the core, environment overrides (`PHO_DOCS_SANDBOX`, `PHO_DOCS_MAX_FILE_BYTES`),
+fontconfig/install paths, session-directory files written during open/save, and core runaway
+behavior; the research pack remains external behavioural context only; (2) Linux sandbox
+(`core/src/sandbox.hpp`, applied before `lok_init_2`) fails closed on setup/path errors: Landlock
+allows writes only in the private session/profile dirs and read-only LO install root, bundled
+fontconfig parent/file, system runtime libs/locale and specific `/etc`/device files; seccomp BPF
+checks native arch/x32 and denies socket/socketpair/connect/bind/listen/accept*/send*/recv*/
+`io_uring_*` with `EPERM`; `PR_SET_NO_NEW_PRIVS` is set; `PHO_DOCS_SANDBOX` accepts only
+`required`/absent on Linux and fails closed on non-Linux; supervisor validates non-zero limits,
+passes `PHO_DOCS_MAX_FILE_BYTES` (512 MiB default) and Linux `SAL_NON_APPLICATION_FONT_USE=1`/
+fontconfig, monitors Linux `VmRSS` every 50 ms for 2 GiB and session regular-file bytes for a
+1 GiB quota (RSS/quota overrun kills only the core process group), and zero limits fail closed;
+`terminate`/exit detection signals remaining group members, preserving timeout/restart/2-crash
+breaker behavior; no new dependency/network/shell/unsafe, no GPL/LO binary committed; macOS/
+Windows sandbox not implemented/tested here (blocker, no fake); (3) data safety: sandbox has no
+writable path outside session/profile, RLIMIT_FSIZE makes oversized writes terminate the core
+(SIGXFSZ), quota/RSS only kill the core and supervisor reaps the group; recovery Restore/Keep/
+Discard and 2-crash breaker stay intact, and recovery-dialog canvas input is now blocked
+(`canvas_input_blocked`) so typing cannot mutate the document behind the modal; source/dest
+data paths, symlink/FIFO checks and recovery caps are unchanged; (4) tests cover C++ sandbox
+negative/positive (`socket`/`socketpair`/`connect`/`bind` denied, outside read/write denied,
+inside allowed, missing Landlock path fail-closed, RLIMIT_FSIZE SIGXFSZ), Rust supervisor env
+allowlist/new keys, memory/quota/fsize/hang/crash/zero-limit group cleanup with child no-orphan
+checks, recovery tests, cached-LO smoke with sandbox env, and real app smoke showing core
+`NoNewPrivs: 1`/`Seccomp: 2`. Update this section after every review and at the quarterly review.

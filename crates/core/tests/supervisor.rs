@@ -7,7 +7,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use pho_docs_core::{ALLOWLIST_ENV, BridgeInfo, CoreConfig, CoreError, PINNED_DIR_ENV, SAL_FONT_ENV, Supervisor, profile_dir, session_dir};
+use pho_docs_core::{
+    ALLOWLIST_ENV, BridgeInfo, CoreConfig, CoreError, MAX_FILE_ENV, PINNED_DIR_ENV, ResourceViolation, SAL_FONT_ENV, SANDBOX_ENV, Supervisor,
+    profile_dir, session_dir,
+};
 use pho_docs_protocol::PROTOCOL_VERSION;
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -122,13 +125,18 @@ fn handshake_env_allowlist_and_profile_contract() {
         .iter()
         .map(|s| (*s).to_owned())
         .chain(PINNED_DIR_ENV.iter().map(|s| (*s).to_owned()))
-        .chain([SAL_FONT_ENV.to_owned(), "FONTCONFIG_FILE".to_owned()])
+        .chain([SAL_FONT_ENV.to_owned(), "FONTCONFIG_FILE".to_owned(), MAX_FILE_ENV.to_owned()])
+        .chain(if cfg!(target_os = "linux") { Some(SANDBOX_ENV.to_owned()) } else { None })
         .collect();
     for key in env.keys() {
         assert!(allowed.contains(key), "unexpected env key leaked: {key}");
     }
     assert_eq!(env[SAL_FONT_ENV], "1");
     assert_eq!(env["FONTCONFIG_FILE"], expected_font.to_string_lossy().as_ref());
+    assert_eq!(env[MAX_FILE_ENV], config.max_file_bytes.to_string());
+    if cfg!(target_os = "linux") {
+        assert_eq!(env[SANDBOX_ENV], "required");
+    }
     assert_eq!(env["HOME"], expected_session.to_string_lossy().as_ref());
     assert_eq!(env["TMPDIR"], expected_session.to_string_lossy().as_ref());
     assert_eq!(env["TEMP"], expected_session.to_string_lossy().as_ref());
@@ -176,6 +184,59 @@ fn handshake_timeout_kills_hanging_bridge() {
         .parse()
         .unwrap_or_else(|error| panic!("{}: {error}", "pid"));
     assert!(wait_dead(pid), "hung bridge pid {pid} still alive");
+    let (_, child) = read_pids(&dir.path().join("pids.txt"));
+    assert!(wait_dead(child), "hung bridge child {child} still alive");
+}
+
+fn wait_violation(session: &pho_docs_core::CoreSession, expected: ResourceViolation) {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        if session.resource_violation() == Some(expected) {
+            return;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    panic!("expected resource violation {expected:?}, got {:?}", session.resource_violation());
+}
+
+#[test]
+fn memory_limit_kills_bridge_group_without_orphans() {
+    let dir = TestDir::new("memory");
+    let mut config = dir.config("fake_bridge_memory_hog.py");
+    config.max_rss_bytes = 32 * 1024 * 1024;
+    let mut session = pho_docs_core::CoreSession::start(&config).unwrap_or_else(|error| panic!("start memory hog: {error}"));
+    let (pid, child) = read_pids(&dir.path().join("pids.txt"));
+    wait_violation(&session, ResourceViolation::Memory);
+    assert!(wait_dead(pid), "memory hog pid {pid} still alive");
+    assert!(wait_dead(child), "memory hog child {child} still alive");
+    assert!(session.is_running().is_ok_and(|running| !running));
+    drop(session);
+}
+
+#[test]
+fn session_quota_kills_bridge_group_without_orphans() {
+    let dir = TestDir::new("quota");
+    let mut config = dir.config("fake_bridge_quota_hog.py");
+    config.session_quota_bytes = 3 * 1024 * 1024;
+    let mut session = pho_docs_core::CoreSession::start(&config).unwrap_or_else(|error| panic!("start quota hog: {error}"));
+    let (pid, child) = read_pids(&dir.path().join("pids.txt"));
+    wait_violation(&session, ResourceViolation::SessionQuota);
+    assert!(wait_dead(pid), "quota hog pid {pid} still alive");
+    assert!(wait_dead(child), "quota hog child {child} still alive");
+    assert!(session.is_running().is_ok_and(|running| !running));
+    drop(session);
+}
+
+#[test]
+fn zero_resource_limits_fail_closed() {
+    let dir = TestDir::new("zero-limits");
+    for limits in [(0, 100, 100), (100, 0, 100), (100, 100, 0)] {
+        let mut config = dir.config("fake_bridge_ok.py");
+        config.max_rss_bytes = limits.0;
+        config.max_file_bytes = limits.1;
+        config.session_quota_bytes = limits.2;
+        assert!(matches!(pho_docs_core::CoreSession::start(&config), Err(CoreError::Config(_))));
+    }
 }
 
 #[test]
@@ -258,6 +319,7 @@ fn ensure_running_restarts_after_bridge_crash() {
         .trim()
         .parse()
         .unwrap_or_else(|error| panic!("pid parse: {error}"));
+    let (_, first_child) = read_pids(&dir.path().join("pids.txt"));
     let deadline = Instant::now() + Duration::from_secs(2);
     while Instant::now() < deadline {
         let running = supervisor.session_mut().map(|session| session.is_running().unwrap_or(false)).unwrap_or(false);
@@ -273,6 +335,25 @@ fn ensure_running_restarts_after_bridge_crash() {
         .parse()
         .unwrap_or_else(|error| panic!("pid2 parse: {error}"));
     assert_ne!(first_pid, second_pid);
+    assert!(wait_dead(first_pid), "crashed bridge pid {first_pid} still alive");
+    assert!(wait_dead(first_child), "crashed bridge child {first_child} still alive");
+}
+
+#[test]
+fn fsize_signal_exit_reaps_group_without_orphans() {
+    let dir = TestDir::new("fsize");
+    let mut config = dir.config("fake_bridge_fsize_kill.py");
+    config.max_file_bytes = 4096;
+    let mut session = pho_docs_core::CoreSession::start(&config).unwrap_or_else(|error| panic!("start fsize bridge: {error}"));
+    let (pid, child) = read_pids(&dir.path().join("pids.txt"));
+    assert!(wait_dead(pid), "fsize bridge {pid} still alive");
+    assert!(!session.is_running().unwrap_or_else(|error| panic!("is_running: {error}")));
+    assert!(wait_dead(child), "fsize bridge child {child} still alive");
+    let oversize = dir.path().join("state/pho-docs/session/session-1/oversize.bin");
+    let metadata = fs::symlink_metadata(&oversize).unwrap_or_else(|error| panic!("oversize file: {error}"));
+    assert!(metadata.len() <= 4096, "fsize file grew past cap: {}", metadata.len());
+    assert_eq!(session.resource_violation(), None);
+    drop(session);
 }
 
 #[test]
