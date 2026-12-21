@@ -66,4 +66,16 @@ mod tests {
         assert!(set_language("en"));
         assert_eq!(t("File"), "File");
     }
+
+    #[test]
+    fn vi_view_and_command_labels_translate() {
+        assert!(set_language("vi"));
+        assert_eq!(t("Views"), "Dạng xem");
+        assert_eq!(t("Read Mode"), "Chế độ Đọc");
+        assert_eq!(t("Focus"), "Tiêu điểm");
+        assert_eq!(t("Outline View"), "Dạng xem Dàn ý");
+        assert_eq!(t("Draft View"), "Dạng xem Nháp");
+        assert_eq!(t("Exit Focus"), "Thoát Tiêu điểm");
+        assert!(set_language("en"));
+    }
 }

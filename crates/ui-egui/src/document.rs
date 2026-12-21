@@ -546,6 +546,8 @@ pub(crate) struct DocumentWindow {
     pub(crate) file_root: Option<PathBuf>,
     pub(crate) options_page: OptionsPage,
     pub(crate) ribbon_collapsed: bool,
+    pub(crate) read_only_view: bool,
+    pub(crate) focus_mode: bool,
     pub(crate) zoom_preset: Option<ZoomPreset>,
     pub(crate) command_search_open: bool,
     pub(crate) command_search_query: String,
@@ -657,6 +659,8 @@ impl DocumentWindow {
             file_root,
             options_page: OptionsPage::General,
             ribbon_collapsed: false,
+            read_only_view: false,
+            focus_mode: false,
             zoom_preset: None,
             command_search_open: false,
             command_search_query: String::new(),
@@ -673,6 +677,8 @@ impl DocumentWindow {
             activate_once: true,
             last_title: None,
         };
+        let autosave = document.autosave_enabled();
+        document.session.set_autosave(autosave);
         if let Err(error) = document.refresh_tiles() {
             document.close();
             return Err(error);
@@ -684,6 +690,22 @@ impl DocumentWindow {
 
     pub(crate) fn destination_display(&self) -> String {
         self.path.to_string_lossy().into_owned()
+    }
+
+    pub(crate) fn destination_path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(crate) fn version_root(&self) -> &Path {
+        self.file_root.as_deref().unwrap_or_else(|| self.state_area_root())
+    }
+
+    pub(crate) fn autosave_enabled(&self) -> bool {
+        self.prefs.lock().unwrap_or_else(|poison| poison.into_inner()).autosave
+    }
+
+    pub(crate) fn can_create_snapshot(&self) -> bool {
+        !self.is_untitled() && !self.is_dirty()
     }
 
     pub(crate) fn is_dirty(&self) -> bool {
@@ -1381,6 +1403,7 @@ impl DocumentWindow {
         match self.session.execute(Command::Save)? {
             CommandResult::Saved(path) => {
                 self.after_save(&path);
+                self.record_version_snapshot(&path);
                 Ok(path)
             }
             other => Err(EngineError::InvalidReply(format!("unexpected save result: {other:?}"))),
@@ -1398,6 +1421,7 @@ impl DocumentWindow {
                     let _ = std::fs::remove_file(seed);
                 }
                 self.after_save(&saved);
+                self.record_version_snapshot(&saved);
                 Ok(saved)
             }
             other => Err(EngineError::InvalidReply(format!("unexpected save-as result: {other:?}"))),
@@ -1413,6 +1437,22 @@ impl DocumentWindow {
         self.status = Some(i18n::t("Saved").to_owned());
     }
 
+    fn record_version_snapshot(&mut self, path: &Path) {
+        let root = self.file_root.clone().unwrap_or_else(|| self.state_area_root().to_path_buf());
+        match crate::versions::create_snapshot(&root, path) {
+            Ok(crate::versions::SnapshotOutcome::Created { cleanup_warning: Some(detail), .. }) => {
+                self.status = Some(i18n::tf("Version snapshot created, but cleanup failed: {detail}", &[("detail", &detail)]));
+            }
+            Ok(crate::versions::SnapshotOutcome::Created { .. }) => {}
+            Ok(crate::versions::SnapshotOutcome::SkippedLarge { .. }) => {
+                self.status = Some(i18n::t("Saved; version snapshot skipped: file is larger than the 64 MiB snapshot cap.").to_owned());
+            }
+            Err(error) => {
+                self.status = Some(i18n::tf("Saved; version snapshot failed: {detail}", &[("detail", &error)]));
+            }
+        }
+    }
+
     pub(crate) fn export_pdf(&mut self, path: &Path) -> Result<PathBuf, EngineError> {
         match self.session.execute(Command::ExportPdf(path.to_path_buf()))? {
             CommandResult::Exported(saved) => {
@@ -1426,6 +1466,11 @@ impl DocumentWindow {
 
     /// Writes a recovery draft if the document is dirty; called by the autosave timer.
     pub(crate) fn autosave_if_due(&mut self, now: Instant) -> Result<bool, EngineError> {
+        let autosave = self.autosave_enabled();
+        self.session.set_autosave(autosave);
+        if !autosave {
+            return Ok(false);
+        }
         let Some(last) = self.last_edit else { return Ok(false) };
         if now.saturating_duration_since(last) < AUTOSAVE_DELAY {
             return Ok(false);
@@ -1462,21 +1507,28 @@ impl DocumentWindow {
     pub(crate) fn handle_error(&mut self, error: EngineError) -> Notice {
         let notice = match &error {
             EngineError::SourceChanged => {
-                match self.session.autosave() {
-                    Ok(true) => self.recovery_draft_present = true,
-                    Err(EngineError::Core(_) | EngineError::Protocol(_) | EngineError::InvalidReply(_)) => {
-                        self.core_crashed = true;
-                        let _ = self.session.record_core_crash();
+                let autosave = self.autosave_enabled();
+                self.session.set_autosave(autosave);
+                if autosave {
+                    match self.session.autosave() {
+                        Ok(true) => self.recovery_draft_present = true,
+                        Err(EngineError::Core(_) | EngineError::Protocol(_) | EngineError::InvalidReply(_)) => {
+                            self.core_crashed = true;
+                            let _ = self.session.record_core_crash();
+                        }
+                        Ok(false) | Err(_) => {}
                     }
-                    Ok(false) | Err(_) => {}
                 }
-                Notice {
-                    title: i18n::t("Source file changed").to_owned(),
-                    body: i18n::t(
+                let body = if autosave {
+                    i18n::t(
                         "The file on disk changed after it was opened, or the destination changed before writing. Overwriting is blocked to protect external changes. Use Save As to keep your work in a new file; your recovery draft is kept.",
                     )
-                    .to_owned(),
-                }
+                } else {
+                    i18n::t(
+                        "The file on disk changed after it was opened, or the destination changed before writing. Overwriting is blocked to protect external changes. Use Save As to keep your work in a new file; local AutoSave is off, so no recovery draft was written.",
+                    )
+                };
+                Notice { title: i18n::t("Source file changed").to_owned(), body: body.to_owned() }
             }
             EngineError::Core(_) | EngineError::Protocol(_) | EngineError::InvalidReply(_) => {
                 let allowed = self.session.record_core_crash();

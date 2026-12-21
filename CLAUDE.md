@@ -61,8 +61,23 @@ ribbon collapse/expand + narrow-window horizontal overflow, status zoom slider 5
 Page Width/Fit Page/100% presets from real canvas size, persisted recent/pinned lists (max 20)
 and language/ruler-default preferences, local sample gallery/preview from bundled `sample/p0`
 regular files only, Inspect Document summary, truthful disabled Properties/Version History, and
-Options first local set (General/Display/Save/Language/Keyboard+QAT) with remaining pages
-disabled with reasons. Remaining debt/blockers: placement restore
+Options first local set (General/Display/Save/Language/Keyboard+QAT) and P4 slice c1 local adds the
+cached-LO 26.8.3.1 capability probe evidence (UI-PLAN §P4c1: only TrackChanges RecordChanges=true
+enables recording without non-interactive disable; no effect for TOC/footnote/endnote/header-footer/
+page-number/bookmark/xref/symbol/equation/spell/comments/compare/restrict/GoToPage/Cover/Blank/
+FormatPainter/Styles; no proofing/selection-count callback), local Version History snapshots under
+`<state>/pho-docs/versions/doc-<hash>/` (Unix 0700/0600, O_EXCL immutable files, 64 MiB/file,
+newest 10/doc and 50 total ordered by mtime pruning app-owned oldest only with just-created kept,
+mixed-case/non-UTF-8/long names, stable FNV key over OS path bytes, zero-byte allowed/large skipped
+non-error with cleanup warning, symlink/control/traversal + post-open dev/inode checks; restore
+checks canonical parent and writes unique sibling create_new copy with <=255-byte truncated name,
+never overwrites original after SourceChanged; dirty explicit snapshot disabled), local recovery
+AutoSave indicator/toggle propagated to session engine and gating SourceChanged drafts (no cloud
+AutoSave claim),
+Options Proofing (truthful disabled/no network)/Customize Ribbon (hide non-Home tabs, persisted)/
+Trust Center (local security info), Advanced/Add-ins disabled with reasons, and Read Mode/Focus
+views (read-only canvas/chrome or hidden chrome editable; Outline/Draft/Web/Split disabled P4c2).
+Remaining debt/blockers: placement restore
 (`Store::in_memory`, upstream R3), blocked LOK dialog-only page Margins, Link/Hyperlink and
 document metadata Properties, absolute FontHeight, first-line/right indent, separate paragraph
 before/after spacing and At least line spacing, Design/References/Review/View depth, P4c
@@ -93,7 +108,7 @@ Layout:
   panes/zoom/Ruler, blocked/planned commands disabled with reasons), Navigation Pane bounded
   outline, Styles Pane, `state.rs` private local UI persistence (Unix 0700 dir/0600 files, caps,
   symlink rejection, post-open dev/inode check, validated absolute paths; Windows ACL hardening
-  deferred),
+  deferred), `versions.rs` bounded local snapshots/restore-copy, Read/Focus views,
   Insert Table/Picture dialogs, Find bar (Ctrl+F/H, focus-aware canvas gating, Escape
   closes/consumes), command search palette (Alt+Q), zoom slider/presets, AccessKit Text mode fallback,
   one eframe viewport per document tracked in `pho_window::WindowList`/`WindowMenu` (A7), tile

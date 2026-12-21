@@ -64,7 +64,7 @@ document editing surface until Back/File returns. The current implementation pre
 | BK-01 | Home | **P4a** local overview, Back to document, quick Open/New; no cloud recents |
 | BK-02 | New | **P4a** Blank document; **P4b2** local sample gallery/preview on Home/New and Backstage New; no online templates |
 | BK-03 | Open | **P4a/P4b2** local absolute path and persisted recent/pinned list; Browse/native picker deferred **P4c**; cloud locations disabled/omitted |
-| BK-04 | Info | **P4a** name/path/Modified/Saved; **P4b2** local Inspect Document summary (name, location, page size, pages/words when LOK reports, core state); Properties (title/author/subject/tags) disabled with blocker because pinned LOK has no metadata API; Version History snapshots deferred **P4c**; Protect/encrypt **P4c**/disabled with reason |
+| BK-04 | Info | **P4a** name/path/Modified/Saved; **P4b2** local Inspect Document summary (name, location, page size, pages/words when LOK reports, core state); Properties (title/author/subject/tags) disabled with blocker because pinned LOK has no metadata API; **P4c1** local Version History snapshots (bounded 10/doc, 50 total, 0600, restore as new copy, no overwrite); Protect/encrypt **P4c**/disabled with reason |
 | BK-05 | Save | **P4a** save to original path; untitled routes to Save As; SourceChanged refusal preserved |
 | BK-06 | Save As | **P4a** validated absolute destination path, ODT/DOCX/RTF/TXT by extension; native picker deferred **P4c** |
 | BK-07 | Print | **P4a (partial)** full Print page layout with generate PDF preview, preview path/state, Export PDF link; **P4b2** export-format note (PDF implemented); copy/range/printer/driver/thumbnail pages deferred **P4c**; OS printer dialog **P4c/deferred** (documented blocker, no fake printer) |
@@ -73,23 +73,22 @@ document editing surface until Back/File returns. The current implementation pre
 | BK-10 | Close | **P4a** existing dirty Save/Discard/Cancel close flow; untitled Save routes to Save As |
 | BK-11 | Account | Out-of-scope local-first: **disabled/omitted** with local-first reason; no sign-in, subscription or cloud account |
 | BK-12 | Feedback | **P4a (disabled)** local-first: no network feedback submission; disabled with reason (opt-in diagnostics later separate decision) |
-| BK-13 | Options | **P4b2** Options enabled with local first set: General, Display (ruler default), Save (truthful info), Language (live + persisted), Keyboard and QAT (add/remove persisted, max 12); Proofing, Advanced, Customize Ribbon, Add-ins, Trust Center disabled with truthful reasons (**P4c** or out-of-scope) |
+| BK-13 | Options | **P4b2/P4c1** Options: General, Display (ruler default), Save (local recovery autosave toggle), Language, Keyboard and QAT, Proofing (truthful no offline dictionary / no network), Customize Ribbon (local show/hide for Insert/Layout/References/Review/View; Home fixed), Trust Center (local security summary); Advanced and Add-ins disabled with truthful reasons |
 
-**Options subpages (local settings, BK-13):** **P4b2 implemented:** General, Display (ruler
-default), Save (truthful info), Language (UI language live + persisted), Keyboard and QAT
-(add/remove/reset, max 12), persisted under `<state>/pho-docs/ui/` (Unix 0700/0600 bounded files).
-Remaining **P4c**: Proofing (local dictionaries only, no network), Advanced
-(editing/display/compatibility), Customize Ribbon (toggle/hide tabs/groups), Trust Center (local
-security summary: macros always off, no active content/network; no vendor trust-center branding);
-Add-ins are **out-of-scope** disabled/empty with reason. Any unavailable page is disabled with a
-reason, never a fake toggle.
+**Options subpages (local settings, BK-13):** **P4b2/P4c1 implemented:** General, Display (ruler
+default), Save (local recovery autosave toggle, explicit Save semantics), Language, Keyboard and
+QAT, Proofing (truthful no offline dictionary/network), Customize Ribbon (local tab visibility),
+Trust Center (truthful local security info), persisted under `<state>/pho-docs/ui/` (Unix
+0700/0600 bounded files). **P4c2/out-of-scope:** Advanced (disabled: no unverified options),
+Add-ins (out-of-scope disabled with reason). Any unavailable page is disabled with a reason,
+never a fake toggle.
 
 ### 2.3 Editor anatomy — ED-01 to ED-16
 
 | Research ID | Element | PHO Docs behaviour and slice |
 |---|---|---|
-| ED-01 | Title bar / document name / save state | **P4a** per-window title `name — PHO Docs`, dirty `*`, Modified/Saved status; AutoSave state indicator deferred **P4c** |
-| ED-02 | AutoSave toggle/status | Local autosave/recovery exists; visible Saved/Modified and recovery dialog; AutoSave toggle/state indicator deferred **P4c**; no cloud AutoSave claim |
+| ED-01 | Title bar / document name / save state | **P4a** per-window title `name — PHO Docs`, dirty `*`, Modified/Saved status; **P4c1** Saved/Modified/AutoSave-on/off/recovery-draft-saved status from local engine state |
+| ED-02 | AutoSave toggle/status | Local autosave/recovery exists; visible Saved/Modified and recovery dialog; **P4c1** local recovery-autosave toggle in Save Options and status bar, persisted with rollback; Saved/Modified/recovery-draft state shown; no cloud AutoSave claim |
 | ED-03 | Quick Access Toolbar | **P4a** registry-driven Save/Undo/Redo; **P4b2** customization (add/remove actionable registry commands, reset, max 12, persisted privately (Unix 0600), applied to open windows) |
 | ED-04 | Search / Tell Me (command search) | **P4b2** command-search palette (QAT button or Alt+Q) driven by command registry (labels, shortcuts, disabled reasons; actionable commands execute; unmapped list commands truthful); canvas text Find remains Ctrl+F **P4a** and closes palette |
 | ED-05 | Ribbon tab strip | **P4a** File + tabs, key tips labels; contextual tabs appended when context exists; **P4b2** collapse/expand control and horizontal scroll overflow for narrow windows |
@@ -100,8 +99,8 @@ reason, never a fake toggle.
 | ED-10 | Vertical ruler | **P4c** optional toggle; disabled reason until implemented |
 | ED-11 | Navigation/task pane dock | **P4a** left Navigation Pane, right Styles Pane; comments/other dock panes **P4c** |
 | ED-12 | Scroll bar | **P4a** canvas scroll area; page-aware scroll/page navigation deferred **P4c** |
-| ED-13 | Status bar | **P4a** local status, page/word counts (when LOK emits), language toggle, dirty; **P4b2** characters (when LOK emits), AccessKit Text mode indicator/toggle, persisted language; selection count and proofing status deferred **P4c** because pinned LOK does not emit them |
-| ED-14 | View shortcuts | **P4c** view mode buttons once views exist; Print Layout is default |
+| ED-13 | Status bar | **P4a** local status, page/word counts (when LOK emits), language toggle, dirty; **P4b2** characters (when LOK emits), AccessKit Text mode indicator/toggle, persisted language; selection count and proofing status deferred **P4c2** because pinned LOK exposes no proofing/selection-count callback |
+| ED-14 | View shortcuts | **P4c1** Read Mode (read-only canvas/chrome) and Focus (hide ribbon/panes, editable) in View > Views; Outline/Draft/Web/Split deferred **P4c2** with truthful disabled reasons |
 | ED-15 | Zoom slider / fit controls | **P4a** zoom in/out/reset via Home/View/status; **P4b2** status zoom slider (50–300%, logarithmic) and Page Width/Fit Page/100% presets computed from real canvas size |
 | ED-16 | Collaboration presence | Out-of-scope real-time collab; local multi-window/window menu only; cloud presence **disabled/omitted** with reason |
 
@@ -131,7 +130,7 @@ hook and stay disabled until both subscription and command backend exist.
 | PN-03 Comments Pane | Review comments | **P4c** local comments only if LOK APIs verified; Share/mention cloud out-of-scope |
 | PN-04 Reviewing Pane | Tracked changes list | **P4c** if LOK change list/schema verified; otherwise disabled placeholder |
 | PN-05 Clipboard Pane | Clipboard history | **P4c** local in-memory/session clipboard history (opt-in, bounded, no OS snooping) |
-| PN-06 Styles Pane | Apply/manage styles | **P4a** apply allowlisted built-in paragraph styles; manage/create/modify deferred **P4c** |
+| PN-06 Styles Pane | Apply/manage styles | **P4a** apply allowlisted built-in paragraph styles; manage/create/modify deferred **P4c2** (probe showed InsertStyle/StyleNewByExample/StyleUpdateByExample/EditStyle no non-interactive effect) |
 | PN-07 Selection Pane | Objects list/show-hide/order | **P4c** when object model exists; disabled before |
 | PN-08 Format Picture Pane | Picture format | **P4c** after Picture backend; contextual Picture Format disabled until then |
 | PN-09 Format Shape Pane | Shape/text box format | **P4c** after shape backend; disabled |
@@ -154,7 +153,7 @@ one is disabled at its launcher with a reason, never a stub that silently applie
 |---|---|---|
 | Text/paragraph | Font, Paragraph, Tabs, Borders and Shading, Bullets and Numbering, Styles/Modify Style | **P4b1**: Font/Paragraph quick controls (size blocked, first/right indent blocked); full Font/Paragraph/Styles dialog editing deferred **P4c**; Tabs/Borders/Shading/Numbering **P4c**; launchers disabled until then |
 | Page/layout | Page Setup (Margins/Paper/Layout), Columns, Breaks, Line Numbers, Hyphenation, Position, Wrap Text, Arrange/Align/Group | **P4b1**: Orientation (Portrait/Landscape) and page size (A4/A5/Letter/Legal) via strict LOK schemas; Margins blocked (interactive-dialog only) and disabled with reason; Columns/Breaks/Line Numbers/Hyphenation/Arrange **P4c** disabled |
-| Insert/object | Insert Table grid/dialog, Picture picker, Link/Hyperlink, Bookmark/Cross-reference, Caption, Footnote/Endnote, Equation/Symbol, Text Box/WordArt/Object | **P4b1**: Insert Table dialog (rows×columns 1..20 strict schema) and Insert Picture local path (validated regular/no-symlink/≤10 MiB image copied into session, strict schema); Link/Hyperlink blocked by LOK interactive-only dialog and disabled with reason; Cover/Blank Page planned P4c disabled; Footnote/Endnote/Symbol **P4c**; object/Equation later/P4c |
+| Insert/object | Insert Table grid/dialog, Picture picker, Link/Hyperlink, Bookmark/Cross-reference, Caption, Footnote/Endnote, Equation/Symbol, Text Box/WordArt/Object | **P4b1**: Insert Table dialog (rows×columns 1..20 strict schema) and Insert Picture local path (validated regular/no-symlink/≤10 MiB image copied into session, strict schema); Link/Hyperlink blocked by LOK interactive-only dialog and disabled with reason; Cover/Blank Page disabled blocker (P4c1 probe no effect); Footnote/Endnote/Symbol disabled blockers (P4c1 probe interactive/no effect); object/Equation later |
 | Review/document | Find/Replace/Go To, Word Count, Spelling/Grammar/Editor, Accessibility Checker, Compare/Combine, Restrict Editing, Manage Sources/Citation, Bibliography | Find/Replace **P4a** find bar; Go To/Word Count details **P4c**; spell/checker/compare/restrict/citations **P4c**; disabled until then |
 | File/system | Open/Save/Save As picker, Printer Properties, Options/customize ribbon/QAT | Backstage paths **P4a**; native pickers **P4c** and Options first local set **P4b2**; Printer Properties **P4c/OS deferred** (disabled reason, no fake driver) |
 
@@ -166,11 +165,11 @@ Paste options/mini toolbar/formatting marks menu/ruler context are **P4c** with 
 | View | PHO Docs plan |
 |---|---|
 | VW-01 Print Layout | **P4a** default tile canvas |
-| VW-02 Read Mode | **P4c** read-only layout using existing text/canvas contract; disabled before |
-| VW-03 Web Layout | **P4c** if a distinct renderer can be truthful; otherwise disabled |
-| VW-04 Outline | **P4c** heading/outline structure from verified LOK state; Navigation text fallback is not claimed as Outline view |
-| VW-05 Draft | **P4c** simpler linear text preview; disabled before |
-| VW-06 Focus | **P4c** minimal chrome; no fake focus mode |
+| VW-02 Read Mode | **P4c1** read-only tile canvas view with chrome hidden, input/context-menu/palette blocked, explicit Exit Read Mode |
+| VW-03 Web Layout | **P4c2** if a distinct renderer can be truthful; otherwise disabled |
+| VW-04 Outline | **P4c2** disabled reason; heading/outline structure needs verified LOK state (Navigation text fallback is not claimed as Outline view) |
+| VW-05 Draft | **P4c2** disabled reason; simpler linear text preview not wired |
+| VW-06 Focus | **P4c1** hides ribbon/QAT/panes while keeping canvas editable and explicit Exit Focus |
 | VW-07 Immersive Reader | Not copied as vendor mode; local read-aid/accessibility mode can be evaluated **later**, disabled reason until then |
 | VW-08 Side-by-Side | **P4c/later** using multi-window or two-pane layout; disabled before |
 | VW-09 Split | **P4c/later**; disabled before |
@@ -180,9 +179,10 @@ Paste options/mini toolbar/formatting marks menu/ruler context are **P4c** with 
 - **Viewing / Reviewing / Editing:** local documents are editable unless read-only/unsupported view;
   permission modes tied to cloud are **out-of-scope disabled** with local-first reason. Read mode
   is a view, not fake cloud permission.
-- **Track Changes / Comments:** existing UI only as disabled placeholders until LOK schemas are
-  proven in cached smoke; **P4c**. Local comments/track-changes are not faked.
-- **Version History:** local snapshot equivalent deferred **P4c**; cloud version
+- **Track Changes / Comments:** disabled with truthful P4c1 probe blockers (no non-interactive
+  comments; TrackChanges enables tracking only and cannot disable non-interactively). Local
+  comments/track-changes are not faked.
+- **Version History:** **P4c1** local snapshot equivalent (user Save or explicit request, bounded app-owned files, restore as new sibling copy, no overwrite); cloud version
   history out-of-scope/disabled.
 - **Share:** cloud sharing out-of-scope; Export/Save As local equivalent **P4a**.
 - **Offline/conflict:** local `SourceChanged` refusal, recovery drafts and error notices are the
@@ -198,7 +198,7 @@ Shipped labels are original PHO Docs labels; parity names below identify behavio
 
 | Group | Parity commands | Plan / P4a status |
 |---|---|---|
-| Clipboard | Paste, Cut, Copy, Format Painter, Paste options | Paste/Cut/Copy **P4a**; Paste options (plain text only; HTML/RTF sanitizer needs R3 backend) **P4c disabled**; Format Painter **P4c disabled** |
+| Clipboard | Paste, Cut, Copy, Format Painter, Paste options | Paste/Cut/Copy **P4a**; Paste options (plain text only; HTML/RTF sanitizer needs R3 backend) **P4c2 disabled**; Format Painter **P4c1 probe no effect, disabled blocker** |
 | Font | Font family, absolute font size, Grow/Shrink, Bold/Italic/Underline/Strikethrough, Subscript/Superscript, Text Effects, Highlight, Font Color, clear formatting | Family (bundled 5), Grow/Shrink, B/I/U/S, Subscript/Superscript, Highlight incl. clear, text colour, Clear formatting (`ResetAttributes`) **P4b1**; absolute font size disabled with blocker (pinned LOK `FontHeight` no-op); Text Effects **P4c** disabled |
 | Paragraph | Bullets, Multilevel list, Numbering, Align Left/Center/Right/Justify, Indent first/hanging/left/right, Line spacing, Paragraph spacing before/after, Borders, Shading, Sort, Formatting marks | **P4b1**: Align Left/Center/Right/Justify, Bullets/Numbering add, Increase/Decrease left indent, Hanging Indent, Single/1.15/1.5/Double line spacing, Increase/Decrease paragraph spacing (combined before/after), Formatting marks (`ControlCodes`); first-line and right indent disabled with blocker; multilevel/borders/shading/sort **P4c** |
 | Styles | Styles gallery, Styles Pane, manage/modify styles | Built-in Normal/Title/Subtitle/Heading 1/Heading 2 + Styles Pane **P4a**; manage/create/modify + larger local gallery deferred **P4c** |
@@ -209,7 +209,7 @@ Shipped labels are original PHO Docs labels; parity names below identify behavio
 
 | Group | Parity commands | Plan / P4a status |
 |---|---|---|
-| Pages | Cover Page, Blank Page, Page Break | Page Break **P4a** (strict no-arg allowlist); Cover/Blank Page **P4c disabled** |
+| Pages | Cover Page, Blank Page, Page Break | Page Break **P4a** (strict no-arg allowlist); Cover/Blank Page **P4c1 probe no effect, disabled blocker** |
 | Tables | Insert Table, Draw Table, Quick Tables | Insert Table dialog rows×columns 1..20 strict schema **P4b1** (ODT verified); Draw/Quick Tables **P4c** disabled |
 | Illustrations | Pictures, Shapes, Icons, SmartArt, Charts, Screenshot | Picture local path validated/copied into session ≤10 MiB strict schema **P4b1** (ODT embedded verified); Shapes/Icons/Charts/Screenshot **P4c/later** disabled |
 | Links | Link/Hyperlink, Bookmark, Cross-reference | Link/Hyperlink blocked by pinned LOK interactive-only dialog and disabled with reason (probed InsertHyperlink/HyperlinkDialog/SetHyperlink no non-interactive schema); Bookmark/Cross-reference **P4c** disabled |
@@ -370,9 +370,10 @@ any surfaced placeholder command is disabled with a P4c/out-of-scope reason.
   AccessKit Text mode status when available.
 - **Start/Backstage:** persisted recent and pinned lists (max 20, Open/Pin/Unpin, Unix 0600); local
   sample gallery/preview from bundled `sample/p0` regular files only; Inspect Document summary;
-  Properties and Version History disabled truthfully with P4c blocker; export-format truthful
-  note; Options first local set (General/Display/Save/Language/Keyboard and QAT) with disabled
-  remaining pages and reasons; startup applies saved language.
+  Properties disabled truthfully with blocker (Version History snapshots, AutoSave toggle/status,
+  remaining local Options and Read/Focus views arrive in P4c1 below); export-format truthful
+  note; Options first local set (General/Display/Save/Language/Keyboard and QAT); startup applies
+  saved language.
 - **Local persistence (`crates/ui-egui/src/state.rs`):** `<state>/pho-docs/ui/` on Unix 0700,
   files 0600 via atomic temp+rename (other platforms use the per-user state directory ACLs;
   Windows ACL hardening is deferred and no 0600 claim is made there), 16 KiB cap, symlink/oversize
@@ -392,13 +393,70 @@ any surfaced placeholder command is disabled with a P4c/out-of-scope reason.
   path candidates with build-tree fallback), headless Options render, no snapshot creation;
   cached-LO smoke remains green; no dependency added; R2 threat check recorded in SECURITY.
 
-### P4 slice c — References/Review/Mailings policy/Help/contextual/panes/dialogs
-- References/Review depth as LOK allows (TOC, footnote/endnote, comments, track changes, local
-  proofing, compare/restrict only if verified); local version snapshots/properties/inspect;
-  Options remaining pages; panes Comments/Editor/Reviewing/Clipboard/Selection/Format/Accessibility/
-  Help; dialogs Pages/Text/Review/Options; contextual tabs Table/Picture/Shape/Header/Equation;
-  Views Read/Outline/Draft/Focus/Web/Side-by-Side/Split where truthful; Mailings local-first
-  policy (out-of-scope/disabled unless separate decision); Developer hidden/out-of-scope.
+### P4 slice c1 — capability probe + local snapshots/autosave/options/views (implemented)
+- **Capability probe (2026-12-21, cached LibreOffice 26.8.3.1 curated minimal root, temporary
+  C++ postUnoCommand harness; saved ODTs compared by content.xml/styles.xml hash):** all candidate
+  commands were sent non-interactively on a fresh `sample/p0/hello.odt` copy. No output differed
+  from the no-command baseline except `.uno:TrackChanges` with argument
+  `{"RecordChanges":{"type":"boolean","value":"true"}}`, which enables recording
+  (`<text:tracked-changes text:track-changes="true"/>` and later `<text:insertion>`/`<text:deletion>`
+  edits); its `false` argument does not disable an already-enabled session, so it is not exposed
+  as a toggle. No document effect was observed for InsertTableOfContents, InsertMultiIndex,
+  InsertFootnote, InsertEndnote, InsertHeader, InsertFooter, InsertPageNumberField,
+  InsertPageCountField, InsertBookmark, InsertCrossReference, InsertSymbol, InsertMath,
+  InsertObjectStarMath, InsertFormula, SpellCheck, SpellOnline, SpellingAndGrammarDialog,
+  InsertAnnotation, PostIt, InsertComment, RecordChanges, CompareDocuments, Protect, EditDoc,
+  GoToPage, InsertBlankPage, InsertCoverPage, FormatPaintbrush, FormatPainter, CopyFormat,
+  InsertStyle, StyleNewByExample, StyleUpdateByExample, EditStyle, ReadOnly, SetDocumentReadOnly.
+  The pinned header/callback run exposes no proofing callback and SelectAll emits only selection/
+  state/word-count events (no selection-count/proofing payload). These commands stay disabled with
+  truthful probe blocker reasons; no fake UI or schema is added.
+- **Version History:** local snapshots under `<state>/pho-docs/versions/doc-<hash>/` created only on
+  a user Save/Save As or explicit Info request of the saved file (dirty documents must Save first;
+  explicit button is disabled with a clear note while dirty); `<hash>` is a stable FNV-1a 64-bit
+  hash over OS path bytes (works for non-UTF-8 filenames; extensions matched case-insensitively),
+  Unix 0700 dir/0600 files, O_EXCL immutable files, 64 MiB per-file cap (zero-byte files allowed;
+  larger files skip snapshot with a non-error status note), newest 10 per document and 50 total
+  ordered by mtime with the just-created file excluded from pruning (unrelated files untouched;
+  cleanup failure is a status warning while the snapshot remains). Symlink/control/traversal paths
+  rejected and post-open dev/inode checked. Info lists snapshots by mtime and creates explicit
+  snapshots; Restore as copy verifies the canonical parent against canonical protected state dirs,
+  truncates long UTF-8 stems to a 255-byte filename, writes a unique sibling file with create_new
+  (never overwrites the original even after SourceChanged) and opens it in a new document window.
+  No automatic snapshot on autosave/discard.
+- **AutoSave indicator/toggle:** persisted local recovery-autosave preference (default on) with
+  Save Options checkbox and status-bar toggle, propagated to the engine session and also gating
+  SourceChanged safety drafts; disabling stops all new recovery drafts and status shows Saved /
+  Modified — AutoSave on/off / recovery draft saved. No cloud AutoSave claim.
+- **Options local-only:** Proofing page truthful disabled control (no offline dictionary engine,
+  no network proofing); Customize Ribbon hides/shows Insert/Layout/References/Review/View tabs
+  (Home fixed, persisted, applied to open windows, hidden active tab falls back); Trust Center
+  local security summary (macros off, no network, local core, no cloud/active content/add-ins);
+  Advanced/Add-ins remain disabled with reasons; Save page autosave toggle. Persistence is saved
+  atomically and rolls back on error as in P4b2.
+- **Views:** Read Mode (read-only tile view, chrome hidden; drag-selection, Ctrl+C, Ctrl+A and
+  context-menu Copy/Select All stay available; typing/IME/paste/key editing, formatting, palette
+  and find are blocked; explicit Exit Read Mode) and Focus (ribbon/QAT/panes hidden, canvas remains
+  editable, explicit Exit Focus) in View > Views; Outline/Draft disabled with P4c2 reasons;
+  Web/Split remain P4c2. No fake layout modes.
+- **Acceptance:** versions tests cover permissions, cap per doc/total, mtime prune with kept new
+  snapshot and unrelated files, prune error surface, mixed-case extensions, stable FNV key vector,
+  zero-byte/large skip, non-UTF-8/long names, symlink/traversal/protected-parent rejection,
+  SourceChanged restore-as-copy no overwrite and unique copies; state tests cover autosave/hidden-
+  tab persistence; UI/i18n tests cover Save snapshot, dirty snapshot guard, autosave off/on and
+  SourceChanged off, Read/Focus exclusivity and Read copy/select-all rules, hidden tabs, Options
+  truthful pages and Vietnamese view/command labels; cached-LO smoke remains green; no new
+  dependency.
+
+### P4 slice c2 — References/Review/Mailings policy/Help/contextual/panes/dialogs (planned)
+- References/Review depth only if a non-interactive strict command is verified later (TOC,
+  footnote/endnote, comments, track changes, proofing, compare/restrict); editable document
+  properties, Styles management, richer Print preview/page thumbnails, native pickers, full
+  Font/Paragraph/Styles dialogs, page gaps/multi-page views, Columns/Breaks/Design presets, vertical
+  ruler, Paste options/mini toolbar; panes Comments/Editor/Reviewing/Clipboard/Selection/Format/
+  Accessibility/Help; dialogs Pages/Text/Review/Options; contextual tabs Table/Picture/Shape/Header/
+  Equation; Outline/Draft/Web/Side-by-Side/Split views where truthful; Mailings local-first policy
+  (out-of-scope/disabled unless separate decision); Developer hidden/out-of-scope.
 - Acceptance criteria: parity checklist for each tab/pane/dialog/view with enabled/disabled matrix,
   state matrix tests (selection objects, permission/review local equivalents, print preview
   errors, language/theme/accessibility), real LO smoke for every new schema, and no network/cloud/
@@ -407,8 +465,9 @@ any surfaced placeholder command is disabled with a P4c/out-of-scope reason.
 ### Phase mapping to research
 - **Phase A (Core Editor):** P4a foundation + New/Styles/Navigation/Page Break/Print preview;
   complete in P4b2 local (Home/Insert/Layout basics, print preview, status/zoom, QAT/search).
-- **Phase B (Professional Writing):** P4c (References, TOC, footnotes, captions/citations where
-  local; comments/track changes/compare if verified; accessibility checker; advanced tables).
+- **Phase B (Professional Writing):** P4c1 local snapshots/autosave/options/Read/Focus; P4c2
+  (References, TOC, footnotes, captions/citations where local; comments/track changes/compare if
+  verified; accessibility checker; advanced tables).
 - **Phase C (Advanced Platform):** deferred/out-of-scope local-first: Mail Merge external data,
   Developer/Macros (permanently off), Add-ins, cloud collaboration/versioning, advanced protection
   and AI assistant remain disabled/omitted unless a separate scope decision changes them.
@@ -420,7 +479,7 @@ any surfaced placeholder command is disabled with a P4c/out-of-scope reason.
   help/translation/image fetch, add-ins, macros/VBA, AI/Copilot. These are explicitly **disabled
   or omitted with reasons**, never emulated.
 
-## 7. Current P4b2 limits and blockers
+## 7. Current P4c1 limits and blockers
 
 - Pinned LOK exposes no heading-jump/object-selection callback here: Navigation Pane is a bounded
   read-only text outline; contextual tabs stay inactive/disabled until P4c.
@@ -429,16 +488,20 @@ any surfaced placeholder command is disabled with a P4c/out-of-scope reason.
 - P4b1 implemented Table/Picture insert, Orientation/Size, Home gaps and real page-size Ruler;
   P4b2 local added command search, persisted QAT/recent/pinned/language/ruler default, ribbon
   collapse/scroll overflow, zoom slider/presets, local sample gallery/preview, Inspect summary and
-  first Options pages. Still blocked/disabled with truthful reasons: **page margins** (pinned LOK
-  exposes margin controls only via interactive dialog), **Link/Hyperlink** (pinned LOK exposes
-  interactive dialog only, no non-interactive insert schema after probing
-  InsertHyperlink/HyperlinkDialog/SetHyperlink), **document properties** (no pinned LOK metadata
-  API), **absolute font size** (FontHeight no-op/crash history), **first-line/right indent**
-  (commands no-op in pinned LOK), **separate paragraph before/after spacing** and **At least line
-  spacing** (only combined ParaspaceIncrease/Decrease and Single/1.15/1.5/Double are exposed),
-  selection count/proofing (not emitted by pinned LOK). Cover/Blank Page, Format Painter, Version
-  History snapshots, Styles manage, richer Print preview, Go To, page gaps/multi-page views,
-  Design/References/Review/View depth and extra panes/dialogs/views are deferred to P4c.
+  first Options pages; P4c1 added the capability probe evidence, local Version History snapshots,
+  AutoSave indicator/toggle, Options Proofing/Customize Ribbon/Trust Center, and Read/Focus views.
+  Still blocked/disabled with truthful reasons: **page margins** (pinned LOK exposes margin controls
+  only via interactive dialog), **Link/Hyperlink** (pinned LOK exposes interactive dialog only, no
+  non-interactive insert schema after probing), **document properties** (no pinned LOK metadata
+  API), **References/Review commands** (P4c1 probe: TOC/footnote/comment/spell/compare/restrict/
+  header-footer/page-number/symbol/equation no non-interactive effect; TrackChanges enables only and
+  has no non-interactive disable), **Styles create/modify** (probe no effect), **Cover/Blank Page
+  and Format Painter** (probe no effect), **absolute font size** (FontHeight no-op/crash history),
+  **first-line/right indent** (commands no-op in pinned LOK), **separate paragraph before/after
+  spacing** and **At least line spacing** (only combined ParaspaceIncrease/Decrease and
+  Single/1.15/1.5/Double are exposed), selection count/proofing (no pinned LOK callback).
+  Editable properties, richer Print preview, Go To, page gaps/multi-page views, Outline/Draft/Web/
+  Split views, Design/References/Review depth and extra panes/dialogs are deferred to P4c2.
 - Placement restore (`Store::in_memory()`), rich HTML/RTF clipboard, non-Linux handoff remain
   deferred as recorded in ARCHITECTURE §8; P0 blockers stay deferred (no P0 Go).
 - User open/Save As/Export and handoff paths reject the app state directories (`<state>/pho-docs`

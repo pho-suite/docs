@@ -13,6 +13,7 @@
 /crates/ui-egui/src/document.rs @NCQH
 /crates/ui-egui/src/shell.rs @NCQH
 /crates/ui-egui/src/state.rs @NCQH
+/crates/ui-egui/src/versions.rs @NCQH
 /crates/ui-egui/src/handoff.rs @NCQH
 /.github/ @NCQH
 /scripts/ @NCQH
