@@ -12,6 +12,7 @@
 /crates/ui-egui/src/commands.rs @NCQH
 /crates/ui-egui/src/document.rs @NCQH
 /crates/ui-egui/src/shell.rs @NCQH
+/crates/ui-egui/src/state.rs @NCQH
 /crates/ui-egui/src/handoff.rs @NCQH
 /.github/ @NCQH
 /scripts/ @NCQH
@@ -20,4 +21,5 @@
 /deny.toml @NCQH
 /SECURITY.md @NCQH
 /docs/SECURITY.vi.md @NCQH
+/docs/SECURITY.en.md @NCQH
 /docs/SECURE-SDLC.vi.md @NCQH

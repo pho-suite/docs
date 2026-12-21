@@ -1,6 +1,7 @@
 //! Per-document window state: engine session, tile grid, input/commands and notices.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use egui::{ColorImage, TextureHandle, TextureId, TextureOptions};
@@ -11,6 +12,7 @@ use pho_docs_protocol::{
 
 use crate::commands::SelectionContext;
 use crate::i18n;
+use crate::state::{OptionsPage, UiPreferences};
 
 /// LibreOffice tile coordinates use 15 twips per 96-dpi pixel.
 pub(crate) const TWIPS_PER_PIXEL: i64 = 15;
@@ -162,6 +164,13 @@ impl PageSize {
             Self::Legal => 9,
         }
     }
+}
+
+/// Zoom presets computed against the real central canvas size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ZoomPreset {
+    PageWidth,
+    WholePage,
 }
 
 /// Modal insertion panels (minimal Office-style table grid/picture path prompts).
@@ -533,6 +542,15 @@ pub(crate) struct DocumentWindow {
     pub(crate) nav_truncated: bool,
     pub(crate) print_preview: Option<PathBuf>,
     pub(crate) untitled_seed: Option<PathBuf>,
+    pub(crate) prefs: Arc<Mutex<UiPreferences>>,
+    pub(crate) file_root: Option<PathBuf>,
+    pub(crate) options_page: OptionsPage,
+    pub(crate) ribbon_collapsed: bool,
+    pub(crate) zoom_preset: Option<ZoomPreset>,
+    pub(crate) command_search_open: bool,
+    pub(crate) command_search_query: String,
+    pub(crate) command_search_focus: bool,
+    pub(crate) sample_preview: Option<PathBuf>,
     pub(crate) insert_panel: Option<InsertPanel>,
     pub(crate) ruler_open: bool,
     pub(crate) ruler_metrics: Option<RulerMetrics>,
@@ -547,20 +565,38 @@ pub(crate) struct DocumentWindow {
 
 impl DocumentWindow {
     /// Opens the file through the engine and paints the initial tile grid.
-    pub(crate) fn open(config: EngineConfig, session_id: String, path: &Path) -> Result<Self, EngineError> {
+    pub(crate) fn open(
+        config: EngineConfig,
+        session_id: String,
+        path: &Path,
+        prefs: Arc<Mutex<UiPreferences>>,
+        file_root: Option<PathBuf>,
+    ) -> Result<Self, EngineError> {
         let session = Session::open(config, session_id.clone(), path)?;
-        Self::from_session(session, session_id)
+        Self::from_session(session, session_id, prefs, file_root)
     }
 
     /// Opens an engine-created New blank seed as an untitled document.
-    pub(crate) fn open_seed(config: EngineConfig, session_id: String, seed: &Path, serial: u64) -> Result<Self, EngineError> {
+    pub(crate) fn open_seed(
+        config: EngineConfig,
+        session_id: String,
+        seed: &Path,
+        serial: u64,
+        prefs: Arc<Mutex<UiPreferences>>,
+        file_root: Option<PathBuf>,
+    ) -> Result<Self, EngineError> {
         let session = Session::open_seed(config, session_id.clone(), seed)?;
-        let mut document = Self::from_session(session, session_id)?;
+        let mut document = Self::from_session(session, session_id, prefs, file_root)?;
         document.mark_untitled(seed.to_path_buf(), serial);
         Ok(document)
     }
 
-    fn from_session(mut session: Session, session_id: String) -> Result<Self, EngineError> {
+    fn from_session(
+        mut session: Session,
+        session_id: String,
+        prefs: Arc<Mutex<UiPreferences>>,
+        file_root: Option<PathBuf>,
+    ) -> Result<Self, EngineError> {
         let info = session.document_info().clone();
         let (width_px, height_px) = match (pixels_for_twips(info.width_twips), pixels_for_twips(info.height_twips)) {
             (Ok(width), Ok(height)) => (width, height),
@@ -617,6 +653,15 @@ impl DocumentWindow {
             nav_truncated: false,
             print_preview: None,
             untitled_seed: None,
+            prefs,
+            file_root,
+            options_page: OptionsPage::General,
+            ribbon_collapsed: false,
+            zoom_preset: None,
+            command_search_open: false,
+            command_search_query: String::new(),
+            command_search_focus: false,
+            sample_preview: None,
             insert_panel: None,
             ruler_open: false,
             ruler_metrics: None,
@@ -1075,6 +1120,52 @@ impl DocumentWindow {
         self.ruler_open = !self.ruler_open;
     }
 
+    pub(crate) fn qat_commands(&self) -> Vec<crate::commands::CommandId> {
+        let guard = self.prefs.lock().unwrap_or_else(|poison| poison.into_inner());
+        guard.qat.clone()
+    }
+
+    pub(crate) fn apply_default_preferences(&mut self) {
+        let ruler_default = {
+            let guard = self.prefs.lock().unwrap_or_else(|poison| poison.into_inner());
+            guard.ruler_default
+        };
+        if ruler_default {
+            self.ruler_open = true;
+        }
+    }
+
+    pub(crate) fn open_command_search(&mut self) {
+        self.backstage = None;
+        self.action_panel = None;
+        self.close_find();
+        self.command_search_open = true;
+        self.command_search_query.clear();
+        self.command_search_focus = true;
+    }
+
+    pub(crate) fn close_command_search(&mut self) {
+        self.command_search_open = false;
+        self.command_search_focus = false;
+    }
+
+    pub(crate) fn toggle_ribbon(&mut self) {
+        self.ribbon_collapsed = !self.ribbon_collapsed;
+    }
+
+    pub(crate) fn set_zoom_preset(&mut self, preset: ZoomPreset) {
+        self.zoom_preset = Some(preset);
+    }
+
+    pub(crate) fn clear_zoom_preset(&mut self) {
+        self.zoom_preset = None;
+    }
+
+    pub(crate) fn reset_zoom(&mut self) {
+        self.zoom = 1.0;
+        self.zoom_preset = None;
+    }
+
     pub(crate) fn open_insert_table(&mut self) {
         self.insert_panel = Some(InsertPanel::Table { rows: "2".into(), columns: "3".into() });
     }
@@ -1128,6 +1219,7 @@ impl DocumentWindow {
     pub(crate) fn open_find(&mut self, replace: bool) {
         self.backstage = None;
         self.action_panel = None;
+        self.close_command_search();
         self.find_open = true;
         self.find_replace = replace;
         self.find_focus_query = true;

@@ -65,7 +65,6 @@
 	New	Mới
 	Open a document from its absolute path.	Mở tài liệu từ đường dẫn tuyệt đối của nó.
 	Options	Tuỳ chọn
-	PHO Docs prototype: P2 slice 3b, Office-style clean-room shell.	Nguyên mẫu PHO Docs: P2 slice 3b, shell Office-style clean-room.
 	Print	In
 	Recent	Gần đây
 	References	Tham chiếu
@@ -147,7 +146,6 @@
 	Navigation	Điều hướng
 	New blank document	Tài liệu trống mới
 	No recovery draft to discard.	Không có bản nháp khôi phục để bỏ.
-	Options are not available in this prototype yet.	Tuỳ chọn chưa khả dụng trong bản nguyên mẫu này.
 	Outline truncated at the 256 KiB text cap.	Dàn ý bị cắt tại giới hạn chữ 256 KiB.
 	PDF preview: {path}	Bản xem trước PDF: {path}
 	Paragraph styles	Kiểu đoạn văn
@@ -155,7 +153,6 @@
 	Print preview generates a PDF in the per-user state area. The system printer dialog is not wired in this prototype; print that PDF from your OS.	Xem trước khi in tạo PDF trong vùng trạng thái người dùng. Hộp thoại máy in hệ thống chưa được nối trong bản nguyên mẫu này; hãy in PDF đó từ hệ điều hành.
 	Refresh	Làm mới
 	Refresh to read the document outline.	Làm mới để đọc dàn ý tài liệu.
-	Templates are not available in this prototype yet.	Mẫu tài liệu chưa khả dụng trong bản nguyên mẫu này.
 	Text outline (bounded, read-only; heading jump is not available in this prototype).	Dàn ý chữ (có giới hạn, chỉ đọc; nhảy theo tiêu đề chưa khả dụng trong bản nguyên mẫu này).
 	The document core is stopped; close or reopen the document before using this command.	Lõi tài liệu đã dừng; hãy đóng hoặc mở lại tài liệu trước khi dùng lệnh này.
 	Paragraph	Đoạn văn
@@ -206,7 +203,6 @@
 	Table inserted	Đã chèn bảng
 	The image is copied into the private session before insertion.	Ảnh được sao chép vào phiên riêng trước khi chèn.
 	This command is not implemented yet (planned for P4c or later).	Lệnh này chưa được làm (dự kiến P4c hoặc sau).
-	This command is planned for P4b2 and is not wired yet.	Lệnh này dự kiến cho P4b2 và chưa được nối.
 	Right	Phải
 	Increase Indent	Tăng thụt lề
 	Decrease Indent	Giảm thụt lề
@@ -231,3 +227,74 @@
 	Legal	Legal
 	1.15	1.15
 	1.5	1.5
+	Add	Thêm
+	Add a command (maximum {count})	Thêm lệnh (tối đa {count})
+	Add-ins	Tiện ích bổ sung
+	Add-ins are disabled in this local-first prototype.	Tiện ích bổ sung bị tắt trong bản thử nghiệm ưu tiên cục bộ này.
+	Advanced	Nâng cao
+	Advanced settings are planned for P4c.	Cài đặt nâng cao dự kiến ở P4c.
+	Author	Tác giả
+	Characters: {count}	Ký tự: {count}
+	Choose this list command from the ribbon.	Hãy chọn lệnh danh sách này từ dải lệnh.
+	Collapse ribbon	Thu gọn dải lệnh
+	Command Search	Tìm lệnh
+	Customize Ribbon	Tùy chỉnh dải lệnh
+	Display	Hiển thị
+	Document core: {value}	Lõi tài liệu: {value}
+	Document properties are unavailable: pinned LibreOfficeKit exposes no ODT metadata read/write API.	Thuộc tính tài liệu không khả dụng: LibreOfficeKit được ghim không cung cấp API đọc/ghi siêu dữ liệu ODT.
+	Expand ribbon	Mở rộng dải lệnh
+	Export format: PDF (implemented). Other export formats and options are planned for P4c.	Định dạng xuất: PDF (đã hỗ trợ). Các định dạng và tùy chọn xuất khác dự kiến ở P4c.
+	Fit Page	Vừa trang
+	General	Chung
+	Inspect Document	Kiểm tra tài liệu
+	Interface language	Ngôn ngữ giao diện
+	Keyboard and QAT	Bàn phím và thanh truy cập nhanh
+	Local sample gallery (bundled sample/p0 files only)	Thư viện mẫu cục bộ (chỉ tệp sample/p0 đi kèm)
+	Local state directory: {path}	Thư mục trạng thái cục bộ: {path}
+	Local version snapshots are planned for P4c; no snapshot is created, restored or copied in this prototype.	Ảnh chụp phiên bản cục bộ dự kiến ở P4c; bản thử nghiệm này không tạo, khôi phục hay sao chép ảnh chụp nào.
+	Local-first prototype: document processing runs through the bundled LibreOfficeKit core; no network access, accounts or automatic macros.	Bản thử nghiệm ưu tiên cục bộ: xử lý tài liệu chạy qua lõi LibreOfficeKit đi kèm; không truy cập mạng, tài khoản hay macro tự động.
+	Location: {value}	Vị trí: {value}
+	Name: {value}	Tên: {value}
+	No local sample documents are available.	Không có tài liệu mẫu cục bộ nào.
+	No matching commands.	Không có lệnh phù hợp.
+	Open a document to see local Inspect Document information.	Mở một tài liệu để xem thông tin Kiểm tra tài liệu cục bộ.
+	PHO Docs prototype: clean-room Office-style shell over LibreOfficeKit, local-first with no network access.	Bản thử nghiệm PHO Docs: giao diện kiểu Office thiết kế sạch trên LibreOfficeKit, ưu tiên cục bộ và không truy cập mạng.
+	Page Width	Rộng trang
+	Page size: {width} × {height} px	Kích thước trang: {width} × {height} px
+	Pages: {value}	Số trang: {value}
+	Pin	Ghim
+	Pinned	Đã ghim
+	On Unix, preferences and lists are stored only under the per-user state directory with private permissions (0700 directory, 0600 files, bounded size); other platforms use the per-user state directory ACLs until platform hardening.	Trên Unix, tùy chọn và danh sách chỉ được lưu trong thư mục trạng thái của người dùng với quyền riêng (thư mục 0700, tệp 0600, dung lượng có giới hạn); nền tảng khác dùng ACL thư mục trạng thái của người dùng cho tới khi cứng hoá theo nền tảng.
+	Preview	Xem trước
+	Proofing	Kiểm tra chính tả
+	Proofing settings are planned for P4c.	Cài đặt kiểm tra chính tả dự kiến ở P4c.
+	Properties	Thuộc tính
+	Quick Access Toolbar	Thanh truy cập nhanh
+	Quick Access Toolbar changes apply to open document windows and are saved locally.	Thay đổi thanh truy cập nhanh áp dụng cho các cửa sổ tài liệu đang mở và được lưu cục bộ.
+	Remove	Gỡ
+	Reset Quick Access Toolbar	Đặt lại thanh truy cập nhanh
+	Ribbon customization is planned for P4c.	Tùy chỉnh dải lệnh dự kiến ở P4c.
+	Sample preview	Xem trước mẫu
+	Save locations, backup copies and cloud storage are not part of this local-first prototype.	Vị trí lưu, bản sao lưu và lưu trữ đám mây không thuộc bản thử nghiệm ưu tiên cục bộ này.
+	Saving is explicit: Save writes to the document path; a new document uses Save As. Autosave updates only the private recovery draft.	Lưu là thao tác tường minh: Lưu ghi vào đường dẫn tài liệu; tài liệu mới dùng Lưu thành. Tự lưu chỉ cập nhật bản nháp khôi phục riêng.
+	Search commands (Alt+Q)	Tìm lệnh (Alt+Q)
+	Search commands and shortcuts	Tìm lệnh và phím tắt
+	Search the command registry; Ctrl+F finds document text.	Tìm trong danh mục lệnh; Ctrl+F tìm văn bản trong tài liệu.
+	Show ruler by default	Hiện thước kẻ theo mặc định
+	Subject	Chủ đề
+	System	Hệ thống
+	Tags	Thẻ
+	The language choice is saved locally and applied immediately.	Lựa chọn ngôn ngữ được lưu cục bộ và áp dụng ngay.
+	This command is planned for P4c and is not wired yet.	Lệnh này dự kiến ở P4c và chưa được nối.
+	Trust Center	Trung tâm tin cậy
+	Trust Center settings are planned for P4c.	Cài đặt Trung tâm tin cậy dự kiến ở P4c.
+	Unavailable	Không khả dụng
+	Unpin	Bỏ ghim
+	Version History	Lịch sử phiên bản
+	Words: {value}	Từ: {value}
+	Zoom presets (Page Width, Fit Page, 100%) are on the status bar.	Các mức thu phóng đặt sẵn (Rộng trang, Vừa trang, 100%) nằm trên thanh trạng thái.
+	not reported	chưa báo cáo
+	running	đang chạy
+	stopped	đã dừng
+	{format}, {size} bytes — {path}	{format}, {size} byte — {path}
+	UI preferences cannot be saved: a private state directory is unavailable.	Không thể lưu tùy chọn giao diện: thư mục trạng thái riêng không khả dụng.

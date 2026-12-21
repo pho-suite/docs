@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [SECURITY.vi.md](SECURITY.vi.md)
 
-**Updated:** 2026-12-21. **Status:** model with P3 slices a/b/c and P4 slice b1 prototype; P1 UI scaffold, P2 slices 1–3c, P3 slice a (Home ribbon/strict schemas/state sync/key tips/context menu/word+zoom), P3 slice b (keyboard modifiers, AccessKit Text mode, Window menu/multi-path), P3 slice c (Find/Replace, Linux-only handoff) and P4b1 (Insert Table/Picture, Layout Orientation/Size, Home gaps, Ruler geometry, callback mutex) exist. PHO Docs' threat model,
+**Updated:** 2026-12-21. **Status:** model with P3 slices a/b/c, P4 slice b1 and P4 slice b2 local prototype; P1 UI scaffold, P2 slices 1–3c, P3 slice a (Home ribbon/strict schemas/state sync/key tips/context menu/word+zoom), P3 slice b (keyboard modifiers, AccessKit Text mode, Window menu/multi-path), P3 slice c (Find/Replace, Linux-only handoff), P4b1 (Insert Table/Picture, Layout Orientation/Size, Home gaps, Ruler geometry, callback mutex) and P4b2 local (private UI state, command search, persisted QAT/recent/pinned/language/ruler, local sample gallery/preview, Options first set) exist. PHO Docs' threat model,
 the invariants that must hold and the abuse-case groups to test. The working process is in
 [SECURE-SDLC.en.md](SECURE-SDLC.en.md); report bugs per [`SECURITY.md`](../SECURITY.md);
 architecture is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
@@ -217,4 +217,24 @@ oversize/empty and positive Table/Picture ODT+PDF, A4/Letter/landscape/portrait 
 Home marker deltas, Double line height, ResetAttributes and ControlCodes callback; engine
 import_image positive and symlink/FIFO/directory/oversize/bad-ext/empty/relative/inside-state
 negatives; UI document/workspace tests for dialogs/insert/layout/home/ruler callbacks; gate green.
-Update this section after every review and at the quarterly review.
+P4b2 local R2 threat check (2026-12-21): (1) untrusted input is local UI preference/list
+text, recent/pinned and sample paths, the command search query and registry/localized labels,
+persisted state files and bundled sample directory entries; the reference research pack remains
+external behavioural context, never runtime input; (2) `crates/ui-egui/src/state.rs` stores only
+under `<state>/pho-docs/ui/` with 0700 directory (rejecting non-directory/symlink), 0600 files
+created via create_new temp+`fsync`+atomic rename, 16 KiB content cap, symlink/non-regular/oversize
+read rejection, bounded recent/pinned 20 and QAT 12, validated absolute UTF-8 no-`./..` paths,
+and state-path exclusion from recent; on Unix the 0700/0600 modes are enforced, while other platforms rely on the per-user state directory ACLs (Windows ACL hardening is deferred; no 0600 claim there); path records preserve whitespace, reject control/newline/NUL characters, and save payloads stay inside the 16 KiB budget by dropping only trailing entries that do not fit; read opens verify the post-open device/inode against the pre-open regular-file check and reads never chmod the directory; QAT accepts actionable commands only and an explicit empty `qat=` marker distinguishes empty QAT from an old file; Options supports only General/Display/Save/Language/
+Keyboard+QAT, saves before committing in-memory changes (rollback + visible status on save error or unavailable state directory), and leaves Proofing/Advanced/Customize Ribbon/Add-ins/Trust Center disabled with reasons; local sample gallery/preview only reads regular files (no symlink, ≤10 MiB) with
+odt/docx/rtf/txt extensions under bundled `sample/p0` and never copies them; command search reads
+only static registry labels/shortcuts/reasons; no network, shell, unsafe, new dependency, remote
+picker or fake snapshot is added; (3) data safety: parse failures/oversize/symlink state fall back
+to defaults without following targets or overwriting the symlink target, recent-save failures are
+preserved after a successful open, preferences save atomically and bounded with rollback on error,
+language/ruler/QAT apply only to open windows without touching documents,
+Properties/Version History remain disabled and create no files; (4) tests cover state roundtrip,
+0600/0700 permissions, invalid/duplicate/overflow values, oversize and symlink target preservation,
+recent/pinned filtering/bounds/whitespace/control/payload budget, options truthful enabled/disabled, empty-QAT sentinel/actionable QAT/rollback, UI state persistence/QAT/
+recent/pinned/search/collapse/zoom/language/ruler, headless Options render, local sample gallery,
+no snapshot creation, and cached-LO smoke remains green (`BRIDGE LOK SMOKE PASS`); full
+`security-check.sh` passes (fmt/clippy/tests/MSRV/cargo-deny/C++ smoke); the bridge shutdown explicitly destroys doc/office, sends a flushed bye, then calls `std::_Exit` (avoiding third-party atexit teardown hangs under ASan). Update this section after every review and at the quarterly review.

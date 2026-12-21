@@ -1148,7 +1148,9 @@ int main(int argc, char **argv) {
             }
             if (!send_json("{\"type\":\"bye\"}"))
                 exit_code = 1;
-            break;
+            // Explicit document/office destroy and the flushed bye complete the protocol; skip
+            // third-party atexit/static teardown that can hang under ASan after a long session.
+            std::_Exit(exit_code);
         }
         if (type == "open") {
             std::string name;

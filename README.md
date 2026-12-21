@@ -1,12 +1,13 @@
 # PHO Docs
 
-**Updated:** 2026-12-20.
+**Updated:** 2026-12-21.
 
-Word processor prototype for PHO Suite (LibreOffice core, Rust UI). The P1 Rust shell opens with
-Backstage, ribbon frame, status bar, theme and English/Vietnamese UI; P2 bridge slices add the
-protocol, supervisor, hardened C++ LOK bridge (profile config, `.uno:*` allowlist, open/tile/
-input/save/PDF in the session dir). The Rust document engine/UI integration is not connected yet,
-and the P0 final SBOM/legal review is deferred with its blockers open (see
+Word processor prototype for PHO Suite (LibreOffice core, Rust UI). The clean-room Office-style
+shell currently opens per-document windows with Backstage, ribbon, status bar, clean-room tiles,
+find/replace, table/picture insertion, layout orientation/size, Ruler, command search, persisted
+QAT/recent/pinned preferences, local sample gallery and the first local Options set; P2/P3 slices
+provide the protocol, supervisor, hardened C++ LOK bridge, Rust engine and recovery/restart flow.
+The P0 final SBOM/legal review is deferred with its blockers open (see
 `docs/P0-SPIKE.en.md` §7.1); P0 Go is not claimed.
 
 Run (Linux, Rust 1.98+): `cargo run -p pho-docs`. Gates: `./scripts/security-check.sh` runs UI
