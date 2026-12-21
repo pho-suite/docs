@@ -94,7 +94,7 @@ Add-ins (ngoài phạm vi disabled kèm lý do). Trang chưa có disabled kèm l
 | ED-11 | Dock navigation/task pane | **P4a** Navigation Pane trái, Styles Pane phải; comments/pane khác **P4c** |
 | ED-12 | Scroll bar | **P4a** scroll canvas; điều hướng trang bị disabled blocker **P4c2** (thăm dò GoToPage không có tác dụng phi tương tác) |
 | ED-13 | Status bar | **P4a** status local, đếm trang/từ (khi LOK phát), đổi ngôn ngữ, dirty; **P4b2** ký tự (khi LOK phát), chỉ báo/toggle AccessKit Text mode, ngôn ngữ lưu bền; đếm vùng chọn/proofing disabled blocker **P4c3** vì LOK ghim không có callback proofing/đếm vùng chọn |
-| ED-14 | View shortcuts | **P4c1** Read Mode (canvas/chrome chỉ đọc) và Focus (ẩn ribbon/pane, vẫn sửa được) trong View > Views; Outline/Draft/Web/Split để **P4c3** kèm lý do disabled trung thực |
+| ED-14 | View shortcuts | **P4c1** Read Mode (canvas/chrome chỉ đọc) và Focus (ẩn ribbon/pane, vẫn sửa được) trong View > Views; Outline/Draft đã làm **P4c3** dạng xem chữ chỉ đọc có giới hạn; Web/Side-by-Side/Split disabled kèm blocker P5/P6 |
 | ED-15 | Zoom slider / fit | **P4a** zoom in/out/reset qua Home/View/status; **P4b2** slider trạng thái 50–300% và preset Page Width/Fit Page/100% tính từ kích thước canvas thật |
 | ED-16 | Hiện diện cộng tác | Collab real-time ngoài phạm vi; chỉ đa cửa sổ/window menu local; cloud presence **disabled/ẩn** kèm lý do |
 
@@ -159,13 +159,13 @@ options/mini toolbar/formatting marks menu/ruler context **P4c** kèm test (Form
 |---|---|
 | VW-01 Print Layout | **P4a** tile canvas mặc định |
 | VW-02 Read Mode | **P4c1** view tile canvas chỉ đọc, ẩn chrome, chặn input/context menu/palette, có Thoát chế độ Đọc rõ |
-| VW-03 Web Layout | **P4c3** nếu renderer khác biệt trung thực; không thì disabled |
-| VW-04 Outline | **P4c3** disabled lý do; pane Điều hướng cung cấp dàn ý chữ chỉ đọc có giới hạn, Outline view có giới hạn để P4c3 |
-| VW-05 Draft | **P4c3** disabled lý do; chế độ Đọc văn bản chỉ đọc có sẵn từ thanh trạng thái |
+| VW-03 Web Layout | **Disabled blocker trung thực (đóng P4c3):** không có renderer bố cục web riêng trong bản thử nghiệm/LOK ghim; lệnh Web Layout disabled, không web view giả |
+| VW-04 Outline | **P4c3 đã làm (tối thiểu trung thực):** View > Outline View hiện dàn ý chữ chỉ đọc có giới hạn từ SelectAll+State ≤256 KiB với Refresh và Thoát rõ; không cấp tiêu đề/điều hướng click (LOK ghim thiếu state heading) |
+| VW-05 Draft | **P4c3 đã làm (tối thiểu trung thực):** View > Draft View hiện xem trước chữ chỉ đọc có giới hạn; LOK ghim không có chế độ bố cục nháp phi tương tác; có Thoát rõ |
 | VW-06 Focus | **P4c1** ẩn ribbon/QAT/pane nhưng canvas vẫn sửa được và có Thoát Focus rõ |
 | VW-07 Immersive Reader | Không copy chế độ vendor; trợ đọc/accessibility local cân nhắc **sau**, disabled lý do |
-| VW-08 Side-by-Side | **P4c3/sau** dùng đa cửa sổ hoặc hai pane; disabled trước |
-| VW-09 Split | **P4c3/sau**; disabled trước |
+| VW-08 Side-by-Side | **Disabled blocker để P5/P6:** chưa làm chế độ xem độc lập đồng bộ cho một tài liệu; lệnh disabled, không chia đôi dở dang |
+| VW-09 Split | **Disabled blocker để P5/P6:** chưa làm pane độc lập đồng bộ cho một tài liệu; lệnh disabled |
 
 ### 2.8 Review, cộng tác và trạng thái quyền
 
@@ -418,7 +418,7 @@ placeholder nếu hiện đều disabled kèm lý do P4c/ngoài phạm vi.
 - **View:** Read Mode (tile view chỉ đọc, ẩn chrome; kéo chọn, Ctrl+C, Ctrl+A và menu chuột phải
   Copy/Select All vẫn dùng được; chặn gõ/IME/paste/phím sửa, định dạng, palette và find; có Thoát
   chế độ Đọc) và Focus (ẩn ribbon/QAT/pane, canvas vẫn sửa được, có Thoát Focus) trong View >
-  Views; Outline/Draft disabled kèm lý do P4c3; Web/Split vẫn P4c3. Không chế độ giả.
+  Views; Outline/Draft sau đó hoàn tất ở P4c3 dạng view chỉ đọc có giới hạn; Web/Side-by-Side/Split vẫn disabled blocker P5/P6. Không chế độ giả.
 - **Nghiệm thu:** test versions phủ permission, cap/tài liệu/tổng, prune theo mtime giữ file mới và
   file lạ, lỗi prune, đuôi hoa thường, vector FNV ổn định, file 0 byte/lớn bỏ qua, tên không UTF-8/dài,
   từ chối symlink/traversal/parent state bảo vệ, restore-copy sau SourceChanged không ghi đè và bản
@@ -450,24 +450,25 @@ placeholder nếu hiện đều disabled kèm lý do P4c/ngoài phạm vi.
   không tác dụng).
 - **Blocker trung thực/tách P4c3 (P4c2):** Page Gaps/chỉ báo nhiều trang disabled vì LOK ghim báo
   trang hiện tại/cỡ giấy nhưng không tổng số trang/geometry từng trang; Go To Page disabled vì
-  thăm dò GoToPage không có tác dụng phi tương tác; Outline View và Draft View disabled kèm lý do
-  P4c3 (fallback Đọc văn bản vẫn có ở thanh trạng thái); Web Layout/Side-by-Side/Split, chiều sâu
-  References/Review, Properties sửa được, quản lý Styles, Print preview phong phú, native picker,
-  pane/dialog/contextual tab thêm và Mailings là P4c3/blocker, không giả.
-- **Checklist parity cuối (snapshot P4c2, theo nhóm nghiên cứu UI-PLAN):**
+  thăm dò GoToPage không có tác dụng phi tương tác; Outline View và Draft View sau đó làm ở P4c3 dạng view chữ chỉ đọc có giới hạn; Web Layout/
+  Side-by-Side/Split disabled blocker trung thực (split view P5/P6); blocker/ngoài phạm vi còn lại
+  (chiều sâu References/Review, Properties sửa được, quản lý Styles, Print preview phong phú,
+  native picker, pane/dialog/contextual tab thêm, Mailings) được ghi rõ, không giả.
+- **Checklist parity cuối (snapshot đóng P4c3, theo nhóm nghiên cứu UI-PLAN):**
   - Tab: Home (font/paragraph/combo/dialog đã kiểm, gallery style, editing/clipboard text thuần,
     undo/redo, zoom nhanh) tập đã làm; Insert (Ngắt trang, Bảng, Ảnh) đã làm, Cover/Blank/Link
-    blocker; Layout (Orientation, Size) đã làm, Lề blocker, Columns/Breaks/Hyphenation P4c3;
-    References toàn bộ probe-disabled; Review Word Count đã làm, spelling/comments/track changes
-    probe-disabled; View (pane, Ruler, Vertical Ruler, Zoom, Read/Focus) đã làm, Page Gaps/Go To
-    Page blocker, Outline/Draft/Web/Split P4c3; contextual tab mô hình hóa nhưng disabled (không có
-    callback chọn đối tượng).
+    blocker; Layout (Orientation, Size) đã làm, Lề blocker, Columns/Breaks/Hyphenation P5/P6/
+    blocker; References toàn bộ probe-disabled; Review Word Count đã làm, spelling/comments/track
+    changes probe-disabled; View (pane, Ruler, Vertical Ruler, Zoom, Read/Focus/Outline/Draft) đã
+    làm ở P4c2/P4c3, Page Gaps/Go To Page blocker, Web/Side-by-Side/Split disabled blocker P5/P6;
+    contextual tab mô hình hóa nhưng disabled (không có callback chọn đối tượng).
   - Pane: Navigation Pane (dàn ý chữ giới hạn) và Styles Pane (áp style dựng sẵn) đã làm; quản lý
     style blocker; pane khác P4c3.
   - Dialog: Chèn bảng/ảnh, recovery, đóng dirty, Word Count, Font và Paragraph cơ bản đã làm; dialog
     Styles đầy đủ/P4c3, Tabs/Borders/Shading/Lề trang blocker.
-  - View: Print Layout mặc định, Read Mode và Focus đã làm; Outline/Draft/Web/Side-by-Side/Split
-    disabled P4c3/blocker.
+  - View: Print Layout mặc định, Read Mode, Focus, Outline (dàn ý chữ chỉ đọc có giới hạn) và
+    Draft (xem trước chữ chỉ đọc có giới hạn) đã làm; Web Layout, Side-by-Side và Split disabled
+    kèm blocker trung thực (P5/P6 cho view chia đôi), không chế độ giả.
   - Backstage/Options: New/Open/Recent/Info/Save/Save As/Print/Export PDF/Options như đã ghi; Version
     History local đã làm; Properties/metadata blocker; Options General/Display/Save/Language/
     Keyboard+QAT/Proofing/Customize Ribbon/Trust Center đã làm, Advanced/Add-ins disabled kèm lý do.
@@ -477,14 +478,23 @@ placeholder nếu hiện đều disabled kèm lý do P4c/ngoài phạm vi.
   state (đối tượng chọn, quyền/review tương đương local, lỗi print preview, ngôn ngữ/theme/
   accessibility), smoke LO thật cho mọi schema mới, không hành vi cloud/add-in/macro/AI giả.
 
-### P4 slice c3 — phần deferred còn lại (dự kiến/blocker)
-- References/Review sâu chỉ khi lệnh strict phi tương tác được kiểm sau này (TOC, footnote/endnote,
-  comments, track changes, proofing, compare/restrict); properties tài liệu sửa được, quản lý
-  Styles, Print preview/thumbnail trang phong phú hơn, native picker (dependency R3 nếu cần), dialog
-  Styles/Tabs/Borders/Shading đầy đủ, khoảng trang/multi-page, Columns/Breaks/Design presets, Go To/
-  điều hướng trang, view Outline/Draft/Web/Side-by-Side/Split, pane/dialog/contextual tab thêm;
-  Mailings chính sách local-first và Developer ngoài phạm vi.
-
+### P4 slice c3 — đóng parity UI (view đã làm + blocker; đề xuất P4 gate)
+- **Outline View & Draft View (P4c3 đã làm):** View > Views > Outline View và Draft View là view chữ
+  chỉ đọc có giới hạn: Outline dùng cùng trích xuất SelectAll+State ≤256 KiB giới hạn như pane Điều
+  hướng với Refresh và Thoát rõ, hiện cảnh báo cap byte, giới hạn 100 dòng và rút gọn 80 ký tự
+  (không cấp tiêu đề/điều hướng click từ LOK ghim); Draft hiện xem trước chữ chỉ đọc có giới hạn
+  với Thoát rõ và cảnh báo cắt 256 KiB (không engine bố cục nháp giả). Cả hai ẩn ribbon/QAT
+  sửa khi bật; Read Mode/Focus xoá chúng.
+- **Web Layout / Side-by-Side / Split (disabled blocker trung thực):** Web Layout disabled vì không
+  có renderer bố cục web riêng; Side-by-Side và Split disabled, để P5/P6 vì chưa làm view/pane độc
+  lập đồng bộ (không chia đôi dở dang).
+- **Ma trận parity cuối phía trên là snapshot đóng P4c3:** trạng thái implemented / disabled trung
+  thực + blocker / out-of-scope local-first / planned P5-P6 được ghi theo từng nhóm nghiên cứu.
+  Còn phụ thuộc R3: native file picker (memo `R3-NATIVE-PICKER.*`), clipboard HTML/RTF đã làm sạch
+  (memo `R3-RICH-CLIPBOARD.*`), hộp thoại máy in OS; blocker LOK ghim còn lại: lệnh References/
+  Review, sửa properties, quản lý Styles, lề trang/link, FontHeight/thụt đầu-phải/spacing riêng,
+  page gaps/Go To/đếm vùng chọn/proofing, Cover/Blank/Format Painter. Đề xuất P4 gate: **chấp nhận
+  kèm blocker/debt đã ghi và bằng chứng thăm dò** (người quyết định; slice này không mở P5).
 ### Ánh xạ Phase của nghiên cứu
 - **Phase A (Core Editor):** nền tảng P4a + New/Styles/Navigation/Page Break/Print preview; hoàn
   tất P4b2 local (Home/Insert/Layout cơ bản, print preview, status/zoom, QAT/search).

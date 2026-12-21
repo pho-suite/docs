@@ -2,7 +2,7 @@
 
 **English:** [PRODUCT.en.md](PRODUCT.en.md)
 
-**Cập nhật:** 2026-12-21. **Trạng thái:** kế hoạch/nguyên mẫu; đã có scaffold P1, P2 slice 1–3c và P3 slice a (ribbon Home, đồng bộ trạng thái, key tip, context menu, zoom/đếm từ thật) P3 slice b (chọn bàn phím modifier, AccessKit Text mode, menu Cửa sổ, nhiều đường dẫn CLI) và P3 slice c (Tìm/Thay thế, handoff chỉ Linux, bằng chứng gate P3) và P4 slice a (kế hoạch UI clean-room, command registry/placeholder disabled trung thực, tài liệu trống mới, pane Điều hướng/Kiểu, Ngắt trang, xem trước PDF) và P4 slice b1 (Chèn bảng dialog + Chèn ảnh local đã validate, Orientation/Size đổi hình học thật, Ruler từ geometry trang LOK, Home căn phải/thụt lề/khoảng cách đoạn+dòng/sub-superscript/xoá định dạng/dấu định dạng) và P4 slice b2 local (command palette, lưu bền QAT/recent/pinned/ngôn ngữ/ruler mặc định, collapse/cuộn ribbon, slider/preset zoom, gallery/preview mẫu local, Inspect tài liệu, bộ Options đầu tiên) P4 slice c1 (thăm dò capability với blocker disabled trung thực, snapshot Version History local, chỉ báo/toggle AutoSave, Options Proofing/Customize Ribbon/Trust Center, view Read/Focus) và P4 slice c2 local (thước dọc, mini toolbar vùng chọn, Paste options text thuần, dialog Word Count, dialog Font/Paragraph cơ bản) đã có; Link/Lề/properties/khoảng trang/Go To và phần P4c3 vẫn disabled/dự kiến kèm blocker. Mô tả PHO Docs *là gì*,
+**Cập nhật:** 2026-12-21. **Trạng thái:** kế hoạch/nguyên mẫu; đã có scaffold P1, P2 slice 1–3c và P3 slice a (ribbon Home, đồng bộ trạng thái, key tip, context menu, zoom/đếm từ thật) P3 slice b (chọn bàn phím modifier, AccessKit Text mode, menu Cửa sổ, nhiều đường dẫn CLI) và P3 slice c (Tìm/Thay thế, handoff chỉ Linux, bằng chứng gate P3) và P4 slice a (kế hoạch UI clean-room, command registry/placeholder disabled trung thực, tài liệu trống mới, pane Điều hướng/Kiểu, Ngắt trang, xem trước PDF) và P4 slice b1 (Chèn bảng dialog + Chèn ảnh local đã validate, Orientation/Size đổi hình học thật, Ruler từ geometry trang LOK, Home căn phải/thụt lề/khoảng cách đoạn+dòng/sub-superscript/xoá định dạng/dấu định dạng) và P4 slice b2 local (command palette, lưu bền QAT/recent/pinned/ngôn ngữ/ruler mặc định, collapse/cuộn ribbon, slider/preset zoom, gallery/preview mẫu local, Inspect tài liệu, bộ Options đầu tiên) P4 slice c1 (thăm dò capability với blocker disabled trung thực, snapshot Version History local, chỉ báo/toggle AutoSave, Options Proofing/Customize Ribbon/Trust Center, view Read/Focus) và P4 slice c2 local (thước dọc, mini toolbar vùng chọn, Paste options text thuần, dialog Word Count, dialog Font/Paragraph cơ bản) và P4 slice c3 đóng parity UI (view Outline/Draft chỉ đọc chữ có giới hạn trung thực; Web Layout/Side-by-Side/Split disabled blocker) đã có; Link/Lề/properties/khoảng trang/Go To và blocker còn lại vẫn disabled kèm bằng chứng; memo quyết định R3 cho native picker và rich clipboard đã ghi. Mô tả PHO Docs *là gì*,
 *người dùng sẽ làm được gì* và *những gì cố ý không làm*. Kế hoạch triển khai ở
 [BUILD-PLAN.vi.md](BUILD-PLAN.vi.md); kiến trúc ở [ARCHITECTURE.vi.md](ARCHITECTURE.vi.md);
 blueprint tương đương UI ở [UI-PLAN.vi.md](UI-PLAN.vi.md); quy trình ở
@@ -57,9 +57,10 @@ Format Painter, cỡ chữ tuyệt đối, thụt đầu dòng/phải. Một c�
 + relay văn bản/IME/phím/chuột, Lưu/Lưu thành/Xuất PDF, đóng dirty với Lưu/Không lưu/Huỷ, cảnh
 báo SourceChanged/recovery/lõi dừng, status bar, Copy/Cut/Paste text qua clipboard OS (chỉ text
 thuần, cap), recovery Restore/Discard/Keep, tự restart với breaker 2 crash và lưu/xuất TXT UTF-8.
-Còn để P4c3: clipboard HTML/RTF giàu định dạng (`.uno:Paste` không dùng), gọi engine bất đồng bộ,
-native picker, sửa metadata/quản lý Styles/Print phong phú/khoảng trang-multi-page/view Outline-
-Draft-Web-Split, chiều sâu References/Review, handoff ngoài Linux và smoke 3 OS.
+Blocker/đề xuất còn lại: clipboard HTML/RTF giàu định dạng (`.uno:Paste` không dùng; memo
+R3-RICH-CLIPBOARD), gọi engine bất đồng bộ, native picker (memo R3-NATIVE-PICKER), sửa metadata/
+quản lý Styles/Print phong phú/khoảng trang-multi-page, chiều sâu References/Review, handoff ngoài
+Linux và smoke 3 OS; đề xuất P4 gate chấp nhận kèm blocker/debt đã ghi.
 
 1. **Backstage (File):** New, Open, Recent, Info, Save, Save As, Print, Export PDF, Options —
    lớp điều hướng File chính; New tạo tài liệu trống untitled, Open/Save/Save As/Export PDF/
@@ -80,7 +81,7 @@ Draft-Web-Split, chiều sâu References/Review, handoff ngoài Linux và smoke 
 | Layout | Margins, orientation, page size, columns | P4b1: Orientation Portrait/Landscape và cỡ A4/A5/Letter/Legal đổi hình học ODT/PDF thật; lề trang blocked (LOK dialog-only) disabled kèm lý do; cột/ngắt/hyphenation disabled P4c |
 | Tham chiếu | Mục lục (TOC), footnote/endnote | — |
 | Review | Kiểm chính tả, track changes, comments | Theo hỗ trợ của LOK; P0 xác nhận |
-| View | Ruler, Navigation pane, Styles pane, chế độ xem | Pane Điều hướng (dàn ý chữ giới hạn) và Kiểu chạy; P4b1 Ruler dùng geometry cỡ trang thật (không sửa lề); P4c1 Read Mode (chỉ đọc) và Focus chạy; P4c2 toggle Thước dọc dùng geometry chiều cao trang thật (không tay nắm lề); Outline/Draft/Web/Split để P4c3 |
+| View | Ruler, Navigation pane, Styles pane, chế độ xem | Pane Điều hướng (dàn ý chữ giới hạn) và Kiểu chạy; P4b1 Ruler dùng geometry cỡ trang thật (không sửa lề); Read Mode, Focus, Outline (dàn ý chữ chỉ đọc có giới hạn) và Draft (xem trước chữ chỉ đọc có giới hạn) chạy; P4c2 toggle Thước dọc dùng geometry chiều cao trang thật (không tay nắm lề); Web Layout/Side-by-Side/Split disabled kèm blocker trung thực (split view P5/P6) |
 | In / PDF | Xem trước khi in, Export PDF | PDF tạo bởi lõi LibreOffice trong vùng state người dùng; hộp thoại máy in OS để sau |
 | Lưu & an toàn dữ liệu | Autosave (debounce, tắt được), recovery draft, ghi atomic, từ chối ghi đè khi file đĩa đổi (`SourceChanged`) | Không tự xoá dữ liệu; P4c1 chỉ toggle/trạng thái tự lưu khôi phục local (không AutoSave đám mây); snapshot local có biên app-owned và khôi phục thành file mới |
 | Cài đặt | Theme, ngôn ngữ, autosave, font… lưu local | Ghi atomic có giới hạn; Unix file 0600/dir state 0700, cứng hoá ACL nền tảng khác để sau |
