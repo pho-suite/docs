@@ -391,6 +391,10 @@ pub(crate) fn replace_args(query: &str, replacement: &str, backward: bool, comma
     )
 }
 
+fn selection_payload_active(payload: &str) -> bool {
+    !payload.trim().is_empty()
+}
+
 fn parse_caret_position(payload: &str) -> Option<(i32, i32)> {
     let mut parts = payload.split(',').map(str::trim);
     let x = parts.next()?.parse::<i32>().ok()?;
@@ -548,6 +552,9 @@ pub(crate) struct DocumentWindow {
     pub(crate) ribbon_collapsed: bool,
     pub(crate) read_only_view: bool,
     pub(crate) focus_mode: bool,
+    pub(crate) font_paragraph_dialog: bool,
+    pub(crate) word_count_dialog: bool,
+    pub(crate) has_text_selection: bool,
     pub(crate) zoom_preset: Option<ZoomPreset>,
     pub(crate) command_search_open: bool,
     pub(crate) command_search_query: String,
@@ -555,6 +562,7 @@ pub(crate) struct DocumentWindow {
     pub(crate) sample_preview: Option<PathBuf>,
     pub(crate) insert_panel: Option<InsertPanel>,
     pub(crate) ruler_open: bool,
+    pub(crate) vertical_ruler_open: bool,
     pub(crate) ruler_metrics: Option<RulerMetrics>,
     pub(crate) page_size: Option<PageSize>,
     pub(crate) page_orientation: PageOrientation,
@@ -661,6 +669,9 @@ impl DocumentWindow {
             ribbon_collapsed: false,
             read_only_view: false,
             focus_mode: false,
+            font_paragraph_dialog: false,
+            word_count_dialog: false,
+            has_text_selection: false,
             zoom_preset: None,
             command_search_open: false,
             command_search_query: String::new(),
@@ -668,6 +679,7 @@ impl DocumentWindow {
             sample_preview: None,
             insert_panel: None,
             ruler_open: false,
+            vertical_ruler_open: false,
             ruler_metrics: None,
             page_size: None,
             page_orientation: if width_px > height_px { PageOrientation::Landscape } else { PageOrientation::Portrait },
@@ -784,6 +796,13 @@ impl DocumentWindow {
                 && let Some((x, y)) = parse_caret_position(&payload)
             {
                 self.caret_position = Some((x, y));
+            }
+            if kind == "LOK_CALLBACK_TEXT_SELECTION" {
+                let active = selection_payload_active(&payload);
+                if active != self.has_text_selection {
+                    self.has_text_selection = active;
+                    self.repaint_requested = true;
+                }
             }
             if kind == "LOK_CALLBACK_DOCUMENT_SIZE_CHANGED" {
                 let sizes = parse_numbers(&payload);
@@ -1140,6 +1159,10 @@ impl DocumentWindow {
 
     pub(crate) fn toggle_ruler(&mut self) {
         self.ruler_open = !self.ruler_open;
+    }
+
+    pub(crate) fn toggle_vertical_ruler(&mut self) {
+        self.vertical_ruler_open = !self.vertical_ruler_open;
     }
 
     pub(crate) fn qat_commands(&self) -> Vec<crate::commands::CommandId> {
@@ -1887,6 +1910,13 @@ mod tests {
         assert!(key_edits(egui::Key::Backspace));
         assert!(!key_edits(egui::Key::ArrowLeft));
     }
+    #[test]
+    fn selection_payload_activity_is_trimmed_nonempty() {
+        assert!(!selection_payload_active(""));
+        assert!(!selection_payload_active("  \n "));
+        assert!(selection_payload_active("100, 200, 300, 40"));
+    }
+
     #[test]
     fn format_state_and_word_count_payload_parsing() {
         let mut format = FormatState::default();

@@ -746,6 +746,9 @@ enum ToolbarAction {
     ToggleRuler,
     ToggleReadMode,
     ToggleFocusMode,
+    ToggleVerticalRuler,
+    OpenWordCount,
+    OpenFontParagraph,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2009,6 +2012,124 @@ fn show_insert_panel(document: &mut DocumentWindow, ui: &mut Ui) {
     }
 }
 
+fn show_word_count_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction> {
+    if !document.word_count_dialog {
+        return None;
+    }
+    let mut open = true;
+    let mut close_clicked = false;
+    let words = document.word_count.map_or_else(|| i18n::t("not reported").to_owned(), |value| value.to_string());
+    let chars = document.char_count.map_or_else(|| i18n::t("not reported").to_owned(), |value| value.to_string());
+    let page = document.page_number.map_or_else(|| i18n::t("not reported").to_owned(), |value| value.to_string());
+    let title = i18n::t("Word Count");
+    let _ = Dialog::new(title).pad(Pad::Control).opened(Bind::bound(&mut open)).show(ui, |ui, _cx| {
+        let measuring = pho_ui::runtime::measure::active(ui.ctx());
+        let draw = |ui: &mut Ui, close_clicked: &mut bool| {
+            ui.label(i18n::tf("Words: {value}", &[("value", &words)]));
+            ui.label(i18n::tf("Characters: {count}", &[("count", &chars)]));
+            ui.label(i18n::tf("Current page: {value}", &[("value", &page)]));
+            ui.label(
+                RichText::new(i18n::t("Statistics come from local LibreOfficeKit state callbacks; no network or document upload is used."))
+                    .color(theme::tokens(ui).text_secondary),
+            );
+            ui.add_space(theme::spacing::MD);
+            if button(ui, i18n::t("Close"), Variant::PRIMARY) {
+                *close_clicked = true;
+            }
+        };
+        if measuring {
+            ui.push_id("measuring", |ui| {
+                let mut ignored = false;
+                draw(ui, &mut ignored);
+            });
+        } else {
+            draw(ui, &mut close_clicked);
+        }
+        let _ = ui.allocate_space(egui::vec2(1.0, theme::spacing::MD));
+    });
+    if close_clicked || !open {
+        document.word_count_dialog = false;
+    }
+    None
+}
+
+fn show_font_paragraph_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction> {
+    if !document.font_paragraph_dialog {
+        return None;
+    }
+    let mut open = true;
+    let mut close_clicked = false;
+    let mut pending: Option<ToolbarAction> = None;
+    let title = i18n::t("Font and Paragraph");
+    let _ = Dialog::new(title).pad(Pad::Control).opened(Bind::bound(&mut open)).show(ui, |ui, _cx| {
+        let measuring = pho_ui::runtime::measure::active(ui.ctx());
+        let draw = |ui: &mut Ui, pending: &mut Option<ToolbarAction>, close_clicked: &mut bool| {
+            ui.label(RichText::new(i18n::t("Verified formatting controls")).strong().color(theme::tokens(ui).text_primary));
+            ui.horizontal_wrapped(|ui| {
+                for id in [
+                    CommandId::FontFamily,
+                    CommandId::GrowFont,
+                    CommandId::ShrinkFont,
+                    CommandId::Bold,
+                    CommandId::Italic,
+                    CommandId::Underline,
+                    CommandId::Strikeout,
+                    CommandId::SubScript,
+                    CommandId::SuperScript,
+                    CommandId::FontColor,
+                    CommandId::Highlight,
+                    CommandId::AlignLeft,
+                    CommandId::AlignCenter,
+                    CommandId::AlignRight,
+                    CommandId::AlignJustify,
+                    CommandId::Bullet,
+                    CommandId::Numbering,
+                    CommandId::IndentDecrease,
+                    CommandId::IndentIncrease,
+                    CommandId::HangingIndent,
+                    CommandId::LineSpacing,
+                    CommandId::ParagraphSpacingIncrease,
+                    CommandId::ParagraphSpacingDecrease,
+                    CommandId::ParagraphStyle,
+                    CommandId::ClearFormatting,
+                ] {
+                    render_command_control(document, ui, id, pending);
+                }
+            });
+            ui.separator();
+            ui.label(
+                RichText::new(i18n::t(
+                    "Absolute font size, first-line/right indent, separate before/after paragraph spacing and At least line spacing stay disabled with blockers in pinned LibreOfficeKit. Styles creation/modification is not offered (P4c1 probe showed no non-interactive effect).",
+                ))
+                .color(theme::tokens(ui).text_secondary),
+            );
+            ui.add_space(theme::spacing::MD);
+            if button(ui, i18n::t("Close"), Variant::PRIMARY) {
+                *close_clicked = true;
+            }
+        };
+        if measuring {
+            ui.push_id("measuring", |ui| {
+                let mut ignored = None;
+                let mut ignored_close = false;
+                draw(ui, &mut ignored, &mut ignored_close);
+            });
+        } else {
+            draw(ui, &mut pending, &mut close_clicked);
+        }
+        let _ = ui.allocate_space(egui::vec2(1.0, theme::spacing::MD));
+    });
+    if close_clicked || !open {
+        document.font_paragraph_dialog = false;
+    }
+    if let Some(action) = pending
+        && let Some(close) = apply_toolbar_action(document, action, ui.ctx())
+    {
+        return Some(close);
+    }
+    None
+}
+
 fn show_overlays(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction> {
     if document.recovery_dialog {
         match show_recovery_dialog(document, ui) {
@@ -2059,6 +2180,12 @@ fn show_overlays(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction
         }
     }
     show_insert_panel(document, ui);
+    if let Some(close) = show_word_count_dialog(document, ui) {
+        return Some(close);
+    }
+    if let Some(close) = show_font_paragraph_dialog(document, ui) {
+        return Some(close);
+    }
     if let Some(notice) = document.dialog.clone() {
         let output = Alert::new(notice.title, notice.body).show(ui);
         if output.closed.is_some() {
@@ -2196,6 +2323,18 @@ fn apply_toolbar_action(document: &mut DocumentWindow, action: ToolbarAction, ct
             }
             ctx.request_repaint();
         }
+        ToolbarAction::ToggleVerticalRuler => {
+            document.toggle_vertical_ruler();
+            ctx.request_repaint();
+        }
+        ToolbarAction::OpenWordCount => {
+            document.word_count_dialog = true;
+            ctx.request_repaint();
+        }
+        ToolbarAction::OpenFontParagraph => {
+            document.font_paragraph_dialog = true;
+            ctx.request_repaint();
+        }
     }
     None
 }
@@ -2292,6 +2431,7 @@ fn command_active(document: &DocumentWindow, id: CommandId) -> bool {
         CommandId::Ruler => document.ruler_open,
         CommandId::ReadMode => document.read_only_view,
         CommandId::FocusMode => document.focus_mode,
+        CommandId::VerticalRuler => document.vertical_ruler_open,
         _ => false,
     }
 }
@@ -2338,6 +2478,9 @@ fn toolbar_action_for_command(id: CommandId) -> Option<ToolbarAction> {
         CommandId::Ruler => ToolbarAction::ToggleRuler,
         CommandId::ReadMode => ToolbarAction::ToggleReadMode,
         CommandId::FocusMode => ToolbarAction::ToggleFocusMode,
+        CommandId::VerticalRuler => ToolbarAction::ToggleVerticalRuler,
+        CommandId::WordCountDialog => ToolbarAction::OpenWordCount,
+        CommandId::FontParagraphDialog => ToolbarAction::OpenFontParagraph,
         CommandId::ZoomOut => ToolbarAction::ZoomOut,
         CommandId::ZoomIn => ToolbarAction::ZoomIn,
         CommandId::ZoomReset => ToolbarAction::ZoomReset,
@@ -2681,9 +2824,43 @@ fn preset_zoom(preset: ZoomPreset, page_width: f32, page_height: f32, available_
     zoom.clamp(0.5, 3.0)
 }
 
+fn render_vertical_ruler(document: &DocumentWindow, ui: &mut Ui) {
+    let tokens = theme::tokens(ui);
+    let available = (ui.available_height() - theme::spacing::SM).max(1.0);
+    let page_height = (document.document_height_px as f32 * document.zoom).max(1.0);
+    let width = ui.available_width().max(1.0);
+    let height = page_height.min(available);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), i18n::t("Vertical Ruler")));
+    response.on_hover_text(i18n::t("Vertical ruler (page height geometry from LibreOfficeKit; margin handles are unavailable)"));
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 0.0, tokens.raised);
+    let baseline = rect.right() - 1.0;
+    painter.line_segment([egui::pos2(baseline, rect.top()), egui::pos2(baseline, rect.bottom())], egui::Stroke::new(1.0, tokens.separator));
+    let inch = 96.0 * document.zoom;
+    if inch >= 8.0 {
+        let mut y = rect.top();
+        let mut inches = 0;
+        while y <= rect.bottom() + 0.5 {
+            let major = inches % 4 == 0;
+            let reach = if major { theme::size::RULER * 0.55 } else { theme::size::RULER * 0.3 };
+            painter.line_segment([egui::pos2(baseline, y), egui::pos2(baseline - reach, y)], egui::Stroke::new(1.0, tokens.separator));
+            y += inch;
+            inches += 1;
+        }
+    }
+}
+
 fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction> {
     let ctx = ui.ctx().clone();
     let mut doc_action: Option<DocAction> = None;
+    if document.vertical_ruler_open {
+        egui::Panel::left(("pho-docs-vertical-ruler", &document.session_id))
+            .exact_size(theme::size::RULER)
+            .resizable(false)
+            .show_separator_line(true)
+            .show(ui, |ui| render_vertical_ruler(document, ui));
+    }
     if document.ruler_open {
         render_ruler(document, ui);
     }
@@ -2706,7 +2883,9 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction
             || document.dialog.is_some()
             || document.action_panel.is_some()
             || document.insert_panel.is_some()
-            || document.command_search_open;
+            || document.command_search_open
+            || document.font_paragraph_dialog
+            || document.word_count_dialog;
         if !blocked {
             doc_action = process_canvas_input(document, ui, rect);
         }
@@ -2726,6 +2905,54 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction
         if response.clicked() {
             response.request_focus();
         }
+        if document.has_text_selection
+            && let Some((caret_x, caret_y)) = document.caret_position
+        {
+            let read_only = document.read_only_view;
+            let state = CommandState::for_document(document);
+            let ids: &[CommandId] = if read_only {
+                &[CommandId::Copy]
+            } else {
+                &[CommandId::Bold, CommandId::Italic, CommandId::Underline, CommandId::Copy, CommandId::Cut]
+            };
+            let entries: Vec<(CommandId, bool, bool)> = ids
+                .iter()
+                .map(|id| (*id, matches!(command_availability(*id, state), Availability::Enabled), command_active(document, *id)))
+                .collect();
+            let doc_pos = rect.min
+                + egui::vec2(
+                    caret_x.max(0) as f32 / TWIPS_PER_PIXEL as f32 * document.zoom,
+                    caret_y.max(0) as f32 / TWIPS_PER_PIXEL as f32 * document.zoom,
+                );
+            let screen = ctx.content_rect();
+            let pos = egui::pos2(
+                doc_pos.x.clamp(screen.left() + 4.0, (screen.right() - 260.0).max(screen.left() + 4.0)),
+                (doc_pos.y - 34.0).max(screen.top() + 4.0),
+            );
+            let mut mini_action: Option<ToolbarAction> = None;
+            egui::Area::new(egui::Id::unique(("pho-docs-selection-mini-toolbar", &document.session_id)))
+                .order(egui::Order::Foreground)
+                .fixed_pos(pos)
+                .show(&ctx, |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            for (id, enabled, active) in &entries {
+                                let variant = if *active { Variant::PRIMARY } else { Variant::GHOST };
+                                let response = ui.add_enabled_ui(*enabled, |ui| button(ui, i18n::t(command_spec(*id).label), variant));
+                                if response.inner && *enabled {
+                                    mini_action = toolbar_action_for_command(*id);
+                                }
+                            }
+                        });
+                    });
+                });
+            if let Some(action) = mini_action {
+                let result = apply_toolbar_action(document, action, &ctx);
+                if result.is_some() {
+                    doc_action = result;
+                }
+            }
+        }
         let mut menu_action: Option<ToolbarAction> = None;
         let read_only = document.read_only_view;
         response.context_menu(|ui| {
@@ -2740,6 +2967,13 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction
                 if button(ui, i18n::t("Paste"), Variant::GHOST) {
                     menu_action = Some(ToolbarAction::Paste);
                 }
+                ui.menu_button(i18n::t("Paste options"), |ui| {
+                    if button(ui, i18n::t("Keep Text Only"), Variant::GHOST) {
+                        menu_action = Some(ToolbarAction::Paste);
+                    }
+                    let blocked = ui.add_enabled_ui(false, |ui| button(ui, i18n::t("Keep Source Formatting"), Variant::GHOST));
+                    blocked.response.on_hover_text(i18n::t("Rich HTML/RTF paste is disabled: it requires a sanitized R3 clipboard backend."));
+                });
             } else if button(ui, i18n::t("Copy"), Variant::GHOST) {
                 menu_action = Some(ToolbarAction::Copy);
             }
@@ -4112,7 +4346,7 @@ mod tests {
         assert!(!document.focus_mode && !document.read_only_view);
         assert!(matches!(
             crate::commands::command_availability(CommandId::OutlineView, crate::commands::CommandState::for_document(document)),
-            Availability::Disabled(reason) if reason.contains("P4c2")
+            Availability::Disabled(reason) if reason.contains("P4c3")
         ));
         let _ = apply_toolbar_action(document, ToolbarAction::ToggleFocusMode, &ctx);
         assert!(document.focus_mode);
@@ -4152,6 +4386,51 @@ mod tests {
         let notice = document.handle_error(error);
         assert!(!document.recovery_draft_exists(), "AutoSave off must not create a new recovery draft");
         assert!(notice.body.contains("local AutoSave is off"), "{}", notice.body);
+        drop(workspace);
+    }
+
+    #[test]
+    fn p4c2_vertical_ruler_dialogs_and_page_blockers_are_truthful() {
+        let dir = TestDir::new("p4c2-local");
+        let mut workspace = Workspace::new(None, Some(dir.config()));
+        let doc = dir.user_doc("p4c2.odt", source_bytes());
+        let id = workspace.open_path(&doc).unwrap_or_else(|error| panic!("open: {error}"));
+        let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        let ctx = egui::Context::default();
+        assert!(!document.vertical_ruler_open);
+        let _ = apply_toolbar_action(document, ToolbarAction::ToggleVerticalRuler, &ctx);
+        assert!(document.vertical_ruler_open);
+        assert!(command_active(document, CommandId::VerticalRuler));
+        let input =
+            egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 700.0))), ..Default::default() };
+        let mut output = ctx.run_ui(input.clone(), |ui| render_vertical_ruler(document, ui));
+        output.textures_delta.clear();
+        let _ = apply_toolbar_action(document, ToolbarAction::ToggleVerticalRuler, &ctx);
+        assert!(!document.vertical_ruler_open);
+
+        let _ = apply_toolbar_action(document, ToolbarAction::OpenWordCount, &ctx);
+        assert!(document.word_count_dialog);
+        let mut output = ctx.run_ui(input.clone(), |ui| {
+            let _ = show_word_count_dialog(document, ui);
+        });
+        output.textures_delta.clear();
+        assert!(document.word_count_dialog, "dialog stays open until user closes it");
+        document.word_count_dialog = false;
+
+        let _ = apply_toolbar_action(document, ToolbarAction::OpenFontParagraph, &ctx);
+        assert!(document.font_paragraph_dialog);
+        let mut output = ctx.run_ui(input, |ui| {
+            let _ = show_font_paragraph_dialog(document, ui);
+        });
+        output.textures_delta.clear();
+        assert!(document.font_paragraph_dialog);
+        document.font_paragraph_dialog = false;
+
+        let state = CommandState::for_document(document);
+        assert!(matches!(command_availability(CommandId::PageGaps, state), Availability::Disabled(reason) if reason.contains("total page count")));
+        assert!(matches!(command_availability(CommandId::GoToPage, state), Availability::Disabled(reason) if reason.contains("GoToPage")));
+        assert!(matches!(command_availability(CommandId::OutlineView, state), Availability::Disabled(reason) if reason.contains("P4c3")));
+        assert!(matches!(command_availability(CommandId::DraftView, state), Availability::Disabled(reason) if reason.contains("P4c3")));
         drop(workspace);
     }
 

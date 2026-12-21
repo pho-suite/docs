@@ -93,14 +93,14 @@ never a fake toggle.
 | ED-04 | Search / Tell Me (command search) | **P4b2** command-search palette (QAT button or Alt+Q) driven by command registry (labels, shortcuts, disabled reasons; actionable commands execute; unmapped list commands truthful); canvas text Find remains Ctrl+F **P4a** and closes palette |
 | ED-05 | Ribbon tab strip | **P4a** File + tabs, key tips labels; contextual tabs appended when context exists; **P4b2** collapse/expand control and horizontal scroll overflow for narrow windows |
 | ED-06 | Ribbon command area | **P4a** tab→group→command rendering with truthful disabled reasons; all groups catalogued below |
-| ED-07 | Document canvas/pages | **P4a** tile canvas (12-tile cap); **P4b1** page geometry updates from LOK DOCUMENT_SIZE_CHANGED on size/orientation changes; **P4c** page gaps/multi-page indications and views |
-| ED-08 | Caret/selection/object handles | **P4a** text caret/selection relay; object-level selection/handles **P4c** dependent on LOK state; never fake handles |
+| ED-07 | Document canvas/pages | **P4a** tile canvas (12-tile cap); **P4b1** page geometry updates from LOK DOCUMENT_SIZE_CHANGED on size/orientation changes; **P4c2** Page Gaps command disabled with blocker (pinned LOK reports current page/paper size, not total page count or per-page geometry); multi-page views remain deferred |
+| ED-08 | Caret/selection/object handles | **P4a** text caret/selection relay; **P4c2** selection mini toolbar (Bold/Italic/Underline/Copy/Cut, Copy only in Read Mode) only when LOK emits nonempty TEXT_SELECTION plus caret; Paste options plain-text only (rich HTML/RTF R3-blocked); object-level handles remain disabled blockers, never fake |
 | ED-09 | Horizontal ruler | **P4b1** View > Ruler toggle draws inch ticks from real LOK page size geometry (DOCUMENT_SIZE_CHANGED) with optional margin bands only when RULER_UPDATE reports nonzero pageWidth; **P4b2** Display option sets ruler visible by default; margin/indent drag is unavailable (pinned LOK gives zero ruler metrics; disabled reason, no fake handles) |
-| ED-10 | Vertical ruler | **P4c** optional toggle; disabled reason until implemented |
+| ED-10 | Vertical ruler | **P4c2** View toggle draws inch ticks from real page height geometry (`document_height_px × zoom`); no margin handles (LOK provides horizontal ruler margins only), disabled/absent when geometry unavailable |
 | ED-11 | Navigation/task pane dock | **P4a** left Navigation Pane, right Styles Pane; comments/other dock panes **P4c** |
-| ED-12 | Scroll bar | **P4a** canvas scroll area; page-aware scroll/page navigation deferred **P4c** |
+| ED-12 | Scroll bar | **P4a** canvas scroll area; page-aware scroll/page navigation disabled blocker **P4c2** (GoToPage probe had no non-interactive effect) |
 | ED-13 | Status bar | **P4a** local status, page/word counts (when LOK emits), language toggle, dirty; **P4b2** characters (when LOK emits), AccessKit Text mode indicator/toggle, persisted language; selection count and proofing status deferred **P4c2** because pinned LOK exposes no proofing/selection-count callback |
-| ED-14 | View shortcuts | **P4c1** Read Mode (read-only canvas/chrome) and Focus (hide ribbon/panes, editable) in View > Views; Outline/Draft/Web/Split deferred **P4c2** with truthful disabled reasons |
+| ED-14 | View shortcuts | **P4c1** Read Mode (read-only canvas/chrome) and Focus (hide ribbon/panes, editable) in View > Views; Outline/Draft/Web/Split deferred **P4c3** with truthful disabled reasons |
 | ED-15 | Zoom slider / fit controls | **P4a** zoom in/out/reset via Home/View/status; **P4b2** status zoom slider (50–300%, logarithmic) and Page Width/Fit Page/100% presets computed from real canvas size |
 | ED-16 | Collaboration presence | Out-of-scope real-time collab; local multi-window/window menu only; cloud presence **disabled/omitted** with reason |
 
@@ -151,10 +151,10 @@ one is disabled at its launcher with a reason, never a stub that silently applie
 
 | Area | Reference dialogs / menus | PHO Docs plan |
 |---|---|---|
-| Text/paragraph | Font, Paragraph, Tabs, Borders and Shading, Bullets and Numbering, Styles/Modify Style | **P4b1**: Font/Paragraph quick controls (size blocked, first/right indent blocked); full Font/Paragraph/Styles dialog editing deferred **P4c**; Tabs/Borders/Shading/Numbering **P4c**; launchers disabled until then |
+| Text/paragraph | Font, Paragraph, Tabs, Borders and Shading, Bullets and Numbering, Styles/Modify Style | **P4b1**: Font/Paragraph quick controls (size blocked, first/right indent blocked); **P4c2** basic Font and Paragraph dialog uses verified LOK controls with blockers shown for FontHeight/first-right indent/separate spacing/At least; full Styles dialog/manage not offered (P4c1 style-create probe no effect); Tabs/Borders/Shading/Numbering **P4c3/blockers** |
 | Page/layout | Page Setup (Margins/Paper/Layout), Columns, Breaks, Line Numbers, Hyphenation, Position, Wrap Text, Arrange/Align/Group | **P4b1**: Orientation (Portrait/Landscape) and page size (A4/A5/Letter/Legal) via strict LOK schemas; Margins blocked (interactive-dialog only) and disabled with reason; Columns/Breaks/Line Numbers/Hyphenation/Arrange **P4c** disabled |
 | Insert/object | Insert Table grid/dialog, Picture picker, Link/Hyperlink, Bookmark/Cross-reference, Caption, Footnote/Endnote, Equation/Symbol, Text Box/WordArt/Object | **P4b1**: Insert Table dialog (rows×columns 1..20 strict schema) and Insert Picture local path (validated regular/no-symlink/≤10 MiB image copied into session, strict schema); Link/Hyperlink blocked by LOK interactive-only dialog and disabled with reason; Cover/Blank Page disabled blocker (P4c1 probe no effect); Footnote/Endnote/Symbol disabled blockers (P4c1 probe interactive/no effect); object/Equation later |
-| Review/document | Find/Replace/Go To, Word Count, Spelling/Grammar/Editor, Accessibility Checker, Compare/Combine, Restrict Editing, Manage Sources/Citation, Bibliography | Find/Replace **P4a** find bar; Go To/Word Count details **P4c**; spell/checker/compare/restrict/citations **P4c**; disabled until then |
+| Review/document | Find/Replace/Go To, Word Count, Spelling/Grammar/Editor, Accessibility Checker, Compare/Combine, Restrict Editing, Manage Sources/Citation, Bibliography | Find/Replace **P4a** find bar; **P4c2** Word Count dialog uses real local LOK word/character/current-page stats; Go To Page disabled blocker (GoToPage probe no effect); spell/checker/compare/restrict/citations disabled blockers/P4c3 |
 | File/system | Open/Save/Save As picker, Printer Properties, Options/customize ribbon/QAT | Backstage paths **P4a**; native pickers **P4c** and Options first local set **P4b2**; Printer Properties **P4c/OS deferred** (disabled reason, no fake driver) |
 
 Dropdowns/context menus follow the same rule: canvas right-click clipboard menu works **P4a**;
@@ -166,13 +166,13 @@ Paste options/mini toolbar/formatting marks menu/ruler context are **P4c** with 
 |---|---|
 | VW-01 Print Layout | **P4a** default tile canvas |
 | VW-02 Read Mode | **P4c1** read-only tile canvas view with chrome hidden, input/context-menu/palette blocked, explicit Exit Read Mode |
-| VW-03 Web Layout | **P4c2** if a distinct renderer can be truthful; otherwise disabled |
-| VW-04 Outline | **P4c2** disabled reason; heading/outline structure needs verified LOK state (Navigation text fallback is not claimed as Outline view) |
-| VW-05 Draft | **P4c2** disabled reason; simpler linear text preview not wired |
+| VW-03 Web Layout | **P4c3** if a distinct renderer can be truthful; otherwise disabled |
+| VW-04 Outline | **P4c3** disabled reason; Navigation Pane provides bounded read-only text outline, bounded Outline view deferred |
+| VW-05 Draft | **P4c3** disabled reason; read-only Text mode fallback available from status bar |
 | VW-06 Focus | **P4c1** hides ribbon/QAT/panes while keeping canvas editable and explicit Exit Focus |
 | VW-07 Immersive Reader | Not copied as vendor mode; local read-aid/accessibility mode can be evaluated **later**, disabled reason until then |
-| VW-08 Side-by-Side | **P4c/later** using multi-window or two-pane layout; disabled before |
-| VW-09 Split | **P4c/later**; disabled before |
+| VW-08 Side-by-Side | **P4c3/later** using multi-window or two-pane layout; disabled before |
+| VW-09 Split | **P4c3/later**; disabled before |
 
 ### 2.8 Review, collaboration and permission states
 
@@ -202,7 +202,7 @@ Shipped labels are original PHO Docs labels; parity names below identify behavio
 | Font | Font family, absolute font size, Grow/Shrink, Bold/Italic/Underline/Strikethrough, Subscript/Superscript, Text Effects, Highlight, Font Color, clear formatting | Family (bundled 5), Grow/Shrink, B/I/U/S, Subscript/Superscript, Highlight incl. clear, text colour, Clear formatting (`ResetAttributes`) **P4b1**; absolute font size disabled with blocker (pinned LOK `FontHeight` no-op); Text Effects **P4c** disabled |
 | Paragraph | Bullets, Multilevel list, Numbering, Align Left/Center/Right/Justify, Indent first/hanging/left/right, Line spacing, Paragraph spacing before/after, Borders, Shading, Sort, Formatting marks | **P4b1**: Align Left/Center/Right/Justify, Bullets/Numbering add, Increase/Decrease left indent, Hanging Indent, Single/1.15/1.5/Double line spacing, Increase/Decrease paragraph spacing (combined before/after), Formatting marks (`ControlCodes`); first-line and right indent disabled with blocker; multilevel/borders/shading/sort **P4c** |
 | Styles | Styles gallery, Styles Pane, manage/modify styles | Built-in Normal/Title/Subtitle/Heading 1/Heading 2 + Styles Pane **P4a**; manage/create/modify + larger local gallery deferred **P4c** |
-| Editing | Find, Replace, Go To, Select All/Select objects | Find/Replace bar, Select All **P4a**; Go To/Select objects **P4c** |
+| Editing | Find, Replace, Go To, Select All/Select objects | Find/Replace bar, Select All **P4a**; Go To disabled blocker **P4c2** (probe no effect); Select objects **P4c3**/blocker |
 | Undo/Redo/Zoom | Undo, Redo, zoom controls | **P4a** |
 
 ### 3.2 Insert
@@ -448,26 +448,71 @@ any surfaced placeholder command is disabled with a P4c/out-of-scope reason.
   truthful pages and Vietnamese view/command labels; cached-LO smoke remains green; no new
   dependency.
 
-### P4 slice c2 — References/Review/Mailings policy/Help/contextual/panes/dialogs (planned)
-- References/Review depth only if a non-interactive strict command is verified later (TOC,
-  footnote/endnote, comments, track changes, proofing, compare/restrict); editable document
-  properties, Styles management, richer Print preview/page thumbnails, native pickers, full
-  Font/Paragraph/Styles dialogs, page gaps/multi-page views, Columns/Breaks/Design presets, vertical
-  ruler, Paste options/mini toolbar; panes Comments/Editor/Reviewing/Clipboard/Selection/Format/
-  Accessibility/Help; dialogs Pages/Text/Review/Options; contextual tabs Table/Picture/Shape/Header/
-  Equation; Outline/Draft/Web/Side-by-Side/Split views where truthful; Mailings local-first policy
-  (out-of-scope/disabled unless separate decision); Developer hidden/out-of-scope.
+### P4 slice c2 — local UI parity (implemented subset) + P4c3 split
+- **Vertical ruler (P4c2):** View > Show > Vertical Ruler toggle; side ruler draws inch ticks from
+  real page-height geometry (`document_height_px × zoom`); no margin bands/handles because pinned
+  LOK exposes horizontal ruler margins only; hover states the limitation.
+- **Context selection tools (P4c2):** selection mini toolbar appears only when LOK emits a
+  nonempty TEXT_SELECTION callback plus caret position, offering verified Bold/Italic/Underline/
+  Copy/Cut (only Copy in Read Mode); canvas context menu adds Paste options with plain-text
+  "Keep Text Only" (Paste request path, 1 MiB/NUL caps) and truthful disabled "Keep Source
+  Formatting" (rich HTML/RTF remains R3-blocked; no HTML/RTF enters the document).
+- **Word Count dialog (P4c2):** Review > Word Count modal shows Words, Characters and Current
+  page from local LOK state callbacks, with "not reported" when LOK has not emitted a stat and a
+  local-only note; no network/upload.
+- **Font and Paragraph dialog (P4c2):** Home > Font and Paragraph… modal exposes only verified
+  controls (font family, Grow/Shrink, B/I/U/S, sub/superscript, text colour, highlight, alignment,
+  bullets/numbering, indent increase/decrease/hanging, line spacing Single/1.15/1.5/Double,
+  paragraph spacing increase/decrease, built-in paragraph styles, clear formatting); FontHeight,
+  first-line/right indent, separate before/after spacing and At least line spacing are shown as
+  disabled blockers; Styles create/modify is not offered (P4c1 probe no effect).
+- **Truthful blockers/P4c3 split (P4c2):** Page Gaps/multi-page indicators disabled because pinned
+  LOK reports current page/paper size but not total page count/per-page geometry; Go To Page
+  disabled because GoToPage probe had no non-interactive effect; Outline View and Draft View
+  disabled with P4c3 reasons (Text mode fallback remains available from status bar); Web Layout/
+  Side-by-Side/Split, References/Review depth, editable Properties, Styles manage, richer Print
+  preview, native pickers, extra panes/dialogs/contextual tabs and Mailings are P4c3/blockers,
+  never fake.
+- **Final parity checklist (P4c2 snapshot, per UI-PLAN research groups):**
+  - Tabs: Home (font/paragraph/combo/verified dialog, styles gallery, editing/clipboard plain text,
+    undo/redo, quick zoom) implemented subset; Insert (Page Break, Table, Picture) implemented,
+    Cover/Blank/Link blocked; Layout (Orientation, Size) implemented, Margins blocked, Columns/
+    Breaks/Hyphenation P4c3; References all probe-disabled; Review Word Count implemented, spelling/
+    comments/track changes probe-disabled; View (panes, Ruler, Vertical Ruler, Zoom, Read/Focus)
+    implemented, Page Gaps/Go To Page blocked, Outline/Draft/Web/Split P4c3; contextual tabs
+    modeled but disabled (no object-selection callback).
+  - Panes: Navigation Pane (bounded outline) and Styles Pane (built-in apply) implemented; manage
+    styles blocked; other research panes P4c3.
+  - Dialogs: Insert Table/Picture, recovery, unsaved close, Word Count, basic Font and Paragraph
+    implemented; full Styles dialog/P4c3, Tabs/Borders/Shading/Paper-margins blocked.
+  - Views: Print Layout default, Read Mode and Focus implemented; Outline/Draft/Web/Side-by-Side/
+    Split disabled P4c3/blockers.
+  - Backstage/Options: New/Open/Recent/Info/Save/Save As/Print/Export PDF/Options implemented as
+    documented; Version History local snapshots implemented; Properties/metadata blocked; Options
+    General/Display/Save/Language/Keyboard+QAT/Proofing/Customize Ribbon/Trust Center implemented,
+    Advanced/Add-ins disabled with reasons.
+  - Out-of-scope: cloud accounts/sharing/sync, online templates/help/translation/image fetch,
+    add-ins, macros/VBA, AI/Copilot remain disabled or omitted with reasons; P0 deferred/no Go.
 - Acceptance criteria: parity checklist for each tab/pane/dialog/view with enabled/disabled matrix,
   state matrix tests (selection objects, permission/review local equivalents, print preview
   errors, language/theme/accessibility), real LO smoke for every new schema, and no network/cloud/
   add-in/macro/AI fake behavior.
 
+### P4 slice c3 — remaining deferred parity (planned/blockers)
+- References/Review depth only if a non-interactive strict command is verified later (TOC,
+  footnote/endnote, comments, track changes, proofing, compare/restrict); editable document
+  properties, Styles management, richer Print preview/page thumbnails, native pickers (R3
+  dependency if needed), full Styles/Tabs/Borders/Shading dialogs, page gaps/multi-page views,
+  Columns/Breaks/Design presets, Go To/page navigation, Outline/Draft/Web/Side-by-Side/Split views,
+  extra panes/dialogs/contextual tabs; Mailings local-first policy and Developer out-of-scope.
+
 ### Phase mapping to research
 - **Phase A (Core Editor):** P4a foundation + New/Styles/Navigation/Page Break/Print preview;
   complete in P4b2 local (Home/Insert/Layout basics, print preview, status/zoom, QAT/search).
 - **Phase B (Professional Writing):** P4c1 local snapshots/autosave/options/Read/Focus; P4c2
-  (References, TOC, footnotes, captions/citations where local; comments/track changes/compare if
-  verified; accessibility checker; advanced tables).
+  local parity (vertical ruler, selection mini toolbar/Paste options plain text, Word Count dialog,
+  basic Font/Paragraph dialog, truthful page/GoTo blockers); P4c3 remaining References/TOC/
+  footnotes/comments/track changes/compare where verified and advanced tables.
 - **Phase C (Advanced Platform):** deferred/out-of-scope local-first: Mail Merge external data,
   Developer/Macros (permanently off), Add-ins, cloud collaboration/versioning, advanced protection
   and AI assistant remain disabled/omitted unless a separate scope decision changes them.
@@ -479,7 +524,7 @@ any surfaced placeholder command is disabled with a P4c/out-of-scope reason.
   help/translation/image fetch, add-ins, macros/VBA, AI/Copilot. These are explicitly **disabled
   or omitted with reasons**, never emulated.
 
-## 7. Current P4c1 limits and blockers
+## 7. Current P4c2 limits and blockers
 
 - Pinned LOK exposes no heading-jump/object-selection callback here: Navigation Pane is a bounded
   read-only text outline; contextual tabs stay inactive/disabled until P4c.
@@ -500,8 +545,11 @@ any surfaced placeholder command is disabled with a P4c/out-of-scope reason.
   **first-line/right indent** (commands no-op in pinned LOK), **separate paragraph before/after
   spacing** and **At least line spacing** (only combined ParaspaceIncrease/Decrease and
   Single/1.15/1.5/Double are exposed), selection count/proofing (no pinned LOK callback).
-  Editable properties, richer Print preview, Go To, page gaps/multi-page views, Outline/Draft/Web/
-  Split views, Design/References/Review depth and extra panes/dialogs are deferred to P4c2.
+  P4c2 adds vertical ruler, selection mini toolbar, plain-text Paste options (rich HTML/RTF still
+  R3-blocked), Word Count dialog and basic Font/Paragraph dialog; page gaps/multi-page indicators
+  and Go To Page stay disabled blockers (no total page count/per-page geometry; GoToPage probe no
+  effect). Editable properties, richer Print preview, Styles manage, Outline/Draft/Web/Split views,
+  Design/References/Review depth and extra panes/dialogs are deferred to P4c3.
 - Placement restore (`Store::in_memory()`), rich HTML/RTF clipboard, non-Linux handoff remain
   deferred as recorded in ARCHITECTURE §8; P0 blockers stay deferred (no P0 Go).
 - User open/Save As/Export and handoff paths reject the app state directories (`<state>/pho-docs`
