@@ -18,10 +18,10 @@ Original screenshots of the running PHO Docs desktop app for P5d visual polish. 
 ## Capture method
 
 - App: working-tree `apps/pho-docs` built with the cached curated LibreOffice 26.8.3.1 bridge (`PHO_DOCS_CORE`, `PHO_DOCS_LO_PROGRAM`, `PHO_DOCS_FONT_CONFIG`, `PHO_DOCS_STATE_DIR`) on X11.
-- Theme: `theme=light|dark` written to the private state preference file (or selected in Options → Display) and applied immediately at startup; `theme=system` follows the desktop.
+- Theme: the P5d baseline capture wrote legacy `theme=light|dark` to the private state preference file and applied it at startup; `theme=system` follows the desktop. The current UI-first slice uses persisted Office themes (Options → General, `theme=system|white|dark-gray|black|colorful`); recapture is pending.
 - Screens driven by real UI clicks/keys through a local X11 XTest helper; captured with ImageMagick `import -window <client>` as 1100×684 document or 1280×684 Start window PNGs.
 - Some screenshots intentionally show disabled commands with truthful blocker tooltips/reasons; Advanced and Add-ins Options pages are disabled and remain on their nav rail without a separate page.
-- No research screenshot, Microsoft asset, icon, logo, font or trademark was copied; icons are code-drawn in `crates/ui-egui/src/icons.rs`, fonts come from the pinned craft-ui dependency (Inter) and the audited A6 bundled render fonts; screenshots are original captures of this app (MIT OR Apache-2.0, PHO Docs contributors).
+- No research screenshot, Microsoft asset, icon, logo, font or trademark was copied; the P5d baseline used code-drawn icons in `crates/ui-egui/src/icons.rs` (the later UI-first slice replaces them with pinned MIT Fluent UI System Icons SVGs; see `docs/DESIGN-POLISH.en.md` §8), fonts come from the pinned craft-ui dependency (Inter) and the audited A6 bundled render fonts; screenshots are original captures of this app (MIT OR Apache-2.0, PHO Docs contributors).
 
 ## Screen list
 
@@ -56,7 +56,7 @@ Original screenshots of the running PHO Docs desktop app for P5d visual polish. 
 | `editor-review` | [`editor-review-light.png`](editor-review-light.png) | [`editor-review-dark.png`](editor-review-dark.png) | Review ribbon tab (comments/track/spelling disabled; Word Count enabled) |
 | `editor-view` | [`editor-view-light.png`](editor-view-light.png) | [`editor-view-dark.png`](editor-view-dark.png) | View ribbon tab (Read/Focus/Outline/Draft, panes/rulers, Page Navigation, Zoom) |
 | `options-customize-ribbon` | [`options-customize-ribbon-light.png`](options-customize-ribbon-light.png) | [`options-customize-ribbon-dark.png`](options-customize-ribbon-dark.png) | Options Customize Ribbon page (show/hide non-Home tabs) |
-| `options-display` | [`options-display-light.png`](options-display-light.png) | [`options-display-dark.png`](options-display-dark.png) | Options Display page (Theme System/Light/Dark, ruler default, zoom notes) |
+| `options-display` | [`options-display-light.png`](options-display-light.png) | [`options-display-dark.png`](options-display-dark.png) | P5d baseline Options Display page (Theme System/Light/Dark, ruler default, zoom notes); current UI uses Office Theme in Options > General |
 | `options-general` | [`options-general-light.png`](options-general-light.png) | [`options-general-dark.png`](options-general-dark.png) | Options General page (local-first and state permissions notes) |
 | `options-keyboard` | [`options-keyboard-light.png`](options-keyboard-light.png) | [`options-keyboard-dark.png`](options-keyboard-dark.png) | Options Keyboard and QAT page (QAT commands, add/reset, cap 12) |
 | `options-language` | [`options-language-light.png`](options-language-light.png) | [`options-language-dark.png`](options-language-dark.png) | Options Language page (System/English/Tiếng Việt) |

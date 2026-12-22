@@ -954,18 +954,18 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                             toolbar = Some(action);
                         }
                     }
-                    ui.separator();
-                    ui.label(RichText::new(&document.name).strong().size(theme::font::TITLE).color(tokens.text_primary));
-                    ui.label(RichText::new("•").size(theme::font::LABEL).color(tokens.text_secondary));
-                    let (state_label, state_detail) =
-                        if document.is_dirty() { (i18n::t("Modified"), i18n::t("Unsaved changes")) } else { (i18n::t("Saved"), i18n::t("Saved")) };
-                    let state_response = ui.label(RichText::new(state_label).size(theme::font::LABEL).color(if document.is_dirty() {
-                        tokens.accent_text
-                    } else {
-                        tokens.text_secondary
-                    }));
-                    state_response.on_hover_text(state_detail);
                 }
+                ui.separator();
+                ui.label(RichText::new(&document.name).strong().size(theme::font::TITLE).color(tokens.text_primary));
+                ui.label(RichText::new("•").size(theme::font::LABEL).color(tokens.text_secondary));
+                let (state_label, state_detail) =
+                    if document.is_dirty() { (i18n::t("Modified"), i18n::t("Unsaved changes")) } else { (i18n::t("Saved"), i18n::t("Saved")) };
+                let state_response = ui.label(RichText::new(state_label).size(theme::font::LABEL).color(if document.is_dirty() {
+                    tokens.accent_text
+                } else {
+                    tokens.text_secondary
+                }));
+                state_response.on_hover_text(state_detail);
                 ui.add_space(theme::spacing::XL);
                 if top_search_box(ui, tokens) {
                     document.open_command_search();
@@ -1026,7 +1026,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     // Ribbon tab row: reference tab order plus local-equivalent truthful chips and display-options menu.
     let pointer_over_top =
         ui.ctx().pointer_hover_pos().is_some_and(|p| p.y <= theme::size::TOP_BAR + theme::size::TAB_BAR + theme::size::RIBBON + 8.0);
-    let show_ribbon = !compact_chrome && ribbon_visible(ribbon_display, document.ribbon_collapsed, pointer_over_top);
+    let show_ribbon = !compact_chrome && ribbon_visible(ribbon_display, document.ribbon_collapsed, pointer_over_top, document.ribbon_reveal);
     if !compact_chrome && ribbon_display == RibbonDisplay::AutoHide && !show_ribbon {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
     }
@@ -1234,6 +1234,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
 
     if let Some(tab) = tab_request {
         document.active_tab = tab;
+        document.ribbon_reveal = true;
         ui.ctx().request_repaint();
     }
     if let Some(page) = backstage_request {
@@ -2059,7 +2060,7 @@ fn render_theme_controls(ui: &mut Ui, prefs: &Arc<Mutex<UiPreferences>>, file_ro
     }
     ui.label(
         RichText::new(i18n::t(
-            "Dark Gray and Black recolor document pages to match the theme by default; this option keeps paper white. It has no effect on White or Colorful.",
+            "White paper is kept by default in Dark Gray and Black; unchecking this option recolors document pages to match the theme. It has no effect on White or Colorful.",
         ))
         .color(tokens.text_secondary),
     );
@@ -2087,28 +2088,29 @@ fn ribbon_display_label(mode: RibbonDisplay) -> &'static str {
 
 fn ribbon_display_menu(ui: &mut Ui, tokens: theme::Tokens, current: RibbonDisplay) -> Option<RibbonDisplay> {
     let mut chosen = None;
-    let (response, _) = egui::containers::menu::MenuButton::from_button(
-        egui::Button::new(RichText::new("v").size(theme::font::CAPTION).color(tokens.text_secondary)).frame(false),
-    )
-    .ui(ui, |ui| {
-        ui.label(RichText::new(i18n::t("Ribbon Display Options")).strong().size(theme::font::CAPTION).color(tokens.text_secondary));
-        for mode in RibbonDisplay::ALL {
-            if ui.selectable_label(mode == current, ribbon_display_label(mode)).clicked() {
-                chosen = Some(mode);
-                ui.close();
+    let (response, _) =
+        egui::containers::menu::MenuButton::from_button(egui::Button::new("").min_size(egui::vec2(20.0, 20.0)).frame(false)).ui(ui, |ui| {
+            ui.label(RichText::new(i18n::t("Ribbon Display Options")).strong().size(theme::font::CAPTION).color(tokens.text_secondary));
+            for mode in RibbonDisplay::ALL {
+                if ui.selectable_label(mode == current, ribbon_display_label(mode)).clicked() {
+                    chosen = Some(mode);
+                    ui.close();
+                }
             }
-        }
-    });
+        });
+    let mut icon_ui = ui.new_child(egui::UiBuilder::new().max_rect(response.rect));
+    icon_ui.set_clip_rect(response.rect.intersect(ui.clip_rect()));
+    let _ = Icon::new(icons::spec(UiIcon::ChevronDown)).show(&mut icon_ui);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::t("Ribbon Display Options")));
     response.on_hover_text(i18n::t("Ribbon Display Options"));
     chosen
 }
 
-fn ribbon_visible(display: RibbonDisplay, collapsed: bool, pointer_over_top: bool) -> bool {
+fn ribbon_visible(display: RibbonDisplay, collapsed: bool, pointer_over_top: bool, reveal: bool) -> bool {
     match display {
         RibbonDisplay::Always => !collapsed,
-        RibbonDisplay::TabsOnly => false,
-        RibbonDisplay::AutoHide => !collapsed && pointer_over_top,
+        RibbonDisplay::TabsOnly => !collapsed && reveal,
+        RibbonDisplay::AutoHide => !collapsed && (pointer_over_top || reveal),
     }
 }
 
@@ -2148,10 +2150,15 @@ fn auto_save_pill(ui: &mut Ui, tokens: theme::Tokens, enabled: bool) -> bool {
     clicked
 }
 
+const CAPTION_BUTTON_ORDER: [(UiIcon, u8); 3] = [(UiIcon::Close, 2), (UiIcon::Maximize, 1), (UiIcon::Minimize, 0)];
+
 fn caption_buttons(ui: &mut Ui, _tokens: theme::Tokens) {
-    for (icon, label, action) in
-        [(UiIcon::Minimize, i18n::t("Minimize"), 0), (UiIcon::Maximize, i18n::t("Maximize"), 1), (UiIcon::Close, i18n::t("Close"), 2)]
-    {
+    for (icon, action) in CAPTION_BUTTON_ORDER {
+        let label = match action {
+            0 => i18n::t("Minimize"),
+            1 => i18n::t("Maximize"),
+            _ => i18n::t("Close"),
+        };
         let shown = IconButton::new(icons::spec(icon)).label(label).size(ControlSize::Sm).show(ui);
         let clicked = shown.clicked();
         shown.response.on_hover_text(label);
@@ -3178,21 +3185,31 @@ fn render_style_gallery(document: &DocumentWindow, ui: &mut Ui, action: &mut Opt
             if response.clicked() && enabled {
                 *action = Some(ToolbarAction::Style(style));
             }
-            let fill = if active { tokens.selected } else { tokens.raised };
-            let stroke = if active { tokens.accent } else { tokens.border };
+            let fill = if !enabled {
+                tokens.frame
+            } else if active {
+                tokens.selected
+            } else {
+                tokens.raised
+            };
+            let stroke = if !enabled {
+                tokens.divider
+            } else if active {
+                tokens.accent
+            } else {
+                tokens.border
+            };
             ui.painter().rect_filled(rect, theme::radius::SM, fill);
             ui.painter().rect_stroke(rect, theme::radius::SM, egui::Stroke::new(if active { 1.5 } else { 1.0 }, stroke), egui::StrokeKind::Inside);
-            let label =
-                RichText::new(style.label()).size(theme::font::CAPTION).color(if enabled { tokens.text_primary } else { tokens.text_secondary });
+            let text_color = if enabled { tokens.text_primary } else { tokens.text_secondary };
             ui.painter().text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
                 style.label(),
                 egui::FontId::proportional(theme::font::CAPTION),
-                tokens.text_primary,
+                text_color,
             );
-            let _ = label;
-            response.on_hover_text(i18n::t(command_spec(CommandId::ParagraphStyle).label));
+            response.on_hover_text(command_tooltip(CommandId::ParagraphStyle, state));
         }
         render_compact_command(document, ui, CommandId::ToggleStylesPane, action);
     });
@@ -3957,6 +3974,10 @@ fn pointer_in_mini_toolbar(pos: egui::Pos2, mini_toolbar: Option<egui::Rect>) ->
 
 fn process_canvas_input(document: &mut DocumentWindow, ui: &mut Ui, rect: egui::Rect, blocked_pointer_rect: Option<egui::Rect>) -> Option<DocAction> {
     let read_only = document.read_only_view;
+    let canvas_pressed = ui.input(|input| input.pointer.any_pressed() && input.pointer.interact_pos().is_some_and(|pos| rect.contains(pos)));
+    if canvas_pressed {
+        document.ribbon_reveal = false;
+    }
     let events = ui.input(|input| input.events.clone());
     let shortcut = ui.input_mut(|input| {
         crate::commands::SHORTCUT_COMMANDS
@@ -5883,14 +5904,50 @@ mod tests {
 
     #[test]
     fn ribbon_display_modes_and_office_theme_preferences_are_truthful() {
-        assert!(ribbon_visible(RibbonDisplay::Always, false, false));
-        assert!(!ribbon_visible(RibbonDisplay::Always, true, true));
-        assert!(!ribbon_visible(RibbonDisplay::TabsOnly, false, true));
-        assert!(ribbon_visible(RibbonDisplay::AutoHide, false, true));
-        assert!(!ribbon_visible(RibbonDisplay::AutoHide, false, false));
-        assert!(!ribbon_visible(RibbonDisplay::AutoHide, true, true));
+        assert!(ribbon_visible(RibbonDisplay::Always, false, false, false));
+        assert!(!ribbon_visible(RibbonDisplay::Always, true, true, true));
+        assert!(!ribbon_visible(RibbonDisplay::TabsOnly, false, true, false), "tabs-only stays hidden until a tab is clicked");
+        assert!(ribbon_visible(RibbonDisplay::TabsOnly, false, false, true), "tab click reveals the ribbon temporarily");
+        assert!(!ribbon_visible(RibbonDisplay::TabsOnly, true, true, true), "collapsed ribbon stays hidden");
+        assert!(ribbon_visible(RibbonDisplay::AutoHide, false, true, false));
+        assert!(ribbon_visible(RibbonDisplay::AutoHide, false, false, true));
+        assert!(!ribbon_visible(RibbonDisplay::AutoHide, false, false, false));
+        assert!(!ribbon_visible(RibbonDisplay::AutoHide, true, true, true));
+        assert_eq!(
+            CAPTION_BUTTON_ORDER,
+            [(UiIcon::Close, 2), (UiIcon::Maximize, 1), (UiIcon::Minimize, 0)],
+            "right-to-left Layout adds Close first so it ends rightmost"
+        );
         assert_eq!(RibbonDisplay::ALL.len(), 3);
         assert_eq!(RibbonDisplay::from_key("tabs"), Some(RibbonDisplay::TabsOnly));
         assert_eq!(RibbonDisplay::from_key("bogus"), None);
+    }
+
+    #[test]
+    fn canvas_pointer_press_clears_ribbon_reveal() {
+        let dir = TestDir::new("ribbon-reveal");
+        let mut workspace = Workspace::new(None, Some(dir.config()));
+        let path = dir.user_doc("reveal.odt", source_bytes());
+        let id = workspace.open_path(&path).unwrap_or_else(|error| panic!("open: {error}"));
+        let rect = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(400.0, 400.0));
+        let ctx = egui::Context::default();
+        ctx.set_fonts(egui::FontDefinitions::empty());
+        let input = egui::RawInput {
+            screen_rect: Some(rect),
+            events: vec![egui::Event::PointerButton {
+                pos: egui::pos2(60.0, 60.0),
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+            document.ribbon_reveal = true;
+            let _ = process_canvas_input(document, ui, rect, None);
+            assert!(!document.ribbon_reveal, "canvas interaction clears Show tabs only reveal");
+        });
+        output.textures_delta.clear();
     }
 }

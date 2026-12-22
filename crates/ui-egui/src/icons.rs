@@ -3,6 +3,12 @@
 //! Assets live in `crates/ui-egui/icons/fluent/` with `LICENSE-MIT`, `NOTICE.md` and
 //! `manifest.json` (pinned commit and SHA-256). Raw colours are never stored here; craft-ui
 //! tints each SVG through the current theme ink/state tokens.
+//!
+//! Documented approximations in the pinned set: `SpacingIncrease` maps to `text_add_space_before`
+//! and `SpacingDecrease` to `text_add_space_after` because the pinned manifest has no
+//! decrease/remove-spacing glyph; `FirstLineIndent`/`RightIndent` share `HangingIndent`; planned
+//! Draw/Design/Mailings/Help commands borrow generic Edit/ThemeLight/File/Help glyphs. Add the
+//! exact glyphs only with pinned commit, license/notice, manifest/hashes and `check-icons.py` update.
 
 use std::borrow::Cow;
 

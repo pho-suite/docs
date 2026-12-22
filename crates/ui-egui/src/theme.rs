@@ -91,7 +91,7 @@ fn state_id() -> egui::Id {
 }
 
 fn stored_state(ctx: &egui::Context) -> ThemeState {
-    ctx.data(|data| data.get_temp::<ThemeState>(state_id())).unwrap_or(ThemeState { choice: ThemeChoice::System, never_change_page_color: false })
+    ctx.data(|data| data.get_temp::<ThemeState>(state_id())).unwrap_or(ThemeState { choice: ThemeChoice::System, never_change_page_color: true })
 }
 
 pub(crate) fn active_theme(ctx: &egui::Context) -> ThemeChoice {
@@ -321,12 +321,12 @@ fn theme_def(light: Tokens, dark: Tokens) -> ThemeDef {
     def
 }
 
-fn built_def(choice: ThemeChoice) -> &'static ThemeDef {
-    static SYSTEM: LazyLock<ThemeDef> = LazyLock::new(|| theme_def(WHITE, BLACK));
-    static WHITE_DEF: LazyLock<ThemeDef> = LazyLock::new(|| theme_def(WHITE, WHITE));
-    static DARK_GRAY_DEF: LazyLock<ThemeDef> = LazyLock::new(|| theme_def(DARK_GRAY, DARK_GRAY));
-    static BLACK_DEF: LazyLock<ThemeDef> = LazyLock::new(|| theme_def(BLACK, BLACK));
-    static COLORFUL_DEF: LazyLock<ThemeDef> = LazyLock::new(|| theme_def(COLORFUL, COLORFUL));
+fn built_def(choice: ThemeChoice) -> &'static Arc<ThemeDef> {
+    static SYSTEM: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| Arc::new(theme_def(WHITE, BLACK)));
+    static WHITE_DEF: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| Arc::new(theme_def(WHITE, WHITE)));
+    static DARK_GRAY_DEF: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| Arc::new(theme_def(DARK_GRAY, DARK_GRAY)));
+    static BLACK_DEF: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| Arc::new(theme_def(BLACK, BLACK)));
+    static COLORFUL_DEF: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| Arc::new(theme_def(COLORFUL, COLORFUL)));
     match choice {
         ThemeChoice::System => &SYSTEM,
         ThemeChoice::White => &WHITE_DEF,
@@ -338,8 +338,7 @@ fn built_def(choice: ThemeChoice) -> &'static ThemeDef {
 
 /// The suite theme used by both the shell and craft-ui's own controls for an Office choice/mode.
 pub(crate) fn root_env(choice: ThemeChoice, mode: Mode) -> pho_ui::runtime::env::RootEnv {
-    let def: Arc<ThemeDef> = Arc::new(built_def(choice).clone());
-    pho_ui::runtime::env::RootEnv::default().library_theme(def).mode(mode)
+    pho_ui::runtime::env::RootEnv::default().library_theme(Arc::clone(built_def(choice))).mode(mode)
 }
 
 fn style_for(theme: egui::Theme, t: Tokens) -> egui::Style {

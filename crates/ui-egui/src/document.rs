@@ -604,6 +604,8 @@ pub(crate) struct DocumentWindow {
     pub(crate) file_root: Option<PathBuf>,
     pub(crate) options_page: OptionsPage,
     pub(crate) ribbon_collapsed: bool,
+    /// Temporary reveal for Show tabs only: set when a tab is clicked, cleared on canvas press.
+    pub(crate) ribbon_reveal: bool,
     pub(crate) read_only_view: bool,
     pub(crate) focus_mode: bool,
     pub(crate) outline_view: bool,
@@ -726,6 +728,7 @@ impl DocumentWindow {
             file_root,
             options_page: OptionsPage::General,
             ribbon_collapsed: false,
+            ribbon_reveal: false,
             read_only_view: false,
             focus_mode: false,
             outline_view: false,

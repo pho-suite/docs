@@ -342,7 +342,7 @@ only updates UI appearance (existing preferences file only), never document byte
 or recovery data; invalid values fall back to System; no feature is faked (page gaps/margins/
 Go To/disabled commands stay disabled); (4) tests cover persisted theme roundtrip, i18n/vi row,
 raw-colour guard, theme contrast test in light/dark, exhaustive icon mapping/stable memo keys,
-65 UI unit tests, P5d light/dark screenshot baseline (new-theme recapture pending), and cached-LO smoke + `./scripts/security-check.sh`
+66 UI unit tests, P5d light/dark screenshot baseline (new-theme recapture pending), and cached-LO smoke + `./scripts/security-check.sh`
 remain green.
 
 **P0.1 R2 threat check (2026-12-21, scripts/fixtures/docs; no product runtime/dependency/workflow change):**

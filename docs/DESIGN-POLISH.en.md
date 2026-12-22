@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [DESIGN-POLISH.vi.md](DESIGN-POLISH.vi.md)
 
-**Updated:** 2026-12-21. **Status:** P5d clean-room visual polish (merged `be2cd6d`) plus the UI-first **new Office look** slice (5 Office themes, page-color option, ribbon display options, Fluent MIT icons, redesigned titlebar/ribbon/Backstage/Options) implemented; see §8 and UI-PLAN §9. The independent review corrections remain in §5, the 1:1 parity program/fixed reference protocol in §7 and UI-PLAN §8.
+**Updated:** 2026-12-22. **Status:** P5d clean-room visual polish (merged `be2cd6d`) plus the UI-first **new Office look** slice (5 Office themes, page-color option, ribbon display options, Fluent MIT icons, redesigned titlebar/ribbon/Backstage/Options) implemented; see §8 and UI-PLAN §9. The independent review corrections remain in §5, the 1:1 parity program/fixed reference protocol in §7 and UI-PLAN §8.
 (themes/tokens, Fluent MIT icons, compact ribbon/QAT/tabs, page canvas,
 Backstage/Start, Options, panes/views, dialogs and status bar; plus the new Office look slice in §8);
 real-app screenshots are in
@@ -38,19 +38,19 @@ Backstage/status icon to the registered craft-ui `AppIcons` set (no new dependen
 | Layout grid / density | 4/8 px base spacing; chrome heights aligned to Word reference: title/QAT 40, tabs 39, ribbon 98, status 22, ruler 20, nav 232; control height 28; page outer margin 28; rounded cards/ribbon (8 px), flat lighter chrome, accent strip for Colorful | `theme::spacing`, `theme::size`; theme unit tests |
 | Typography hierarchy | Inter Regular/SemiBold (craft-ui): caption 11, label 12, body 13, title 14, heading 20, display token 26; strong labels for titles; secondary muted text; all user-facing strings through i18n + vi catalog | `theme::font`, `shell.rs`, `cargo test -p pho-docs-ui-egui` (i18n tests) |
 | Ribbon | Compact Office-style groups: controls on one/two rows (2 rows max; combos + icon buttons or up to 4 stacked icon+label actions), 1 px group dividers, group label caption 11 at the bottom, padding 4/8; icons with tooltip + accessible name; active underlines/toggles; disabled controls dimmed with truthful blocker tooltip; horizontal scroll overflow | `render_ribbon`, `render_ribbon_group`, `render_compact_command`, `render_stacked_command`; `editor-*-{light,dark}.png` |
-| QAT / titlebar | Chrome-coloured 40 px bar with app mark, document name (14 SemiBold), modified caption, compact icon buttons (save/undo/redo per saved QAT), command-search icon, collapse/expand chevron, right-aligned Window menu; bottom divider | `shell.rs` document QAT panel; `editor-home-*.png` |
+| QAT / titlebar | New-look 40 px bar: app mark, AutoSave On/Off pill, compact QAT icons (per saved QAT), document name (14 SemiBold) with Modified/Saved status (kept in compact Read/Focus/Outline/Draft chrome too), centered rounded Search box, local PHO profile pill, Help, Window menu, and caption buttons added right-to-left in Close→Maximize→Minimize order (Close rightmost); accent strip for Colorful | `shell.rs` `show_document`/`caption_buttons`; titlebar/compact tests |
 | Ribbon tabs | File button with icon, tab buttons with hover/selected accent underline (no crude filled text pills), key tips still appended to labels, contextual disabled tabs with reasons | `shell.rs` tabs panel; `editor-*-*.png` |
 | Start / Backstage | Chrome nav rail 232 px with icons + selected accent state; light workspace with centred raised card (max 920 px, 16 px side gutter, 24 px padding, 8 px radius, border + soft shadow); heading/body hierarchy; Start Open/Sample/Blank actions with icons; Backstage pages inside the same card | `page_card`, `nav_button`, `show_root`, `show_backstage`; `start-*`, `backstage-*-*` |
-| Options | Two rows of icon page buttons (enabled/disabled truthful), card surface; Display adds System/Light/Dark appearance preference persisted locally and applied immediately; checkbox/label styling follows theme | `render_options_page`, `state.rs` theme preference; `options-*-*` |
+| Options | Icon page buttons (enabled/disabled truthful), card surface; General holds Office Theme (Use system setting/White/Dark Gray/Black/Colorful) and Never change the document page color, persisted locally and applied immediately; Display summarizes theme/ruler/zoom; checkbox/label styling follows theme | `render_options_page`, `render_theme_controls`, `state.rs` preferences; `options-*-*` |
 | Canvas / paper | Gray workspace from `surface.canvas`; centred paper page (white light / warm white dark) with 4 px radius, 1 px edge, layered soft shadow, 28 px workspace margin; tile raster painted on the page; page stays single-page (no fake page gaps); `Page Width`/`Fit Page` account for 2×`PAGE_MARGIN` so no scrollbars appear at fit; rulers are raised strips with divider/ticks/accent margin markers, vertical ruler consumes width before the horizontal ruler, zero item-spacing + `ruler_layout` align both ruler edges to the page when fit (no 8 px double spacing) | `render_canvas`, `ruler_layout`, `render_ruler`, `preset_zoom`; tests `p5d_preset_zoom_accounts_page_margins_and_rulers`, `p5d_ruler_layout_aligns_page_edges_when_fit`; `editor-*-*`, `panes-rulers-*` |
-| Status bar | 28 px chrome strip, caption 11 text, compact icon-only zoom out/in, slider + percent field, icon presets (Page Width/Fit Page/100%) with tooltips/accessible names, Text mode, Language, AutoSave, Saved/Modified state with detail tooltip, little-page cap warning | `shell.rs` status panel; `editor-*`, `view-text-mode-*` |
+| Status bar | 22 px chrome strip, caption 11 text, status/page/words, compact icon-only zoom out/in, slider + percent field, icon presets (Page Width/Fit Page/100%) with tooltips/accessible names, Text mode, Language, AutoSave, Saved/Modified state with detail tooltip, little-page cap warning | `shell.rs` status panel; `editor-*`, `view-text-mode-*` |
 | Icons / states | Pinned Fluent UI System Icons MIT (120 `UiIcon` mappings / 116 generic 24 px regular SVG assets, commit `acc9fdaa…`, manifest SHA-256 + `LICENSE-MIT` copyright; A8 exception) registered via craft-ui `AppIcons`/`IconSpec::svg` and tinted by theme ink/state; `check-icons.py` gate + negative self-test; hover/pressed/selected/disabled/focus ring/tooltips/AccessKit preserved; no Microsoft logo/brand-mark/font (Segoe)/screenshot | `icons.rs`, `crates/ui-egui/icons/fluent/`, `scripts/check-icons.py`; icon coverage test; all screenshots |
 | Office themes/tokens | All raw colours live only in `theme.rs`; explicit palettes for Use system setting (White/Black by OS), White, Dark Gray, Black, Colorful (+accent strip), pinned craft-ui `ThemeDef`s for component pixels; page/shadow/workspace/hover/pressed/selected/disabled/chip/success tokens; white paper default in Dark Gray/Black to match the Word reference capture; unchecking Never change enables dark tile recolor (tested); saved/apply/repaint; invalid values fall back to System | `theme.rs`, `theme::tests::tokens_resolve_for_all_office_themes_and_page_recolor_option`, `semantic_tokens_meet_wcag_aa_and_primary_aaa_contrast_for_every_theme`, state preference test |
 | Elevation / motion | Cards, dialogs, alerts and menus use raised surfaces + border + shadow from craft-theme/egui; page uses explicit layered shadow; no decorative animation added; motion tokens stay in reduced-motion default (`reduced_motion: true` until an OS/preference reduction signal is wired); dialog button order Primary then Cancel/Close; long labels wrap/ellipsize inside fixed-width cards | `page_card`, craft-ui `Dialog`/`Alert`, `theme::resolve_theme`; `dialog-*-*` |
 
 ## 3. Screens and evidence
 
-All screens in the P5d checklist have light + dark captures from the real app using the cached
+The P5d baseline screens have light + dark captures from the real app using the cached
 LibreOfficeKit bridge (45 named screens × 2 themes = 90 PNGs) in
 [`docs/images/visual-polish/`](images/visual-polish/README.md): Start, editor tabs (Home/Insert/
 Layout/References/Review/View), Backstage (Home/New/Open/Recent/Info/Info-history/Save/Save As/
@@ -58,20 +58,22 @@ Print/Export PDF/Options), Options pages (General/Display/Save/Language/Keyboard
 Proofing/Customize Ribbon/Trust Center; Advanced/Add-ins stay disabled truthful), Find/Replace,
 Command Search, Insert Table/Picture, Word Count, Font/Paragraph, Alert, Unsaved close,
 Recovery draft, Navigation + Styles panes, rulers, Read/Focus/Outline/Draft views, Text mode
-fallback, selection mini toolbar and context menu.
+fallback, selection mini toolbar and context menu. These 90 PNGs predate the UI-first new Office
+look slice (§8); no Office-theme 45×2 recapture is committed yet (X11 WM geometry blocker, §8.1).
 
-Automated checks: `./scripts/security-check.sh` (fmt/clippy/65 UI tests/i18n/raw-colour/C++
+Automated checks: `./scripts/security-check.sh` (fmt/clippy/66 UI tests/i18n/raw-colour/C++
 sandbox + smoke/MSRV/cargo-deny); UI tests include the token contrast test, icon coverage/stable
 key test, preferences roundtrip (including persisted theme) and the existing recovery/recovery
 dialog/disabled-reason tests.
 
 ## 4. Capture method
 
-The app was launched from the working tree on X11 with the cached curated LibreOffice 26.8.3.1
+The P5d baseline app was launched from the working tree on X11 with the cached curated LibreOffice 26.8.3.1
 program/fontconfig (`PHO_DOCS_CORE`, `PHO_DOCS_LO_PROGRAM`, `PHO_DOCS_FONT_CONFIG`,
-`PHO_DOCS_STATE_DIR`); `theme=light|dark` was written to the private state preference file (or
-selected in Options → Display) and each named screen was driven by real UI clicks/keys with a
-local XTest helper and captured with `import -window <client>`. The root Start window was
+`PHO_DOCS_STATE_DIR`); the P5d baseline wrote the legacy `theme=light|dark` preference to the private
+state file and each named screen was driven by real UI clicks/keys with a local XTest helper and
+captured with `import -window <client>`. The current UI-first slice uses the persisted Office theme
+(Options → General / `theme=...`) and awaits the same headless capture at fixed geometry (§8.1). The root Start window was
 captured before unmapping it; the doc viewport was captured as its own client window. No
 screenshot was edited or sourced externally.
 
@@ -98,6 +100,11 @@ screenshot was edited or sourced externally.
   avatars, proprietary fonts (including Segoe Fluent Icons/MDL2) or trademarks are included; the
   only Microsoft-origin assets are generic Fluent UI System Icons SVGs under MIT with full
   license/copyright/manifest/check (A8 exception).
+- Fluent icon approximations are explicit: `SpacingIncrease` uses `text_add_space_before` and
+  `SpacingDecrease` uses `text_add_space_after` (no decrease/remove glyph in the pinned manifest);
+  `FirstLineIndent`/`RightIndent` share `HangingIndent`; planned Draw/Design/Mailings/Help commands
+  borrow Edit/ThemeLight/File/Help. Exact glyphs require a pinned commit, notice/manifest/hash and
+  `check-icons.py` update.
 
 **Independent review corrections (2026-12-21):** the handoff screenshot pack used by the
 independent review came from `5c38f69` (first P5d capture), while the merged P5d source is
@@ -110,7 +117,7 @@ but complex DOCX fidelity/pagination is still unproven (P0.1 corpus now covers b
 lists/tables/sections only; unsupported constructs remain explicitly listed). Draw/Mailings/Help/
 Developer/cloud omissions are scope decisions where recorded, not all accidental defects; missing
 References/Review/contextual workflows are pinned-LOK backend blockers (see BACKEND-DECISION).
-No live Word 365 Windows 11 fixed baseline exists yet (§7).
+The fixed Word 365 Windows 11 reference pack (88 captures) is now supplied untracked (§8.1); matched PHO recapture remains blocked.
 
 ## 6. Detail-level + flow parity audit (expanded P5d request)
 
@@ -120,8 +127,8 @@ logo, screenshot, font, trademark or code is copied, and PHO Docs is not called 
 
 ### 6.1 Detail tokens (measured/implemented)
 
-- **Chrome heights**: title/QAT 40, tabs 34, ribbon 112 (controls 1–2 rows, group caption bottom),
-  status 28, ruler 20, nav 232; control height 28; page workspace margin 28; page card side gutter
+- **Chrome heights**: title/QAT 40, tabs 39, ribbon 98 (controls 1–2 rows, group caption bottom),
+  status 22, ruler 20, nav 232; control height 28; page workspace margin 28; page card side gutter
   16 each; card max width 920, inner padding 24, radius 8, border 1, shadow offset [0,4] blur 14;
   page radius 4; status card shadow none.
 - **Spacing**: 4/8 scale (`XS=4, SM=8, MD=12, XL=24, XXL=32`), 2 px micro gap inside ribbon rows,
@@ -130,16 +137,20 @@ logo, screenshot, font, trademark or code is copied, and PHO Docs is not called 
 - **Typography**: Inter Regular/SemiBold from craft-ui; caption 11, label 12, body 13, title 14,
   heading 20, display token 26; strong title spans; secondary muted; wrapping/ellipsis for card
   copy and command labels.
-- **Icons**: original 24-unit grid lambdas; stroke 1.1–2 px scaled, align/line/rect/circle caps;
-  text glyphs measured and fit to 21/24; consistent optical weight across command, Backstage and
-  status icons; tooltips + AccessKit labels on icon-only controls (including zoom out/in).
+- **Icons**: pinned Fluent UI System Icons MIT generic 24 px SVGs (single-ink tint via theme ink/state,
+  A8 exception) with the documented spacing/indent/planned-command approximations above;
+  tooltips + AccessKit labels on icon-only controls (including zoom out/in).
 - **States**: craft-ui Variant hover/pressed/selected/disabled, theme widget states for
   noninteractive/inactive/hovered/active/open, focus ring `line.focus`, disabled reasons remain
-  visible in tooltips; theme switch calls repaint.
+  visible in tooltips (disabled Styles gallery cards use frame fill + secondary text + truthful
+  reason); theme switch calls repaint.
 - **Borders/radii/elevation/shadow**: card/popup/dialog 8 px, page 4 px, controls 4 px; soft layered
   page shadow; raised card/dialog/menu surfaces; no raw colour outside `theme.rs`.
-- **States/data**: light/dark tokens verified AA ≥4.5 by unit test; invalid `theme` preference falls
-  back System; status zoom presets/autosave/text-mode/language are icon-only with labels/tooltips.
+- **States/data**: Office theme tokens verified AA ≥4.5 and primary-text AAA ≥7 by unit test;
+  invalid `theme` preference falls back System; old preference files missing
+  `never_change_page_color` default to checked (white paper); theme `ThemeDef`s are cached as
+  `LazyLock<Arc<_>>` per theme (no per-frame clone); status zoom presets/autosave/text-mode/language
+  are icon-only with labels/tooltips.
 
 ### 6.2 Flow parity (implemented / existing / blockers)
 
@@ -147,9 +158,9 @@ logo, screenshot, font, trademark or code is copied, and PHO Docs is not called 
 |---|---|---|
 | Start → Backstage full-window → editor | Start/Home root window with File nav rail; doc Backstage replaces chrome with Back; editor returns via Back/Back to document | `start-*`, `backstage-*`, `editor-*` |
 | Ribbon tabs/groups/command order | Home (Clipboard/Font/Paragraph/Styles/Editing/History/Zoom), Insert (Pages/Tables/Illustrations/Links), Layout, References, Review, View per registry order; compact icon groups with truthful disabled placeholders | `editor-*`; registry tests |
-| Ribbon collapse/expand, QAT/contextual | Collapse/expand chevron + icon QAT persisted; contextual tabs disabled until pinned LOK exposes object selection | `editor-*`, options keyboard, registry tests |
+| Ribbon Display Options, QAT/contextual | Fluent ChevronDown menu with persisted Always/Show tabs only/Auto-hide; Show tabs only reveals the ribbon on tab click until a canvas press, Auto-hide follows the pointer over the top/ribbon region; icon QAT persisted; contextual tabs disabled until pinned LOK exposes object selection | `editor-*`, options keyboard, registry tests |
 | Backstage File nav order | Home, New, Open, Recent, Info, Save, Save As, Print, Export PDF, Options; Print preview PDF + Save As/Export path panels | `backstage-*`, `backstage-info-history-*` |
-| Options pages | General, Display (System/Light/Dark, ruler default), Save, Language, Keyboard and QAT, Proofing, Customize Ribbon, Trust Center; Advanced/Add-ins disabled truthful | `options-*-*` |
+| Options pages | General (Office Theme 5 choices, Never change document page color), Display (theme/ruler/zoom summary), Save, Language, Keyboard and QAT, Proofing, Customize Ribbon, Trust Center; Advanced/Add-ins disabled truthful | `options-*-*` |
 | Selection mini toolbar/context menu/Paste options | Shown on LOK nonempty selection + caret; icon+label actions; pointer blocking uses measured actual Area rect (Vietnamese labels included); plain-text Paste options, rich HTML/RTF blocked R3 | `selection-mini-toolbar-*`, `context-menu-*`; p5d mini-toolbar test |
 | Find/Replace, Command Search | Ctrl+F/H bars, Ctrl/Alt+Q search panel with icons, disabled reasons and shortcut metadata | `dialog-find-*`, `dialog-replace-*`, `command-search-*`; tests |
 | Font/Paragraph, Word Count, Insert Table/Picture | Craft-ui dialogs with verified controls, compact icon rows, truthful blockers; Insert Table rows/cols 1..20; picture 10 MiB local path | `dialog-*`; UI/engine tests |
@@ -230,8 +241,9 @@ as blockers/scope, not simulated.
    colours, icon bounds, text metrics, diff/overlay) as evidence; define and approve tolerances
    before calling any pair a pass.
 6. Never claim pixel identity or final 1:1 parity from qualitative pairs, mixed-language
-   screenshots or stale commits. Current blocker: no fixed Word 365 / Windows 11 baseline captured
-   yet; independent review's 6 Word references are mixed resolution/language and are qualitative only.
+   screenshots or stale commits. The fixed 88-capture Word 365 / Windows 11 reference pack is now
+   supplied untracked (§8.1), but PHO recapture at 1920×1032 is still blocked, so comparisons remain
+   qualitative only.
 
 ## 8. UI-first new Office look slice (2026-12-21)
 
@@ -252,36 +264,44 @@ capture.
   `recolor_page_bytes` with test). White/Colorful are unaffected. AA contrast and primary-text AAA
   are unit-tested for every theme and both page-color modes.
 - **Ribbon Display Options:** persisted local modes **Always show ribbon**, **Show tabs only** and
-  **Auto-hide ribbon** (ribbon shows while the pointer is in the top/ribbon region and hides on the
-  canvas; menu remains reachable from the tab row when hidden), with Fluent icon/accessible label
-  and tooltip. Collapse/unpin is truthful (no fake pin state); narrow windows keep tab/chip
-  horizontal scroll and tooltips.
+  **Auto-hide ribbon** with Fluent ChevronDown icon/accessible label/tooltip in the ribbon and
+  fallback tab row. Show tabs only reveals the ribbon on tab click and clears the reveal on a canvas
+  pointer press; Auto-hide shows while the pointer is over the top bar/tabs/ribbon and hides over
+  the canvas; no fake pin/collapse state; narrow windows keep tab/chip horizontal scroll and
+  tooltips.
 - **Fluent UI System Icons (MIT, A8 exception):** 120 `UiIcon` mappings over 116 generic 24 px
   regular SVG files (pinned commit `acc9fdaa…`, MIT copyright notice + full `LICENSE-MIT`), loaded
   through craft-ui `register_app_icons`/`IconSpec::svg` and tinted by theme ink/state tokens. No
   Microsoft logo/brand icon, Segoe font or screenshot is included; `scripts/check-icons.py` gate +
-  negative self-test and `ATTRIBUTION.md`/`NOTICE` record provenance.
-- **New Office look chrome:** title/QAT (46 px, white/gray, accent strip for Colorful) with app
-  mark, green AutoSave On/Off pill, QAT actions, 「Document • Saved」 status, centered rounded
-  Search box, local PHO profile pill, Help, minimize/maximize/close caption controls; tab order
-  `File, Home, Insert, Draw, Design, Layout, References, Mailings, Review, View, Help` with
-  `Comments`, `Editing` (local Read/Edit toggle), `Catch up` and primary `Share` chips rendered at
-  the reference position with truthful disabled reasons (cloud/Share out of scope v1); white
-  rounded ribbon card with thin border, group captions/dividers, Paste-large clipboard group,
-  horizontal Styles cards (Normal/Title/Subtitle/Heading 1/2), Voice/Add-ins/Editor disabled
-  placeholders, compact tabs at narrow width. Backstage/Options/Dialogs/Panes/Views/Status inherit
-  the same token/radius/typography/Fluent-icon language.
+  negative self-test and `ATTRIBUTION.md`/`NOTICE` record provenance. Approximations are documented
+  in `icons.rs` (§5): spacing increase/decrease borrow before/after-spacing glyphs because the pinned
+  manifest has no remove-space glyph.
+- **New Office look chrome:** 40 px title/QAT row (white/gray titles, accent strip for Colorful) with
+  app mark, green AutoSave On/Off pill, QAT actions, document name + Modified/Saved status (kept in
+  compact Read/Focus/Outline/Draft chrome), centered rounded Search box, local PHO profile pill,
+  Help, Window menu, and caption buttons added right-to-left as Close→Maximize→Minimize (Close
+  rightmost); 39 px tab row in order `File, Home, Insert, Draw, Design, Layout, References,
+  Mailings, Review, View, Help` with `Comments`, `Editing` (local Read/Edit toggle), `Catch up` and
+  primary `Share` chips at the reference position with truthful disabled reasons (cloud/Share out of
+  scope v1); 98 px rounded ribbon card with thin border, group captions/dividers, Paste-large
+  clipboard group, horizontal Styles cards (Normal/Title/Subtitle/Heading 1/2; disabled cards use
+  frame fill/secondary text + truthful reason), Voice/Add-ins/Editor disabled placeholders, compact
+  tabs at narrow width. Backstage/Options/Dialogs/Panes/Views/Status inherit the same
+  token/radius/typography/Fluent-icon language. Built-in craft-ui `ThemeDef`s are cached
+  `LazyLock<Arc<_>>` and borrowed per frame.
 - **Known gaps vs references (honest):** OS window rounding/Mica transparency and OS caption
   integration are not implemented (native window frame still OS-provided; no Mica); multi-tone
   color icon variants are not used (Fluent SVGs tint by ink/state), Word account/avatar/Copilot,
   cloud Share/Comments/Catch up, Mail Merge, Macros, Add-ins and cloud dictionaries remain
   omitted/disabled truthfully; Backstage/Options/dialogs implement only the local subset; the
-  fixed matched Word 365/Windows 11 capture baseline is still pending (reference images are
-  untracked and mixed legacy/platform). No pixel-perfect or 1:1 completion claim is made.
-- **Evidence status:** theme/page-color/icon/ribbon changes are covered by 65 headless UI tests;
-  recapturing all 44 states in White/Black at 1920×1032 is still pending (X11 WM geometry blocker,
-  see §8.1). Existing `docs/images/visual-polish/*-light.png`/`*-dark.png` are the P5d baseline and
-  do not show the new themes; no reference image is committed or edited into screenshots.
+  fixed 88-capture Word 365/Windows 11 reference baseline is supplied untracked (§8.1), but matched
+  PHO recapture at 1920×1032 is still pending. No pixel-perfect or 1:1 completion claim is made.
+- **Evidence status:** theme/page-color/icon/ribbon changes are covered by 66 headless UI tests
+  (including old preference-file page-color default, caption order, Show tabs only reveal/canvas
+  clear, and theme-cache assertions); recapturing all 44 states in White/Black at 1920×1032 is still
+  pending (X11 WM geometry blocker, see §8.1). Existing `docs/images/visual-polish/*-light.png`/
+  `*-dark.png` are the P5d baseline and do not show the new themes; no reference image is committed
+  or edited into screenshots.
 
 ### 8.1 Fixed Word baseline now supplied (2026-12-22)
 
@@ -314,3 +334,12 @@ remained 1100×684/1280×684; only a clipped client resize to 1510×909 was obse
 committed PHO evidence remains at 1100×684/1280×684 and `scripts/compare-word-screenshots.py`
 reports `size_mismatch` unless `--allow-resize` is used (qualitative only). Re-capturing all
 44×2 states at 1920×1032 requires a fixed-geometry capture host; no pixel-perfect/1:1 claim is made.
+
+**Review fixes (2026-12-22):** old preference files lacking `never_change_page_color` now default to
+checked (white paper), matching `UiPreferences::default()`/`theme::stored_state`; caption buttons are
+ordered Close rightmost; Show tabs only reveal is set on tab click and cleared on canvas press;
+compact topbar keeps document name and Modified/Saved; disabled Styles gallery cards use disabled
+fill/text + truthful reason; the ribbon display menu uses the Fluent ChevronDown SVG; Options helper
+text and missing vi rows (Ink/Designer/Start Mail Merge/Drawing) are fixed; `theme::root_env` borrows
+cached `Arc<ThemeDef>`s; `PERF`/`DESIGN-POLISH` text and screenshot claims match the committed P5d
+baseline plus documented recapture blocker.

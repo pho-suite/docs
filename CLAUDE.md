@@ -111,8 +111,9 @@ semantic Office theme palettes and 4/8 typography/spacing in `crates/ui-egui/src
 MIT Fluent UI System Icons SVG assets (with license/manifest/check-icons gate; replacing the
 original P5d code-drawn glyphs), compact icon ribbon groups/dividers/bottom labels,
 QAT/titlebar, paper card shadow on gray workspace, card Start/Backstage/Options, icon panes/
-views/dialogs/status, persisted System/Light/Dark theme preference in the existing private state
-file, WCAG AA/AAA contrast tests across the Office themes; the P5d light/dark screenshots remain under
+views/dialogs/status, persisted Office theme (Use system setting/White/Dark Gray/Black/Colorful),
+page-color and ribbon-display preferences in the existing private state file, WCAG AA/AAA contrast
+tests across the Office themes; the P5d light/dark screenshots remain under
 `docs/images/visual-polish/` (new Office-theme 1920×1032 recapture pending due X11 WM geometry) with spec in `docs/DESIGN-POLISH.en/vi.md`; no Microsoft asset/icon/
 font/screenshot copied and no new dependency; merged as PR #31 (`be2cd6d`). The independent
 review (2026-12-21) corrections are integrated: handoff screenshots were from `5c38f69` (stale vs

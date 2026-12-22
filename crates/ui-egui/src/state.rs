@@ -272,7 +272,7 @@ pub(crate) fn load_preferences(state_root: &Path) -> UiPreferences {
     let mut prefs = UiPreferences {
         language: None,
         theme: None,
-        never_change_page_color: false,
+        never_change_page_color: true,
         ribbon_display: RibbonDisplay::Always,
         ruler_default: false,
         autosave: true,
@@ -472,6 +472,10 @@ mod tests {
         assert_eq!(legacy.theme.as_deref(), Some("white"));
         assert_eq!(legacy.ribbon_display, RibbonDisplay::AutoHide);
         assert!(!legacy.never_change_page_color);
+        fs::write(state.join("pho-docs/ui/preferences.txt"), "theme=dark\n").unwrap_or_else(|e| panic!("{e}"));
+        let old_missing_key = load_preferences(&state);
+        assert_eq!(old_missing_key.theme.as_deref(), Some("black"));
+        assert!(old_missing_key.never_change_page_color, "old preference files keep white paper default");
         let mut added = UiPreferences::default();
         assert!(!added.add_qat(CommandId::FontFamily), "combo/list commands cannot be QAT actions");
         assert!(added.add_qat(CommandId::Italic));

@@ -375,7 +375,7 @@
 	Colorful	Nhiều màu
 	Never change the document page color	Không bao giờ đổi màu trang tài liệu
 	The Office theme is saved locally and applied immediately; Use system setting follows the desktop light/dark mode (White or Black).	Giao diện Office được lưu cục bộ và áp dụng ngay; Dùng cài đặt hệ thống theo chế độ sáng/tối của máy tính (Trắng hoặc Đen).
-	Dark Gray and Black recolor document pages to match the theme by default; this option keeps paper white. It has no effect on White or Colorful.	Xám đậm và Đen đổi màu trang tài liệu theo giao diện mặc định; tùy chọn này giữ giấy màu trắng. Không ảnh hưởng tới Trắng hay Nhiều màu.
+	White paper is kept by default in Dark Gray and Black; unchecking this option recolors document pages to match the theme. It has no effect on White or Colorful.	Giấy trắng được giữ mặc định ở Xám đậm và Đen; bỏ tick tùy chọn này sẽ đổi màu trang tài liệu theo giao diện. Không ảnh hưởng tới Trắng hay Nhiều màu.
 	Current Office theme: {theme}	Giao diện Office hiện tại: {theme}
 	Local profile placeholder (no account or cloud)	Hồ sơ cục bộ thay thế (không tài khoản hay đám mây)
 	Local profile placeholder (no account or cloud); change the theme and page color in Options > General.	Hồ sơ cục bộ thay thế (không tài khoản hay đám mây); đổi giao diện và màu trang trong Tùy chọn > Chung.
@@ -408,3 +408,7 @@
 	Voice	Giọng nói
 	Editor	Trình soạn
 	Dictate	Đọc chính tả
+	Ink	Mực
+	Designer	Trình thiết kế
+	Start Mail Merge	Bắt đầu trộn thư
+	Drawing	Vẽ

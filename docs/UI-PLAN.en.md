@@ -538,9 +538,11 @@ any surfaced placeholder command is disabled with a P4c/out-of-scope reason.
 - **P5d visual polish (done):** clean-room design system in [DESIGN-POLISH.en.md](DESIGN-POLISH.en.md)
   and P5d light/dark baseline screenshots in [docs/images/visual-polish](images/visual-polish/README.md) (new Office-theme 1920×1032 recapture pending):
   semantic light/dark tokens + WCAG AA text-contrast unit test, 4/8 spacing/typography scale,
-  original code-drawn vector icons for all commands/Backstage/status, compact Office-style
+  original code-drawn vector icons for all commands/Backstage/status (UI-first slice later
+  replaces them with pinned MIT Fluent SVGs), compact Office-style
   ribbon groups/dividers/bottom labels, QAT/titlebar, page card/shadow/workspace/rulers, card
-  Start/Backstage/Options, icon panes/views/dialogs/status, persisted System/Light/Dark choice.
+  Start/Backstage/Options, icon panes/views/dialogs/status, persisted Office theme/page-color/
+  ribbon-display choice (expanded by the UI-first slice in §9).
   No Microsoft asset/icon/font/screenshot copied; remaining visual gaps (Office overflow,
   floating command search, page gaps feature, OS titlebar, reduced-motion preference, manual
   a11y/3-OS QA) are recorded in DESIGN-POLISH §5 and remain P5c/follow-up.
@@ -703,13 +705,14 @@ is copied or shipped.
 - **Scope exclusions:** cloud/Share/account/OneDrive/SharePoint/Copilot, Mail Merge, Macros/VBA and
   Add-ins remain disabled/omitted truthfully (v1 decision); backend worker prototype is paused; no
   native picker/rich clipboard/CI workflow change; P0 legal/TDF blockers remain deferred.
-- **Remaining gaps (truthful):** fixed matched Word 365/Windows 11 capture baseline still pending;
+- **Remaining gaps (truthful):** the fixed 88-capture Word 365/Windows 11 reference pack is
+  supplied untracked (§9/§8.1 DESIGN-POLISH) but matching PHO recapture is still pending;
   OS window rounding/Mica and native caption integration not implemented; Fluent icons are
   single-ink tinted SVGs (no multi-tone color variants); command search stays a top panel; Backstage/
   Options/dialogs cover the local subset only. No pixel-perfect/1:1 completion claim.
 - **Evidence/tests:** UI unit tests (theme palettes/page recolor/contrast AA+AAA/preferences/ribbon
-  display/icon coverage) 65 tests; `scripts/ui-check.sh` now runs `check-icons.py` + negative self-
-  test; new Office-theme screenshot recapture at 1920×1032 is pending (see DESIGN-POLISH §8.1);
+  display/reveal/icon coverage) 66 tests; `scripts/ui-check.sh` runs `check-icons.py` + negative
+  self-test; new Office-theme screenshot recapture at 1920×1032 is pending (see DESIGN-POLISH §8.1);
   existing P5d light/dark screenshots remain the baseline under `docs/images/visual-polish/`.
 
 
