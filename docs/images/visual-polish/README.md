@@ -7,13 +7,13 @@
 > `docs/DESIGN-POLISH.en.md` §8.1); no new-theme screenshots are committed yet. Earlier note
 > about a 2026-12-21 White/Black recapture is superseded by this baseline status.
 >
-> **Live UI-first captures (2026-12-22):** [`live/`](live/) contains uncropped app captures from
-> the current shell (`live-white-editor.png`, `live-white-start.png`, `live-black-editor.png`,
-> `live-black-start.png`; document 1100×684, Start 1280×684 due X11 WM placement limits) plus
-> review captures `live-white-options.png`, `live-white-find.png` and `live-white-replace.png`
-> from the modal Options dialog, docked Find Navigation pane and Replace dialog. They are live
-> verification evidence, not the 1920×1032 fixed-geometry comparison set, and contain no Microsoft
-> reference assets.
+> **Live UI-first captures (2026-12-22, updated):** [`live/`](live/) contains exact **1920×1032**
+> captures from the running app via `scripts/capture-live-window.py` (XComposite, no input
+> automation): `live-white-editor.png`, `live-white-start.png`, `live-black-editor.png`,
+> `live-black-start.png`, `live-white-options.png`, `live-white-find.png`,
+> `live-white-replace.png`, `live-white-font.png`, `live-white-paragraph.png`. The shell now uses
+> an integrated single app titlebar (drag/resize zones). They are live verification evidence, not
+> a full 44×2 fixed-geometry comparison set, and contain no Microsoft reference assets.
 
 
 Original screenshots of the running PHO Docs desktop app for P5d visual polish. Every screen is captured in **light and dark** themes: `<screen>-light.png` and `<screen>-dark.png` (45 screens × 2 = 90 PNG files).

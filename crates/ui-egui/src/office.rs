@@ -45,13 +45,23 @@ pub(crate) fn caption_buttons(ui: &mut Ui, tokens: theme::Tokens) {
 /// Word-style AutoSave toggle pill (local recovery-draft autosave; no cloud claim).
 pub(crate) fn auto_save_pill(ui: &mut Ui, tokens: theme::Tokens, enabled: bool) -> bool {
     let label = if enabled { crate::i18n::t("AutoSave On") } else { crate::i18n::t("AutoSave Off") };
-    let button =
-        egui::Button::new(RichText::new(label).size(theme::font::CAPTION).color(if enabled { tokens.on_success } else { tokens.text_secondary }))
-            .fill(if enabled { tokens.success } else { tokens.raised })
-            .stroke(egui::Stroke::new(1.0, if enabled { tokens.success } else { tokens.border }))
-            .corner_radius(12.0)
-            .min_size(egui::vec2(92.0, 24.0));
-    let response = ui.add(button);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(118.0, 24.0), egui::Sense::click());
+    let fill = tokens.raised;
+    let stroke = tokens.border;
+    ui.painter().rect_filled(rect, 12.0, fill);
+    ui.painter().rect_stroke(rect, 12.0, egui::Stroke::new(1.0, stroke), egui::StrokeKind::Inside);
+    let track = egui::Rect::from_min_size(egui::pos2(rect.left() + 8.0, rect.center().y - 6.0), egui::vec2(26.0, 12.0));
+    ui.painter().rect_filled(track, 6.0, if enabled { tokens.success } else { tokens.divider });
+    let knob_x = if enabled { track.right() - 6.0 } else { track.left() + 6.0 };
+    ui.painter().circle_filled(egui::pos2(knob_x, track.center().y), 4.5, if enabled { tokens.on_success } else { tokens.raised });
+    ui.painter().text(
+        egui::pos2(rect.left() + 40.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(theme::font::CAPTION),
+        tokens.text_primary,
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.to_owned()));
     let clicked = response.clicked();
     response.on_hover_text(format!("{} — {}", label, crate::i18n::t("Local recovery-draft autosave (no cloud AutoSave)")));
     clicked
@@ -123,7 +133,7 @@ pub(crate) fn ribbon_group_with_launcher(
 ) -> bool {
     let mut clicked = false;
     ui.vertical(|ui| {
-        ui.set_min_height((theme::size::RIBBON - 12.0).max(24.0));
+        ui.set_min_height((theme::size::RIBBON - 8.0).max(24.0));
         add(ui);
         let group_width = ui.min_rect().width().max(40.0);
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
@@ -207,9 +217,10 @@ pub(crate) fn options_dialog(
     let mut closed = false;
     let mut chosen_nav: Option<usize> = None;
     let mut cancel_pressed = false;
+    let body_height = (ui.ctx().input(|input| input.viewport_rect().height()) - 230.0).clamp(380.0, 640.0);
     let shown = dialog_shell(ui, title, open, 820.0, |ui| {
         ui.horizontal(|ui| {
-            ui.set_min_height(500.0);
+            ui.set_min_height(body_height);
             ui.vertical(|ui| {
                 ui.set_width(160.0);
                 for (index, (label, enabled, tooltip)) in nav.iter().enumerate() {
@@ -239,10 +250,13 @@ pub(crate) fn options_dialog(
             ui.separator();
             ui.vertical(|ui| {
                 ui.set_min_width(620.0);
-                egui::ScrollArea::vertical().id_salt("pho-docs-office-options-scroll").max_height(500.0).auto_shrink([false, false]).show(ui, |ui| {
-                    body(ui);
-                    ui.add_space(theme::spacing::SM);
-                });
+                egui::ScrollArea::vertical().id_salt("pho-docs-office-options-scroll").max_height(body_height).auto_shrink([false, false]).show(
+                    ui,
+                    |ui| {
+                        body(ui);
+                        ui.add_space(theme::spacing::SM);
+                    },
+                );
             });
         });
         ui.separator();
@@ -432,4 +446,261 @@ pub(crate) fn rail_item_stacked(
     shown.response.on_hover_text(tooltip);
     let _ = tokens;
     clicked
+}
+
+/// Section heading used by Options and settings-like panes.
+pub(crate) fn section_heading(ui: &mut Ui, tokens: theme::Tokens, label: &str) {
+    ui.label(RichText::new(label).strong().size(theme::font::LABEL).color(tokens.text_primary));
+}
+
+/// A disabled checkbox with a truthful reason tooltip (placeholders and non-configurable options).
+pub(crate) fn disabled_checkbox(ui: &mut Ui, checked: bool, label: &str, reason: &str) {
+    let shown = ui.add_enabled_ui(false, |ui| {
+        pho_ui::choice::Checkbox::new(Bind::given(checked)).label(label.to_owned()).id_salt(("pho-docs-disabled-option", label)).show(ui)
+    });
+    shown.response.on_hover_text(reason);
+}
+
+/// Action requested by a press/drag/double-click on an integrated titlebar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TitleBarAction {
+    None,
+    Drag,
+    ToggleMaximize,
+}
+
+fn titlebar_pointer_on_control(ui: &Ui, rect: egui::Rect) -> bool {
+    let Some(pos) = ui.input(|input| input.pointer.press_origin().or(input.pointer.interact_pos())) else { return false };
+    ui.ctx().interactive_rects_last_pass().into_iter().any(|other| other != rect && rect.contains_rect(other) && other.contains(pos))
+}
+
+/// Registers the titlebar drag/double-click region; controls added afterwards stay clickable on top.
+pub(crate) fn titlebar_action(ui: &mut Ui, rect: egui::Rect, id_salt: &'static str) -> TitleBarAction {
+    let response = ui.interact(rect, ui.make_persistent_id(("pho-docs-titlebar", id_salt)), egui::Sense::click_and_drag());
+    if titlebar_pointer_on_control(ui, rect) {
+        return TitleBarAction::None;
+    }
+    if response.drag_started_by(egui::PointerButton::Primary) {
+        TitleBarAction::Drag
+    } else if response.double_clicked_by(egui::PointerButton::Primary) {
+        TitleBarAction::ToggleMaximize
+    } else {
+        TitleBarAction::None
+    }
+}
+
+/// Sends the requested integrated-titlebar command to the root or a document viewport.
+pub(crate) fn apply_titlebar_action(ctx: &egui::Context, viewport: Option<egui::ViewportId>, action: TitleBarAction, maximized: bool) {
+    let command = match action {
+        TitleBarAction::None => return,
+        TitleBarAction::Drag => egui::ViewportCommand::StartDrag,
+        TitleBarAction::ToggleMaximize => egui::ViewportCommand::Maximized(!maximized),
+    };
+    match viewport {
+        Some(viewport) => ctx.send_viewport_cmd_to(viewport, command),
+        None => ctx.send_viewport_cmd(command),
+    }
+}
+
+/// Resize direction for a pointer position on a window's outer edge/corner band.
+pub(crate) fn resize_direction_at(pos: egui::Pos2, rect: egui::Rect, grip: f32) -> Option<egui::ResizeDirection> {
+    if !rect.contains(pos) {
+        return None;
+    }
+    let left = pos.x <= rect.left() + grip;
+    let right = pos.x >= rect.right() - grip;
+    let top = pos.y <= rect.top() + grip;
+    let bottom = pos.y >= rect.bottom() - grip;
+    match (left, right, top, bottom) {
+        (true, _, true, _) => Some(egui::ResizeDirection::NorthWest),
+        (_, true, true, _) => Some(egui::ResizeDirection::NorthEast),
+        (true, _, _, true) => Some(egui::ResizeDirection::SouthWest),
+        (_, true, _, true) => Some(egui::ResizeDirection::SouthEast),
+        (true, _, _, _) => Some(egui::ResizeDirection::West),
+        (_, true, _, _) => Some(egui::ResizeDirection::East),
+        (_, _, true, _) => Some(egui::ResizeDirection::North),
+        (_, _, _, true) => Some(egui::ResizeDirection::South),
+        _ => None,
+    }
+}
+
+/// Invisible 5 px edge/corner hit zones for an integrated (decoration-less) viewport.
+pub(crate) fn resize_zones(ctx: &egui::Context, viewport: Option<egui::ViewportId>, name: &'static str, integrated: bool) {
+    if !integrated {
+        return;
+    }
+    egui::Area::new(egui::Id::unique(("pho-docs-resize-area", name))).order(egui::Order::Foreground).fixed_pos(egui::Pos2::ZERO).show(ctx, |ui| {
+        let rect = ctx.input(|input| input.viewport_rect());
+        let grip = 5.0;
+        let strips = [
+            (
+                egui::Rect::from_min_max(egui::pos2(rect.left(), rect.top() + grip), egui::pos2(rect.left() + grip, rect.bottom() - grip)),
+                egui::ResizeDirection::West,
+                egui::CursorIcon::ResizeHorizontal,
+            ),
+            (
+                egui::Rect::from_min_max(egui::pos2(rect.right() - grip, rect.top() + grip), egui::pos2(rect.right(), rect.bottom() - grip)),
+                egui::ResizeDirection::East,
+                egui::CursorIcon::ResizeHorizontal,
+            ),
+            (
+                egui::Rect::from_min_max(egui::pos2(rect.left() + grip, rect.top()), egui::pos2(rect.right() - grip, rect.top() + grip)),
+                egui::ResizeDirection::North,
+                egui::CursorIcon::ResizeVertical,
+            ),
+            (
+                egui::Rect::from_min_max(egui::pos2(rect.left() + grip, rect.bottom() - grip), egui::pos2(rect.right() - grip, rect.bottom())),
+                egui::ResizeDirection::South,
+                egui::CursorIcon::ResizeVertical,
+            ),
+            (
+                egui::Rect::from_min_max(rect.left_top(), egui::pos2(rect.left() + grip, rect.top() + grip)),
+                egui::ResizeDirection::NorthWest,
+                egui::CursorIcon::ResizeNwSe,
+            ),
+            (
+                egui::Rect::from_min_max(egui::pos2(rect.right() - grip, rect.top()), egui::pos2(rect.right(), rect.top() + grip)),
+                egui::ResizeDirection::NorthEast,
+                egui::CursorIcon::ResizeNeSw,
+            ),
+            (
+                egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - grip), egui::pos2(rect.left() + grip, rect.bottom())),
+                egui::ResizeDirection::SouthWest,
+                egui::CursorIcon::ResizeNeSw,
+            ),
+            (
+                egui::Rect::from_min_max(egui::pos2(rect.right() - grip, rect.bottom() - grip), rect.right_bottom()),
+                egui::ResizeDirection::SouthEast,
+                egui::CursorIcon::ResizeNwSe,
+            ),
+        ];
+        for (index, (strip, direction, cursor)) in strips.into_iter().enumerate() {
+            if strip.width() <= 0.0 || strip.height() <= 0.0 {
+                continue;
+            }
+            let response = ui.interact(strip, ui.make_persistent_id(("pho-docs-resize", name, index)), egui::Sense::click_and_drag());
+            if response.hovered() {
+                let _ = ui.input(|input| input.pointer.hover_pos()).and_then(|pos| resize_direction_at(pos, rect, grip));
+                ctx.set_cursor_icon(cursor);
+            }
+            if response.drag_started_by(egui::PointerButton::Primary) {
+                let command = egui::ViewportCommand::BeginResize(direction);
+                match viewport {
+                    Some(viewport) => ctx.send_viewport_cmd_to(viewport, command),
+                    None => ctx.send_viewport_cmd(command),
+                }
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, ViewportCommand, ViewportId};
+
+    fn pointer(pos: Pos2, pressed: bool) -> Event {
+        Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }
+    }
+
+    fn run(ctx: &egui::Context, events: Vec<Event>, time: f64, mut body: impl FnMut(&mut Ui)) -> egui::FullOutput {
+        let input =
+            RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 500.0))), events, time: Some(time), ..Default::default() };
+        ctx.run_ui(input, |ui| body(ui))
+    }
+
+    fn commands(output: &egui::FullOutput) -> Vec<ViewportCommand> {
+        output.viewport_output.get(&ViewportId::ROOT).map(|viewport| viewport.commands.clone()).unwrap_or_default()
+    }
+
+    #[test]
+    fn resize_direction_at_maps_edges_corners_and_centre() {
+        let rect = Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(300.0, 200.0));
+        assert_eq!(resize_direction_at(egui::pos2(10.0, 120.0), rect, 5.0), Some(egui::ResizeDirection::West));
+        assert_eq!(resize_direction_at(egui::pos2(310.0, 120.0), rect, 5.0), Some(egui::ResizeDirection::East));
+        assert_eq!(resize_direction_at(egui::pos2(160.0, 20.0), rect, 5.0), Some(egui::ResizeDirection::North));
+        assert_eq!(resize_direction_at(egui::pos2(160.0, 220.0), rect, 5.0), Some(egui::ResizeDirection::South));
+        assert_eq!(resize_direction_at(egui::pos2(10.0, 20.0), rect, 5.0), Some(egui::ResizeDirection::NorthWest));
+        assert_eq!(resize_direction_at(egui::pos2(310.0, 20.0), rect, 5.0), Some(egui::ResizeDirection::NorthEast));
+        assert_eq!(resize_direction_at(egui::pos2(10.0, 220.0), rect, 5.0), Some(egui::ResizeDirection::SouthWest));
+        assert_eq!(resize_direction_at(egui::pos2(310.0, 220.0), rect, 5.0), Some(egui::ResizeDirection::SouthEast));
+        assert_eq!(resize_direction_at(egui::pos2(160.0, 120.0), rect, 5.0), None);
+        assert_eq!(resize_direction_at(egui::pos2(0.0, 0.0), rect, 5.0), None);
+    }
+
+    #[test]
+    fn integrated_titlebar_drags_and_maximizes_but_controls_do_not_drag() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(egui::FontDefinitions::empty());
+        let title = Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 40.0));
+        let control = Rect::from_min_max(egui::pos2(720.0, 8.0), egui::pos2(790.0, 32.0));
+        let mut control_clicks = 0;
+        let body = |ctx: &egui::Context, events: Vec<Event>, time: f64, control_clicks: &mut i32| {
+            let mut output = run(ctx, events, time, |ui| {
+                let action = titlebar_action(ui, title, "test");
+                apply_titlebar_action(ui.ctx(), None, action, false);
+                let response = ui.interact(control, ui.make_persistent_id("titlebar-control"), egui::Sense::click());
+                if response.clicked() {
+                    *control_clicks += 1;
+                }
+            });
+            output.textures_delta.clear();
+            output
+        };
+        let empty = egui::pos2(300.0, 20.0);
+        let _ = body(&ctx, vec![Event::PointerMoved(empty)], 0.10, &mut control_clicks);
+        let _ = body(&ctx, vec![pointer(empty, true)], 0.20, &mut control_clicks);
+        let dragged = body(&ctx, vec![Event::PointerMoved(egui::pos2(340.0, 20.0))], 0.30, &mut control_clicks);
+        assert!(commands(&dragged).contains(&ViewportCommand::StartDrag), "titlebar drag hands move to the OS: {:?}", commands(&dragged));
+        let _ = body(&ctx, vec![pointer(egui::pos2(340.0, 20.0), false)], 0.40, &mut control_clicks);
+
+        let mut maximized = false;
+        for (index, time) in [(0, 0.60), (1, 0.66), (2, 0.70), (3, 0.76)] {
+            let pressed = index % 2 == 0;
+            let output = body(&ctx, vec![pointer(empty, pressed)], time, &mut control_clicks);
+            maximized |= commands(&output).contains(&ViewportCommand::Maximized(true));
+        }
+        assert!(maximized, "double-clicking the titlebar toggles maximize");
+
+        let output = body(&ctx, vec![pointer(control.center(), false)], 0.90, &mut control_clicks);
+        assert!(!commands(&output).contains(&ViewportCommand::StartDrag));
+        let _ = body(&ctx, vec![Event::PointerMoved(control.center())], 1.0, &mut control_clicks);
+        let _ = body(&ctx, vec![pointer(control.center(), true)], 1.1, &mut control_clicks);
+        let _ = body(&ctx, vec![pointer(control.center(), false)], 1.2, &mut control_clicks);
+        assert_eq!(control_clicks, 1, "caption control receives its click");
+        let _ = body(&ctx, vec![Event::PointerMoved(control.center()), pointer(control.center(), true)], 1.3, &mut control_clicks);
+        let output = body(&ctx, vec![Event::PointerMoved(egui::pos2(700.0, 20.0))], 1.4, &mut control_clicks);
+        assert!(!commands(&output).contains(&ViewportCommand::StartDrag), "dragging from a caption control never moves the window");
+    }
+
+    #[test]
+    fn integrated_resize_edge_requests_begin_resize() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(egui::FontDefinitions::empty());
+        let body = |events: Vec<Event>, time: f64| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 500.0))),
+                events,
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let _ = ui;
+                resize_zones(ui.ctx(), None, "edge-test", true);
+            });
+            output.textures_delta.clear();
+            output
+        };
+        let edge = egui::pos2(2.0, 250.0);
+        let _ = body(vec![], 0.05);
+        let _ = body(vec![Event::PointerMoved(edge)], 0.1);
+        let press = body(vec![pointer(edge, true)], 0.2);
+        let moved = body(vec![Event::PointerMoved(egui::pos2(10.0, 250.0))], 0.3);
+        let found = commands(&press)
+            .iter()
+            .chain(commands(&moved).iter())
+            .any(|command| matches!(command, ViewportCommand::BeginResize(egui::ResizeDirection::West)));
+        assert!(found, "left edge press/drag requests west resize: {:?} {:?}", commands(&press), commands(&moved));
+        let _ = body(vec![pointer(egui::pos2(10.0, 250.0), false)], 0.4);
+    }
 }

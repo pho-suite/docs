@@ -44,7 +44,7 @@ impl OptionsPage {
             Self::Display => crate::i18n::t("Display"),
             Self::Save => crate::i18n::t("Save"),
             Self::Language => crate::i18n::t("Language"),
-            Self::Keyboard => crate::i18n::t("Keyboard and QAT"),
+            Self::Keyboard => crate::i18n::t("Quick Access Toolbar"),
             Self::Proofing => crate::i18n::t("Proofing"),
             Self::Advanced => crate::i18n::t("Advanced"),
             Self::CustomizeRibbon => crate::i18n::t("Customize Ribbon"),

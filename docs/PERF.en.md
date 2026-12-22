@@ -103,11 +103,12 @@ recolor option and Fluent UI System Icons MIT SVGs. No Office-theme screenshot r
 yet (existing 90 PNGs are the P5d baseline; blocker in DESIGN-POLISH §8.1). Unit test
 `theme::tests::semantic_tokens_meet_wcag_aa_and_primary_aaa_contrast_for_every_theme` verifies AA
 ≥ 4.5 and primary-text AAA ≥ 7 contrast for every theme (plus page-recolor/apply tests); raw-colour
-guard remains only in `theme.rs`. 66 UI unit tests pass headless (0.53 s on the same host as the P5a
+guard remains only in `theme.rs`. 69 UI unit tests pass headless (0.53 s on the same host as the P5a
 baseline). Visual evidence: committed `docs/images/visual-polish/` is the P5d light/dark 90-screen
-baseline (not the new Office themes); no White/Black Office-theme 45×2 recapture or Dark Gray/Colorful
-screens are committed yet (`DESIGN-POLISH` §8.1 X11 WM geometry blocker). No new timing/frame/RSS
-budget is claimed and release/3-OS visual/perf re-measure remains P5c.
+baseline plus nine exact 1920×1032 live captures in `docs/images/visual-polish/live/` (White/Black
+editor/Start and White Options/Find/Replace/Font/Paragraph via `scripts/capture-live-window.py`);
+full 44×2 recapture and Dark Gray/Colorful screens remain follow-up. No new timing/frame/RSS budget
+is claimed and release/3-OS visual/perf re-measure remains P5c.
 
 ## 7. P0.1 fidelity corpus baseline (2026-12-21)
 
@@ -125,7 +126,7 @@ budget is claimed and release/3-OS visual/perf re-measure remains P5c.
   encrypted/macro files are listed in manifest `unsupported_constructs`; matching PHO recapture at the
   1920×1032 Word reference client size and release-build perf budgets remain P1.9/P2.7. CI workflow wiring is R3 deferred.
 
-## 8. UI-first new Office look baseline (2026-12-21)
+## 8. UI-first new Office look baseline (2026-12-21; live-parity update 2026-12-22)
 
-- UI unit tests: **66 passed** (adds Office theme palettes/page recolor/AA+AAA contrast, theme preference/apply, ribbon display modes/reveal, caption order, old preference-file default, Fluent icon coverage); `scripts/ui-check.sh` passes with `check-icons.py` (120 mappings / 116 SVGs, pinned commit + MIT license + hashes) and its negative self-test.
-- Fluent icon asset footprint: ~540 KB for 116 SVG files + manifest/license/notice; no new dependency; SVG rendering uses the existing pinned craft-ui/craft-svg stack. No new startup/tile performance measurement is claimed here; P5d baseline plus four live UI-first captures (`docs/images/visual-polish/live/`, 1100×684/1280×684; 1920×1032 recapture still blocked) are committed; app smoke/recapture status is recorded in DESIGN-POLISH §8/README.
+- UI unit tests: **69 passed** (adds integrated titlebar drag/double-click/resize-edge tests) (adds Office theme palettes/page recolor/AA+AAA contrast, theme preference/apply, ribbon display modes/reveal, caption order, old preference-file default, Fluent icon coverage); `scripts/ui-check.sh` passes with `check-icons.py` (120 mappings / 116 SVGs, pinned commit + MIT license + hashes) and its negative self-test.
+- Fluent icon asset footprint: ~540 KB for 116 SVG files + manifest/license/notice; no new dependency; SVG rendering uses the existing pinned craft-ui/craft-svg stack. No new startup/tile performance measurement is claimed here; P5d baseline plus nine exact 1920×1032 live UI-first captures (`docs/images/visual-polish/live/`, via `scripts/capture-live-window.py` XComposite) are committed; full 44×2 recapture remains follow-up. App smoke/recapture status is recorded in DESIGN-POLISH §8/§9/README.

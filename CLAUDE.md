@@ -115,10 +115,14 @@ views/dialogs/status, persisted Office theme (Use system setting/White/Dark Gray
 page-color and ribbon-display preferences in the existing private state file, WCAG AA/AAA contrast
 tests across the Office themes; document-independent reusable Office chrome lives in
 `crates/ui-egui/src/office.rs` (titlebar/ribbon/Backstage/Options modal/Navigation pane/status
-components for later Sheets/Presentations), with modal Options, docked Navigation-pane Find,
-separate Replace/Font/Paragraph dialogs and live White/Black captures in
-`docs/images/visual-polish/live/`; the P5d light/dark screenshots remain under
-`docs/images/visual-polish/` (new Office-theme 1920×1032 recapture pending due X11 WM geometry) with spec in `docs/DESIGN-POLISH.en/vi.md`; no Microsoft asset/icon/
+components for later Sheets/Presentations), with modal Options, docked 270 px Navigation-pane Find,
+separate Replace/Font/Paragraph dialogs; the shell now defaults to an integrated single app
+titlebar (`TitleBarPref::Integrated`) with drag/double-click/edge-resize zones while keeping
+macOS Inset/tiling-native policy; `scripts/capture-live-window.py` (XComposite) plus
+`PHO_DOCS_WINDOW_SIZE`/`PHO_DOCS_CAPTURE_STATE` produce exact 1920×1032 live captures in
+`docs/images/visual-polish/live/` (white/black editor/start plus Options/Find/Replace/Font/
+Paragraph); the P5d light/dark screenshots remain under `docs/images/visual-polish/` with spec in
+`docs/DESIGN-POLISH.en/vi.md` §8/§9; no Microsoft asset/icon/
 font/screenshot copied and no new dependency; merged as PR #31 (`be2cd6d`). The independent
 review (2026-12-21) corrections are integrated: handoff screenshots were from `5c38f69` (stale vs
 `be2cd6d` recapture), workspace tests 103 (61 UI), Recent/Pinned exist, basic 4-format smoke is

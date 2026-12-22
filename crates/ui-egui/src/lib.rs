@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use egui::Ui;
 use pho_window::Prefix;
@@ -26,24 +26,55 @@ pub use handoff::{HandoffServer, PreparedHandoff, prepare_handoff};
 
 /// The craft-window prefix for the per-app title bar override (`PHO_DOCS_TITLEBAR`).
 pub fn decide_frame() -> Decision {
-    // Keep OS decorations in P1: the shell does not yet draw craft-ui caption buttons/drag regions,
-    // so an integrated frame would leave the window unmovable/unclosable. PHO_DOCS_TITLEBAR can
-    // explicitly force `app`/`system`; drawing captions is follow-up P1/P3 work.
-    policy::decide_for(Prefix::new("PHO_DOCS"), Backend::from_env(), TitleBarPref::System)
+    // The shell draws its own title bar, caption buttons, drag region and resize edges. Platform
+    // policy keeps macOS `Frame::Inset` traffic lights and native frames on tiling compositors;
+    // `PHO_DOCS_TITLEBAR=system` remains the explicit escape hatch.
+    policy::decide_for(Prefix::new("PHO_DOCS"), Backend::from_env(), TitleBarPref::Integrated)
+}
+
+/// Cached frame decision for document viewports and titlebar helpers.
+pub(crate) fn window_frame() -> &'static policy::Frame {
+    static FRAME: LazyLock<policy::Frame> = LazyLock::new(|| decide_frame().frame);
+    &FRAME
+}
+
+pub(crate) fn apply_window_frame(builder: egui::ViewportBuilder) -> egui::ViewportBuilder {
+    policy::apply(builder, window_frame())
+}
+
+pub(crate) fn integrated_frame() -> bool {
+    matches!(window_frame(), policy::Frame::Integrated(_))
+}
+
+pub(crate) fn shows_app_captions() -> bool {
+    matches!(window_frame(), policy::Frame::Integrated(_))
+}
+
+pub(crate) fn titlebar_leading_inset() -> f32 {
+    match window_frame() {
+        policy::Frame::Inset(inset) => inset.leading,
+        _ => 0.0,
+    }
+}
+
+fn window_size_override() -> Option<[f32; 2]> {
+    std::env::var("PHO_DOCS_WINDOW_SIZE").ok().and_then(|value| {
+        let (width, height) = value.split_once('x')?;
+        let width: f32 = width.parse().ok()?;
+        let height: f32 = height.parse().ok()?;
+        (width.is_finite() && height.is_finite() && width >= 640.0 && height >= 480.0 && width <= 7680.0 && height <= 4320.0)
+            .then_some([width, height])
+    })
 }
 
 /// Optional fixed reference-capture window size (`PHO_DOCS_WINDOW_SIZE=1920x1032`).
 pub(crate) fn window_size(default: [f32; 2]) -> [f32; 2] {
-    std::env::var("PHO_DOCS_WINDOW_SIZE")
-        .ok()
-        .and_then(|value| {
-            let (width, height) = value.split_once('x')?;
-            let width: f32 = width.parse().ok()?;
-            let height: f32 = height.parse().ok()?;
-            (width.is_finite() && height.is_finite() && width >= 640.0 && height >= 480.0 && width <= 7680.0 && height <= 4320.0)
-                .then_some([width, height])
-        })
-        .unwrap_or(default)
+    window_size_override().unwrap_or(default)
+}
+
+/// Disable eframe's monitor-size clamp when an explicit reference capture size is requested.
+pub(crate) fn clamp_window_to_monitor() -> bool {
+    window_size_override().is_none()
 }
 
 /// Applies the A7 frame policy to the root viewport builder.
@@ -52,7 +83,8 @@ pub fn viewport(decision: &Decision) -> egui::ViewportBuilder {
         .with_app_id(APP_ID)
         .with_title("PHO Docs")
         .with_inner_size(window_size([1280.0, 820.0]))
-        .with_min_inner_size([900.0, 600.0]);
+        .with_min_inner_size([900.0, 600.0])
+        .with_clamp_size_to_monitor_size(clamp_window_to_monitor());
     policy::apply(builder, &decision.frame)
 }
 

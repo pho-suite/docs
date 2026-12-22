@@ -4,7 +4,6 @@
 	Save	Lưu
 	Save As	Lưu thành
 	Export PDF	Xuất PDF
-	Ready	Sẵn sàng
 	Page {page} of {count}	Trang {page}/{count}
 	Language	Ngôn ngữ
 	English	Tiếng Anh
@@ -54,8 +53,6 @@
 	Zoom in	Phóng to
 	Zoom out	Thu nhỏ
 	Back	Quay lại
-	Back to document	Quay lại tài liệu
-	Backstage is the File view: open, save, export and see document information.	Backstage là màn File: mở, lưu, xuất và xem thông tin tài liệu.
 	Home	Trang đầu
 	Info	Thông tin
 	Insert	Chèn
@@ -100,7 +97,6 @@
 	Strikethrough	Gạch ngang
 	Styles	Kiểu
 	Text colour	Màu chữ
-	Words: {count}	Từ: {count}
 	Black	Đen
 	Red	Đỏ
 	Blue	Xanh dương
@@ -241,7 +237,7 @@
 	General	Chung
 	Inspect Document	Kiểm tra tài liệu
 	Interface language	Ngôn ngữ giao diện
-	Keyboard and QAT	Bàn phím và thanh truy cập nhanh
+	Quick Access Toolbar	Thanh công cụ truy cập nhanh
 	Local sample gallery (bundled sample/p0 files only)	Thư viện mẫu cục bộ (chỉ tệp sample/p0 đi kèm)
 	Local state directory: {path}	Thư mục trạng thái cục bộ: {path}
 	Local-first prototype: document processing runs through the bundled LibreOfficeKit core; no network access, accounts or automatic macros.	Bản thử nghiệm ưu tiên cục bộ: xử lý tài liệu chạy qua lõi LibreOfficeKit đi kèm; không truy cập mạng, tài khoản hay macro tự động.
@@ -260,7 +256,6 @@
 	Preview	Xem trước
 	Proofing	Kiểm tra chính tả
 	Properties	Thuộc tính
-	Quick Access Toolbar	Thanh truy cập nhanh
 	Quick Access Toolbar changes apply to open document windows and are saved locally.	Thay đổi thanh truy cập nhanh áp dụng cho các cửa sổ tài liệu đang mở và được lưu cục bộ.
 	Remove	Gỡ
 	Reset Quick Access Toolbar	Đặt lại thanh truy cập nhanh
@@ -483,3 +478,31 @@
 	Font Dialog…	Hộp thoại Phông chữ…
 	Paragraph Dialog…	Hộp thoại Đoạn văn…
 	Find and Replace are unavailable in Focus mode.	Tìm và Thay thế không khả dụng trong chế độ Tập trung.
+	General options for working with PHO Docs.	Tùy chọn chung khi làm việc với PHO Docs.
+	User Interface options	Tùy chọn giao diện người dùng
+	Show Mini Toolbar on selection	Hiện thanh công cụ nhỏ khi chọn
+	Enable Live Preview	Bật xem trước trực tiếp
+	Update document content while dragging	Cập nhật nội dung tài liệu khi kéo
+	Collapse the ribbon automatically	Tự động thu gọn dải lệnh
+	Enable modern comments	Bật bình luận hiện đại
+	ScreenTip style:	Kiểu chú thích màn hình:
+	Show feature descriptions in ScreenTips	Hiện mô tả tính năng trong chú thích màn hình
+	Personalize your copy of PHO Docs	Cá nhân hóa bản PHO Docs của bạn
+	User name:	Tên người dùng:
+	Initials:	Tên viết tắt:
+	Always use these values regardless of sign in to Office.	Luôn dùng các giá trị này bất kể đăng nhập Office.
+	Office Background:	Nền Office:
+	No Background	Không nền
+	Office Theme:	Giao diện Office:
+	Privacy Settings	Thiết lập quyền riêng tư
+	Privacy Settings...	Thiết lập quyền riêng tư...
+	Start up options	Tùy chọn khởi động
+	Show the Start screen when this application starts	Hiện màn hình Bắt đầu khi ứng dụng khởi động
+	This option is not configurable in this local-first prototype.	Tùy chọn này không cấu hình được trong bản local-first này.
+	Office background images require network/cloud assets and are out of scope; No Background is used.	Ảnh nền Office cần tài nguyên mạng/đám mây và ngoài phạm vi; dùng Không nền.
+	The local Start window always opens; this is not configurable in this prototype.	Cửa sổ Bắt đầu cục bộ luôn mở; không cấu hình được trong bản thử nghiệm này.
+	No account or cloud privacy settings are used; all data stays local.	Không dùng tài khoản hay thiết lập quyền riêng tư đám mây; mọi dữ liệu ở cục bộ.
+	{count} words	{count} từ
+	Words: —	Từ: —
+	PHO Docs	PHO Docs
+	PD	PD
