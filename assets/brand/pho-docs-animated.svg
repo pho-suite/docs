@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="PHO Docs (Animated)">
+  <title>PHO Docs (Animated)</title>
+  <defs>
+    <clipPath id="rim-clip"><rect x="0" y="0" width="512" height="316" /></clipPath>
+    <mask id="doc-gap" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <rect width="512" height="512" fill="white" />
+      <path d="M 256.2 178.7 L 447.7 94.0 A 8.8 8.8 0 0 0 440.3 78.0 L 251.8 169.3 A 5.2 5.2 0 0 0 256.2 178.7 Z" fill="black" stroke="black" stroke-width="10" stroke-linejoin="round" />
+      <path d="M 247.4 210.6 L 464.4 145.6 A 8.0 8.0 0 0 0 459.6 130.4 L 244.6 201.4 A 4.8 4.8 0 0 0 247.4 210.6 Z" fill="black" stroke="black" stroke-width="10" stroke-linejoin="round" />
+    </mask>
+  </defs>
+  <g id="steam" fill="#93C5FD">
+    <g>
+      <path d="M 334 294 C 348 278 318 254 338 222 C 332 252 362 276 334 294 Z" />
+      <animateTransform attributeName="transform" type="translate" values="0 10; 2 -8; -2 -26" keyTimes="0;0.5;1" dur="2.8s" begin="0s" repeatCount="indefinite" />
+      <animate attributeName="opacity" values="0;0.9;0.75;0" keyTimes="0;0.2;0.68;1" dur="2.8s" begin="0s" repeatCount="indefinite" />
+    </g>
+    <g>
+      <path d="M 306 300 C 316 288 296 274 309 254 C 304 274 325 288 306 300 Z" />
+      <animateTransform attributeName="transform" type="translate" values="0 8; -1.5 -6; 1.5 -22" keyTimes="0;0.5;1" dur="2.8s" begin="-1.4s" repeatCount="indefinite" />
+      <animate attributeName="opacity" values="0;0.85;0.7;0" keyTimes="0;0.22;0.65;1" dur="2.8s" begin="-1.4s" repeatCount="indefinite" />
+    </g>
+  </g>
+  <g id="noodles" clip-path="url(#rim-clip)" fill="none" stroke-linecap="round">
+    <path d="M 166 206 C 116 224 132 276 184 326" stroke="#93C5FD" stroke-width="12.5">
+      <animate attributeName="d" values="M 166 206 C 116 224 132 276 184 326; M 159.7 162.1 C 118 196 136 260 184 326; M 162.2 171.1 C 117 203 135 264 184 326; M 166 206 C 116 224 132 276 184 326" keyTimes="0;0.42;0.62;1" keySplines="0.22 1 0.36 1;0.45 0 0.55 1;0.4 0 0.2 1" calcMode="spline" dur="3.0s" repeatCount="indefinite" />
+    </path>
+    <path d="M 182 204 C 136 222 160 272 216 326" stroke="#1D4ED8" stroke-width="12.5">
+      <animate attributeName="d" values="M 182 204 C 136 222 160 272 216 326; M 175.8 160.9 C 138 194 162 256 216 326; M 178.3 169.6 C 137 201 161 260 216 326; M 182 204 C 136 222 160 272 216 326" keyTimes="0;0.42;0.62;1" keySplines="0.22 1 0.36 1;0.45 0 0.55 1;0.4 0 0.2 1" calcMode="spline" dur="3.0s" repeatCount="indefinite" />
+    </path>
+    <path d="M 198 206 C 156 224 188 266 252 326" stroke="#93C5FD" stroke-width="12.5">
+      <animate attributeName="d" values="M 198 206 C 156 224 188 266 252 326; M 191.7 163.7 C 158 196 189 252 252 326; M 194.2 172.1 C 157 203 188 256 252 326; M 198 206 C 156 224 188 266 252 326" keyTimes="0;0.42;0.62;1" keySplines="0.22 1 0.36 1;0.45 0 0.55 1;0.4 0 0.2 1" calcMode="spline" dur="3.0s" repeatCount="indefinite" />
+    </path>
+  </g>
+  <g id="lift-group">
+    <animateTransform attributeName="transform" type="translate" additive="replace" values="0 0; -2 -30; -1 -26; 0 0" keyTimes="0;0.42;0.62;1" keySplines="0.22 1 0.36 1;0.45 0 0.55 1;0.4 0 0.2 1" calcMode="spline" dur="3.0s" repeatCount="indefinite" />
+    <animateTransform attributeName="transform" type="rotate" additive="sum" values="0 450 118; 2.8 450 118; 1.8 450 118; 0 450 118" keyTimes="0;0.42;0.62;1" keySplines="0.22 1 0.36 1;0.45 0 0.55 1;0.4 0 0.2 1" calcMode="spline" dur="3.0s" repeatCount="indefinite" />
+    <g id="tool" mask="url(#doc-gap)">
+      <path d="M 176 88 L 252 88 L 288 124 L 288 240 Q 288 250 278 250 L 176 250 Q 166 250 166 240 L 166 98 Q 166 88 176 88 Z" fill="#93C5FD" stroke="#1D4ED8" stroke-width="11" stroke-linejoin="round" />
+      <path d="M 250 88 L 250 116 Q 250 125 259 125 L 288 125 Z" fill="#1D4ED8" />
+      <rect x="190" y="148" width="72" height="10" rx="5" fill="#1D4ED8" />
+      <rect x="190" y="172" width="72" height="10" rx="5" fill="#1D4ED8" />
+      <rect x="190" y="196" width="44" height="10" rx="5" fill="#1D4ED8" />
+    </g>
+    <g id="chopsticks" fill="#1D4ED8">
+      <path d="M 256.2 178.7 L 447.7 94.0 A 8.8 8.8 0 0 0 440.3 78.0 L 251.8 169.3 A 5.2 5.2 0 0 0 256.2 178.7 Z" />
+      <path d="M 247.4 210.6 L 464.4 145.6 A 8.0 8.0 0 0 0 459.6 130.4 L 244.6 201.4 A 4.8 4.8 0 0 0 247.4 210.6 Z" />
+    </g>
+  </g>
+  <g id="bowl-group">
+    <path d="M 84 314 L 372 314 Q 380 314 380 322 C 380 380 350 434 301 442 L 295 460 Q 294 468 285 468 L 171 468 Q 162 468 161 460 L 155 442 C 106 434 76 380 76 322 Q 76 314 84 314 Z" fill="#1D4ED8" />
+    <path d="M 103 336 L 128 336 C 131 369 148 406 176 429 C 134 414 106 378 103 336 Z" fill="#93C5FD" />
+  </g>
+</svg>

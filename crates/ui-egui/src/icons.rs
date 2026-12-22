@@ -4,11 +4,14 @@
 //! `manifest.json` (pinned commit and SHA-256). Raw colours are never stored here; craft-ui
 //! tints each SVG through the current theme ink/state tokens.
 //!
-//! Documented approximations in the pinned set: `SpacingIncrease` maps to `text_add_space_before`
-//! and `SpacingDecrease` to `text_add_space_after` because the pinned manifest has no
-//! decrease/remove-spacing glyph; `FirstLineIndent`/`RightIndent` share `HangingIndent`; planned
-//! Draw/Design/Mailings/Help commands borrow generic Edit/ThemeLight/File/Help glyphs. Add the
-//! exact glyphs only with pinned commit, license/notice, manifest/hashes and `check-icons.py` update.
+//! All assets are monochrome regular/filled SVGs tinted by the active theme (no color/fixed-layer
+//! assets). Documented approximations at the pinned commit: `SpacingIncrease` uses
+//! `text_add_space_before` and `SpacingDecrease` uses `text_add_space_after` (no direct
+//! remove-spacing glyph in the selected set); `FirstLineIndent`/`RightIndent` share `HangingIndent`;
+//! `FormattingMarks` uses `text_paragraph`; `Design`/`Mailings`/`Help` planned surfaces borrow
+//! `ThemeLight`/`File`/`Help`. Borders/Shading map to `border_all`/`paint_bucket` as truthful
+//! disabled placeholders; `text_replace`, `text_grammar_checkmark`, `pen_sparkle` and `shield`
+//! are the closer Word metaphors for Replace, proofing, Editor and Sensitivity.
 
 use std::borrow::Cow;
 
@@ -139,11 +142,22 @@ pub(crate) enum UiIcon {
     Editor,
     ChevronDown,
     ChevronUp,
+    BoldFilled,
+    ItalicFilled,
+    UnderlineFilled,
+    StrikeoutFilled,
+    AlignLeftFilled,
+    AlignCenterFilled,
+    AlignRightFilled,
+    AlignJustifyFilled,
+    Account,
+    Sensitivity,
+    Borders,
+    Shading,
 }
 
-const GLYPH_COUNT: usize = UiIcon::ChevronUp as usize + 1;
+const GLYPH_COUNT: usize = UiIcon::Shading as usize;
 static GLYPHS: [UiIcon; GLYPH_COUNT] = [
-    UiIcon::AppMark,
     UiIcon::Save,
     UiIcon::SaveAs,
     UiIcon::Undo,
@@ -263,10 +277,21 @@ static GLYPHS: [UiIcon; GLYPH_COUNT] = [
     UiIcon::Editor,
     UiIcon::ChevronDown,
     UiIcon::ChevronUp,
+    UiIcon::BoldFilled,
+    UiIcon::ItalicFilled,
+    UiIcon::UnderlineFilled,
+    UiIcon::StrikeoutFilled,
+    UiIcon::AlignLeftFilled,
+    UiIcon::AlignCenterFilled,
+    UiIcon::AlignRightFilled,
+    UiIcon::AlignJustifyFilled,
+    UiIcon::Account,
+    UiIcon::Sensitivity,
+    UiIcon::Borders,
+    UiIcon::Shading,
 ];
 
 static FLUENT_ICON_FILES: &[(&str, &[u8])] = &[
-    ("pho_app_mark", include_bytes!("../icons/fluent/ic_fluent_apps_24_regular.svg")),
     ("pho_save", include_bytes!("../icons/fluent/ic_fluent_save_24_regular.svg")),
     ("pho_save_as", include_bytes!("../icons/fluent/ic_fluent_save_copy_24_regular.svg")),
     ("pho_undo", include_bytes!("../icons/fluent/ic_fluent_arrow_undo_24_regular.svg")),
@@ -310,7 +335,7 @@ static FLUENT_ICON_FILES: &[(&str, &[u8])] = &[
     ("pho_zoom_page", include_bytes!("../icons/fluent/ic_fluent_page_fit_24_regular.svg")),
     ("pho_discard_draft", include_bytes!("../icons/fluent/ic_fluent_delete_24_regular.svg")),
     ("pho_find", include_bytes!("../icons/fluent/ic_fluent_search_24_regular.svg")),
-    ("pho_replace", include_bytes!("../icons/fluent/ic_fluent_arrow_swap_24_regular.svg")),
+    ("pho_replace", include_bytes!("../icons/fluent/ic_fluent_text_replace_24_regular.svg")),
     ("pho_new_blank", include_bytes!("../icons/fluent/ic_fluent_document_add_24_regular.svg")),
     ("pho_print_preview", include_bytes!("../icons/fluent/ic_fluent_document_border_print_24_regular.svg")),
     ("pho_nav_pane", include_bytes!("../icons/fluent/ic_fluent_panel_left_24_regular.svg")),
@@ -341,7 +366,7 @@ static FLUENT_ICON_FILES: &[(&str, &[u8])] = &[
     ("pho_footnote", include_bytes!("../icons/fluent/ic_fluent_text_footnote_24_regular.svg")),
     ("pho_comments", include_bytes!("../icons/fluent/ic_fluent_comment_24_regular.svg")),
     ("pho_track_changes", include_bytes!("../icons/fluent/ic_fluent_document_edit_24_regular.svg")),
-    ("pho_spelling", include_bytes!("../icons/fluent/ic_fluent_text_grammar_wand_24_regular.svg")),
+    ("pho_spelling", include_bytes!("../icons/fluent/ic_fluent_text_grammar_checkmark_24_regular.svg")),
     ("pho_ruler", include_bytes!("../icons/fluent/ic_fluent_ruler_24_regular.svg")),
     ("pho_table_design", include_bytes!("../icons/fluent/ic_fluent_table_settings_24_regular.svg")),
     ("pho_table_layout", include_bytes!("../icons/fluent/ic_fluent_table_resize_column_24_regular.svg")),
@@ -383,20 +408,55 @@ static FLUENT_ICON_FILES: &[(&str, &[u8])] = &[
     ("pho_share", include_bytes!("../icons/fluent/ic_fluent_share_24_regular.svg")),
     ("pho_dictate", include_bytes!("../icons/fluent/ic_fluent_mic_24_regular.svg")),
     ("pho_add_ins", include_bytes!("../icons/fluent/ic_fluent_apps_add_in_24_regular.svg")),
-    ("pho_editor", include_bytes!("../icons/fluent/ic_fluent_text_edit_style_24_regular.svg")),
+    ("pho_editor", include_bytes!("../icons/fluent/ic_fluent_pen_sparkle_24_regular.svg")),
     ("pho_chevron_down", include_bytes!("../icons/fluent/ic_fluent_chevron_down_24_regular.svg")),
     ("pho_chevron_up", include_bytes!("../icons/fluent/ic_fluent_chevron_up_24_regular.svg")),
+    ("pho_bold_filled", include_bytes!("../icons/fluent/ic_fluent_text_bold_24_filled.svg")),
+    ("pho_italic_filled", include_bytes!("../icons/fluent/ic_fluent_text_italic_24_filled.svg")),
+    ("pho_underline_filled", include_bytes!("../icons/fluent/ic_fluent_text_underline_24_filled.svg")),
+    ("pho_strikeout_filled", include_bytes!("../icons/fluent/ic_fluent_text_strikethrough_24_filled.svg")),
+    ("pho_align_left_filled", include_bytes!("../icons/fluent/ic_fluent_text_align_left_24_filled.svg")),
+    ("pho_align_center_filled", include_bytes!("../icons/fluent/ic_fluent_text_align_center_24_filled.svg")),
+    ("pho_align_right_filled", include_bytes!("../icons/fluent/ic_fluent_text_align_right_24_filled.svg")),
+    ("pho_align_justify_filled", include_bytes!("../icons/fluent/ic_fluent_text_align_justify_24_filled.svg")),
+    ("pho_account", include_bytes!("../icons/fluent/ic_fluent_person_24_regular.svg")),
+    ("pho_sensitivity", include_bytes!("../icons/fluent/ic_fluent_shield_24_regular.svg")),
+    ("pho_borders", include_bytes!("../icons/fluent/ic_fluent_border_all_24_regular.svg")),
+    ("pho_shading", include_bytes!("../icons/fluent/ic_fluent_paint_bucket_24_regular.svg")),
 ];
 
 static FLUENT_ICONS: AppIcons = AppIcons::new("pho-docs-fluent", None, FLUENT_ICON_FILES);
 
+/// Original PHO Docs brand artwork (PHO Suite logo set, unmodified source file). The runtime copy
+/// adds only the craft-ui `fixed` layer class so the renderer preserves the supplied colours.
+const PHO_DOCS_BRAND_SVG: &[u8] = include_bytes!("../../../assets/brand/pho-docs.svg");
+const PHO_DOCS_BRAND_ICON: &str = "pho_brand_logo";
+static BRAND_ICONS: std::sync::OnceLock<&'static AppIcons> = std::sync::OnceLock::new();
+
+fn brand_icons() -> &'static AppIcons {
+    BRAND_ICONS.get_or_init(|| {
+        let fixed = match std::str::from_utf8(PHO_DOCS_BRAND_SVG) {
+            Ok(text) => text.replacen("<svg ", "<svg class=\"fixed\" ", 1).into_bytes(),
+            Err(_) => PHO_DOCS_BRAND_SVG.to_vec(),
+        };
+        let fixed: &'static [u8] = Box::leak(fixed.into_boxed_slice());
+        let entries: &'static [(&'static str, &'static [u8])] = Box::leak(Box::new([(PHO_DOCS_BRAND_ICON, fixed)]));
+        Box::leak(Box::new(AppIcons::new("pho-docs-brand", None, entries)))
+    })
+}
+
 pub(crate) fn install() {
     register_app_icons(&FLUENT_ICONS);
+    register_app_icons(brand_icons());
 }
 
 pub(crate) fn spec(icon: UiIcon) -> IconSpec<'static> {
-    debug_assert_eq!(GLYPHS[icon as usize], icon);
-    let name = FLUENT_ICON_FILES[icon as usize].0;
+    if icon == UiIcon::AppMark {
+        let id = Cow::Borrowed(PHO_DOCS_BRAND_ICON).into();
+        return IconSpec::svg(id);
+    }
+    debug_assert_eq!(GLYPHS[icon as usize - 1], icon);
+    let name = FLUENT_ICON_FILES[icon as usize - 1].0;
     let id = Cow::Borrowed(name).into();
     IconSpec::svg(id)
 }
@@ -489,7 +549,27 @@ pub(crate) fn for_command(id: CommandId) -> UiIcon {
         DesignTheme => UiIcon::ThemeLight,
         MailingsStart => UiIcon::File,
         HelpSupport => UiIcon::Help,
+        Borders => UiIcon::Borders,
+        Shading => UiIcon::Shading,
     }
+}
+
+/// Filled variants for active toggle controls (Word-style pressed state); plain mapping otherwise.
+pub(crate) fn for_command_active(id: CommandId, active: bool) -> UiIcon {
+    if active {
+        match id {
+            CommandId::Bold => return UiIcon::BoldFilled,
+            CommandId::Italic => return UiIcon::ItalicFilled,
+            CommandId::Underline => return UiIcon::UnderlineFilled,
+            CommandId::Strikeout => return UiIcon::StrikeoutFilled,
+            CommandId::AlignLeft => return UiIcon::AlignLeftFilled,
+            CommandId::AlignCenter => return UiIcon::AlignCenterFilled,
+            CommandId::AlignRight => return UiIcon::AlignRightFilled,
+            CommandId::AlignJustify => return UiIcon::AlignJustifyFilled,
+            _ => {}
+        }
+    }
+    for_command(id)
 }
 
 pub(crate) fn for_backstage(page: BackstagePage) -> UiIcon {
@@ -517,7 +597,7 @@ mod tests {
         install();
         assert_eq!(GLYPHS.len(), GLYPH_COUNT);
         assert_eq!(FLUENT_ICON_FILES.len(), GLYPH_COUNT);
-        assert_eq!(UiIcon::ChevronUp as usize + 1, GLYPH_COUNT);
+        assert_eq!(UiIcon::Shading as usize, GLYPH_COUNT);
         for command_spec in COMMAND_SPECS {
             let _ = spec(for_command(command_spec.id));
         }
@@ -529,5 +609,9 @@ mod tests {
         }
         assert!(spec(UiIcon::Save) != spec(UiIcon::Copy));
         assert!(spec(UiIcon::Minimize) != spec(UiIcon::Maximize));
+        assert_eq!(for_command_active(CommandId::Bold, true), UiIcon::BoldFilled);
+        assert_eq!(for_command_active(CommandId::Bold, false), UiIcon::Bold);
+        assert!(spec(UiIcon::Bold) != spec(UiIcon::BoldFilled));
+        assert!(spec(UiIcon::AppMark) != spec(UiIcon::Account));
     }
 }

@@ -2,11 +2,11 @@
 
 **English:** [DESIGN-POLISH.en.md](DESIGN-POLISH.en.md)
 
-**Cập nhật:** 2026-12-22. **Trạng thái:** P5d đã triển khai tinh chỉnh giao diện clean-room
+**Cập nhật:** 2026-12-23. **Trạng thái:** P5d đã triển khai tinh chỉnh giao diện clean-room
 cho UI local (đã merge `be2cd6d`) cùng slice UI-first **giao diện Office mới** (5 giao diện Office, tùy chọn
 màu trang, tùy chọn hiển thị dải lệnh, icon Fluent MIT, titlebar/ribbon/Backstage/Options mới), đã merge PR #33
 (`d1b9ecc`), và slice Word live-parity (ảnh 1920×1032, titlebar tích hợp, Options kiểu Word, component
-`office.rs` dùng lại); xem §8, §9 và UI-PLAN §9. Sửa theo review độc lập ở §5, chương trình ngang Word 1:1/giao thức tham chiếu cố định ở §7
+`office.rs` dùng lại); xem §8, §9, §10 và UI-PLAN §9. Sửa theo review độc lập ở §5, chương trình ngang Word 1:1/giao thức tham chiếu cố định ở §7
 và UI-PLAN §8. (token/theme, typography, icon Fluent MIT, ribbon/QAT/tab gọn, canvas trang,
 Start/Backstage, Options, pane/view, dialog và thanh trạng thái; cùng slice giao diện Office mới ở §8); ảnh chụp app thật ở
 [`docs/images/visual-polish/`](images/visual-polish/README.md). Khoảng trống còn lại ghi ở §5
@@ -27,7 +27,7 @@ Fluent UI System Icons** theo **MIT License**, pin commit `acc9fdaa5aa29883ff9ac
 sao chép logo/thương hiệu/screenshot/font Microsoft. Asset, ánh xạ, SHA-256, `LICENSE-MIT` (Copyright (c)
 2020 Microsoft Corporation), `NOTICE.md` và `manifest.json` ở `crates/ui-egui/icons/fluent/`;
 `scripts/check-icons.py` (chạy trong `scripts/ui-check.sh`) kiểm commit pin, license MIT/copyright đầy đủ,
-hash manifest, tập SVG 24 px regular generic cho phép và không font/file lạ, kèm self-test negative.
+hash manifest, tập SVG 24 px thường/filled đơn sắc generic cho phép và không font/file lạ, kèm self-test negative.
 `crates/ui-egui/src/icons.rs` ánh xạ mọi `UiIcon`/lệnh/Backstage/status sang bộ craft-ui `AppIcons`
 (đăng ký, không thêm dependency, không unsafe).
 
@@ -41,10 +41,10 @@ hash manifest, tập SVG 24 px regular generic cho phép và không font/file l�
 | QAT / titlebar | Thanh 40 px kiểu mới: dấu app, pill AutoSave On/Off, icon QAT gọn (theo QAT đã lưu), tên tài liệu (14 SemiBold) kèm trạng thái Modified/Saved (vẫn hiện ở chrome gọn Read/Focus/Outline/Draft), hộp Search bo tròn căn giữa, pill hồ sơ PHO local, Help, menu Cửa sổ, và nút caption thêm theo right-to-left đúng thứ tự Close→Maximize→Minimize (Close ngoài cùng phải); dải accent cho Nhiều màu | `shell.rs` `show_document`/`caption_buttons`; test titlebar/compact |
 | Tab ribbon | Nút File có icon, tab có hover/underline accent khi chọn (không còn pill chữ thô), key tip vẫn nối vào nhãn, tab contextual disabled kèm lý do | panel tab trong `shell.rs`; `editor-*-*.png` |
 | Start / Backstage | Rail nav chrome 232 px có icon + trạng thái accent khi chọn; nền sáng với card nổi căn giữa (tối đa 920 px, lề 16 px, padding 24, bo 8, viền + shadow nhẹ); phân cấp heading/body; hành động Start Mở/Mẫu/Trống có icon; các trang Backstage nằm trong cùng card | `page_card`, `nav_button`, `show_root`, `show_backstage`; `start-*`, `backstage-*-*` |
-| Options | Nút trang có icon (enabled/disabled trung thực), nền card; General có Office Theme (Dùng cài đặt hệ thống/Trắng/Xám đậm/Đen/Nhiều màu) và Không bao giờ đổi màu trang tài liệu, lưu cục bộ và áp ngay; Display tóm tắt theme/ruler/zoom; checkbox/nhãn theo theme | `render_options_page`, `render_theme_controls`, preference `state.rs`; `options-*-*` |
+| Options | Nút trang có icon (enabled/disabled trung thực), nền card; General có Office Theme (Dùng cài đặt hệ thống/Trắng/Xám đậm/Đen/Nhiều màu) và Không bao giờ đổi màu trang tài liệu; dialog Options stage thay đổi và lưu/áp khi OK (§10; trang Backstage vẫn áp ngay); Display tóm tắt theme/ruler/zoom; checkbox/nhãn theo theme | `render_options_page`, `render_theme_controls`, preference `state.rs`; `options-*-*` |
 | Canvas / trang giấy | Workspace xám từ `surface.canvas`; trang giấy căn giữa (trắng ở light / trắng ấm ở dark) bo 4 px, viền 1 px, shadow mềm nhiều lớp, lề 28 px; raster tile vẽ trên trang; vẫn một trang (không giả page gap); `Page Width`/`Fit Page` trừ 2×`PAGE_MARGIN` nên vừa không scrollbar; ruler dạng dải nổi có divider/tick/mốc lề accent, ruler dọc chiếm width trước ruler ngang, item-spacing 0 + `ruler_layout` canh cả hai biên ruler với mép trang khi fit (không cộng đôi 8 px) | `render_canvas`, `ruler_layout`, `render_ruler`, `preset_zoom`; test `p5d_preset_zoom_accounts_page_margins_and_rulers`, `p5d_ruler_layout_aligns_page_edges_when_fit`; `editor-*-*`, `panes-rulers-*` |
-| Thanh trạng thái | Dải chrome 22 px, chữ caption 11, status/trang/từ, icon zoom out/in, slider + ô %, preset icon (Page Width/Fit Page/100%) có tooltip/tên trợ năng, Text mode, Language, AutoSave, trạng thái Saved/Modified kèm tooltip chi tiết, cảnh báo tile cap | panel status trong `shell.rs`; `editor-*`, `view-text-mode-*` |
-| Icon / trạng thái | Fluent UI System Icons MIT pin (120 ánh xạ `UiIcon` / 116 SVG 24 px regular generic, commit `acc9fdaa…`, manifest SHA-256 + `LICENSE-MIT` copyright; ngoại lệ A8) đăng ký qua craft-ui `AppIcons`/`IconSpec::svg`, tint theo ink/state theme; gate `check-icons.py` + self-test negative; giữ hover/pressed/selected/disabled/focus ring/tooltip/AccessKit; không logo/thương hiệu/font Segoe/screenshot Microsoft | `icons.rs`, `crates/ui-egui/icons/fluent/`, `scripts/check-icons.py`; test phủ icon; ảnh |
+| Thanh trạng thái | Dải chrome 22 px, chữ caption 11; trái status/Page/Words/Proofing/Text Predictions/Accessibility; phải menu `⋯` chứa Text mode, Language, AutoSave và Saved/Modified kèm tooltip/tên trợ năng; icon zoom out/in, slider + ô %, preset (Page Width/Fit Page/100%), cảnh báo tile cap | panel status trong `shell.rs`; `editor-*`, `view-text-mode-*` |
+| Icon / trạng thái | Fluent UI System Icons MIT pin (131 ánh xạ `UiIcon` / 128 SVG 24 px generic đơn sắc (regular/filled), commit `acc9fdaa…`, manifest SHA-256 + `LICENSE-MIT` copyright; ngoại lệ A8) đăng ký qua craft-ui `AppIcons`/`IconSpec::svg`, tint theo ink/state theme; gate `check-icons.py` + self-test negative; giữ hover/pressed/selected/disabled/focus ring/tooltip/AccessKit; không logo/thương hiệu/font Segoe/screenshot Microsoft | `icons.rs`, `crates/ui-egui/icons/fluent/`, `scripts/check-icons.py`; test phủ icon; ảnh |
 | Giao diện Office/token | Mọi màu thô chỉ ở `theme.rs`; palette riêng cho Use system (White/Black theo OS), White, Dark Gray, Black, Colorful (+dải accent), `ThemeDef` craft-ui pin cho component; token trang/shadow/workspace/hover/pressed/selected/disabled/chip/success; giấy trắng mặc định ở Dark Gray/Black để khớp ảnh Word; bỏ tick Never change mới đổi tile tối/chữ sáng (có test); lưu/áp/repaint; giá trị sai về System | `theme.rs`, test theme tokens/page recolor/contrast AA+AAA, test preference state |
 | Elevation / motion | Card, dialog, alert, menu dùng mặt raised + viền + shadow của craft-theme/egui; trang có shadow nhiều lớp; không thêm animation trang trí; motion token giữ mặc định reduced-motion (`reduced_motion: true` tới khi nối tín hiệu OS/preference); thứ tự nút dialog Primary rồi Cancel/Close; nhãn dài wrap/ellipsize trong card cố định | `page_card`, `Dialog`/`Alert`, `theme::resolve_theme`; `dialog-*-*` |
 
@@ -62,7 +62,7 @@ là baseline P5d có trước slice UI-first giao diện Office mới (§8); sli
 ảnh live đúng 1920×1032 dưới `docs/images/visual-polish/live/` (§9), còn recapture đủ Office theme
 45×2 vẫn follow-up.
 
-Kiểm tự động: `./scripts/security-check.sh` (fmt/clippy/75 test UI/i18n/raw-colour/sandbox +
+Kiểm tự động: `./scripts/security-check.sh` (fmt/clippy/79 test UI/i18n/raw-colour/sandbox +
 smoke C++/MSRV/cargo-deny); test UI gồm contrast token, phủ icon/khóa ổn định, roundtrip
 preference (gồm theme lưu) và các test recovery/dialog recovery/lý do disabled hiện có.
 
@@ -78,8 +78,7 @@ tài liệu chụp như cửa sổ client riêng. Không ảnh nào bị chỉnh
 
 ## 5. Khoảng trống so với Microsoft Word (trung thực)
 
-- Icon dùng SVG generic Fluent UI System Icons theo MIT (ngoại lệ A8), tô một màu theo ink theme;
-  biến thể nhiều màu, metric ribbon chính xác, bo góc cửa sổ OS/Mica, motion/elevation Fluent và font
+- Icon dùng SVG generic Fluent UI System Icons theo MIT (ngoại lệ A8); §10 thêm biến thể monochrome filled cho toggle định dạng active (không dùng asset Fluent màu) và logo PHO Docs gốc; metric ribbon chính xác, bo góc cửa sổ OS/Mica, motion/elevation Fluent và font
   độc quyền (Segoe) cố ý không sao chép. Mật độ/palette gần cấu trúc, không giống từng pixel.
 - Tràn ribbon dùng cuộn ngang thay vì menu overflow thu gọn kiểu Word; tab contextual vẫn
   disabled kèm lý do; chưa có Touch/keytip overlay cho mọi lệnh.
@@ -239,7 +238,7 @@ clean-room A8 ở trên; chưa claim hoàn thành pixel/1:1 khi chưa có bản 
   Chỉ hiển thị thẻ mở ribbon khi click tab và xoá trạng thái reveal khi bấm con trỏ trên canvas; Tự ẩn
   hiện khi con trỏ ở vùng trên bar/thẻ/ribbon và ẩn trên canvas; không giả trạng thái pin/collapse; cửa
   sổ hẹp giữ cuộn ngang thẻ/chip + tooltip.
-- **Fluent UI System Icons (MIT, ngoại lệ A8):** 120 ánh xạ `UiIcon` trên 116 file SVG 24 px regular
+- **Fluent UI System Icons (MIT, ngoại lệ A8):** 131 ánh xạ `UiIcon` trên 128 file SVG 24 px đơn sắc regular/filled
   generic (commit pin `acc9fdaa…`, MIT copyright + `LICENSE-MIT` đầy đủ), nạp qua craft-ui
   `register_app_icons`/`IconSpec::svg`, tint theo màu ink/state theme. Không chứa logo/thương hiệu
   Microsoft, font Segoe hay screenshot; gate `scripts/check-icons.py` + self-test negative và
@@ -259,12 +258,12 @@ clean-room A8 ở trên; chưa claim hoàn thành pixel/1:1 khi chưa có bản 
   frame.
 - **Khoảng trống thực tế:** bo góc cửa sổ OS/Mica chưa làm; titlebar tích hợp và caption plan đã có cho
   các frame đã chụp (§9), còn frame native macOS inset/tiling do nền tảng cung cấp; chưa dùng biến thể
-  icon nhiều màu (Fluent SVG tint theo ink/state); account/avatar/Copilot, cloud Share/Comments/Catch up,
+  mọi icon Fluent vẫn đơn sắc (tint theo ink/state; không dùng asset màu/fixed-layer), logo PHO Docs gốc là artwork màu; account/avatar/Copilot, cloud Share/Comments/Catch up,
   Mail Merge, Macros, Add-ins và từ điển cloud vẫn bỏ/disabled trung thực; Backstage/Options/dialog chỉ
   tập local; baseline tham chiếu 88 ảnh Word 365/Windows 11 đã có untracked (§8.1); ảnh live PHO đúng
   1920×1032 đã commit cho các trạng thái §9, còn recapture đủ 44×2 vẫn follow-up. Không claim
   pixel-perfect/1:1 hoàn tất.
-- **Trạng thái bằng chứng:** thay đổi theme/màu trang/icon/ribbon/titlebar được phủ bởi 75 test UI
+- **Trạng thái bằng chứng:** thay đổi theme/màu trang/icon/ribbon/titlebar được phủ bởi 79 test UI
   headless (gồm assert preference cũ thiếu khoá màu trang, thứ tự caption, reveal Show tabs only/xoá
   khi bấm canvas, titlebar regions, caption overlay modal và blocker resize); chín ảnh live đúng
   1920×1032 đã commit cho editor/Start White/Black và Options/Find/Replace/Font/Paragraph White (§9);
@@ -414,7 +413,83 @@ workflow, backend hay nguồn asset; không sao chép asset Microsoft).
      group/launcher/tab, Start/Backstage rail/chip/template-card/table/search, dialog shell và bố cục
      Options modal, helper kéo/resize titlebar và status label đều không phụ thuộc document. Vẫn nằm trong
      `crates/ui-egui` (chưa tách shared crate có version riêng); test phủ tương tác lõi không phủ từng pixel.
-- **Bằng chứng:** `./scripts/ui-check.sh` pass với **75 test UI** và **117 test workspace** (gồm test
+- **Bằng chứng:** `./scripts/ui-check.sh` pass với **79 test UI** và **121 test workspace** (gồm test
   titlebar tích hợp/resize và self-test thứ tự icon); `python3 scripts/fidelity-check.py` pass (12/12 fixture,
   `NEGATIVE PASS`). Live chạy với `DISPLAY=:1`, `env -u WAYLAND_DISPLAY`, state dir riêng và core LibreOffice
   cache; không để lại process app. Chụp lại đủ 44×2 live và smoke Windows/macOS vẫn là follow-up.
+
+
+> **Cập nhật 2026-12-23:** §10 ghi slice Word parity 2 tiếp theo, thay thế một số gap ở trên: bộ icon Fluent filled đơn sắc và logo PHO Docs gốc, nhóm Font/Styles mở rộng vừa mọi nhóm Home ở 1920, Options staged với thứ tự mục kiểu Word, tám template local gốc cùng Date modified và mục rail đáy, dọn bên trái status bar, làm mới ảnh live White và metric so sánh cùng kích thước; recapture đủ 44×2 và smoke OS vẫn follow-up.
+
+## 10. Slice parity Word 2: icon filled đơn sắc, logo PHO Docs, nhóm Font, Options staged, template local và dọn status (2026-12-23; cập nhật review)
+
+**Hạng rủi ro R2** (code UI, SVG MIT đã pin, bản sao logo PHO Suite gốc và seed local gốc; không
+đổi dependency, pin, workflow, backend hay asset Microsoft).
+
+- **Icon Fluent (commit pin `acc9fdaa…`, MIT):** 131 ánh xạ `UiIcon` trên 128 file SVG 24 px đơn
+  sắc — bộ regular cộng 8 biến thể filled cho toggle đang active (Bold/Italic/Underline/
+  Strikeout/căn lề). **Không bundle Fluent SVG màu hay lớp fixed**; mọi icon Fluent được tint theo
+  theme/state. Đã bỏ mapping màu và các biến thể filled cho indent/Bullet/Numbering (không có
+  state toggle/xoá thật), cập nhật `manifest.json`/`NOTICE.md`/`ATTRIBUTION.md`/`check-icons.py` + self-test.
+  Bullet/Numbering là hành động thêm-only ở LOK ghim (không có schema xoá) nên `command_active`
+  trả false, không hiển thị pressed/filled kẹt (có test); filled chỉ dùng cho trạng thái active thật. Mapping gần Word hơn tại commit pin: Replace `text_replace`,
+  Spelling/Proofing `text_grammar_checkmark`, Editor `pen_sparkle`, Sensitivity `shield`; Borders/
+  Shading là placeholder disabled trung thực dùng `border_all`/`paint_bucket`. Xấp xỉ còn ghi rõ:
+  paragraph spacing dùng `text_add_space_before/after` (không có glyph remove-spacing trực tiếp),
+  FirstLineIndent/RightIndent dùng chung `HangingIndent`, FormattingMarks dùng `text_paragraph`,
+  Design/Mailings/Help mượn `ThemeLight`/`File`/`Help`; Borders/Shading không có lệnh backend
+  (disabled kèm lý do). Không dùng logo/thương hiệu/font/screenshot Microsoft.
+- **Logo thương hiệu PHO Docs:** artwork logo PHO Suite gốc (2026-12-21) copy thành
+  `assets/brand/pho-docs.svg` (static) và `assets/brand/pho-docs-animated.svg` (đầu README), kèm
+  `assets/brand/pho-docs-256.png` raster từ SVG static cho icon cửa sổ/taskbar eframe
+  (`ViewportBuilder::with_icon`). App mark trên titlebar/Start/Backstage vẽ SVG static gốc qua bản
+  copy fixed-layer runtime của craft-ui (chỉ thêm class CSS; màu #1D4ED8/#93C5FD giữ nguyên).
+  README, NOTICE và ATTRIBUTION ghi asset thương hiệu gốc; nối icon đóng gói Windows/macOS còn
+  follow-up (chưa có packaging asset).
+- **Nhóm Font:** bố cục hai hàng theo registry (`font_group_rows` chia `group.commands`, test kiểm
+  mọi lệnh trừ launcher đều được render): combo family, combo size disabled trung thực (`—`,
+  FontHeight vẫn no-op ở LOK ghim) có nhãn/mô tả AccessKit "Font size", Grow/Shrink; hàng hai icon
+  toggle cùng Highlight rồi Font Color. Thẻ Styles rộng hơn, khoảng cách nhóm thu gọn để mọi nhóm
+  Home kể cả Add-ins vừa ở 1920 (ảnh live). Toggle active dùng filled; cuộn ngang/menu hiển thị
+  ribbon giữ cho cửa sổ hẹp (chưa có overflow dock riêng). Cỡ tuyệt đối và hiệu ứng/Advanced vẫn
+  blocker trung thực.
+- **Options dialog:** stage trong `DocumentWindow.options_draft`, render không ghi state; **OK**
+  lưu bản nháp riêng tư, áp theme/ngôn ngữ/ruler/autosave/QAT/tab, giữ status cũ rồi đóng;
+  **Cancel**/Escape huỷ (test cancel/commit). OK chỉ merge field đã đổi so với baseline lúc mở vào
+  preference hiện tại nên thay đổi AutoSave/theme/QAT đồng thời từ cửa sổ khác không bị ghi đè; lỗi
+  lưu giữ ở error của dialog và được xoá khi retry thành công/Cancel, không xoá status tài liệu cũ. Thứ tự mục theo Word: General, Display, Proofing,
+  Save, Language, Accessibility (disabled trung thực), Advanced (disabled), Customize Ribbon,
+  Quick Access Toolbar, Add-ins (disabled), Trust Center. Thêm dòng trung thực cho tối ưu nhiều
+  màn hình, Collapse Search box, Display white-space/highlighter/tooltips và ngôn ngữ soạn thảo/
+  proofing. Trang Options Backstage vẫn áp ngay và dùng wording immediate; dialog dùng wording
+  accepted. Helper stage/preference nằm ở `shell.rs`; phần dùng lại độc lập document nằm ở
+  `office.rs`. Chưa phủ mọi mục/trang của Word.
+- **Start/Backstage:** tám card template local gốc (Blank document, Welcome guide, Single spaced,
+  Calendar snapshot, Table of contents, Chronicle resume, Chronicle cover letter, Project report)
+  vẽ bằng `office::template_card_preview`, không art ngoài; key blank chuẩn hoá về seed trống và
+  mỗi mẫu khác blank mở seed RTF gốc qua `pho_docs_engine::create_template_document` ở dạng tài
+  liệu untitled. Bảng recent có cột **Date modified** căn phải với thời gian tương đối (`just
+  now`, `Nm/Nh/Nd ago`) cache theo path 30 s để không gọi filesystem mỗi frame. Rail Start gồm
+  Home/New/Open và đáy Account (placeholder local disabled)/Options; Backstage tài liệu giữ danh
+  sách trang và thêm cùng mục đáy. Không dùng template online/remote, account thật hay art Word.
+- **Status bar:** bên trái theo thứ tự Word (thông báo status nếu có, Page, Words, Proofing, Text
+  Predictions, Accessibility); Text mode, Language, AutoSave và Saved/Modified chuyển vào menu
+  `⋯` bên phải có nhãn/tooltip AccessKit "Local status and controls". LOK ghim không có tổng số
+  trang nên `Page X` vẫn trung thực (không giả `of Y`). Web/Side-by-Side/Split vẫn disabled.
+- **`office.rs` dùng lại:** `TemplatePreview`/`template_card_preview`, `OptionsDialogOutcome`,
+  `table_row` có ngày, caption/inset/resize và overlay titlebar modal độc lập document; helper
+  stage/commit preference nằm ở `shell.rs` cạnh state DocumentWindow. Vẫn trong `crates/ui-egui`
+  cho Sheets/Presentations sau này.
+- **Bằng chứng (2026-12-23):** `./scripts/ui-check.sh` (**79 test UI / 121 test workspace**, i18n
+  vi, gate icon/font) và `python3 scripts/fidelity-check.py` (12/12 fixture, `NEGATIVE PASS`)
+  pass. Chụp live có kiểm soát một launch đúng 1920×1032 làm mới `live-white-start.png`,
+  `live-white-editor.png`, `live-white-options.png` (icon đơn sắc + logo PHO Docs hiển thị; không
+  tự động hoá input; đóng process sạch). So sánh cùng kích thước bằng `compare-word-screenshots.py`
+  (chỉ đo, không phải identity và không commit diff): Home editor mean abs diff 4.045/255, khác
+  11.4312%; Start 7.626/255, 92.3157%; Options General 41.443/255, 56.4663% (khác hình học/nội
+  dung modal và có artifact tooltip). Chụp lại đủ 44×2 White/Black, so sánh cặp từng trạng thái
+  và smoke Windows/macOS vẫn follow-up; không claim pixel-perfect/1:1.
+- **Còn mở so với Word:** icon còn đơn sắc theo thiết kế (không dùng asset Microsoft/màu Fluent),
+  xấp xỉ glyph đã ghi, metric nhóm Font/ribbon chính xác và overflow dock riêng, đủ trang/control
+  Options và preview sống, template/account/online template chính xác của Word, tổng số trang,
+  smoke OS và recapture đầy đủ.

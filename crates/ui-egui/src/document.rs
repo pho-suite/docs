@@ -629,6 +629,11 @@ pub(crate) struct DocumentWindow {
     pub(crate) file_root: Option<PathBuf>,
     pub(crate) options_page: OptionsPage,
     pub(crate) options_dialog: bool,
+    /// Staged Options edits (applied only on OK; Cancel/Escape discards), baseline at open and
+    /// the current dialog error so OK can merge only fields changed while other windows edited prefs.
+    pub(crate) options_draft: Option<UiPreferences>,
+    pub(crate) options_base: Option<UiPreferences>,
+    pub(crate) options_error: Option<String>,
     pub(crate) ribbon_collapsed: bool,
     /// Temporary reveal for Show tabs only: set when a tab is clicked, cleared on canvas press.
     pub(crate) ribbon_reveal: bool,
@@ -759,6 +764,9 @@ impl DocumentWindow {
             file_root,
             options_page: OptionsPage::General,
             options_dialog: false,
+            options_draft: None,
+            options_base: None,
+            options_error: None,
             ribbon_collapsed: false,
             ribbon_reveal: false,
             read_only_view: false,
@@ -1571,7 +1579,25 @@ impl DocumentWindow {
         self.backstage = None;
         self.action_panel = None;
         self.close_command_search();
+        let current = self.prefs.lock().unwrap_or_else(|poison| poison.into_inner()).clone();
+        self.options_base = Some(current.clone());
+        self.options_draft = Some(current);
+        self.options_error = None;
         self.options_dialog = true;
+    }
+
+    pub(crate) fn cancel_options_dialog(&mut self) {
+        self.options_dialog = false;
+        self.options_draft = None;
+        self.options_base = None;
+        self.options_error = None;
+    }
+
+    pub(crate) fn apply_options_preferences(&mut self, previous: &UiPreferences, next: &UiPreferences) {
+        if next.ruler_default != previous.ruler_default {
+            self.ruler_open = next.ruler_default;
+        }
+        self.session.set_autosave(next.autosave);
     }
 
     pub(crate) fn prepare_backstage_page(&mut self, page: BackstagePage) {

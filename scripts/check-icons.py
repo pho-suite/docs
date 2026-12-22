@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Verify the pinned Fluent UI System Icons (MIT) asset manifest, licence and hashes.
 
-Checks that only manifest-listed 24 regular SVG icons exist, all hashes and pinned commit match,
+Checks that only manifest-listed 24 regular/filled SVG icons exist, all hashes and pinned commit match,
 the full MIT licence + Microsoft copyright notice are present, no fonts/logos/brand marks are
 bundled, and every `UiIcon` enum variant in icons.rs maps to a manifest entry.
 """
@@ -19,7 +19,7 @@ DEFAULT_DIR = REPO / "crates" / "ui-egui" / "icons" / "fluent"
 DEFAULT_RS = REPO / "crates" / "ui-egui" / "src" / "icons.rs"
 EXPECTED_SOURCE = "https://github.com/microsoft/fluentui-system-icons"
 EXPECTED_COMMIT = "acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331"
-FILE_RE = re.compile(r"^ic_fluent_[a-z0-9_]+_24_regular\.svg$")
+FILE_RE = re.compile(r"^ic_fluent_[a-z0-9_]+_24_(regular|filled)\.svg$")
 FORBIDDEN = ("microsoft", "windows", "office", "excel", "powerpoint", "teams", "onedrive", "sharepoint", "copilot", "xbox", "linkedin", "github", "logo")
 
 def sha256(path):
@@ -80,9 +80,13 @@ def check_dir(directory, icons_rs):
             continue
         if fluent == "word" or fluent.startswith("word_") or any(word in fluent for word in FORBIDDEN):
             errors.append(f"brand/logo icon not allowed: {variant} -> {fluent}")
-        if Path(file_name).name != file_name or file_name != f"ic_fluent_{fluent}_24_regular.svg":
-            errors.append(f"file name does not match fluent_name for {variant}")
         path = directory / file_name
+        style = entry.get("style")
+        if style not in ("regular", "filled"):
+            errors.append(f"invalid style for {variant}: {style!r}")
+            continue
+        if Path(file_name).name != file_name or file_name != f"ic_fluent_{fluent}_24_{style}.svg":
+            errors.append(f"file name does not match fluent_name/style for {variant}")
         if not path.is_file() or path.is_symlink():
             errors.append(f"missing or symlinked SVG {file_name}")
             continue
@@ -106,15 +110,22 @@ def check_dir(directory, icons_rs):
             errors.append("UiIcon enum not found in icons.rs")
         else:
             variants = [line.strip().rstrip(",") for line in match.group(1).splitlines() if line.strip() and not line.strip().startswith("//")]
-            if set(variants) != set(icons):
-                missing = sorted(set(variants) - set(icons))
-                extra = sorted(set(icons) - set(variants))
+            brand_variants = {"AppMark"}
+            expected_variants = set(variants) - brand_variants
+            if expected_variants != set(icons):
+                missing = sorted(expected_variants - set(icons))
+                extra = sorted(set(icons) - expected_variants)
                 errors.append(f"UiIcon/manifest mismatch: missing={missing} extra={extra}")
+            variants = [variant for variant in variants if variant not in brand_variants]
         includes = re.findall(r'include_bytes!\("\.\./icons/fluent/([^"]+)"\)', source)
         if set(includes) != set(seen_files):
             errors.append("include_bytes SVG set differs from manifest")
         if match:
-            variants = [line.strip().rstrip(",") for line in match.group(1).splitlines() if line.strip() and not line.strip().startswith("//")]
+            variants = [
+                line.strip().rstrip(",")
+                for line in match.group(1).splitlines()
+                if line.strip() and not line.strip().startswith("//") and line.strip().rstrip(",") != "AppMark"
+            ]
             glyphs_match = re.search(r"static GLYPHS: \[UiIcon; GLYPH_COUNT\] = \[(.*?)\];", source, re.S)
             if not glyphs_match:
                 errors.append("GLYPHS table not found in icons.rs")
@@ -164,7 +175,7 @@ def self_test(directory, icons_rs):
         if not check_dir(copy, icons_rs):
             raise RuntimeError("self-test: unlisted SVG was accepted")
         source = icons_rs.read_text(encoding="utf-8")
-        swapped = re.sub(r'(ic_fluent_apps_24_regular\.svg)(.*?)(ic_fluent_save_24_regular\.svg)', r'\3\2\1', source, count=1, flags=re.S)
+        swapped = re.sub(r'(ic_fluent_save_24_regular\.svg)(.*?)(ic_fluent_copy_24_regular\.svg)', r'\3\2\1', source, count=1, flags=re.S)
         if swapped == source:
             raise RuntimeError("self-test: could not build reordered mapping fixture")
         bad_rs = Path(tmp) / "icons_reordered.rs"

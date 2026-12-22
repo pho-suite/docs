@@ -31,10 +31,12 @@ GPL/LGPL/AGPL fonts are bundled.
 
 Fluent UI System Icons (MIT License)
 
-PHO Docs includes selected generic SVG icons from Microsoft Fluent UI System Icons,
-<https://github.com/microsoft/fluentui-system-icons>, pinned to commit
-acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331, under the MIT License:
+PHO Docs includes selected generic 24 px SVG icons (regular and filled variants) from
+Microsoft Fluent UI System Icons, <https://github.com/microsoft/fluentui-system-icons>, pinned to
+commit acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331, under the MIT License:
 Copyright (c) 2020 Microsoft Corporation.
+All bundled icon SVGs are unmodified monochrome source files tinted by the active PHO Docs theme;
+no color/fixed-layer icon assets are bundled.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
 associated documentation files (the "Software"), to deal in the Software without restriction,
@@ -55,6 +57,14 @@ The full license and icon manifest live in `crates/ui-egui/icons/fluent/` (`LICE
 `NOTICE.md`, `manifest.json`). Packaging-time `THIRD-PARTY-LICENSES.txt` generation must include
 this MIT notice and the Fluent icon manifest provenance. No Microsoft logo, brand-mark icon,
 screenshot or proprietary font (including Segoe Fluent Icons/Segoe MDL2 Assets) is bundled.
+
+PHO Suite brand artwork
+
+PHO Docs uses the original PHO Docs logo from the PHO Suite logo set (2026-12-21):
+`assets/brand/pho-docs.svg` (static app mark and icon source), `assets/brand/pho-docs-animated.svg`
+(README) and `assets/brand/pho-docs-256.png` (rasterised from the static SVG for the window/taskbar
+icon). These are project brand assets, not Microsoft or third-party logos; the SVGs are unmodified
+suite files and the in-app renderer adds only a layer class (no colour change).
 
 When packaged, PHO Docs bundles LibreOffice/LibreOfficeKit as its processing core, licensed under
 the Mozilla Public License 2.0, <https://www.libreoffice.org/>. At packaging time its licence text,

@@ -49,6 +49,7 @@ pub(crate) struct Workspace {
     root_dialog: Option<Notice>,
     root_status: Option<String>,
     backstage_page: BackstagePage,
+    template_selected: &'static str,
     options_page: OptionsPage,
     prefs: Arc<Mutex<UiPreferences>>,
     file_root: Option<PathBuf>,
@@ -87,6 +88,7 @@ impl Workspace {
             root_dialog: None,
             root_status: None,
             backstage_page: BackstagePage::Home,
+            template_selected: "blank",
             options_page: OptionsPage::General,
             prefs: Arc::new(Mutex::new(prefs)),
             file_root,
@@ -241,19 +243,31 @@ impl Workspace {
     }
 
     fn open_blank(&mut self) -> Result<WindowId, EngineError> {
+        self.open_template(None)
+    }
+
+    fn open_template(&mut self, template: Option<&'static str>) -> Result<WindowId, EngineError> {
         let config = self.config_for_open()?;
         let state = pho_docs_engine::resolve_state_root(&config.state_root)?;
         loop {
             let serial = self.next_untitled;
             self.next_untitled = serial.checked_add(1).ok_or_else(|| EngineError::InvalidDocument("new-document serial overflow".into()))?;
-            match pho_docs_engine::create_blank_document(&state, serial) {
+            let template = template.filter(|key| *key != "blank");
+            let created = match template {
+                Some(key) => pho_docs_engine::create_template_document(&state, serial, key),
+                None => pho_docs_engine::create_blank_document(&state, serial),
+            };
+            match created {
                 Ok(seed) => {
                     let session_id = self.next_session_id();
                     match DocumentWindow::open_seed(config.clone(), session_id, &seed, serial, Arc::clone(&self.prefs), self.file_root.clone()) {
                         Ok(mut document) => {
                             document.apply_default_preferences();
                             let id = self.windows.open(document);
-                            self.root_status = Some(i18n::t("New blank document").to_owned());
+                            self.root_status = Some(match template.and_then(template_label) {
+                                Some(name) => i18n::tf("New document: {name}", &[("name", i18n::t(name))]),
+                                None => i18n::t("New blank document").to_owned(),
+                            });
                             return Ok(id);
                         }
                         Err(error) => {
@@ -302,7 +316,7 @@ impl Workspace {
         ui.painter().rect_filled(ui.max_rect(), 0.0, tokens.frame);
         let mut open_input = false;
         let mut open_sample = false;
-        let mut open_blank = false;
+        let mut open_template: Option<&'static str> = None;
         let mut open_path: Option<PathBuf> = None;
         let mut toggle_pin: Option<PathBuf> = None;
         let mut language_change: Option<String> = None;
@@ -327,6 +341,7 @@ impl Workspace {
         let next_language = if language == "vi" { "en" } else { "vi" };
         let language_label = if language == "vi" { i18n::t("Tiếng Việt") } else { i18n::t("English") };
         let page = self.backstage_page;
+        let mut template_selected = self.template_selected;
         let mut new_page: Option<BackstagePage> = None;
 
         egui::Panel::top("pho-docs-root-top")
@@ -390,8 +405,8 @@ impl Workspace {
             .frame(egui::Frame::new().fill(tokens.chrome).inner_margin(egui::Margin::symmetric(theme::spacing::SM as i8, theme::spacing::SM as i8)))
             .show(ui, |ui| {
                 ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    for entry in BackstagePage::ALL {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    for entry in [BackstagePage::Home, BackstagePage::New, BackstagePage::Open] {
                         let availability = backstage_availability(entry, registry_state);
                         let enabled = matches!(availability, Availability::Enabled);
                         let tooltip = match availability {
@@ -403,6 +418,29 @@ impl Workspace {
                             new_page = Some(entry);
                         }
                     }
+                    ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        if office::rail_item_stacked(
+                            ui,
+                            tokens,
+                            i18n::t("Options"),
+                            UiIcon::Options,
+                            page == BackstagePage::Options,
+                            true,
+                            i18n::t("Options"),
+                        ) {
+                            new_page = Some(BackstagePage::Options);
+                        }
+                        let _ = office::rail_item_stacked(
+                            ui,
+                            tokens,
+                            i18n::t("Account"),
+                            UiIcon::Account,
+                            false,
+                            false,
+                            i18n::t("Local profile placeholder (no account or cloud)"),
+                        );
+                    });
                 });
             });
 
@@ -418,7 +456,7 @@ impl Workspace {
                                 ui.label(RichText::new(status).color(tokens.text_secondary));
                             }
                             ui.add_space(theme::spacing::MD);
-                            render_local_template_cards(ui, tokens, samples, &mut open_blank, &mut open_path);
+                            render_local_template_cards(ui, tokens, &mut template_selected, &mut open_template);
                             ui.add_space(theme::spacing::MD);
                             render_backstage_chips(ui, tokens, &mut self.backstage_search, &mut self.backstage_favorites);
                             ui.add_space(theme::spacing::SM);
@@ -446,7 +484,7 @@ impl Workspace {
                                 .color(tokens.text_secondary),
                             );
                             ui.add_space(theme::spacing::MD);
-                            render_local_template_cards(ui, tokens, samples, &mut open_blank, &mut open_path);
+                            render_local_template_cards(ui, tokens, &mut template_selected, &mut open_template);
                             ui.add_space(theme::spacing::SM);
                             ui.label(RichText::new(i18n::t("Local sample gallery (bundled sample/p0 files only)")).strong().color(tokens.text_primary));
                             if samples.is_empty() {
@@ -562,7 +600,7 @@ impl Workspace {
                         BackstagePage::Options => {
                             page_heading(ui, tokens, i18n::t("Options"));
                             let mut no_ruler = |_value: bool| {};
-                            render_options_page(ui, &mut options_page, &prefs, file_root.as_deref(), &mut options_status, &options_ctx, &mut no_ruler);
+                            render_options_page(ui, &mut options_page, &prefs, file_root.as_deref(), &mut options_status, &options_ctx, &mut no_ruler, true);
                         }
                     }
                     ui.add_space(theme::spacing::XXL);
@@ -576,6 +614,7 @@ impl Workspace {
             update_preferences(&prefs, file_root.as_deref(), &mut options_status, |next| next.language = Some(language.clone()));
             apply_language_preference(Some(&language), ui.ctx());
         }
+        self.template_selected = template_selected;
         if options_status != initial_root_status {
             self.root_status = options_status;
         }
@@ -608,8 +647,8 @@ impl Workspace {
         if open_sample {
             self.open_sample();
         }
-        if open_blank {
-            if let Err(error) = self.open_blank() {
+        if let Some(template) = open_template {
+            if let Err(error) = self.open_template((template != "blank").then_some(template)) {
                 self.root_dialog = Some(open_error_notice(error));
             }
             ui.ctx().request_repaint();
@@ -665,7 +704,7 @@ impl Workspace {
                 .with_inner_size(crate::window_size([1100.0, 800.0], [640.0, 480.0]))
                 .with_min_inner_size([640.0, 480.0])
                 .with_clamp_size_to_monitor_size(crate::clamp_window_to_monitor([640.0, 480.0]));
-            let mut builder = crate::apply_window_frame(builder);
+            let mut builder = crate::apply_window_frame(crate::apply_app_icon(builder));
             if document.activate_once {
                 builder = builder.with_active(true);
                 document.activate_once = false;
@@ -699,6 +738,12 @@ impl Workspace {
             },
             DocAction::NewBlank => {
                 if let Err(error) = self.open_blank() {
+                    self.root_dialog = Some(open_error_notice(error));
+                }
+                ctx.request_repaint();
+            }
+            DocAction::NewTemplate(template) => {
+                if let Err(error) = self.open_template(Some(template)) {
                     self.root_dialog = Some(open_error_notice(error));
                 }
                 ctx.request_repaint();
@@ -747,6 +792,7 @@ enum DocAction {
     Close,
     OpenPath(PathBuf),
     NewBlank,
+    NewTemplate(&'static str),
     Focus(WindowId),
 }
 
@@ -858,16 +904,30 @@ fn auxiliary_exit_blocked(document: &DocumentWindow) -> bool {
     modal_overlay_open(document) || document.find_open || document.command_search_open
 }
 
-fn render_local_template_cards(ui: &mut Ui, tokens: theme::Tokens, samples: &[SampleEntry], open_blank: &mut bool, open_path: &mut Option<PathBuf>) {
+const LOCAL_TEMPLATES: [(&str, &str, office::TemplatePreview); 8] = [
+    ("blank", "Blank document", office::TemplatePreview::Blank),
+    ("welcome", "Welcome guide", office::TemplatePreview::Welcome),
+    ("spaced", "Single spaced (blank)", office::TemplatePreview::Spaced),
+    ("calendar", "Calendar snapshot", office::TemplatePreview::Calendar),
+    ("contents", "Table of contents", office::TemplatePreview::Contents),
+    ("resume", "Chronicle resume", office::TemplatePreview::Resume),
+    ("cover", "Chronicle cover letter", office::TemplatePreview::CoverLetter),
+    ("report", "Project report", office::TemplatePreview::Report),
+];
+
+fn template_label(key: &str) -> Option<&'static str> {
+    LOCAL_TEMPLATES.iter().find(|(candidate, _, _)| *candidate == key).map(|(_, label, _)| *label)
+}
+
+fn render_local_template_cards(ui: &mut Ui, tokens: theme::Tokens, selected: &mut &'static str, open_template: &mut Option<&'static str>) {
+    let tooltip = i18n::t("Original local template (no network templates)");
     egui::ScrollArea::horizontal().id_salt("pho-docs-template-cards").auto_shrink([false, true]).show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XL, theme::spacing::MD);
-            if office::template_card(ui, tokens, i18n::t("Blank document"), "", 118.0, 130.0, true) {
-                *open_blank = true;
-            }
-            for entry in samples {
-                if office::template_card(ui, tokens, &entry.name, entry.format, 118.0, 130.0, true) {
-                    *open_path = Some(entry.path.clone());
+            ui.spacing_mut().item_spacing = egui::vec2(38.0, theme::spacing::MD);
+            for (key, label, preview) in LOCAL_TEMPLATES {
+                if office::template_card_preview(ui, tokens, i18n::t(label), tooltip, preview, egui::vec2(126.0, 150.0), *selected == key) {
+                    *selected = key;
+                    *open_template = Some(key);
                 }
             }
         });
@@ -890,6 +950,56 @@ fn filtered_paths(paths: &[PathBuf], search: &str) -> Vec<PathBuf> {
         .collect()
 }
 
+type ModifiedCache = std::collections::HashMap<PathBuf, (std::time::SystemTime, Option<std::time::SystemTime>)>;
+static MODIFIED_CACHE: OnceLock<Mutex<ModifiedCache>> = OnceLock::new();
+
+fn prune_modified_cache(paths: &[PathBuf]) {
+    if let Some(cache) = MODIFIED_CACHE.get() {
+        let mut guard = cache.lock().unwrap_or_else(|poison| poison.into_inner());
+        guard.retain(|path, _| paths.iter().any(|entry| entry == path));
+    }
+}
+
+fn modified_label(path: &Path) -> String {
+    let now = std::time::SystemTime::now();
+    let modified = {
+        let cache = MODIFIED_CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+        let mut guard = cache.lock().unwrap_or_else(|poison| poison.into_inner());
+        let fresh =
+            guard.get(path).is_some_and(|(checked, modified)| modified.is_some() && now.duration_since(*checked).is_ok_and(|age| age.as_secs() < 30));
+        if fresh {
+            guard.get(path).and_then(|(_, modified)| *modified)
+        } else {
+            let modified = std::fs::metadata(path).and_then(|meta| meta.modified()).ok();
+            if modified.is_some() {
+                guard.insert(path.to_path_buf(), (now, modified));
+            } else {
+                guard.remove(path);
+            }
+            modified
+        }
+    };
+    let Some(modified) = modified else {
+        return "—".to_owned();
+    };
+    let Ok(elapsed) = now.duration_since(modified) else {
+        return i18n::t("just now").to_owned();
+    };
+    let seconds = elapsed.as_secs();
+    if seconds < 60 {
+        i18n::t("just now").to_owned()
+    } else if seconds < 3600 {
+        let count = (seconds / 60).to_string();
+        i18n::tf("{count}m ago", &[("count", &count)])
+    } else if seconds < 86_400 {
+        let count = (seconds / 3600).to_string();
+        i18n::tf("{count}h ago", &[("count", &count)])
+    } else {
+        let count = (seconds / 86_400).to_string();
+        i18n::tf("{count}d ago", &[("count", &count)])
+    }
+}
+
 /// Recent file table matching the Word Backstage "Name" table; returns the chosen path.
 fn render_recent_table(
     ui: &mut Ui,
@@ -898,6 +1008,7 @@ fn render_recent_table(
     search: &str,
     pin: Option<(&[PathBuf], &mut Option<PathBuf>)>,
 ) -> Option<PathBuf> {
+    prune_modified_cache(paths);
     let filtered = filtered_paths(paths, search);
     let pinned_list = pin.as_ref().map(|(pinned, _)| *pinned);
     let mut toggle_pin = pin.map(|(_, toggle)| toggle);
@@ -905,7 +1016,10 @@ fn render_recent_table(
     ui.horizontal(|ui| {
         ui.label(RichText::new(i18n::t("Name")).size(theme::font::CAPTION).strong().color(tokens.text_secondary));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(RichText::new(i18n::t("Location")).size(theme::font::CAPTION).color(tokens.text_secondary));
+            ui.add_sized(
+                [110.0, 20.0],
+                egui::Label::new(RichText::new(i18n::t("Date modified")).size(theme::font::CAPTION).strong().color(tokens.text_secondary)),
+            );
         });
     });
     ui.separator();
@@ -915,8 +1029,9 @@ fn render_recent_table(
     for path in filtered {
         let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("?").to_owned();
         let detail = path.to_string_lossy();
+        let date = modified_label(&path);
         let pin_label = pinned_list.map(|pinned| if pinned.contains(&path) { i18n::t("Unpin") } else { i18n::t("Pin") });
-        let (open, pinned_clicked) = office::table_row(ui, tokens, &name, &detail, i18n::t("Open"), true, pin_label);
+        let (open, pinned_clicked) = office::table_row(ui, &name, &detail, &date, i18n::t("Open"), true, pin_label);
         if open {
             chosen = Some(path.clone());
         }
@@ -1033,7 +1148,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
     {
         if document.options_dialog {
-            document.options_dialog = false;
+            document.cancel_options_dialog();
         } else if document.replace_dialog {
             document.close_find();
         } else if document.font_dialog {
@@ -1162,7 +1277,11 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                     let active = command_active(document, command);
                     let label = i18n::t(command_spec(command).label);
                     let shown = left_ui.add_enabled_ui(enabled, |ui| {
-                        IconButton::new(icons::spec(icons::for_command(command))).label(label).size(ControlSize::Md).selected(active).show(ui)
+                        IconButton::new(icons::spec(icons::for_command_active(command, active)))
+                            .label(label)
+                            .size(ControlSize::Md)
+                            .selected(active)
+                            .show(ui)
                     });
                     let response_rect = shown.response.rect;
                     if enabled {
@@ -1524,42 +1643,6 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                 let _ = office::disabled_tip(proofing.response, proofing_reason);
                 let _ = office::status_label(ui, tokens, i18n::t("Text Predictions: Off"), Some(predictions_reason));
                 let _ = office::status_label(ui, tokens, i18n::t("Accessibility: Unavailable"), Some(accessibility_reason));
-                ui.separator();
-                let fallback_label = if document.text_fallback { i18n::t("Leave text mode") } else { i18n::t("Text mode") };
-                let fallback = IconButton::new(icons::spec(UiIcon::DraftView))
-                    .label(fallback_label)
-                    .size(ControlSize::Sm)
-                    .selected(document.text_fallback)
-                    .show(ui);
-                let fallback_clicked = fallback.clicked();
-                fallback.response.on_hover_text(fallback_label);
-                if fallback_clicked {
-                    if document.text_fallback {
-                        document.leave_text_fallback();
-                    } else if let Err(error) = document.load_text_fallback() {
-                        document.handle_error(error);
-                    }
-                    ui.ctx().request_repaint();
-                }
-                let language = i18n::language();
-                let next_language = if language == "vi" { "en" } else { "vi" };
-                let language_label = if language == "vi" { i18n::t("Tiếng Việt") } else { i18n::t("English") };
-                let output = IconButton::new(icons::spec(UiIcon::Language)).label(i18n::t("Language")).size(ControlSize::Sm).show(ui);
-                let clicked = output.clicked();
-                output.response.on_hover_text(format!("{}: {language_label}", i18n::t("Language")));
-                if clicked {
-                    language_change = Some(next_language.to_owned());
-                }
-                let autosave_label = if autosave_on { i18n::t("AutoSave: On") } else { i18n::t("AutoSave: Off") };
-                let autosave_button =
-                    IconButton::new(icons::spec(UiIcon::AutoSave)).label(autosave_label).size(ControlSize::Sm).selected(autosave_on).show(ui);
-                let autosave_clicked = autosave_button.clicked();
-                autosave_button
-                    .response
-                    .on_hover_text(format!("{autosave_label} — {}", i18n::t("Local recovery-draft autosave (no cloud AutoSave)")));
-                if autosave_clicked {
-                    autosave_toggle = true;
-                }
                 let (state_label, state_detail) = if document.is_dirty() {
                     let detail = if document.recovery_draft_present {
                         i18n::t("Modified — recovery draft saved")
@@ -1572,13 +1655,6 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                 } else {
                     (i18n::t("Saved"), i18n::t("Saved"))
                 };
-                let _ = Icon::new(icons::spec(if document.is_dirty() { UiIcon::Modified } else { UiIcon::Saved })).show(ui);
-                let state_response = ui.label(RichText::new(state_label).size(theme::font::CAPTION).color(if document.is_dirty() {
-                    tokens.accent_text
-                } else {
-                    tokens.text_secondary
-                }));
-                state_response.on_hover_text(state_detail);
                 if document.tile_truncated {
                     ui.separator();
                     let _ = office::status_label(ui, tokens, i18n::t("Only part of the document is rendered (tile limit)."), None);
@@ -1672,6 +1748,37 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                     if focus_clicked {
                         toolbar = Some(ToolbarAction::ToggleFocusMode);
                     }
+                    ui.separator();
+                    let more = ui.menu_button(RichText::new("⋯").size(theme::font::LABEL).color(tokens.text_secondary), |ui| {
+                        let state_response = ui.label(RichText::new(state_label).size(theme::font::CAPTION).color(if document.is_dirty() {
+                            tokens.accent_text
+                        } else {
+                            tokens.text_secondary
+                        }));
+                        state_response.on_hover_text(state_detail);
+                        ui.separator();
+                        let fallback_label = if document.text_fallback { i18n::t("Leave text mode") } else { i18n::t("Text mode") };
+                        if ui.button(fallback_label).clicked() {
+                            if document.text_fallback {
+                                document.leave_text_fallback();
+                            } else if let Err(error) = document.load_text_fallback() {
+                                document.handle_error(error);
+                            }
+                            ui.ctx().request_repaint();
+                        }
+                        let language = i18n::language();
+                        let next_language = if language == "vi" { "en" } else { "vi" };
+                        let language_label = if language == "vi" { i18n::t("Tiếng Việt") } else { i18n::t("English") };
+                        if ui.button(format!("{}: {language_label}", i18n::t("Language"))).clicked() {
+                            language_change = Some(next_language.to_owned());
+                        }
+                        let autosave_label = if autosave_on { i18n::t("AutoSave: On") } else { i18n::t("AutoSave: Off") };
+                        if ui.button(autosave_label).clicked() {
+                            autosave_toggle = true;
+                        }
+                    });
+                    more.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::t("Local status and controls")));
+                    more.response.on_hover_text(i18n::t("Local status and controls"));
                 });
             });
         });
@@ -1927,8 +2034,9 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
     let mut new_page: Option<BackstagePage> = None;
     let mut focus: Option<WindowId> = None;
     let mut action: Option<DocAction> = None;
-    let mut action_path: Option<PathBuf> = None;
-    let mut open_blank = false;
+    let action_path: Option<PathBuf> = None;
+    let mut template_selected: &'static str = "blank";
+    let mut open_template: Option<&'static str> = None;
 
     egui::Panel::top(("pho-docs-backstage-top", &document.session_id))
         .exact_size(theme::size::TOP_BAR)
@@ -1992,7 +2100,7 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let state = CommandState::for_document(document);
-                for entry in BackstagePage::ALL {
+                for entry in BackstagePage::ALL.into_iter().filter(|entry| *entry != BackstagePage::Options) {
                     let availability = backstage_availability(entry, state);
                     let enabled = matches!(availability, Availability::Enabled);
                     let tooltip = match availability {
@@ -2003,6 +2111,20 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
                         new_page = Some(entry);
                     }
                 }
+                ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+                    if office::rail_item(ui, tokens, i18n::t("Options"), UiIcon::Options, false, true, i18n::t("Options")) {
+                        new_page = Some(BackstagePage::Options);
+                    }
+                    let _ = office::rail_item(
+                        ui,
+                        tokens,
+                        i18n::t("Account"),
+                        UiIcon::Account,
+                        false,
+                        false,
+                        i18n::t("Local profile placeholder (no account or cloud)"),
+                    );
+                });
             });
         });
     if let Some(next) = new_page {
@@ -2036,7 +2158,7 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
         ui.add_space(theme::spacing::SM);
         match page {
             BackstagePage::Home => {
-                render_local_template_cards(ui, tokens, samples, &mut open_blank, &mut action_path);
+                render_local_template_cards(ui, tokens, &mut template_selected, &mut open_template);
                 ui.add_space(theme::spacing::MD);
                 render_backstage_chips(ui, tokens, &mut document.backstage_search, &mut document.backstage_favorites);
                 ui.add_space(theme::spacing::SM);
@@ -2053,7 +2175,7 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
                     .color(tokens.text_secondary),
                 );
                 ui.add_space(theme::spacing::SM);
-                render_local_template_cards(ui, tokens, samples, &mut open_blank, &mut action_path);
+                render_local_template_cards(ui, tokens, &mut template_selected, &mut open_template);
                 ui.add_space(theme::spacing::SM);
                 ui.label(RichText::new(i18n::t("Local sample gallery (bundled sample/p0 files only)")).strong().color(tokens.text_primary));
                 if samples.is_empty() {
@@ -2278,6 +2400,7 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
                     &mut options_status,
                     &options_ctx,
                     &mut ruler_callback,
+                    true,
                 );
             }
         }
@@ -2285,8 +2408,8 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
         });
     });
 
-    if open_blank {
-        action = Some(DocAction::NewBlank);
+    if let Some(template) = open_template {
+        action = Some(if template == "blank" { DocAction::NewBlank } else { DocAction::NewTemplate(template) });
     }
     if let Some(path) = action_path {
         action = Some(DocAction::OpenPath(path));
@@ -2405,6 +2528,26 @@ fn update_preferences(
     Some(next)
 }
 
+fn change_option_preferences(
+    prefs: &Arc<Mutex<UiPreferences>>,
+    file_root: Option<&Path>,
+    status: &mut Option<String>,
+    commit: bool,
+    change: impl FnOnce(&mut UiPreferences),
+) -> Option<UiPreferences> {
+    if commit {
+        return update_preferences(prefs, file_root, status, change);
+    }
+    let mut guard = prefs.lock().unwrap_or_else(|poison| poison.into_inner());
+    let mut next = guard.clone();
+    change(&mut next);
+    if next == *guard {
+        return None;
+    }
+    *guard = next.clone();
+    Some(next)
+}
+
 fn apply_language_preference(language: Option<&str>, ctx: &egui::Context) {
     match language {
         Some("vi") => {
@@ -2435,7 +2578,14 @@ fn theme_choice_label(choice: theme::ThemeChoice) -> &'static str {
     }
 }
 
-fn render_theme_controls(ui: &mut Ui, prefs: &Arc<Mutex<UiPreferences>>, file_root: Option<&Path>, status: &mut Option<String>, ctx: &egui::Context) {
+fn render_theme_controls(
+    ui: &mut Ui,
+    prefs: &Arc<Mutex<UiPreferences>>,
+    file_root: Option<&Path>,
+    status: &mut Option<String>,
+    ctx: &egui::Context,
+    commit: bool,
+) {
     let tokens = theme::tokens(ui);
     let current = prefs.lock().unwrap_or_else(|poison| poison.into_inner()).clone();
     let not_configurable = i18n::t("This option is not configurable in this local-first prototype.");
@@ -2455,6 +2605,7 @@ fn render_theme_controls(ui: &mut Ui, prefs: &Arc<Mutex<UiPreferences>>, file_ro
         (i18n::t("Enable Live Preview"), true),
         (i18n::t("Update document content while dragging"), true),
         (i18n::t("Collapse the ribbon automatically"), false),
+        (i18n::t("Collapse the Search box by default"), false),
         (i18n::t("Enable modern comments"), false),
     ] {
         office::disabled_checkbox(ui, checked, label, not_configurable);
@@ -2469,6 +2620,13 @@ fn render_theme_controls(ui: &mut Ui, prefs: &Arc<Mutex<UiPreferences>>, file_ro
         });
         let _ = office::disabled_tip(shown.response, not_configurable);
     });
+    ui.add_space(theme::spacing::MD);
+    office::section_heading(ui, tokens, i18n::t("When using multiple displays"));
+    ui.separator();
+    ui.add_space(theme::spacing::XS);
+    let multi_reason = i18n::t("Multiple-display optimization is not configurable in this local prototype; windows use the system scale.");
+    office::disabled_checkbox(ui, true, i18n::t("Optimize for best appearance"), multi_reason);
+    office::disabled_checkbox(ui, false, i18n::t("Optimize for compatibility (application restart required)"), multi_reason);
     ui.add_space(theme::spacing::MD);
     office::section_heading(ui, tokens, i18n::t("Personalize your copy of PHO Docs"));
     ui.separator();
@@ -2524,22 +2682,29 @@ fn render_theme_controls(ui: &mut Ui, prefs: &Arc<Mutex<UiPreferences>>, file_ro
         selected_never = shown.value().copied().unwrap_or(never);
     });
     if let Some(value) = selected_theme
-        && let Some(updated) = update_preferences(prefs, file_root, status, |next_prefs| next_prefs.theme = value.map(str::to_owned))
+        && let Some(updated) = change_option_preferences(prefs, file_root, status, commit, |next_prefs| {
+            next_prefs.theme = value.map(str::to_owned);
+        })
+        && commit
     {
         theme::apply_preference(ctx, updated.theme.as_deref(), updated.never_change_page_color);
     }
     if selected_never != never
-        && let Some(updated) = update_preferences(prefs, file_root, status, |next_prefs| next_prefs.never_change_page_color = selected_never)
+        && let Some(updated) = change_option_preferences(prefs, file_root, status, commit, |next_prefs| {
+            next_prefs.never_change_page_color = selected_never;
+        })
+        && commit
     {
         theme::apply_preference(ctx, updated.theme.as_deref(), updated.never_change_page_color);
     }
-    ui.label(
-        RichText::new(i18n::t(
-            "The Office theme is saved locally and applied immediately; Use system setting follows the desktop light/dark mode (White or Black).",
-        ))
-        .size(theme::font::CAPTION)
-        .color(tokens.text_secondary),
-    );
+    let theme_note = if commit {
+        i18n::t("The Office theme is saved locally and applied immediately; Use system setting follows the desktop light/dark mode (White or Black).")
+    } else {
+        i18n::t(
+            "The Office theme is saved locally and applied when Options is accepted; Use system setting follows the desktop light/dark mode (White or Black).",
+        )
+    };
+    ui.label(RichText::new(theme_note).size(theme::font::CAPTION).color(tokens.text_secondary));
     ui.label(
         RichText::new(i18n::t(
             "White paper is kept by default in Dark Gray and Black; unchecking this option recolors document pages to match the theme. It has no effect on White or Colorful.",
@@ -2608,6 +2773,7 @@ fn ribbon_visible(display: RibbonDisplay, collapsed: bool, pointer_over_top: boo
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_options_page(
     ui: &mut Ui,
     page: &mut OptionsPage,
@@ -2616,6 +2782,7 @@ fn render_options_page(
     status: &mut Option<String>,
     ctx: &egui::Context,
     on_ruler: &mut dyn FnMut(bool),
+    commit: bool,
 ) {
     let tokens = theme::tokens(ui);
     for row in OptionsPage::ALL.chunks(5) {
@@ -2640,9 +2807,10 @@ fn render_options_page(
         ui.label(RichText::new(reason).color(tokens.text_secondary));
         return;
     }
-    render_options_content(*page, ui, prefs, file_root, status, ctx, on_ruler);
+    render_options_content(*page, ui, prefs, file_root, status, ctx, on_ruler, commit);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_options_content(
     page: OptionsPage,
     ui: &mut Ui,
@@ -2651,12 +2819,13 @@ fn render_options_content(
     status: &mut Option<String>,
     ctx: &egui::Context,
     on_ruler: &mut dyn FnMut(bool),
+    commit: bool,
 ) {
     let tokens = theme::tokens(ui);
     let current = prefs.lock().unwrap_or_else(|poison| poison.into_inner()).clone();
     match page {
         OptionsPage::General => {
-            render_theme_controls(ui, prefs, file_root, status, ctx);
+            render_theme_controls(ui, prefs, file_root, status, ctx, commit);
             ui.add_space(theme::spacing::MD);
             ui.separator();
             ui.add_space(theme::spacing::SM);
@@ -2677,10 +2846,22 @@ fn render_options_content(
                 .id_salt("pho-docs-ruler-default")
                 .show(ui);
             let next = shown.value().copied().unwrap_or(ruler_default);
-            if next != ruler_default && update_preferences(prefs, file_root, status, |prefs| prefs.ruler_default = next).is_some() {
+            if next != ruler_default
+                && change_option_preferences(prefs, file_root, status, commit, |prefs| prefs.ruler_default = next).is_some()
+                && commit
+            {
                 on_ruler(next);
             }
             ui.label(RichText::new(i18n::t("Zoom presets (Page Width, Fit Page, 100%) are on the status bar.")).color(tokens.text_secondary));
+            ui.add_space(theme::spacing::SM);
+            let display_reason = i18n::t("Page background, field shading and print-layout display switches are not configurable in this prototype.");
+            for (label, checked) in [
+                (i18n::t("Show white space between pages in Print Layout"), true),
+                (i18n::t("Show highlighter marks"), true),
+                (i18n::t("Show document tooltips on hover"), true),
+            ] {
+                office::disabled_checkbox(ui, checked, label, display_reason);
+            }
         }
         OptionsPage::Save => {
             let autosave = current.autosave;
@@ -2690,7 +2871,7 @@ fn render_options_content(
                 .show(ui);
             let next = shown.value().copied().unwrap_or(autosave);
             if next != autosave {
-                update_preferences(prefs, file_root, status, |next_prefs| next_prefs.autosave = next);
+                let _ = change_option_preferences(prefs, file_root, status, commit, |next_prefs| next_prefs.autosave = next);
             }
             ui.label(RichText::new(i18n::t("Saving is explicit: Save writes to the document path; a new document uses Save As. Autosave updates only the private recovery draft; no cloud AutoSave is used.")).color(tokens.text_secondary));
             ui.label(
@@ -2704,13 +2885,27 @@ fn render_options_content(
                 for (label, value) in [(i18n::t("System"), None), (i18n::t("English"), Some("en")), (i18n::t("Tiếng Việt"), Some("vi"))] {
                     let active = current.language.as_deref() == value;
                     let variant = if active { Variant::PRIMARY } else { Variant::GHOST };
-                    if button(ui, label, variant) {
-                        update_preferences(prefs, file_root, status, |next| next.language = value.map(str::to_owned));
+                    if button(ui, label, variant)
+                        && change_option_preferences(prefs, file_root, status, commit, |next| next.language = value.map(str::to_owned)).is_some()
+                        && commit
+                    {
                         apply_language_preference(value, ctx);
                     }
                 }
             });
-            ui.label(RichText::new(i18n::t("The language choice is saved locally and applied immediately.")).color(tokens.text_secondary));
+            let language_note = if commit {
+                i18n::t("The language choice is saved locally and applied immediately.")
+            } else {
+                i18n::t("The language choice is saved locally and applied when Options is accepted.")
+            };
+            ui.label(RichText::new(language_note).color(tokens.text_secondary));
+            ui.add_space(theme::spacing::SM);
+            office::disabled_checkbox(
+                ui,
+                false,
+                i18n::t("Office authoring languages and proofing"),
+                i18n::t("Local proofing languages require an offline dictionary backend; no network proofing is used."),
+            );
         }
         OptionsPage::Keyboard => {
             let tokens = theme::tokens(ui);
@@ -2720,14 +2915,14 @@ fn render_options_content(
                     let label = i18n::t(command_spec(*command).label);
                     ui.label(label);
                     if button(ui, i18n::t("Remove"), Variant::GHOST) {
-                        update_preferences(prefs, file_root, status, |next| {
+                        let _ = change_option_preferences(prefs, file_root, status, commit, |next| {
                             next.remove_qat(*command);
                         });
                     }
                 });
             }
             if button(ui, i18n::t("Reset Quick Access Toolbar"), Variant::GHOST) {
-                update_preferences(prefs, file_root, status, |next| next.qat = UiPreferences::default().qat);
+                let _ = change_option_preferences(prefs, file_root, status, commit, |next| next.qat = UiPreferences::default().qat);
             }
             ui.separator();
             let at_limit = current.qat.len() >= state::MAX_QAT;
@@ -2747,16 +2942,18 @@ fn render_options_content(
                         })
                     });
                     if response.inner.inner {
-                        update_preferences(prefs, file_root, status, |next| {
+                        let _ = change_option_preferences(prefs, file_root, status, commit, |next| {
                             next.add_qat(spec.id);
                         });
                     }
                 }
             });
-            ui.label(
-                RichText::new(i18n::t("Quick Access Toolbar changes apply to open document windows and are saved locally."))
-                    .color(tokens.text_secondary),
-            );
+            let qat_note = if commit {
+                i18n::t("Quick Access Toolbar changes apply to open document windows and are saved locally.")
+            } else {
+                i18n::t("Quick Access Toolbar changes apply when Options is accepted.")
+            };
+            ui.label(RichText::new(qat_note).color(tokens.text_secondary));
         }
         OptionsPage::Proofing => {
             let reason = i18n::t("Local proofing is unavailable: no offline dictionary engine is wired and network proofing is never used.");
@@ -2781,7 +2978,7 @@ fn render_options_content(
                     .show(ui);
                 let next = shown.value().copied().unwrap_or(visible);
                 if next != visible {
-                    update_preferences(prefs, file_root, status, |next_prefs| next_prefs.set_tab_hidden(key, !next));
+                    let _ = change_option_preferences(prefs, file_root, status, commit, |next_prefs| next_prefs.set_tab_hidden(key, !next));
                 }
             }
             ui.label(
@@ -3326,6 +3523,64 @@ fn show_paragraph_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<D
     None
 }
 
+/// Merge only fields changed from the baseline snapshot at dialog open into the current
+/// preferences, preserving concurrent edits made by other document windows.
+fn merge_options_draft(current: &UiPreferences, base: &UiPreferences, draft: &UiPreferences) -> UiPreferences {
+    let mut merged = current.clone();
+    if draft.language != base.language {
+        merged.language = draft.language.clone();
+    }
+    if draft.theme != base.theme {
+        merged.theme = draft.theme.clone();
+    }
+    if draft.never_change_page_color != base.never_change_page_color {
+        merged.never_change_page_color = draft.never_change_page_color;
+    }
+    if draft.ribbon_display != base.ribbon_display {
+        merged.ribbon_display = draft.ribbon_display;
+    }
+    if draft.ruler_default != base.ruler_default {
+        merged.ruler_default = draft.ruler_default;
+    }
+    if draft.autosave != base.autosave {
+        merged.autosave = draft.autosave;
+    }
+    if draft.hidden_tabs != base.hidden_tabs {
+        merged.hidden_tabs = draft.hidden_tabs.clone();
+    }
+    if draft.qat != base.qat {
+        merged.qat = draft.qat.clone();
+    }
+    merged
+}
+
+fn commit_options_draft(
+    document: &mut DocumentWindow,
+    prefs: &Arc<Mutex<UiPreferences>>,
+    file_root: Option<&Path>,
+    draft: &UiPreferences,
+    error: &mut Option<String>,
+    ctx: &egui::Context,
+) -> bool {
+    let previous = prefs.lock().unwrap_or_else(|poison| poison.into_inner()).clone();
+    let baseline = document.options_base.clone().unwrap_or_else(|| previous.clone());
+    let merged = merge_options_draft(&previous, &baseline, draft);
+    let saved = match file_root {
+        Some(root) => state::save_preferences(root, &merged),
+        None => Err(i18n::t("UI preferences cannot be saved: a private state directory is unavailable.").to_owned()),
+    };
+    if let Err(failure) = saved {
+        *error = Some(failure);
+        return false;
+    }
+    *prefs.lock().unwrap_or_else(|poison| poison.into_inner()) = merged.clone();
+    document.apply_options_preferences(&previous, &merged);
+    theme::apply_preference(ctx, merged.theme.as_deref(), merged.never_change_page_color);
+    apply_language_preference(merged.language.as_deref(), ctx);
+    *error = None;
+    true
+}
+
 fn show_options_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction> {
     if !document.options_dialog {
         return None;
@@ -3334,7 +3589,7 @@ fn show_options_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<Doc
     let root = document.file_root.clone();
     let ctx = ui.ctx().clone();
     let mut page = document.options_page;
-    let mut status = document.status.clone();
+    let mut error = document.options_error.clone();
     let mut open = true;
     let selected = OptionsPage::ALL.iter().position(|entry| *entry == page).unwrap_or(0);
     let nav: Vec<(&'static str, bool, &'static str)> = OptionsPage::ALL
@@ -3342,8 +3597,9 @@ fn show_options_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<Doc
         .map(|entry| (entry.label(), entry.disabled_reason().is_none(), entry.disabled_reason().unwrap_or(entry.label())))
         .collect();
     let mut pending_page = selected;
-    let mut ruler_change: Option<bool> = None;
-    let closed = office::options_dialog(
+    let draft = document.options_draft.clone().unwrap_or_else(|| prefs.lock().unwrap_or_else(|poison| poison.into_inner()).clone());
+    let staged = Arc::new(Mutex::new(draft));
+    let outcome = office::options_dialog(
         ui,
         i18n::t("Options"),
         &mut open,
@@ -3354,14 +3610,14 @@ fn show_options_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<Doc
             index
         },
         |ui| {
-            if let Some(message) = &status {
+            if let Some(message) = error.as_deref().or(document.status.as_deref()) {
                 ui.label(RichText::new(message).color(theme::tokens(ui).text_secondary));
             }
             if let Some(reason) = page.disabled_reason() {
                 ui.label(RichText::new(reason).color(theme::tokens(ui).text_secondary));
             } else {
-                let mut on_ruler = |value: bool| ruler_change = Some(value);
-                render_options_content(page, ui, &prefs, root.as_deref(), &mut status, &ctx, &mut on_ruler);
+                let mut on_ruler = |_value: bool| {};
+                render_options_content(page, ui, &staged, root.as_deref(), &mut error, &ctx, &mut on_ruler, false);
             }
         },
     );
@@ -3369,12 +3625,23 @@ fn show_options_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<Doc
         page = *entry;
         document.options_page = page;
     }
-    if let Some(value) = ruler_change {
-        document.ruler_open = value;
-    }
-    document.status = status;
-    if closed || !open {
-        document.options_dialog = false;
+    let draft = staged.lock().unwrap_or_else(|poison| poison.into_inner()).clone();
+    match outcome {
+        office::OptionsDialogOutcome::Accepted => {
+            if commit_options_draft(document, &prefs, root.as_deref(), &draft, &mut error, ui.ctx()) {
+                document.cancel_options_dialog();
+            } else {
+                document.options_error = error;
+                document.options_draft = Some(draft);
+            }
+        }
+        office::OptionsDialogOutcome::Cancelled => {
+            document.cancel_options_dialog();
+        }
+        office::OptionsDialogOutcome::Open => {
+            document.options_error = error;
+            document.options_draft = Some(draft);
+        }
     }
     ui.ctx().request_repaint();
     None
@@ -3889,9 +4156,9 @@ fn is_combo_command(id: CommandId) -> bool {
 
 fn combo_width(id: CommandId) -> f32 {
     match id {
-        CommandId::FontFamily => 112.0,
+        CommandId::FontFamily => 102.0,
         CommandId::ParagraphStyle => 96.0,
-        CommandId::FontColor | CommandId::Highlight => 82.0,
+        CommandId::FontColor | CommandId::Highlight => 70.0,
         CommandId::LineSpacing => 86.0,
         _ => 96.0,
     }
@@ -3995,7 +4262,7 @@ fn render_compact_command(document: &DocumentWindow, ui: &mut Ui, id: CommandId,
     let tooltip = command_tooltip(id, state);
     let active = command_active(document, id);
     let label = i18n::t(command_spec(id).label);
-    let icon = icons::for_command(id);
+    let icon = icons::for_command_active(id, active);
     let shown = ui.add_enabled_ui(enabled, |ui| IconButton::new(icons::spec(icon)).label(label).size(ControlSize::Sm).selected(active).show(ui));
     let _ = office::tip(shown.response, enabled, &tooltip);
     if shown.inner.clicked()
@@ -4013,7 +4280,7 @@ fn render_stacked_command(document: &DocumentWindow, ui: &mut Ui, id: CommandId,
     let tooltip = command_tooltip(id, state);
     let active = command_active(document, id);
     let label = i18n::t(command_spec(id).label);
-    let icon = icons::for_command(id);
+    let icon = icons::for_command_active(id, active);
     let variant = if active { Variant::PRIMARY } else { Variant::GHOST };
     let shown = ui.add_enabled_ui(enabled, |ui| {
         Button::new(label).icon(icons::spec(icon)).variant(variant).size(ControlSize::Sm).arrangement(Arrangement::Stacked).show(ui)
@@ -4043,7 +4310,7 @@ fn render_horizontal_command(document: &DocumentWindow, ui: &mut Ui, id: Command
     let tooltip = command_tooltip(id, state);
     let active = command_active(document, id);
     let label = i18n::t(command_spec(id).label);
-    let icon = icons::for_command(id);
+    let icon = icons::for_command_active(id, active);
     let variant = if active { Variant::PRIMARY } else { Variant::GHOST };
     let shown = ui.add_enabled_ui(enabled, |ui| Button::new(label).icon(icons::spec(icon)).variant(variant).size(ControlSize::Sm).show(ui));
     let _ = office::tip(shown.response, enabled, &tooltip);
@@ -4060,20 +4327,21 @@ fn render_style_gallery(document: &DocumentWindow, ui: &mut Ui, action: &mut Opt
     let state = CommandState::for_document(document);
     let style_enabled = matches!(command_availability(CommandId::ParagraphStyle, state), Availability::Enabled);
     let no_spacing_reason = i18n::t("The No Spacing paragraph style is not available in the pinned LibreOfficeKit style set.");
-    let entries: [(&'static str, Option<ParagraphStyle>, f32); 6] = [
-        ("Normal", Some(ParagraphStyle::Normal), theme::font::LABEL),
-        ("No Spacing", None, theme::font::LABEL),
-        ("Heading 1", Some(ParagraphStyle::Heading1), theme::font::TITLE),
-        ("Heading 2", Some(ParagraphStyle::Heading2), theme::font::TITLE),
-        ("Title", Some(ParagraphStyle::Title), theme::font::HEADING),
-        ("Subtitle", Some(ParagraphStyle::Subtitle), theme::font::TITLE),
+    let entries: [(&'static str, Option<ParagraphStyle>, f32, f32); 6] = [
+        ("Normal", Some(ParagraphStyle::Normal), theme::font::LABEL, 92.0),
+        ("No Spacing", None, theme::font::LABEL, 82.0),
+        ("Heading 1", Some(ParagraphStyle::Heading1), theme::font::TITLE, 90.0),
+        ("Heading 2", Some(ParagraphStyle::Heading2), theme::font::TITLE, 90.0),
+        ("Title", Some(ParagraphStyle::Title), theme::font::HEADING, 76.0),
+        ("Subtitle", Some(ParagraphStyle::Subtitle), theme::font::TITLE, 82.0),
     ];
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
-        for (label, style, font_size) in entries {
+        for (label, style, font_size, card_width) in entries {
             let enabled = style.is_some() && style_enabled;
             let active = style.is_some_and(|style| document.format.style == style);
-            let (rect, response) = ui.allocate_exact_size(egui::vec2(68.0, 42.0), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
+            let (rect, response) =
+                ui.allocate_exact_size(egui::vec2(card_width, 44.0), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
             let display = style.map_or_else(|| i18n::t(label), ParagraphStyle::label);
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, display));
             if response.clicked()
@@ -4106,7 +4374,7 @@ fn render_style_gallery(document: &DocumentWindow, ui: &mut Ui, action: &mut Opt
                 response.on_hover_text(no_spacing_reason);
             }
         }
-        let (rect, response) = ui.allocate_exact_size(egui::vec2(22.0, 42.0), egui::Sense::click());
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(22.0, 44.0), egui::Sense::click());
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::t("More styles")));
         let clicked = response.clicked();
         response.on_hover_text(i18n::t("More styles (opens the Styles pane)"));
@@ -4141,6 +4409,59 @@ fn render_clipboard_group(document: &DocumentWindow, ui: &mut Ui, group: &crate:
     });
 }
 
+fn render_font_size_combo(document: &DocumentWindow, ui: &mut Ui) {
+    let state = CommandState::for_document(document);
+    let enabled = matches!(command_availability(CommandId::FontSize, state), Availability::Enabled);
+    let tooltip = command_tooltip(CommandId::FontSize, state);
+    let shown = ui.add_enabled_ui(enabled, |ui| {
+        egui::ComboBox::from_id_salt(("pho-docs-font-size", &document.session_id))
+            .width(46.0)
+            .selected_text(RichText::new("—").size(theme::font::LABEL))
+            .show_ui(ui, |_ui| {});
+    });
+    shown.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, i18n::t("Font size")));
+    let _ = office::tip(shown.response, enabled, &tooltip);
+}
+
+fn font_group_rows(commands: &[CommandId]) -> (Vec<CommandId>, Vec<CommandId>) {
+    let row1_ids = [CommandId::FontFamily, CommandId::FontSize, CommandId::GrowFont, CommandId::ShrinkFont];
+    let mut row1 = Vec::new();
+    let mut row2 = Vec::new();
+    for id in commands.iter().copied().filter(|id| *id != CommandId::FontDialog) {
+        if row1_ids.contains(&id) {
+            row1.push(id);
+        } else {
+            row2.push(id);
+        }
+    }
+    (row1, row2)
+}
+
+fn render_font_group(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Option<ToolbarAction>, commands: &[CommandId]) {
+    let (row1, row2) = font_group_rows(commands);
+    ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
+        for id in row1 {
+            match id {
+                CommandId::FontFamily => render_combo_control(document, ui, id, action),
+                CommandId::FontSize => render_font_size_combo(document, ui),
+                _ => render_compact_command(document, ui, id, action),
+            }
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, 2.0);
+        for id in row2 {
+            if matches!(id, CommandId::FontColor | CommandId::Highlight) {
+                render_combo_control(document, ui, id, action);
+            } else {
+                render_compact_command(document, ui, id, action);
+            }
+        }
+    });
+}
+
 fn render_ribbon_group(document: &mut DocumentWindow, ui: &mut Ui, group: &crate::commands::RibbonGroup, action: &mut Option<ToolbarAction>) {
     if group.tab == RibbonTab::Home && group.label == "Clipboard" {
         render_clipboard_group(document, ui, group, action);
@@ -4163,19 +4484,26 @@ fn render_ribbon_group(document: &mut DocumentWindow, ui: &mut Ui, group: &crate
         });
         return;
     }
+    if group.tab == RibbonTab::Home && group.label == "Font" {
+        let tokens = theme::tokens(ui);
+        let launcher_clicked = office::ribbon_group_with_launcher(
+            ui,
+            tokens,
+            i18n::t(group.label),
+            |ui| render_font_group(document, ui, action, group.commands),
+            Some(("▾", i18n::t("Font dialog launcher"))),
+        );
+        if launcher_clicked {
+            *action = Some(ToolbarAction::OpenFontDialog);
+        }
+        return;
+    }
     let tokens = theme::tokens(ui);
     let commands = group.commands;
     let combos: Vec<CommandId> = commands.iter().copied().filter(|id| is_combo_command(*id)).collect();
     let mut icons: Vec<CommandId> = commands.iter().copied().filter(|id| !is_combo_command(*id)).collect();
-    let is_font = group.tab == RibbonTab::Home && group.label == "Font";
     let is_paragraph = group.tab == RibbonTab::Home && group.label == "Paragraph";
-    let launcher = if is_font {
-        Some(("▾", i18n::t("Font dialog launcher")))
-    } else if is_paragraph {
-        Some(("▾", i18n::t("Paragraph dialog launcher")))
-    } else {
-        None
-    };
+    let launcher = if is_paragraph { Some(("▾", i18n::t("Paragraph dialog launcher"))) } else { None };
     let launcher_clicked = office::ribbon_group_with_launcher(
         ui,
         tokens,
@@ -4229,12 +4557,8 @@ fn render_ribbon_group(document: &mut DocumentWindow, ui: &mut Ui, group: &crate
         },
         launcher,
     );
-    if launcher_clicked {
-        if is_font {
-            *action = Some(ToolbarAction::OpenFontDialog);
-        } else if is_paragraph {
-            *action = Some(ToolbarAction::OpenParagraphDialog);
-        }
+    if launcher_clicked && is_paragraph {
+        *action = Some(ToolbarAction::OpenParagraphDialog);
     }
 }
 
@@ -4245,7 +4569,7 @@ fn render_home_extra_groups(ui: &mut Ui) {
         (
             "Sensitivity",
             "Sensitivity",
-            UiIcon::Info,
+            UiIcon::Sensitivity,
             "Sensitivity labels require cloud/tenant services, which are out of scope for this local-first v1.",
         ),
         (
@@ -4257,9 +4581,9 @@ fn render_home_extra_groups(ui: &mut Ui) {
         ("Add-ins", "Add-ins", UiIcon::AddIns, "Add-ins are disabled in this local-first v1 prototype."),
     ];
     for (group, label, icon, reason) in definitions {
-        ui.add_space(theme::spacing::XS);
+        ui.add_space(2.0);
         ui.separator();
-        ui.add_space(theme::spacing::XS);
+        ui.add_space(2.0);
         office::ribbon_group(ui, tokens, i18n::t(group), |ui| {
             render_disabled_placeholder(ui, label, icon, i18n::t(reason));
         });
@@ -4292,9 +4616,9 @@ fn render_ribbon(
                                 ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
                                 for (index, group) in ribbon_groups(tab).enumerate() {
                                     if index > 0 {
-                                        ui.add_space(theme::spacing::SM);
+                                        ui.add_space(2.0);
                                         ui.separator();
-                                        ui.add_space(theme::spacing::SM);
+                                        ui.add_space(2.0);
                                     }
                                     render_ribbon_group(document, ui, group, action);
                                 }
@@ -4700,7 +5024,11 @@ fn show_mini_toolbar(ctx: &egui::Context, mini: &MiniToolbarState, session_id: &
                         let variant = if *active { Variant::PRIMARY } else { Variant::GHOST };
                         let label = i18n::t(command_spec(*id).label);
                         let added = ui.add_enabled_ui(*enabled, |ui| {
-                            Button::new(label).icon(icons::spec(icons::for_command(*id))).variant(variant).size(ControlSize::Sm).show(ui)
+                            Button::new(label)
+                                .icon(icons::spec(icons::for_command_active(*id, *active)))
+                                .variant(variant)
+                                .size(ControlSize::Sm)
+                                .show(ui)
                         });
                         let clicked = added.inner.clicked();
                         let _ = office::tip(added.response, *enabled, tooltip);
@@ -5219,6 +5547,7 @@ fn options_icon(page: OptionsPage) -> UiIcon {
         OptionsPage::Display => UiIcon::ThemeLight,
         OptionsPage::Save => UiIcon::Save,
         OptionsPage::Language => UiIcon::Language,
+        OptionsPage::Accessibility => UiIcon::FocusMode,
         OptionsPage::Keyboard => UiIcon::Edit,
         OptionsPage::Proofing => UiIcon::Spelling,
         OptionsPage::Advanced => UiIcon::Options,
@@ -6404,7 +6733,7 @@ mod tests {
             let mut ruler_change = |value: bool| ruler = Some(value);
             let mut output = ctx.run_ui(input.clone(), |ui| {
                 let options_ctx = ui.ctx().clone();
-                render_options_page(ui, &mut page, &prefs, Some(&state_root), &mut status, &options_ctx, &mut ruler_change);
+                render_options_page(ui, &mut page, &prefs, Some(&state_root), &mut status, &options_ctx, &mut ruler_change, true);
             });
             output.textures_delta.clear();
             assert_eq!(page, page_value, "enabled page remains selectable");
@@ -6416,7 +6745,7 @@ mod tests {
         let mut ruler_change = |value: bool| ruler = Some(value);
         let mut output = ctx.run_ui(input, |ui| {
             let options_ctx = ui.ctx().clone();
-            render_options_page(ui, &mut page, &prefs, Some(&state_root), &mut status, &options_ctx, &mut ruler_change);
+            render_options_page(ui, &mut page, &prefs, Some(&state_root), &mut status, &options_ctx, &mut ruler_change, true);
         });
         output.textures_delta.clear();
         assert_eq!(page, OptionsPage::Advanced);
@@ -6966,5 +7295,100 @@ mod tests {
             assert!(!document.ribbon_reveal, "canvas interaction clears Show tabs only reveal");
         });
         output.textures_delta.clear();
+    }
+
+    #[test]
+    fn options_dialog_stages_cancel_and_commit_roundtrip() {
+        let dir = TestDir::new("options-stage");
+        let mut workspace = Workspace::new(None, Some(dir.config()));
+        let path = dir.user_doc("stage.odt", source_bytes());
+        let id = workspace.open_path(&path).unwrap_or_else(|error| panic!("open: {error}"));
+        let ctx = egui::Context::default();
+        let prefs_file = dir.path().join("state").join("pho-docs/ui/preferences.txt");
+        let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        let prefs = Arc::clone(&document.prefs);
+        let root = document.file_root.clone();
+        document.open_options_dialog();
+        document.options_draft.as_mut().unwrap_or_else(|| panic!("draft")).ruler_default = true;
+        document.cancel_options_dialog();
+        assert!(!prefs.lock().unwrap_or_else(|poison| poison.into_inner()).ruler_default);
+        assert!(!prefs_file.exists(), "Cancel must not persist staged Options edits");
+
+        document.open_options_dialog();
+        document.options_draft.as_mut().unwrap_or_else(|| panic!("draft")).ruler_default = true;
+        // Another document window changes AutoSave while this Options dialog is open.
+        prefs.lock().unwrap_or_else(|poison| poison.into_inner()).autosave = false;
+        let draft = document.options_draft.clone().unwrap_or_else(|| panic!("draft"));
+        let mut status = Some("stale error".to_owned());
+        assert!(commit_options_draft(document, &prefs, root.as_deref(), &draft, &mut status, &ctx));
+        assert!(status.is_none(), "successful commit clears stale error status");
+        assert!(document.ruler_open, "OK applies the staged ruler default");
+        let after = prefs.lock().unwrap_or_else(|poison| poison.into_inner()).clone();
+        assert!(after.ruler_default);
+        assert!(!after.autosave, "OK merges only dialog-changed fields, preserving concurrent AutoSave change");
+        assert!(prefs_file.is_file(), "OK persists the staged preferences");
+        let persisted = state::load_preferences(&dir.path().join("state"));
+        assert!(persisted.ruler_default && !persisted.autosave);
+        document.cancel_options_dialog();
+        assert!(!document.options_dialog && document.options_draft.is_none() && document.options_base.is_none());
+        assert_eq!(document.options_error, None);
+
+        // Retry after a failed save clears the captured dialog error on success.
+        document.open_options_dialog();
+        document.options_draft.as_mut().unwrap_or_else(|| panic!("draft")).ruler_default = false;
+        let draft = document.options_draft.clone().unwrap_or_else(|| panic!("draft"));
+        let mut error = None;
+        assert!(!commit_options_draft(document, &prefs, None, &draft, &mut error, &ctx));
+        assert!(error.is_some());
+        document.options_error = error;
+        let mut error = document.options_error.clone();
+        assert!(commit_options_draft(document, &prefs, root.as_deref(), &draft, &mut error, &ctx));
+        assert!(error.is_none());
+        document.cancel_options_dialog();
+        assert!(document.options_error.is_none());
+    }
+
+    #[test]
+    fn local_template_gallery_has_eight_originals_and_opens_seeds() {
+        assert_eq!(LOCAL_TEMPLATES.len(), 8);
+        for (index, (key, label, _)) in LOCAL_TEMPLATES.iter().enumerate() {
+            assert!(LOCAL_TEMPLATES[index + 1..].iter().all(|(other, _, _)| other != key));
+            assert!(!i18n::t(label).is_empty());
+        }
+        let dir = TestDir::new("templates");
+        let mut workspace = Workspace::new(None, Some(dir.config()));
+        let id = workspace.open_template(Some("calendar")).unwrap_or_else(|error| panic!("template: {error}"));
+        assert_eq!(workspace.root_status.as_deref(), Some("New document: Calendar snapshot"));
+        let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        assert!(document.untitled_seed.is_some(), "local templates open as untitled seeds requiring Save As");
+        let state = dir.path().join("state");
+        assert!(pho_docs_engine::create_template_document(&state, 99, "not-a-template").is_err());
+        assert_eq!(modified_label(&dir.user_doc("dated.odt", b"x")), "just now");
+    }
+
+    #[test]
+    fn font_group_rows_follow_registry_and_active_toggles_cover_bullets() {
+        let group = crate::commands::ribbon_groups(RibbonTab::Home).find(|group| group.label == "Font").unwrap_or_else(|| panic!("Font group"));
+        let (row1, row2) = font_group_rows(group.commands);
+        let rendered: Vec<CommandId> = row1.into_iter().chain(row2).collect();
+        let expected: Vec<CommandId> = group.commands.iter().copied().filter(|id| *id != CommandId::FontDialog).collect();
+        assert_eq!(rendered, expected, "Font group must render every registry command except the launcher");
+        assert!(rendered.contains(&CommandId::FontFamily) && rendered.contains(&CommandId::FontSize));
+        assert!(rendered.windows(2).any(|pair| pair == [CommandId::Highlight, CommandId::FontColor]));
+
+        let dir = TestDir::new("active-toggle");
+        let mut workspace = Workspace::new(None, Some(dir.config()));
+        let path = dir.user_doc("active.odt", source_bytes());
+        let id = workspace.open_path(&path).unwrap_or_else(|error| panic!("open: {error}"));
+        let document = workspace.windows.get(id).unwrap_or_else(|| panic!("window"));
+        assert!(!command_active(document, CommandId::Bullet));
+        assert!(!command_active(document, CommandId::Numbering));
+        let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        document.format.bullet = true;
+        document.format.numbering = true;
+        assert!(!command_active(document, CommandId::Bullet), "Bullet is add-only in pinned LOK, not a toggle");
+        assert!(!command_active(document, CommandId::Numbering), "Numbering is add-only in pinned LOK, not a toggle");
+        assert_eq!(icons::for_command_active(CommandId::Bullet, true), UiIcon::Bullet);
+        assert_eq!(icons::for_command_active(CommandId::Numbering, true), UiIcon::Numbering);
     }
 }

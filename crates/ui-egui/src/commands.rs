@@ -99,6 +99,8 @@ pub(crate) enum CommandId {
     DesignTheme,
     MailingsStart,
     HelpSupport,
+    Borders,
+    Shading,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -284,6 +286,8 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
     CommandSpec { id: CommandId::DesignTheme, label: "Designer", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: false },
     CommandSpec { id: CommandId::MailingsStart, label: "Start Mail Merge", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: false },
     CommandSpec { id: CommandId::HelpSupport, label: "Help", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: false },
+    CommandSpec { id: CommandId::Borders, label: "Borders", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+    CommandSpec { id: CommandId::Shading, label: "Shading", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
 ];
 
 pub(crate) fn command_key(id: CommandId) -> String {
@@ -443,6 +447,9 @@ pub(crate) fn command_availability(id: CommandId, state: CommandState) -> Availa
             CommandId::DesignTheme => i18n::t("Designer themes and templates are not implemented in this local-first prototype."),
             CommandId::MailingsStart => i18n::t("Mail Merge is out of scope for v1: no external data sources or cloud merge are used."),
             CommandId::HelpSupport => i18n::t("Offline help center is not implemented; no network support links are opened."),
+            CommandId::Borders | CommandId::Shading => {
+                i18n::t("Borders and shading are disabled: pinned LibreOfficeKit exposes no working non-interactive command (P4c1 probe).")
+            }
             _ => i18n::t("This command is not implemented yet (planned for P4c3 or later)."),
         };
         return Availability::Disabled(reason);
@@ -537,8 +544,8 @@ pub(crate) const RIBBON_GROUPS: &[RibbonGroup] = &[
             CommandId::Strikeout,
             CommandId::SubScript,
             CommandId::SuperScript,
-            CommandId::FontColor,
             CommandId::Highlight,
+            CommandId::FontColor,
             CommandId::FontDialog,
         ],
     },
@@ -563,6 +570,8 @@ pub(crate) const RIBBON_GROUPS: &[RibbonGroup] = &[
             CommandId::FormattingMarks,
             CommandId::ClearFormatting,
             CommandId::ParagraphDialog,
+            CommandId::Borders,
+            CommandId::Shading,
         ],
     },
     RibbonGroup { tab: RibbonTab::Home, label: "Styles", commands: &[CommandId::ParagraphStyle, CommandId::ToggleStylesPane] },

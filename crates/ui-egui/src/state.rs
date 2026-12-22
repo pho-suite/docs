@@ -14,26 +14,28 @@ use crate::theme;
 pub(crate) enum OptionsPage {
     General,
     Display,
+    Proofing,
     Save,
     Language,
-    Keyboard,
-    Proofing,
+    Accessibility,
     Advanced,
     CustomizeRibbon,
+    Keyboard,
     AddIns,
     TrustCenter,
 }
 
 impl OptionsPage {
-    pub(crate) const ALL: [OptionsPage; 10] = [
+    pub(crate) const ALL: [OptionsPage; 11] = [
         OptionsPage::General,
         OptionsPage::Display,
+        OptionsPage::Proofing,
         OptionsPage::Save,
         OptionsPage::Language,
-        OptionsPage::Keyboard,
-        OptionsPage::Proofing,
+        OptionsPage::Accessibility,
         OptionsPage::Advanced,
         OptionsPage::CustomizeRibbon,
+        OptionsPage::Keyboard,
         OptionsPage::AddIns,
         OptionsPage::TrustCenter,
     ];
@@ -42,12 +44,13 @@ impl OptionsPage {
         match self {
             Self::General => crate::i18n::t("General"),
             Self::Display => crate::i18n::t("Display"),
+            Self::Proofing => crate::i18n::t("Proofing"),
             Self::Save => crate::i18n::t("Save"),
             Self::Language => crate::i18n::t("Language"),
-            Self::Keyboard => crate::i18n::t("Quick Access Toolbar"),
-            Self::Proofing => crate::i18n::t("Proofing"),
+            Self::Accessibility => crate::i18n::t("Accessibility"),
             Self::Advanced => crate::i18n::t("Advanced"),
             Self::CustomizeRibbon => crate::i18n::t("Customize Ribbon"),
+            Self::Keyboard => crate::i18n::t("Quick Access Toolbar"),
             Self::AddIns => crate::i18n::t("Add-ins"),
             Self::TrustCenter => crate::i18n::t("Trust Center"),
         }
@@ -57,12 +60,15 @@ impl OptionsPage {
         match self {
             Self::General
             | Self::Display
+            | Self::Proofing
             | Self::Save
             | Self::Language
             | Self::Keyboard
-            | Self::Proofing
             | Self::CustomizeRibbon
             | Self::TrustCenter => None,
+            Self::Accessibility => Some(crate::i18n::t(
+                "Accessibility checker settings are not available in this prototype; no unverified accessibility claims are exposed.",
+            )),
             Self::Advanced => {
                 Some(crate::i18n::t("Advanced compatibility settings are not available in this prototype; no unverified options are exposed."))
             }
@@ -517,15 +523,15 @@ mod tests {
             vec![
                 OptionsPage::General,
                 OptionsPage::Display,
+                OptionsPage::Proofing,
                 OptionsPage::Save,
                 OptionsPage::Language,
-                OptionsPage::Keyboard,
-                OptionsPage::Proofing,
                 OptionsPage::CustomizeRibbon,
+                OptionsPage::Keyboard,
                 OptionsPage::TrustCenter
             ]
         );
-        for page in [OptionsPage::Advanced, OptionsPage::AddIns] {
+        for page in [OptionsPage::Accessibility, OptionsPage::Advanced, OptionsPage::AddIns] {
             assert!(page.disabled_reason().is_some_and(|reason| !reason.is_empty()), "{page:?}");
         }
     }
