@@ -58,7 +58,7 @@ pub(crate) fn auto_save_pill(ui: &mut Ui, tokens: theme::Tokens, enabled: bool) 
 }
 
 /// Centered rounded command-search box in the title row.
-pub(crate) fn search_box(ui: &mut Ui, tokens: theme::Tokens, width: f32, label: &str, tooltip: &str) -> bool {
+pub(crate) fn search_box(ui: &mut Ui, tokens: theme::Tokens, width: f32, label: &str, tooltip: &str, enabled: bool) -> bool {
     let width = width.clamp(150.0, 360.0);
     let frame = egui::Frame::new()
         .fill(tokens.sunken)
@@ -73,9 +73,10 @@ pub(crate) fn search_box(ui: &mut Ui, tokens: theme::Tokens, width: f32, label: 
         });
     });
     let rect = shown.response.rect;
-    let response = ui.interact(rect, ui.make_persistent_id("pho-docs-top-search"), egui::Sense::click());
-    let clicked = response.clicked();
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.to_owned()));
+    let sense = if enabled { egui::Sense::click() } else { egui::Sense::hover() };
+    let response = ui.interact(rect, ui.make_persistent_id("pho-docs-top-search"), sense);
+    let clicked = enabled && response.clicked();
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label.to_owned()));
     response.on_hover_text(tooltip);
     clicked
 }
@@ -197,7 +198,7 @@ pub(crate) fn options_dialog(
     ui: &mut Ui,
     title: &'static str,
     open: &mut bool,
-    nav: &[(&'static str, bool)],
+    nav: &[(&'static str, bool, &'static str)],
     mut selected: usize,
     on_nav: &mut dyn FnMut(usize) -> usize,
     mut body: impl FnMut(&mut Ui),
@@ -211,7 +212,7 @@ pub(crate) fn options_dialog(
             ui.set_min_height(500.0);
             ui.vertical(|ui| {
                 ui.set_width(160.0);
-                for (index, (label, enabled)) in nav.iter().enumerate() {
+                for (index, (label, enabled, tooltip)) in nav.iter().enumerate() {
                     let active = index == selected;
                     let text = if !*enabled {
                         tokens.text_secondary
@@ -220,18 +221,19 @@ pub(crate) fn options_dialog(
                     } else {
                         tokens.text_primary
                     };
-                    let fill = if active { tokens.selected } else { tokens.frame };
-                    let response = ui.add(
+                    let fill = if !*enabled || !active { tokens.frame } else { tokens.selected };
+                    let response = ui.add_enabled(
+                        *enabled,
                         egui::Button::new(RichText::new(*label).size(theme::font::LABEL).color(text))
                             .fill(fill)
-                            .stroke(egui::Stroke::new(1.0, if active { tokens.accent } else { tokens.frame }))
+                            .stroke(egui::Stroke::new(1.0, if active && *enabled { tokens.accent } else { tokens.frame }))
                             .corner_radius(theme::radius::SM)
                             .min_size(egui::vec2(148.0, 28.0)),
                     );
-                    if response.clicked() {
+                    if *enabled && response.clicked() {
                         chosen_nav = Some(index);
                     }
-                    response.on_hover_text(*label);
+                    response.on_hover_text(*tooltip);
                 }
             });
             ui.separator();
@@ -276,8 +278,18 @@ pub(crate) fn status_label(ui: &mut Ui, tokens: theme::Tokens, label: &str, tool
 }
 
 /// Flat table header/row helper for Backstage recent lists (no external data source).
-pub(crate) fn table_row(ui: &mut Ui, tokens: theme::Tokens, name: &str, detail: &str, action_label: &str, enabled: bool) -> bool {
+/// Returns `(primary_clicked, secondary_clicked)`; the optional secondary action sits left of the primary.
+pub(crate) fn table_row(
+    ui: &mut Ui,
+    tokens: theme::Tokens,
+    name: &str,
+    detail: &str,
+    action_label: &str,
+    enabled: bool,
+    secondary_label: Option<&str>,
+) -> (bool, bool) {
     let mut clicked = false;
+    let mut secondary_clicked = false;
     ui.horizontal(|ui| {
         let _ = Icon::new(crate::icons::spec(UiIcon::File)).show(ui);
         ui.vertical(|ui| {
@@ -292,9 +304,16 @@ pub(crate) fn table_row(ui: &mut Ui, tokens: theme::Tokens, name: &str, detail: 
             if response.clicked() {
                 clicked = true;
             }
+            if let Some(label) = secondary_label {
+                let response =
+                    ui.add_enabled(enabled, egui::Button::new(RichText::new(label).size(theme::font::LABEL).color(tokens.text_primary)).frame(false));
+                if response.clicked() {
+                    secondary_clicked = true;
+                }
+            }
         });
     });
-    clicked
+    (clicked, secondary_clicked)
 }
 /// A selectable list/dialog option row (used by Font/Paragraph dialogs and similar Office pickers).
 pub(crate) fn choice_button(ui: &mut Ui, tokens: theme::Tokens, label: &str, selected: bool, enabled: bool, width: f32) -> bool {
@@ -337,7 +356,8 @@ pub(crate) fn template_card(ui: &mut Ui, tokens: theme::Tokens, title: &str, sub
     ui.painter().rect_filled(thumb, 0.0, tokens.page);
     ui.painter().rect_stroke(thumb, 0.0, egui::Stroke::new(1.0, tokens.border), egui::StrokeKind::Inside);
     if !subtitle.is_empty() {
-        ui.painter().text(thumb.center(), egui::Align2::CENTER_CENTER, subtitle, egui::FontId::proportional(theme::font::CAPTION), tokens.accent);
+        let ink = if tokens.page_recolor { tokens.accent_text } else { tokens.accent };
+        ui.painter().text(thumb.center(), egui::Align2::CENTER_CENTER, subtitle, egui::FontId::proportional(theme::font::CAPTION), ink);
     }
     if hovered {
         ui.painter().rect_stroke(thumb, 0.0, egui::Stroke::new(2.0, tokens.accent), egui::StrokeKind::Inside);

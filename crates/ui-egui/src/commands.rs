@@ -291,6 +291,10 @@ pub(crate) fn command_key(id: CommandId) -> String {
 }
 
 pub(crate) fn command_from_key(key: &str) -> Option<CommandId> {
+    // Legacy persisted QAT key from before Font/Paragraph dialogs were split.
+    if key == "FontParagraphDialog" {
+        return Some(CommandId::FontDialog);
+    }
     COMMAND_SPECS.iter().find(|spec| format!("{:?}", spec.id) == key).map(|spec| spec.id)
 }
 
@@ -707,6 +711,9 @@ mod tests {
         for tab in RibbonTab::ALL {
             assert!(ribbon_groups(tab).next().is_some(), "tab {tab:?} has no registry groups");
         }
+        assert_eq!(command_from_key("FontDialog"), Some(CommandId::FontDialog));
+        assert_eq!(command_from_key("ParagraphDialog"), Some(CommandId::ParagraphDialog));
+        assert_eq!(command_from_key("FontParagraphDialog"), Some(CommandId::FontDialog), "legacy persisted QAT key maps to the split Font dialog");
     }
 
     #[test]

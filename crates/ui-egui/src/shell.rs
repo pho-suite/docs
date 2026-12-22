@@ -407,7 +407,13 @@ impl Workspace {
                             render_backstage_chips(ui, tokens, &mut self.backstage_search, &mut self.backstage_favorites);
                             ui.add_space(theme::spacing::SM);
                             let paths = if self.backstage_favorites { &pinned } else { &recent };
-                            if let Some(path) = render_recent_table(ui, tokens, paths, &self.backstage_search) {
+                            if let Some(path) = render_recent_table(
+                                ui,
+                                tokens,
+                                paths,
+                                &self.backstage_search,
+                                Some((&pinned, &mut toggle_pin)),
+                            ) {
                                 open_path = Some(path);
                             }
                             if self.exit_requested {
@@ -478,7 +484,13 @@ impl Workspace {
                             render_backstage_chips(ui, tokens, &mut self.backstage_search, &mut self.backstage_favorites);
                             ui.add_space(theme::spacing::SM);
                             let paths = if self.backstage_favorites { &pinned } else { &recent };
-                            if let Some(path) = render_recent_table(ui, tokens, paths, &self.backstage_search) {
+                            if let Some(path) = render_recent_table(
+                                ui,
+                                tokens,
+                                paths,
+                                &self.backstage_search,
+                                Some((&pinned, &mut toggle_pin)),
+                            ) {
                                 open_path = Some(path);
                             }
                         }
@@ -498,29 +510,14 @@ impl Workspace {
                             render_backstage_chips(ui, tokens, &mut self.backstage_search, &mut self.backstage_favorites);
                             ui.add_space(theme::spacing::SM);
                             let paths = if self.backstage_favorites { &pinned } else { &recent };
-                            if let Some(path) = render_recent_table(ui, tokens, paths, &self.backstage_search) {
+                            if let Some(path) = render_recent_table(
+                                ui,
+                                tokens,
+                                paths,
+                                &self.backstage_search,
+                                Some((&pinned, &mut toggle_pin)),
+                            ) {
                                 open_path = Some(path);
-                            }
-                            ui.add_space(theme::spacing::SM);
-                            for (title, paths) in [(i18n::t("Pinned"), &pinned), (i18n::t("Recent"), &recent)] {
-                                if paths.is_empty() {
-                                    continue;
-                                }
-                                ui.label(RichText::new(title).strong().color(tokens.text_primary));
-                                for path in paths {
-                                    ui.horizontal(|ui| {
-                                        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("?").to_owned();
-                                        ui.label(&name).on_hover_text(path.to_string_lossy());
-                                        if icon_text_button(ui, i18n::t("Open"), UiIcon::Open, Variant::GHOST) {
-                                            open_path = Some(path.clone());
-                                        }
-                                        let is_pinned = pinned.contains(path);
-                                        let pin_label = if is_pinned { i18n::t("Unpin") } else { i18n::t("Pin") };
-                                        if button(ui, pin_label, Variant::GHOST) {
-                                            toggle_pin = Some(path.clone());
-                                        }
-                                    });
-                                }
                             }
                         }
                         BackstagePage::Info => {
@@ -865,8 +862,16 @@ fn filtered_paths(paths: &[PathBuf], search: &str) -> Vec<PathBuf> {
 }
 
 /// Recent file table matching the Word Backstage "Name" table; returns the chosen path.
-fn render_recent_table(ui: &mut Ui, tokens: theme::Tokens, paths: &[PathBuf], search: &str) -> Option<PathBuf> {
+fn render_recent_table(
+    ui: &mut Ui,
+    tokens: theme::Tokens,
+    paths: &[PathBuf],
+    search: &str,
+    pin: Option<(&[PathBuf], &mut Option<PathBuf>)>,
+) -> Option<PathBuf> {
     let filtered = filtered_paths(paths, search);
+    let pinned_list = pin.as_ref().map(|(pinned, _)| *pinned);
+    let mut toggle_pin = pin.map(|(_, toggle)| toggle);
     let mut chosen = None;
     ui.horizontal(|ui| {
         ui.label(RichText::new(i18n::t("Name")).size(theme::font::CAPTION).strong().color(tokens.text_secondary));
@@ -881,8 +886,13 @@ fn render_recent_table(ui: &mut Ui, tokens: theme::Tokens, paths: &[PathBuf], se
     for path in filtered {
         let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("?").to_owned();
         let detail = path.to_string_lossy();
-        if office::table_row(ui, tokens, &name, &detail, i18n::t("Open"), true) {
-            chosen = Some(path);
+        let pin_label = pinned_list.map(|pinned| if pinned.contains(&path) { i18n::t("Unpin") } else { i18n::t("Pin") });
+        let (open, pinned_clicked) = office::table_row(ui, tokens, &name, &detail, i18n::t("Open"), true, pin_label);
+        if open {
+            chosen = Some(path.clone());
+        }
+        if pinned_clicked && let Some(toggle) = toggle_pin.as_deref_mut() {
+            *toggle = Some(path);
         }
         ui.separator();
     }
@@ -961,7 +971,11 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         let open_find = ui.input_mut(|input| consume_shortcut(input, CommandId::Find));
         let open_replace = ui.input_mut(|input| consume_shortcut(input, CommandId::Replace));
         if open_find || open_replace {
-            document.open_find(open_replace);
+            if document.focus_mode {
+                document.status = Some(i18n::t("Find and Replace are unavailable in Focus mode.").to_owned());
+            } else {
+                document.open_find(open_replace);
+            }
             ui.ctx().request_repaint();
         }
         let open_search = ui.input_mut(|input| input.consume_key(egui::Modifiers::ALT, egui::Key::Q));
@@ -977,6 +991,9 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     let mut tab_request: Option<RibbonTab> = None;
     let mut backstage_request: Option<BackstagePage> = None;
     let compact_chrome = document.read_only_view || document.focus_mode || document.outline_view || document.draft_view;
+    if compact_chrome && document.find_open {
+        document.close_find();
+    }
     let ribbon_display = document.prefs.lock().unwrap_or_else(|poison| poison.into_inner()).ribbon_display;
     let mut ribbon_display_change: Option<RibbonDisplay> = None;
     let mut top_autosave_toggle = false;
@@ -1062,7 +1079,11 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                 state_response.on_hover_text(state_detail);
                 ui.add_space(theme::spacing::XL);
                 let search_width = (ui.available_width() * 0.34).clamp(190.0, 340.0);
-                if office::search_box(ui, tokens, search_width, i18n::t("Search"), i18n::t("Search commands (Alt+Q)")) {
+                let command_search_blocked = document_shortcuts_blocked(document);
+                let search_tooltip =
+                    if command_search_blocked { i18n::t("Command Search is unavailable in this view.") } else { i18n::t("Search commands (Alt+Q)") };
+                if office::search_box(ui, tokens, search_width, i18n::t("Search"), search_tooltip, !command_search_blocked) && !command_search_blocked
+                {
                     document.open_command_search();
                     ui.ctx().request_repaint();
                 }
@@ -1206,6 +1227,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         let mut status = document.status.clone();
         if update_preferences(&prefs, root.as_deref(), &mut status, |next| next.ribbon_display = mode).is_some() {
             document.ribbon_collapsed = false;
+            document.ribbon_reveal = false;
         }
         document.status = status;
         ui.ctx().request_repaint();
@@ -1242,7 +1264,11 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                     for id in results {
                         let spec = command_spec(id);
                         let state = CommandState::for_document(document);
-                        let availability = command_availability(id, state);
+                        let availability = if document.focus_mode && matches!(id, CommandId::Find | CommandId::Replace) {
+                            Availability::Disabled(i18n::t("Find and Replace are unavailable in Focus mode."))
+                        } else {
+                            command_availability(id, state)
+                        };
                         let shortcut = spec.shortcuts.first().map(|shortcut| format!(" ({})", shortcut.label())).unwrap_or_default();
                         let label = format!("{}{shortcut}", i18n::t(spec.label));
                         let actionable = toolbar_action_for_command(id).is_some();
@@ -1288,10 +1314,14 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
             });
         if let Some(action) = palette_action {
             document.close_command_search();
-            if let Some(close) = apply_toolbar_action(document, action, ui.ctx()) {
-                return Some(close);
+            if document_shortcuts_blocked(document) {
+                ui.ctx().request_repaint();
+            } else {
+                if let Some(close) = apply_toolbar_action(document, action, ui.ctx()) {
+                    return Some(close);
+                }
+                ui.ctx().request_repaint();
             }
-            ui.ctx().request_repaint();
         }
     }
 
@@ -1672,6 +1702,7 @@ fn render_find_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Opt
                         paint_if_needed(document);
                     }
                 }
+                document.find_text_focused = focused;
                 return;
             }
             if document.nav_truncated {
@@ -1750,6 +1781,7 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
     let mut focus: Option<WindowId> = None;
     let mut action: Option<DocAction> = None;
     let mut action_path: Option<PathBuf> = None;
+    let mut open_blank = false;
 
     egui::Panel::top(("pho-docs-backstage-top", &document.session_id))
         .exact_size(theme::size::TOP_BAR)
@@ -1840,7 +1872,7 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
                         .color(tokens.text_secondary),
                 );
                 ui.add_space(theme::spacing::SM);
-                render_local_template_cards(ui, tokens, samples, &mut false, &mut action_path);
+                render_local_template_cards(ui, tokens, samples, &mut open_blank, &mut action_path);
                 ui.add_space(theme::spacing::SM);
                 ui.horizontal(|ui| {
                     if icon_text_button(ui, i18n::t("Open"), UiIcon::Open, Variant::PRIMARY) {
@@ -1854,7 +1886,7 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
                 render_backstage_chips(ui, tokens, &mut document.backstage_search, &mut document.backstage_favorites);
                 ui.add_space(theme::spacing::SM);
                 let paths = if document.backstage_favorites { &pinned_paths } else { &recent_paths };
-                if let Some(path) = render_recent_table(ui, tokens, paths, &document.backstage_search) {
+                if let Some(path) = render_recent_table(ui, tokens, paths, &document.backstage_search, None) {
                     action = Some(DocAction::OpenPath(path));
                 }
             }
@@ -1866,7 +1898,7 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
                     .color(tokens.text_secondary),
                 );
                 ui.add_space(theme::spacing::SM);
-                render_local_template_cards(ui, tokens, samples, &mut true, &mut action_path);
+                render_local_template_cards(ui, tokens, samples, &mut open_blank, &mut action_path);
                 ui.add_space(theme::spacing::SM);
                 ui.label(RichText::new(i18n::t("Local sample gallery (bundled sample/p0 files only)")).strong().color(tokens.text_primary));
                 if samples.is_empty() {
@@ -1921,7 +1953,7 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
                 render_backstage_chips(ui, tokens, &mut document.backstage_search, &mut document.backstage_favorites);
                 ui.add_space(theme::spacing::SM);
                 let paths = if document.backstage_favorites { &pinned_paths } else { &recent_paths };
-                if let Some(path) = render_recent_table(ui, tokens, paths, &document.backstage_search) {
+                if let Some(path) = render_recent_table(ui, tokens, paths, &document.backstage_search, None) {
                     action = Some(DocAction::OpenPath(path));
                 }
             }
@@ -1940,7 +1972,7 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
                 render_backstage_chips(ui, tokens, &mut document.backstage_search, &mut document.backstage_favorites);
                 ui.add_space(theme::spacing::SM);
                 let paths = if document.backstage_favorites { &pinned_paths } else { &recent_paths };
-                if let Some(path) = render_recent_table(ui, tokens, paths, &document.backstage_search) {
+                if let Some(path) = render_recent_table(ui, tokens, paths, &document.backstage_search, None) {
                     action = Some(DocAction::OpenPath(path));
                 }
             }
@@ -2098,6 +2130,9 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
         });
     });
 
+    if open_blank {
+        action = Some(DocAction::NewBlank);
+    }
     if let Some(path) = action_path {
         action = Some(DocAction::OpenPath(path));
     }
@@ -2505,13 +2540,9 @@ fn render_options_content(
         }
         OptionsPage::CustomizeRibbon => {
             ui.label(RichText::new(i18n::t("Visible ribbon tabs")).strong().color(tokens.text_primary));
-            for (key, label) in [
-                ("Insert", i18n::t("Insert")),
-                ("Layout", i18n::t("Layout")),
-                ("References", i18n::t("References")),
-                ("Review", i18n::t("Review")),
-                ("View", i18n::t("View")),
-            ] {
+            for tab in RibbonTab::ALL.into_iter().filter(|tab| *tab != RibbonTab::Home) {
+                let key = tab_name(tab);
+                let label = i18n::t(tab.label());
                 let visible = !current.hidden_tabs.iter().any(|hidden| hidden == key);
                 let shown = pho_ui::choice::Checkbox::new(Bind::given(visible))
                     .label(i18n::tf("Show {tab} tab", &[("tab", label)]))
@@ -2747,7 +2778,7 @@ fn show_font_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAct
     let mut pending: Vec<ToolbarAction> = Vec::new();
     let effect_reason = i18n::t("This text effect is not exposed by pinned LibreOfficeKit in this prototype.");
     let _ = office::dialog_shell(ui, i18n::t("Font"), &mut open, 560.0, |ui| {
-        ui.spacing_mut().item_spacing.x = theme::spacing::MD;
+        ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::MD, 4.0);
         ui.horizontal(|ui| {
             let active = ui.add(egui::Button::new(RichText::new(i18n::t("Font")).size(theme::font::LABEL).color(tokens.accent_text)).frame(false));
             let rect = active.rect;
@@ -2762,13 +2793,13 @@ fn show_font_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAct
             advanced.on_hover_text(i18n::t("Advanced character spacing and typography options are not exposed by pinned LibreOfficeKit."));
         });
         ui.separator();
-        ui.add_space(theme::spacing::SM);
+        ui.add_space(theme::spacing::XS);
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
                 ui.set_width(180.0);
                 ui.label(RichText::new(i18n::t("Font:")).strong().color(tokens.text_primary));
                 ui.add_space(theme::spacing::XS);
-                egui::ScrollArea::vertical().id_salt("pho-docs-font-family-list").max_height(170.0).auto_shrink([false, false]).show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt("pho-docs-font-family-list").max_height(112.0).auto_shrink([false, false]).show(ui, |ui| {
                     for font in FONT_FAMILIES {
                         if office::choice_button(ui, tokens, font, font_name == font, true, 164.0) {
                             pending.push(ToolbarAction::FontName(font));
@@ -2809,7 +2840,7 @@ fn show_font_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAct
                 size_blocked.on_hover_text(i18n::t("Absolute font sizes are unavailable with pinned LibreOfficeKit; use Grow Font and Shrink Font."));
             });
         });
-        ui.add_space(theme::spacing::SM);
+        ui.add_space(theme::spacing::XS);
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.label(RichText::new(i18n::t("Font color:")).strong().color(tokens.text_primary));
@@ -2833,7 +2864,7 @@ fn show_font_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAct
                 });
             });
         });
-        ui.add_space(theme::spacing::SM);
+        ui.add_space(theme::spacing::XS);
         ui.separator();
         ui.add_space(theme::spacing::XS);
         ui.label(RichText::new(i18n::t("Effects")).strong().color(tokens.text_primary));
@@ -2846,7 +2877,7 @@ fn show_font_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAct
             let next = shown.inner.value().copied().unwrap_or(checked);
             enabled && next != checked
         };
-        egui::Grid::new("pho-docs-font-effects").num_columns(3).spacing([18.0, 4.0]).show(ui, |ui| {
+        egui::Grid::new("pho-docs-font-effects").num_columns(3).spacing([18.0, 2.0]).show(ui, |ui| {
             if effect_box(ui, "Strikethrough", strikeout, true, "pho-docs-font-strike") {
                 pending.push(ToolbarAction::Strikeout);
             }
@@ -2869,13 +2900,13 @@ fn show_font_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAct
             let _ = effect_box(ui, "Engrave", false, false, "pho-docs-font-engrave");
             ui.end_row();
         });
-        ui.add_space(theme::spacing::SM);
+        ui.add_space(theme::spacing::XS);
         ui.label(RichText::new(i18n::t("Preview")).strong().color(tokens.text_primary));
         egui::Frame::new()
             .fill(tokens.sunken)
             .stroke(egui::Stroke::new(1.0, tokens.border))
             .corner_radius(theme::radius::SM)
-            .inner_margin(egui::Margin::same(theme::spacing::SM as i8))
+            .inner_margin(egui::Margin::symmetric(theme::spacing::SM as i8, 4))
             .show(ui, |ui| {
                 ui.centered_and_justified(|ui| {
                     ui.label(
@@ -2886,7 +2917,7 @@ fn show_font_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAct
                     );
                 });
             });
-        ui.add_space(theme::spacing::SM);
+        ui.add_space(theme::spacing::XS);
         ui.horizontal(|ui| {
             let set_default =
                 ui.add_enabled_ui(false, |ui| Button::new(i18n::t("Set As Default")).variant(Variant::GHOST).size(ControlSize::Sm).show(ui));
@@ -3065,8 +3096,12 @@ fn show_options_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<Doc
     let mut status = document.status.clone();
     let mut open = true;
     let selected = OptionsPage::ALL.iter().position(|entry| *entry == page).unwrap_or(0);
-    let nav: Vec<(&str, bool)> = OptionsPage::ALL.iter().map(|entry| (entry.label(), true)).collect();
+    let nav: Vec<(&'static str, bool, &'static str)> = OptionsPage::ALL
+        .iter()
+        .map(|entry| (entry.label(), entry.disabled_reason().is_none(), entry.disabled_reason().unwrap_or(entry.label())))
+        .collect();
     let mut pending_page = selected;
+    let mut ruler_change: Option<bool> = None;
     let closed = office::options_dialog(
         ui,
         i18n::t("Options"),
@@ -3084,14 +3119,17 @@ fn show_options_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<Doc
             if let Some(reason) = page.disabled_reason() {
                 ui.label(RichText::new(reason).color(theme::tokens(ui).text_secondary));
             } else {
-                let mut no_ruler = |_value: bool| {};
-                render_options_content(page, ui, &prefs, root.as_deref(), &mut status, &ctx, &mut no_ruler);
+                let mut on_ruler = |value: bool| ruler_change = Some(value);
+                render_options_content(page, ui, &prefs, root.as_deref(), &mut status, &ctx, &mut on_ruler);
             }
         },
     );
     if let Some(entry) = OptionsPage::ALL.get(pending_page) {
         page = *entry;
         document.options_page = page;
+    }
+    if let Some(value) = ruler_change {
+        document.ruler_open = value;
     }
     document.status = status;
     if closed || !open {
@@ -3396,6 +3434,7 @@ fn apply_toolbar_action(document: &mut DocumentWindow, action: ToolbarAction, ct
                 document.read_only_view = false;
                 document.outline_view = false;
                 document.draft_view = false;
+                document.close_find();
             }
             ctx.request_repaint();
         }
@@ -4173,7 +4212,7 @@ fn render_fallback_lines(ui: &mut Ui, lines: &[String], current: usize, scroll_t
             let selected = index == current;
             let marker = if selected { "› " } else { "  " };
             let text = format!("{marker}{}: {line}", index + 1);
-            let rich = if selected { RichText::new(text).strong().color(tokens.accent) } else { RichText::new(text).color(tokens.text_primary) };
+            let rich = if selected { RichText::new(text).strong().color(tokens.accent_text) } else { RichText::new(text).color(tokens.text_primary) };
             let response = ui.label(rich);
             if selected && scroll_to == Some(index) {
                 response.scroll_to_me(Some(Align::Center));
@@ -4715,6 +4754,7 @@ fn key_tip_action(document: &mut DocumentWindow, key: egui::Key) -> bool {
         egui::Key::Y => document.active_tab = RibbonTab::Help,
         _ => return false,
     }
+    document.ribbon_reveal = true;
     true
 }
 
@@ -5447,6 +5487,7 @@ mod tests {
         assert_eq!(tab_key(RibbonTab::References), 'R');
         assert!(key_tip_action(document, egui::Key::I));
         assert_eq!(document.active_tab, RibbonTab::Insert);
+        assert!(document.ribbon_reveal, "Alt key tab switch reveals Show tabs only ribbon");
     }
     #[test]
     fn key_modifiers_and_text_fallback_accesskit() {
@@ -5549,6 +5590,16 @@ mod tests {
         let path = dir.user_doc("find.odt", source_bytes());
         let id = workspace.open_path(&path).unwrap_or_else(|error| panic!("open: {error}"));
         let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        document.open_find(false);
+        assert!(document.find_open && !document.find_replace);
+        document.focus_mode = true;
+        document.open_find(false);
+        assert!(!document.find_open && !document.find_replace, "Find/Navigation pane is unavailable in compact Focus view");
+        document.focus_mode = false;
+        document.read_only_view = true;
+        document.open_find(true);
+        assert!(!document.replace_dialog && !document.find_open, "Replace dialog is unavailable in read-only view");
+        document.read_only_view = false;
         document.open_find(false);
         assert!(document.find_open && !document.find_replace);
         document.find_query = "Hello".into();

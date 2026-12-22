@@ -498,6 +498,7 @@ mod tests {
                     ("accent_text/ribbon", t.accent_text, t.ribbon),
                     ("on_accent/accent", t.on_accent, t.accent),
                     ("on_success/success", t.on_success, t.success),
+                    ("page ink/page", if t.page_recolor { t.accent_text } else { t.accent }, t.page),
                 ] {
                     let ratio = contrast(fg, bg);
                     assert!(ratio >= 4.5, "{choice:?} {name} AA contrast {ratio:.2}");

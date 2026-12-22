@@ -326,6 +326,19 @@ Recapture đủ 44×2 ở 1920×1032 cần host chụp có geometry cố định
   `env -u WAYLAND_DISPLAY`, state dir riêng và LibreOffice cache; ảnh live White/Black đã commit dưới
   `docs/images/visual-polish/live/` (document 1100×684, Start 1280×684). Options modal, Find Navigation
   pane và Replace modal đã thao tác/chụp live trong lúc kiểm; không copy ảnh tham chiếu Microsoft vào repo.
+- **Sửa theo review đợt 2 (2026-12-22):** Search titlebar bị tắt kèm tooltip trung thực khi
+  `document_shortcuts_blocked` (read-only/Outline/Draft/modal) và hành động palette được chặn; phím
+  Find/Replace và mục palette không khả dụng ở Focus, vào Focus/compact đóng Find pane đang mở, nhánh
+  Headings early-return cập nhật `find_text_focused`; template card trống ở Backstage Home/New mở
+  NewBlank thật; ink trang template đạt AA ở cả hai chế độ giấy và chữ fallback dùng `accent_text`
+  (test contrast theme phủ ink trang); category Options disabled không click được kèm lý do và ruler
+  mặc định ở Display áp cho tài liệu đang mở; Customize Ribbon liệt kê đủ tab ẩn được; Recent ở root
+  chỉ còn một bảng (có Pin/Unpin), bỏ danh sách trùng; đổi ribbon display/compact reset Find/reveal
+  tạm thời (phím tắt key-tip chuyển tab bật reveal); khoảng cách Font dialog được thu gọn để vừa cửa
+  sổ live 684 px; khoá QAT cũ `FontParagraphDialog` map sang `FontDialog`; `check-icons.py` kiểm thứ
+  tự `UiIcon`/`GLYPHS`/`FLUENT_ICON_FILES`/manifest (có self-test) và đã có dòng vi hiệu ứng/
+  Sensitivity còn thiếu. Ảnh live cuối của Options, Find và Replace nằm ở
+  `docs/images/visual-polish/live/`; app đã đóng sau khi chụp.
 - **Còn mở:** liệt kê ở §8.1; recapture 1920×1032 và titlebar/Mica OS vẫn bị chặn/ngoài slice này.
 
 **Sửa theo review (2026-12-22):** file preference cũ thiếu `never_change_page_color` nay mặc định

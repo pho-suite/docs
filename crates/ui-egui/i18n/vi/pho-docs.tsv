@@ -470,3 +470,16 @@
 	This text effect is not exposed by pinned LibreOfficeKit in this prototype.	Hiệu ứng chữ này không được LibreOfficeKit ghim cung cấp trong bản thử nghiệm này.
 	Type in the search box to find text. Enter goes to the next match and Shift+Enter to the previous match.	Nhập vào ô tìm kiếm để tìm chữ. Enter tới kết quả tiếp theo và Shift+Enter tới kết quả trước.
 	Underline style:	Kiểu gạch chân:
+	Shadow	Bóng
+	Small caps	Chữ hoa nhỏ
+	Double strikethrough	Gạch ngang kép
+	All caps	Chữ in hoa
+	Emboss	Dập nổi
+	Hidden	Ẩn
+	Engrave	Khắc chìm
+	Sensitivity	Độ nhạy
+	Sensitivity labels require cloud/tenant services, which are out of scope for this local-first v1.	Nhãn độ nhạy cần dịch vụ đám mây/tổ chức thuê, ngoài phạm vi bản local-first v1 này.
+	Command Search is unavailable in this view.	Tìm lệnh không khả dụng trong chế độ xem này.
+	Font Dialog…	Hộp thoại Phông chữ…
+	Paragraph Dialog…	Hộp thoại Đoạn văn…
+	Find and Replace are unavailable in Focus mode.	Tìm và Thay thế không khả dụng trong chế độ Tập trung.

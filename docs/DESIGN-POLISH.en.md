@@ -371,6 +371,20 @@ pixel-perfect/1:1 claim is made.
   White and Black live screenshots committed under `docs/images/visual-polish/live/` (1100×684
   document, 1280×684 Start). Options modal, Find Navigation pane and Replace modal were exercised live
   and captured during verification; no Microsoft reference image was copied into the repo.
+- **Review follow-up (2026-12-22):** titlebar command search is disabled with a truthful tooltip
+  when `document_shortcuts_blocked` (read-only/Outline/Draft/modal) and palette actions are guarded;
+  Find/Replace shortcuts and palette entries are unavailable in Focus, entering Focus/compact closes
+  any open Find pane, and Find Headings early-return updates `find_text_focused`; Backstage Home/New
+  template blank cards open a real NewBlank action; template-card page ink uses AA contrast on both
+  paper modes and fallback text uses `accent_text` (theme contrast test covers page ink); Options
+  disabled categories are non-clickable with reasons and Display's ruler default applies to the open
+  document; Customize Ribbon lists every hideable tab; root Recent has one table (with Pin/Unpin)
+  instead of a duplicate list; Focus/compact and ribbon display changes reset transient Find/reveal
+  state (key-tip tab switches set reveal); Font dialog spacing is compacted to fit 684 px live
+  windows; legacy persisted `FontParagraphDialog` QAT maps to `FontDialog`; `check-icons.py` now
+  checks positional `UiIcon`/`GLYPHS`/`FLUENT_ICON_FILES`/manifest order (with self-test) and
+  missing vi effect/Sensitivity strings are present. Live captures of the final Options, Find and
+  Replace views are under `docs/images/visual-polish/live/`; the app was closed after capture.
 - **Still open:** listed in §8.1; live 1920×1032 recapture and OS titlebar/Mica remain blocked/out of
   scope for this slice.
 

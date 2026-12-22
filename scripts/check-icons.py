@@ -113,6 +113,29 @@ def check_dir(directory, icons_rs):
         includes = re.findall(r'include_bytes!\("\.\./icons/fluent/([^"]+)"\)', source)
         if set(includes) != set(seen_files):
             errors.append("include_bytes SVG set differs from manifest")
+        if match:
+            variants = [line.strip().rstrip(",") for line in match.group(1).splitlines() if line.strip() and not line.strip().startswith("//")]
+            glyphs_match = re.search(r"static GLYPHS: \[UiIcon; GLYPH_COUNT\] = \[(.*?)\];", source, re.S)
+            if not glyphs_match:
+                errors.append("GLYPHS table not found in icons.rs")
+            else:
+                glyphs = re.findall(r"UiIcon::([A-Za-z0-9_]+)", glyphs_match.group(1))
+                if glyphs != variants:
+                    errors.append("GLYPHS order differs from UiIcon enum order")
+            files_match = re.search(r"static FLUENT_ICON_FILES: &\[\(&str, &\[u8\]\)\] = &\[(.*?)\];", source, re.S)
+            if not files_match:
+                errors.append("FLUENT_ICON_FILES table not found in icons.rs")
+            else:
+                entries = re.findall(r'\("([^"]+)", include_bytes!\("\.\./icons/fluent/([^"]+)"\)\)', files_match.group(1))
+                if len(entries) != len(variants):
+                    errors.append(f"FLUENT_ICON_FILES/entry count mismatch: {len(entries)} vs {len(variants)}")
+                for index, (variant, (asset_name, file_name)) in enumerate(zip(variants, entries)):
+                    entry = icons.get(variant)
+                    expected = entry.get("file") if isinstance(entry, dict) else None
+                    if expected != file_name:
+                        errors.append(
+                            f"positional icon mismatch at index {index} ({variant}): UiIcon -> {asset_name} -> {file_name}, manifest expects {expected}"
+                        )
     return errors
 
 def self_test(directory, icons_rs):
@@ -140,7 +163,17 @@ def self_test(directory, icons_rs):
         (copy / "ic_fluent_unlisted_24_regular.svg").write_text("<svg/>", encoding="utf-8")
         if not check_dir(copy, icons_rs):
             raise RuntimeError("self-test: unlisted SVG was accepted")
-    print(f"ICONS CHECK SELF-TEST PASS: tampered hash, extra font, missing licence and unlisted SVG rejected")
+        source = icons_rs.read_text(encoding="utf-8")
+        swapped = re.sub(r'(ic_fluent_apps_24_regular\.svg)(.*?)(ic_fluent_save_24_regular\.svg)', r'\3\2\1', source, count=1, flags=re.S)
+        if swapped == source:
+            raise RuntimeError("self-test: could not build reordered mapping fixture")
+        bad_rs = Path(tmp) / "icons_reordered.rs"
+        bad_rs.write_text(swapped, encoding="utf-8")
+        if not check_dir(directory, bad_rs):
+            raise RuntimeError("self-test: reordered FLUENT_ICON_FILES mapping was accepted")
+    print(
+        "ICONS CHECK SELF-TEST PASS: tampered hash, extra font, missing licence, unlisted SVG and reordered mapping rejected"
+    )
 
 def main():
     ap = argparse.ArgumentParser()

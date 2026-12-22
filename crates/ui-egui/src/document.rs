@@ -1363,6 +1363,10 @@ impl DocumentWindow {
     }
 
     pub(crate) fn open_find(&mut self, replace: bool) {
+        if self.read_only_view || self.focus_mode || self.outline_view || self.draft_view {
+            self.close_find();
+            return;
+        }
         self.backstage = None;
         self.action_panel = None;
         self.close_command_search();
