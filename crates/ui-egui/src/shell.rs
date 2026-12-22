@@ -250,6 +250,7 @@ impl Workspace {
         loop {
             let serial = self.next_untitled;
             self.next_untitled = serial.checked_add(1).ok_or_else(|| EngineError::InvalidDocument("new-document serial overflow".into()))?;
+            let template = template.filter(|key| *key != "blank");
             let created = match template {
                 Some(key) => pho_docs_engine::create_template_document(&state, serial, key),
                 None => pho_docs_engine::create_blank_document(&state, serial),
@@ -699,7 +700,7 @@ impl Workspace {
                 .with_inner_size(crate::window_size([1100.0, 800.0], [640.0, 480.0]))
                 .with_min_inner_size([640.0, 480.0])
                 .with_clamp_size_to_monitor_size(crate::clamp_window_to_monitor([640.0, 480.0]));
-            let mut builder = crate::apply_window_frame(builder);
+            let mut builder = crate::apply_window_frame(crate::apply_app_icon(builder));
             if document.activate_once {
                 builder = builder.with_active(true);
                 document.activate_once = false;
@@ -945,10 +946,26 @@ fn filtered_paths(paths: &[PathBuf], search: &str) -> Vec<PathBuf> {
 }
 
 fn modified_label(path: &Path) -> String {
-    let Ok(modified) = std::fs::metadata(path).and_then(|meta| meta.modified()) else {
+    type ModifiedCache = std::collections::HashMap<PathBuf, (std::time::SystemTime, Option<std::time::SystemTime>)>;
+    static CACHE: OnceLock<Mutex<ModifiedCache>> = OnceLock::new();
+    let now = std::time::SystemTime::now();
+    let modified = {
+        let cache = CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+        let mut guard = cache.lock().unwrap_or_else(|poison| poison.into_inner());
+        if let Some((checked, modified)) = guard.get(path)
+            && now.duration_since(*checked).map_or(true, |age| age.as_secs() < 30)
+        {
+            *modified
+        } else {
+            let modified = std::fs::metadata(path).and_then(|meta| meta.modified()).ok();
+            guard.insert(path.to_path_buf(), (now, modified));
+            modified
+        }
+    };
+    let Some(modified) = modified else {
         return "—".to_owned();
     };
-    let Ok(elapsed) = std::time::SystemTime::now().duration_since(modified) else {
+    let Ok(elapsed) = now.duration_since(modified) else {
         return i18n::t("just now").to_owned();
     };
     let seconds = elapsed.as_secs();
@@ -1742,6 +1759,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                             autosave_toggle = true;
                         }
                     });
+                    more.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::t("Local status and controls")));
                     more.response.on_hover_text(i18n::t("Local status and controls"));
                 });
             });
@@ -2660,13 +2678,14 @@ fn render_theme_controls(
     {
         theme::apply_preference(ctx, updated.theme.as_deref(), updated.never_change_page_color);
     }
-    ui.label(
-        RichText::new(i18n::t(
+    let theme_note = if commit {
+        i18n::t("The Office theme is saved locally and applied immediately; Use system setting follows the desktop light/dark mode (White or Black).")
+    } else {
+        i18n::t(
             "The Office theme is saved locally and applied when Options is accepted; Use system setting follows the desktop light/dark mode (White or Black).",
-        ))
-        .size(theme::font::CAPTION)
-        .color(tokens.text_secondary),
-    );
+        )
+    };
+    ui.label(RichText::new(theme_note).size(theme::font::CAPTION).color(tokens.text_secondary));
     ui.label(
         RichText::new(i18n::t(
             "White paper is kept by default in Dark Gray and Black; unchecking this option recolors document pages to match the theme. It has no effect on White or Colorful.",
@@ -2855,9 +2874,12 @@ fn render_options_content(
                     }
                 }
             });
-            ui.label(
-                RichText::new(i18n::t("The language choice is saved locally and applied when Options is accepted.")).color(tokens.text_secondary),
-            );
+            let language_note = if commit {
+                i18n::t("The language choice is saved locally and applied immediately.")
+            } else {
+                i18n::t("The language choice is saved locally and applied when Options is accepted.")
+            };
+            ui.label(RichText::new(language_note).color(tokens.text_secondary));
             ui.add_space(theme::spacing::SM);
             office::disabled_checkbox(
                 ui,
@@ -2907,10 +2929,12 @@ fn render_options_content(
                     }
                 }
             });
-            ui.label(
-                RichText::new(i18n::t("Quick Access Toolbar changes apply to open document windows and are saved locally."))
-                    .color(tokens.text_secondary),
-            );
+            let qat_note = if commit {
+                i18n::t("Quick Access Toolbar changes apply to open document windows and are saved locally.")
+            } else {
+                i18n::t("Quick Access Toolbar changes apply when Options is accepted.")
+            };
+            ui.label(RichText::new(qat_note).color(tokens.text_secondary));
         }
         OptionsPage::Proofing => {
             let reason = i18n::t("Local proofing is unavailable: no offline dictionary engine is wired and network proofing is never used.");
@@ -3552,7 +3576,7 @@ fn show_options_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<Doc
     match outcome {
         office::OptionsDialogOutcome::Accepted => {
             if commit_options_draft(document, &prefs, root.as_deref(), &draft, &mut status, ui.ctx()) {
-                document.status = None;
+                document.status = status;
                 document.cancel_options_dialog();
             } else {
                 document.status = status.clone();
@@ -3995,6 +4019,8 @@ fn command_active(document: &DocumentWindow, id: CommandId) -> bool {
         CommandId::AlignCenter => document.format.alignment == Alignment::Center,
         CommandId::AlignRight => document.format.alignment == Alignment::Right,
         CommandId::AlignJustify => document.format.alignment == Alignment::Justify,
+        CommandId::Bullet => document.format.bullet,
+        CommandId::Numbering => document.format.numbering,
         CommandId::SubScript => document.format.subscript,
         CommandId::SuperScript => document.format.superscript,
         CommandId::FormattingMarks => document.format.control_codes,
@@ -4081,9 +4107,9 @@ fn is_combo_command(id: CommandId) -> bool {
 
 fn combo_width(id: CommandId) -> f32 {
     match id {
-        CommandId::FontFamily => 106.0,
+        CommandId::FontFamily => 102.0,
         CommandId::ParagraphStyle => 96.0,
-        CommandId::FontColor | CommandId::Highlight => 74.0,
+        CommandId::FontColor | CommandId::Highlight => 70.0,
         CommandId::LineSpacing => 86.0,
         _ => 96.0,
     }
@@ -4253,12 +4279,12 @@ fn render_style_gallery(document: &DocumentWindow, ui: &mut Ui, action: &mut Opt
     let style_enabled = matches!(command_availability(CommandId::ParagraphStyle, state), Availability::Enabled);
     let no_spacing_reason = i18n::t("The No Spacing paragraph style is not available in the pinned LibreOfficeKit style set.");
     let entries: [(&'static str, Option<ParagraphStyle>, f32, f32); 6] = [
-        ("Normal", Some(ParagraphStyle::Normal), theme::font::LABEL, 96.0),
-        ("No Spacing", None, theme::font::LABEL, 86.0),
-        ("Heading 1", Some(ParagraphStyle::Heading1), theme::font::TITLE, 94.0),
-        ("Heading 2", Some(ParagraphStyle::Heading2), theme::font::TITLE, 94.0),
-        ("Title", Some(ParagraphStyle::Title), theme::font::HEADING, 80.0),
-        ("Subtitle", Some(ParagraphStyle::Subtitle), theme::font::TITLE, 86.0),
+        ("Normal", Some(ParagraphStyle::Normal), theme::font::LABEL, 92.0),
+        ("No Spacing", None, theme::font::LABEL, 82.0),
+        ("Heading 1", Some(ParagraphStyle::Heading1), theme::font::TITLE, 90.0),
+        ("Heading 2", Some(ParagraphStyle::Heading2), theme::font::TITLE, 90.0),
+        ("Title", Some(ParagraphStyle::Title), theme::font::HEADING, 76.0),
+        ("Subtitle", Some(ParagraphStyle::Subtitle), theme::font::TITLE, 82.0),
     ];
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
@@ -4344,25 +4370,46 @@ fn render_font_size_combo(document: &DocumentWindow, ui: &mut Ui) {
             .selected_text(RichText::new("—").size(theme::font::LABEL))
             .show_ui(ui, |_ui| {});
     });
+    shown.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, i18n::t("Font size")));
     let _ = office::tip(shown.response, enabled, &tooltip);
 }
 
-fn render_font_group(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Option<ToolbarAction>) {
+fn font_group_rows(commands: &[CommandId]) -> (Vec<CommandId>, Vec<CommandId>) {
+    let row1_ids = [CommandId::FontFamily, CommandId::FontSize, CommandId::GrowFont, CommandId::ShrinkFont];
+    let mut row1 = Vec::new();
+    let mut row2 = Vec::new();
+    for id in commands.iter().copied().filter(|id| *id != CommandId::FontDialog) {
+        if row1_ids.contains(&id) {
+            row1.push(id);
+        } else {
+            row2.push(id);
+        }
+    }
+    (row1, row2)
+}
+
+fn render_font_group(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Option<ToolbarAction>, commands: &[CommandId]) {
+    let (row1, row2) = font_group_rows(commands);
     ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
-        render_combo_control(document, ui, CommandId::FontFamily, action);
-        render_font_size_combo(document, ui);
-        render_compact_command(document, ui, CommandId::GrowFont, action);
-        render_compact_command(document, ui, CommandId::ShrinkFont, action);
+        for id in row1 {
+            match id {
+                CommandId::FontFamily => render_combo_control(document, ui, id, action),
+                CommandId::FontSize => render_font_size_combo(document, ui),
+                _ => render_compact_command(document, ui, id, action),
+            }
+        }
     });
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, 2.0);
-        for id in [CommandId::Bold, CommandId::Italic, CommandId::Underline, CommandId::Strikeout, CommandId::SubScript, CommandId::SuperScript] {
-            render_compact_command(document, ui, id, action);
+        for id in row2 {
+            if matches!(id, CommandId::FontColor | CommandId::Highlight) {
+                render_combo_control(document, ui, id, action);
+            } else {
+                render_compact_command(document, ui, id, action);
+            }
         }
-        render_combo_control(document, ui, CommandId::Highlight, action);
-        render_combo_control(document, ui, CommandId::FontColor, action);
     });
 }
 
@@ -4394,7 +4441,7 @@ fn render_ribbon_group(document: &mut DocumentWindow, ui: &mut Ui, group: &crate
             ui,
             tokens,
             i18n::t(group.label),
-            |ui| render_font_group(document, ui, action),
+            |ui| render_font_group(document, ui, action, group.commands),
             Some(("▾", i18n::t("Font dialog launcher"))),
         );
         if launcher_clicked {
@@ -4406,15 +4453,8 @@ fn render_ribbon_group(document: &mut DocumentWindow, ui: &mut Ui, group: &crate
     let commands = group.commands;
     let combos: Vec<CommandId> = commands.iter().copied().filter(|id| is_combo_command(*id)).collect();
     let mut icons: Vec<CommandId> = commands.iter().copied().filter(|id| !is_combo_command(*id)).collect();
-    let is_font = group.tab == RibbonTab::Home && group.label == "Font";
     let is_paragraph = group.tab == RibbonTab::Home && group.label == "Paragraph";
-    let launcher = if is_font {
-        Some(("▾", i18n::t("Font dialog launcher")))
-    } else if is_paragraph {
-        Some(("▾", i18n::t("Paragraph dialog launcher")))
-    } else {
-        None
-    };
+    let launcher = if is_paragraph { Some(("▾", i18n::t("Paragraph dialog launcher"))) } else { None };
     let launcher_clicked = office::ribbon_group_with_launcher(
         ui,
         tokens,
@@ -4468,12 +4508,8 @@ fn render_ribbon_group(document: &mut DocumentWindow, ui: &mut Ui, group: &crate
         },
         launcher,
     );
-    if launcher_clicked {
-        if is_font {
-            *action = Some(ToolbarAction::OpenFontDialog);
-        } else if is_paragraph {
-            *action = Some(ToolbarAction::OpenParagraphDialog);
-        }
+    if launcher_clicked && is_paragraph {
+        *action = Some(ToolbarAction::OpenParagraphDialog);
     }
 }
 
@@ -4484,7 +4520,7 @@ fn render_home_extra_groups(ui: &mut Ui) {
         (
             "Sensitivity",
             "Sensitivity",
-            UiIcon::Info,
+            UiIcon::Sensitivity,
             "Sensitivity labels require cloud/tenant services, which are out of scope for this local-first v1.",
         ),
         (
@@ -4496,9 +4532,9 @@ fn render_home_extra_groups(ui: &mut Ui) {
         ("Add-ins", "Add-ins", UiIcon::AddIns, "Add-ins are disabled in this local-first v1 prototype."),
     ];
     for (group, label, icon, reason) in definitions {
-        ui.add_space(theme::spacing::XS);
+        ui.add_space(2.0);
         ui.separator();
-        ui.add_space(theme::spacing::XS);
+        ui.add_space(2.0);
         office::ribbon_group(ui, tokens, i18n::t(group), |ui| {
             render_disabled_placeholder(ui, label, icon, i18n::t(reason));
         });
@@ -4531,9 +4567,9 @@ fn render_ribbon(
                                 ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
                                 for (index, group) in ribbon_groups(tab).enumerate() {
                                     if index > 0 {
-                                        ui.add_space(theme::spacing::XS);
+                                        ui.add_space(2.0);
                                         ui.separator();
-                                        ui.add_space(theme::spacing::XS);
+                                        ui.add_space(2.0);
                                     }
                                     render_ribbon_group(document, ui, group, action);
                                 }
@@ -7257,5 +7293,31 @@ mod tests {
         let state = dir.path().join("state");
         assert!(pho_docs_engine::create_template_document(&state, 99, "not-a-template").is_err());
         assert_eq!(modified_label(&dir.user_doc("dated.odt", b"x")), "just now");
+    }
+
+    #[test]
+    fn font_group_rows_follow_registry_and_active_toggles_cover_bullets() {
+        let group = crate::commands::ribbon_groups(RibbonTab::Home).find(|group| group.label == "Font").unwrap_or_else(|| panic!("Font group"));
+        let (row1, row2) = font_group_rows(group.commands);
+        let rendered: Vec<CommandId> = row1.into_iter().chain(row2).collect();
+        let expected: Vec<CommandId> = group.commands.iter().copied().filter(|id| *id != CommandId::FontDialog).collect();
+        assert_eq!(rendered, expected, "Font group must render every registry command except the launcher");
+        assert!(rendered.contains(&CommandId::FontFamily) && rendered.contains(&CommandId::FontSize));
+        assert!(rendered.windows(2).any(|pair| pair == [CommandId::Highlight, CommandId::FontColor]));
+
+        let dir = TestDir::new("active-toggle");
+        let mut workspace = Workspace::new(None, Some(dir.config()));
+        let path = dir.user_doc("active.odt", source_bytes());
+        let id = workspace.open_path(&path).unwrap_or_else(|error| panic!("open: {error}"));
+        let document = workspace.windows.get(id).unwrap_or_else(|| panic!("window"));
+        assert!(!command_active(document, CommandId::Bullet));
+        assert!(!command_active(document, CommandId::Numbering));
+        let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        document.format.bullet = true;
+        document.format.numbering = true;
+        assert!(command_active(document, CommandId::Bullet));
+        assert!(command_active(document, CommandId::Numbering));
+        assert_eq!(icons::for_command_active(CommandId::Bullet, true), UiIcon::BulletFilled);
+        assert_eq!(icons::for_command_active(CommandId::Numbering, true), UiIcon::NumberingFilled);
     }
 }

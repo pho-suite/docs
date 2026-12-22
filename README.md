@@ -1,6 +1,8 @@
-# PHO Docs
+<h1>
+  <img alt="PHO Docs" src="assets/brand/pho-docs-animated.svg" width="220">
+</h1>
 
-**Updated:** 2026-12-21.
+**Updated:** 2026-12-23.
 
 Word processor prototype for PHO Suite (LibreOffice core, Rust UI). The clean-room Office-style
 shell currently opens per-document windows with Backstage, ribbon, status bar, clean-room tiles,
@@ -28,7 +30,7 @@ Performance/a11y baseline: [docs/PERF.en.md](docs/PERF.en.md) ([Tiếng Việt](
 Visual polish + fixed reference protocol: [docs/DESIGN-POLISH.en.md](docs/DESIGN-POLISH.en.md).
 Backend decision (Option A bounded spike, recorded 2026-12-21): [docs/BACKEND-DECISION.en.md](docs/BACKEND-DECISION.en.md).
 Fidelity corpus harness: `python3 scripts/fidelity-check.py` ([README](fixtures/doc-fidelity/README.md)).
-Fluent UI System Icons provenance/license: `crates/ui-egui/icons/fluent/` (`manifest.json`, `LICENSE-MIT`, `NOTICE.md`); gate `python3 scripts/check-icons.py`.
+Fluent UI System Icons provenance/license: `crates/ui-egui/icons/fluent/` (`manifest.json`, `LICENSE-MIT`, `NOTICE.md`); gate `python3 scripts/check-icons.py`. Brand logo: `assets/brand/pho-docs.svg` (static app icon), `pho-docs-animated.svg` (README) and rasterised `pho-docs-256.png` from the original PHO Suite logo set; in-app mark and window icon use the static logo.
 Security policy: [SECURITY.md](SECURITY.md).
 
 ## License

@@ -12,8 +12,9 @@
 > input automation): `live-white-editor.png`, `live-white-start.png`, `live-black-editor.png`,
 > `live-black-start.png`, `live-white-options.png`, `live-white-find.png`,
 > `live-white-replace.png`, `live-white-font.png`, `live-white-paragraph.png`. White editor/Start/
-> Options were refreshed for the Word parity slice 2 (filled/color icons, Font group, staged
-> Options, eight local template cards, Date modified column, status cleanup). They are live
+> Options were refreshed for the Word parity slice 2 (monochrome regular/filled icons, original
+> PHO Docs brand logo, Font group, staged Options, eight local template cards, Date modified
+> column, status cleanup). They are live
 > verification evidence, not a full 44×2 fixed-geometry comparison set, and contain no Microsoft
 > reference assets.
 

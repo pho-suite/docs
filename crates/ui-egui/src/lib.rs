@@ -65,6 +65,15 @@ pub(crate) fn clamp_window_to_monitor(min: [f32; 2]) -> bool {
     window_size_override(min).is_none()
 }
 
+/// Sets the original PHO Docs brand PNG as the OS window/taskbar icon (static SVG rasterised once).
+pub(crate) fn apply_app_icon(builder: egui::ViewportBuilder) -> egui::ViewportBuilder {
+    if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/brand/pho-docs-256.png")) {
+        builder.with_icon(icon)
+    } else {
+        builder
+    }
+}
+
 /// Applies the A7 frame policy to the root viewport builder.
 pub fn viewport(decision: &Decision) -> egui::ViewportBuilder {
     let builder = egui::ViewportBuilder::default()
@@ -73,7 +82,7 @@ pub fn viewport(decision: &Decision) -> egui::ViewportBuilder {
         .with_inner_size(window_size([1280.0, 820.0], [900.0, 600.0]))
         .with_min_inner_size([900.0, 600.0])
         .with_clamp_size_to_monitor_size(clamp_window_to_monitor([900.0, 600.0]));
-    policy::apply(builder, &decision.frame)
+    policy::apply(apply_app_icon(builder), &decision.frame)
 }
 
 fn install_runtime(ctx: &egui::Context, decision: Decision, language: &str) {
@@ -156,6 +165,13 @@ mod tests {
     #[test]
     fn app_id_is_stable() {
         assert_eq!(APP_ID, "pho-docs");
+    }
+
+    #[test]
+    fn brand_logo_png_decodes_as_window_icon() {
+        let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/brand/pho-docs-256.png")).expect("brand icon PNG");
+        assert_eq!((icon.width, icon.height, icon.rgba.len()), (256, 256, 256 * 256 * 4));
+        assert!(icon.rgba.as_chunks::<4>().0.iter().any(|pixel| pixel[3] > 0), "brand icon has visible pixels");
     }
 
     #[test]

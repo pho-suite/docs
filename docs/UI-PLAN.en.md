@@ -694,7 +694,7 @@ is copied or shipped.
 - **Implemented in this slice:** five Office themes (Use system setting/White/Dark Gray/Black/
   Colorful) persisted/applied immediately with repaint; Never change the document page color option
   with deterministic dark-page tile recolor for Dark Gray/Black; Ribbon Display Options (Always show
-  ribbon/Show tabs only/Auto-hide ribbon) persisted; Fluent MIT icons (133 mappings/129 SVGs,
+  ribbon/Show tabs only/Auto-hide ribbon) persisted; Fluent MIT icons (133 mappings/130 monochrome regular/filled SVGs, plus original PHO Docs brand logo;
   pinned manifest, full license/copyright, check-icons gate + self-test, via craft-ui AppIcons);
   new-look title/QAT (AutoSave pill, QAT, title/status, centered Search box, local PHO profile, Help,
   caption controls), reference tab order including Draw/Design/Mailings/Help with truthful disabled
@@ -709,14 +709,14 @@ is copied or shipped.
   supplied untracked (§9/§8.1 DESIGN-POLISH); nine exact 1920×1032 live PHO captures are committed
   for editor/Start White/Black and White Options/Find/Replace/Font/Paragraph, while full matched
   recapture remains follow-up; OS window rounding/Mica and OS-specific titlebar smoke remain out of
-  this slice; Fluent icons now include filled/color variants for active/Home/format/status subsets
+  this slice; Fluent icons now include monochrome filled variants for active/Home/format/status subsets
   (remaining icons stay single-ink); command search stays a top panel; Backstage/Options/dialogs
   cover the local subset only. §10 of DESIGN-POLISH records the Word parity slice 2 (staged Options,
   eight local templates, Date modified, status cleanup, Font group); no pixel-perfect/1:1 claim.
 - **Evidence/tests:** UI unit tests (theme palettes/page recolor/contrast AA+AAA/preferences/ribbon
-  display/reveal/icon coverage) 77 tests; `scripts/ui-check.sh` runs `check-icons.py` + negative
+  display/reveal/icon coverage) 79 tests; `scripts/ui-check.sh` runs `check-icons.py` + negative
   self-test; live 1920×1032 captures are committed (see DESIGN-POLISH §9); full 44×2 recapture is follow-up;
   existing P5d light/dark screenshots remain the baseline under `docs/images/visual-polish/`.
 
 
-**Update 2026-12-22:** fixed Windows Word reference now provides 88 captures (44 states × White/Black, MANIFEST in untracked `ChatGPTReview/word-reference/`); measured White/Black chrome/ribbon/status colors and 40/39/98/22 px heights were applied to PHO. PR #33 merged the first UI-first slice into `main` (`d1b9ecc`). The Word live-parity slice adds exact 1920×1032 live capture via `scripts/capture-live-window.py` (XComposite), an integrated single titlebar with drag/double-click/edge-resize zones and `PHO_DOCS_WINDOW_SIZE`/`PHO_DOCS_CAPTURE_STATE` review hooks, Word-style Options dropdowns/sections, centered Search, 270 px Navigation pane, full ribbon fit and Start/Backstage cleanup; nine live captures are in `docs/images/visual-polish/live/`. `DESIGN-POLISH` §8.1/§8.2/§9/§10 record matched/remaining gaps per group (partially multi-color/filled icons, local disabled placeholders, `Page X` no total count, staged Options dialog, eight original local templates/online gap) and OS-specific smoke/44×2 follow-up; no pixel/1:1 claim.
+**Update 2026-12-22:** fixed Windows Word reference now provides 88 captures (44 states × White/Black, MANIFEST in untracked `ChatGPTReview/word-reference/`); measured White/Black chrome/ribbon/status colors and 40/39/98/22 px heights were applied to PHO. PR #33 merged the first UI-first slice into `main` (`d1b9ecc`). The Word live-parity slice adds exact 1920×1032 live capture via `scripts/capture-live-window.py` (XComposite), an integrated single titlebar with drag/double-click/edge-resize zones and `PHO_DOCS_WINDOW_SIZE`/`PHO_DOCS_CAPTURE_STATE` review hooks, Word-style Options dropdowns/sections, centered Search, 270 px Navigation pane, full ribbon fit and Start/Backstage cleanup; nine live captures are in `docs/images/visual-polish/live/`. `DESIGN-POLISH` §8.1/§8.2/§9/§10 record matched/remaining gaps per group (monochrome regular/filled icons + original PHO Docs brand logo, local disabled placeholders, `Page X` no total count, staged Options dialog, eight original local templates/online gap) and OS-specific smoke/44×2 follow-up; no pixel/1:1 claim.

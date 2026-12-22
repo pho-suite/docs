@@ -535,3 +535,9 @@
 	Chronicle cover letter	Thư xin việc Chronicle
 	Project report	Báo cáo dự án
 	The Office theme is saved locally and applied when Options is accepted; Use system setting follows the desktop light/dark mode (White or Black).	Giao diện Office được lưu cục bộ và áp dụng khi chấp nhận Tùy chọn; Dùng cài đặt hệ thống theo chế độ sáng/tối của màn hình (Trắng hoặc Đen).
+	The Office theme is saved locally and applied immediately; Use system setting follows the desktop light/dark mode (White or Black).	Giao diện Office được lưu cục bộ và áp ngay; Dùng cài đặt hệ thống theo chế độ sáng/tối của màn hình (Trắng hoặc Đen).
+	The language choice is saved locally and applied immediately.	Lựa chọn ngôn ngữ được lưu cục bộ và áp dụng ngay.
+	Quick Access Toolbar changes apply when Options is accepted.	Thay đổi thanh truy cập nhanh áp dụng khi chấp nhận Tùy chọn.
+	Borders	Đường viền
+	Shading	Tô bóng
+	Borders and shading are disabled: pinned LibreOfficeKit exposes no working non-interactive command (P4c1 probe).	Đường viền và tô bóng bị tắt: LibreOfficeKit ghim không có lệnh phi tương tác hoạt động được (thăm dò P4c1).
