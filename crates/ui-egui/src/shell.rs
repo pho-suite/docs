@@ -921,7 +921,7 @@ fn render_local_template_cards(ui: &mut Ui, tokens: theme::Tokens, open_template
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(38.0, theme::spacing::MD);
             for (key, label, preview) in LOCAL_TEMPLATES {
-                if office::template_card_preview(ui, tokens, i18n::t(label), tooltip, preview, egui::vec2(126.0, 150.0), key == "blank") {
+                if office::template_card_preview(ui, tokens, i18n::t(label), tooltip, preview, egui::vec2(126.0, 150.0), false) {
                     *open_template = Some(key);
                 }
             }
@@ -945,20 +945,32 @@ fn filtered_paths(paths: &[PathBuf], search: &str) -> Vec<PathBuf> {
         .collect()
 }
 
+type ModifiedCache = std::collections::HashMap<PathBuf, (std::time::SystemTime, Option<std::time::SystemTime>)>;
+static MODIFIED_CACHE: OnceLock<Mutex<ModifiedCache>> = OnceLock::new();
+
+fn prune_modified_cache(paths: &[PathBuf]) {
+    if let Some(cache) = MODIFIED_CACHE.get() {
+        let mut guard = cache.lock().unwrap_or_else(|poison| poison.into_inner());
+        guard.retain(|path, _| paths.iter().any(|entry| entry == path));
+    }
+}
+
 fn modified_label(path: &Path) -> String {
-    type ModifiedCache = std::collections::HashMap<PathBuf, (std::time::SystemTime, Option<std::time::SystemTime>)>;
-    static CACHE: OnceLock<Mutex<ModifiedCache>> = OnceLock::new();
     let now = std::time::SystemTime::now();
     let modified = {
-        let cache = CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+        let cache = MODIFIED_CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
         let mut guard = cache.lock().unwrap_or_else(|poison| poison.into_inner());
-        if let Some((checked, modified)) = guard.get(path)
-            && now.duration_since(*checked).map_or(true, |age| age.as_secs() < 30)
-        {
-            *modified
+        let fresh =
+            guard.get(path).is_some_and(|(checked, modified)| modified.is_some() && now.duration_since(*checked).is_ok_and(|age| age.as_secs() < 30));
+        if fresh {
+            guard.get(path).and_then(|(_, modified)| *modified)
         } else {
             let modified = std::fs::metadata(path).and_then(|meta| meta.modified()).ok();
-            guard.insert(path.to_path_buf(), (now, modified));
+            if modified.is_some() {
+                guard.insert(path.to_path_buf(), (now, modified));
+            } else {
+                guard.remove(path);
+            }
             modified
         }
     };
@@ -991,6 +1003,7 @@ fn render_recent_table(
     search: &str,
     pin: Option<(&[PathBuf], &mut Option<PathBuf>)>,
 ) -> Option<PathBuf> {
+    prune_modified_cache(paths);
     let filtered = filtered_paths(paths, search);
     let pinned_list = pin.as_ref().map(|(pinned, _)| *pinned);
     let mut toggle_pin = pin.map(|(_, toggle)| toggle);
@@ -3504,27 +3517,61 @@ fn show_paragraph_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<D
     None
 }
 
+/// Merge only fields changed from the baseline snapshot at dialog open into the current
+/// preferences, preserving concurrent edits made by other document windows.
+fn merge_options_draft(current: &UiPreferences, base: &UiPreferences, draft: &UiPreferences) -> UiPreferences {
+    let mut merged = current.clone();
+    if draft.language != base.language {
+        merged.language = draft.language.clone();
+    }
+    if draft.theme != base.theme {
+        merged.theme = draft.theme.clone();
+    }
+    if draft.never_change_page_color != base.never_change_page_color {
+        merged.never_change_page_color = draft.never_change_page_color;
+    }
+    if draft.ribbon_display != base.ribbon_display {
+        merged.ribbon_display = draft.ribbon_display;
+    }
+    if draft.ruler_default != base.ruler_default {
+        merged.ruler_default = draft.ruler_default;
+    }
+    if draft.autosave != base.autosave {
+        merged.autosave = draft.autosave;
+    }
+    if draft.hidden_tabs != base.hidden_tabs {
+        merged.hidden_tabs = draft.hidden_tabs.clone();
+    }
+    if draft.qat != base.qat {
+        merged.qat = draft.qat.clone();
+    }
+    merged
+}
+
 fn commit_options_draft(
     document: &mut DocumentWindow,
     prefs: &Arc<Mutex<UiPreferences>>,
     file_root: Option<&Path>,
     draft: &UiPreferences,
-    status: &mut Option<String>,
+    error: &mut Option<String>,
     ctx: &egui::Context,
 ) -> bool {
+    let previous = prefs.lock().unwrap_or_else(|poison| poison.into_inner()).clone();
+    let baseline = document.options_base.clone().unwrap_or_else(|| previous.clone());
+    let merged = merge_options_draft(&previous, &baseline, draft);
     let saved = match file_root {
-        Some(root) => state::save_preferences(root, draft),
+        Some(root) => state::save_preferences(root, &merged),
         None => Err(i18n::t("UI preferences cannot be saved: a private state directory is unavailable.").to_owned()),
     };
-    if let Err(error) = saved {
-        *status = Some(error);
+    if let Err(failure) = saved {
+        *error = Some(failure);
         return false;
     }
-    let previous = prefs.lock().unwrap_or_else(|poison| poison.into_inner()).clone();
-    *prefs.lock().unwrap_or_else(|poison| poison.into_inner()) = draft.clone();
-    document.apply_options_preferences(&previous, draft);
-    theme::apply_preference(ctx, draft.theme.as_deref(), draft.never_change_page_color);
-    apply_language_preference(draft.language.as_deref(), ctx);
+    *prefs.lock().unwrap_or_else(|poison| poison.into_inner()) = merged.clone();
+    document.apply_options_preferences(&previous, &merged);
+    theme::apply_preference(ctx, merged.theme.as_deref(), merged.never_change_page_color);
+    apply_language_preference(merged.language.as_deref(), ctx);
+    *error = None;
     true
 }
 
@@ -3536,7 +3583,7 @@ fn show_options_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<Doc
     let root = document.file_root.clone();
     let ctx = ui.ctx().clone();
     let mut page = document.options_page;
-    let mut status = document.status.clone();
+    let mut error = document.options_error.clone();
     let mut open = true;
     let selected = OptionsPage::ALL.iter().position(|entry| *entry == page).unwrap_or(0);
     let nav: Vec<(&'static str, bool, &'static str)> = OptionsPage::ALL
@@ -3557,14 +3604,14 @@ fn show_options_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<Doc
             index
         },
         |ui| {
-            if let Some(message) = &status {
+            if let Some(message) = error.as_deref().or(document.status.as_deref()) {
                 ui.label(RichText::new(message).color(theme::tokens(ui).text_secondary));
             }
             if let Some(reason) = page.disabled_reason() {
                 ui.label(RichText::new(reason).color(theme::tokens(ui).text_secondary));
             } else {
                 let mut on_ruler = |_value: bool| {};
-                render_options_content(page, ui, &staged, root.as_deref(), &mut status, &ctx, &mut on_ruler, false);
+                render_options_content(page, ui, &staged, root.as_deref(), &mut error, &ctx, &mut on_ruler, false);
             }
         },
     );
@@ -3575,20 +3622,18 @@ fn show_options_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<Doc
     let draft = staged.lock().unwrap_or_else(|poison| poison.into_inner()).clone();
     match outcome {
         office::OptionsDialogOutcome::Accepted => {
-            if commit_options_draft(document, &prefs, root.as_deref(), &draft, &mut status, ui.ctx()) {
-                document.status = status;
+            if commit_options_draft(document, &prefs, root.as_deref(), &draft, &mut error, ui.ctx()) {
                 document.cancel_options_dialog();
             } else {
-                document.status = status.clone();
+                document.options_error = error;
                 document.options_draft = Some(draft);
             }
         }
         office::OptionsDialogOutcome::Cancelled => {
-            document.status = status;
             document.cancel_options_dialog();
         }
         office::OptionsDialogOutcome::Open => {
-            document.status = status;
+            document.options_error = error;
             document.options_draft = Some(draft);
         }
     }
@@ -4019,8 +4064,6 @@ fn command_active(document: &DocumentWindow, id: CommandId) -> bool {
         CommandId::AlignCenter => document.format.alignment == Alignment::Center,
         CommandId::AlignRight => document.format.alignment == Alignment::Right,
         CommandId::AlignJustify => document.format.alignment == Alignment::Justify,
-        CommandId::Bullet => document.format.bullet,
-        CommandId::Numbering => document.format.numbering,
         CommandId::SubScript => document.format.subscript,
         CommandId::SuperScript => document.format.superscript,
         CommandId::FormattingMarks => document.format.control_codes,
@@ -7267,14 +7310,36 @@ mod tests {
 
         document.open_options_dialog();
         document.options_draft.as_mut().unwrap_or_else(|| panic!("draft")).ruler_default = true;
+        // Another document window changes AutoSave while this Options dialog is open.
+        prefs.lock().unwrap_or_else(|poison| poison.into_inner()).autosave = false;
         let draft = document.options_draft.clone().unwrap_or_else(|| panic!("draft"));
-        let mut status = None;
+        let mut status = Some("stale error".to_owned());
         assert!(commit_options_draft(document, &prefs, root.as_deref(), &draft, &mut status, &ctx));
+        assert!(status.is_none(), "successful commit clears stale error status");
         assert!(document.ruler_open, "OK applies the staged ruler default");
-        assert!(prefs.lock().unwrap_or_else(|poison| poison.into_inner()).ruler_default);
+        let after = prefs.lock().unwrap_or_else(|poison| poison.into_inner()).clone();
+        assert!(after.ruler_default);
+        assert!(!after.autosave, "OK merges only dialog-changed fields, preserving concurrent AutoSave change");
         assert!(prefs_file.is_file(), "OK persists the staged preferences");
+        let persisted = state::load_preferences(&dir.path().join("state"));
+        assert!(persisted.ruler_default && !persisted.autosave);
         document.cancel_options_dialog();
-        assert!(!document.options_dialog && document.options_draft.is_none());
+        assert!(!document.options_dialog && document.options_draft.is_none() && document.options_base.is_none());
+        assert_eq!(document.options_error, None);
+
+        // Retry after a failed save clears the captured dialog error on success.
+        document.open_options_dialog();
+        document.options_draft.as_mut().unwrap_or_else(|| panic!("draft")).ruler_default = false;
+        let draft = document.options_draft.clone().unwrap_or_else(|| panic!("draft"));
+        let mut error = None;
+        assert!(!commit_options_draft(document, &prefs, None, &draft, &mut error, &ctx));
+        assert!(error.is_some());
+        document.options_error = error;
+        let mut error = document.options_error.clone();
+        assert!(commit_options_draft(document, &prefs, root.as_deref(), &draft, &mut error, &ctx));
+        assert!(error.is_none());
+        document.cancel_options_dialog();
+        assert!(document.options_error.is_none());
     }
 
     #[test]
@@ -7315,9 +7380,9 @@ mod tests {
         let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
         document.format.bullet = true;
         document.format.numbering = true;
-        assert!(command_active(document, CommandId::Bullet));
-        assert!(command_active(document, CommandId::Numbering));
-        assert_eq!(icons::for_command_active(CommandId::Bullet, true), UiIcon::BulletFilled);
-        assert_eq!(icons::for_command_active(CommandId::Numbering, true), UiIcon::NumberingFilled);
+        assert!(!command_active(document, CommandId::Bullet), "Bullet is add-only in pinned LOK, not a toggle");
+        assert!(!command_active(document, CommandId::Numbering), "Numbering is add-only in pinned LOK, not a toggle");
+        assert_eq!(icons::for_command_active(CommandId::Bullet, true), UiIcon::Bullet);
+        assert_eq!(icons::for_command_active(CommandId::Numbering, true), UiIcon::Numbering);
     }
 }

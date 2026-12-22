@@ -5,7 +5,7 @@
   "license": "MIT",
   "license_file": "LICENSE-MIT",
   "copyright": "Copyright (c) 2020 Microsoft Corporation",
-  "notes": "Original Fluent UI System Icons SVG assets (24 regular, generic UI icons only; no Microsoft logos/brand marks/fonts/screenshots). Used under MIT; mapping to PHO Docs UiIcon in this manifest.",
+  "notes": "Original Fluent UI System Icons monochrome SVG assets (24 px regular and filled variants, generic UI icons only; no Microsoft logos/brand marks/fonts/screenshots). Used under MIT; mapping to PHO Docs UiIcon in this manifest.",
   "icons": {
     "Save": {
       "fluent_name": "save",
@@ -1022,22 +1022,6 @@
       "source_path": "assets/Text Align Justify/SVG/ic_fluent_text_align_justify_24_filled.svg",
       "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Align%20Justify/SVG/ic_fluent_text_align_justify_24_filled.svg",
       "sha256": "62328722ac723d74cb68988ea7c2f60e037a23e26d0ade3766936da9d18978cd"
-    },
-    "BulletFilled": {
-      "file": "ic_fluent_text_bullet_list_24_filled.svg",
-      "fluent_name": "text_bullet_list",
-      "style": "filled",
-      "source_path": "assets/Text Bullet List/SVG/ic_fluent_text_bullet_list_24_filled.svg",
-      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Bullet%20List/SVG/ic_fluent_text_bullet_list_24_filled.svg",
-      "sha256": "2246637f5102f78d4876da52a604b1753f947fb0bbe25c42d659f3869b078321"
-    },
-    "NumberingFilled": {
-      "file": "ic_fluent_text_number_list_ltr_24_filled.svg",
-      "fluent_name": "text_number_list_ltr",
-      "style": "filled",
-      "source_path": "assets/Text Number List LTR/SVG/ic_fluent_text_number_list_ltr_24_filled.svg",
-      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Number%20List%20LTR/SVG/ic_fluent_text_number_list_ltr_24_filled.svg",
-      "sha256": "86e84dfcdc085deb0da07f54f50ed323e44a80f539641aa2af266136e1cda708"
     },
     "Account": {
       "file": "ic_fluent_person_24_regular.svg",

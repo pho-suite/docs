@@ -694,7 +694,7 @@ is copied or shipped.
 - **Implemented in this slice:** five Office themes (Use system setting/White/Dark Gray/Black/
   Colorful) persisted/applied immediately with repaint; Never change the document page color option
   with deterministic dark-page tile recolor for Dark Gray/Black; Ribbon Display Options (Always show
-  ribbon/Show tabs only/Auto-hide ribbon) persisted; Fluent MIT icons (133 mappings/130 monochrome regular/filled SVGs, plus original PHO Docs brand logo;
+  ribbon/Show tabs only/Auto-hide ribbon) persisted; Fluent MIT icons (131 mappings/128 monochrome regular/filled SVGs; 8 filled active toggles only, plus original PHO Docs brand logo;
   pinned manifest, full license/copyright, check-icons gate + self-test, via craft-ui AppIcons);
   new-look title/QAT (AutoSave pill, QAT, title/status, centered Search box, local PHO profile, Help,
   caption controls), reference tab order including Draw/Design/Mailings/Help with truthful disabled
@@ -709,8 +709,7 @@ is copied or shipped.
   supplied untracked (§9/§8.1 DESIGN-POLISH); nine exact 1920×1032 live PHO captures are committed
   for editor/Start White/Black and White Options/Find/Replace/Font/Paragraph, while full matched
   recapture remains follow-up; OS window rounding/Mica and OS-specific titlebar smoke remain out of
-  this slice; Fluent icons now include monochrome filled variants for active/Home/format/status subsets
-  (remaining icons stay single-ink); command search stays a top panel; Backstage/Options/dialogs
+  this slice; Fluent icons are monochrome regular/filled (8 filled active toggles only; no color assets); original PHO Docs brand logo replaces the generic app mark; command search stays a top panel; Backstage/Options/dialogs
   cover the local subset only. §10 of DESIGN-POLISH records the Word parity slice 2 (staged Options,
   eight local templates, Date modified, status cleanup, Font group); no pixel-perfect/1:1 claim.
 - **Evidence/tests:** UI unit tests (theme palettes/page recolor/contrast AA+AAA/preferences/ribbon

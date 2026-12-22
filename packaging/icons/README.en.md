@@ -1,5 +1,9 @@
 # PHO Docs package icons
 
+**Updated:** 2026-12-23.
+
+[English](README.en.md) | [Tiếng Việt](README.vi.md)
+
 Packaging for Linux/Windows/macOS is not implemented here yet (P5c). When it lands, use the
 original PHO Docs brand artwork from `assets/brand/` directly:
 

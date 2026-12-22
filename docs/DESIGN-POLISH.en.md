@@ -43,8 +43,8 @@ Backstage/status icon to the registered craft-ui `AppIcons` set (no new dependen
 | Start / Backstage | Chrome nav rail 232 px with icons + selected accent state; light workspace with centred raised card (max 920 px, 16 px side gutter, 24 px padding, 8 px radius, border + soft shadow); heading/body hierarchy; Start Open/Sample/Blank actions with icons; Backstage pages inside the same card | `page_card`, `nav_button`, `show_root`, `show_backstage`; `start-*`, `backstage-*-*` |
 | Options | Icon page buttons (enabled/disabled truthful), card surface; General holds Office Theme (Use system setting/White/Dark Gray/Black/Colorful) and Never change the document page color; the Options dialog stages edits and persists/applies on OK (§10; the Backstage page remains immediate); Display summarizes theme/ruler/zoom; checkbox/label styling follows theme | `render_options_page`, `render_theme_controls`, `state.rs` preferences; `options-*-*` |
 | Canvas / paper | Gray workspace from `surface.canvas`; centred paper page (white light / warm white dark) with 4 px radius, 1 px edge, layered soft shadow, 28 px workspace margin; tile raster painted on the page; page stays single-page (no fake page gaps); `Page Width`/`Fit Page` account for 2×`PAGE_MARGIN` so no scrollbars appear at fit; rulers are raised strips with divider/ticks/accent margin markers, vertical ruler consumes width before the horizontal ruler, zero item-spacing + `ruler_layout` align both ruler edges to the page when fit (no 8 px double spacing) | `render_canvas`, `ruler_layout`, `render_ruler`, `preset_zoom`; tests `p5d_preset_zoom_accounts_page_margins_and_rulers`, `p5d_ruler_layout_aligns_page_edges_when_fit`; `editor-*-*`, `panes-rulers-*` |
-| Status bar | 22 px chrome strip, caption 11 text, status/page/words, compact icon-only zoom out/in, slider + percent field, icon presets (Page Width/Fit Page/100%) with tooltips/accessible names, Text mode, Language, AutoSave, Saved/Modified state with detail tooltip, little-page cap warning | `shell.rs` status panel; `editor-*`, `view-text-mode-*` |
-| Icons / states | Pinned Fluent UI System Icons MIT (133 `UiIcon` mappings / 130 monochrome generic 24 px SVG assets (regular, filled), commit `acc9fdaa…`, manifest SHA-256 + `LICENSE-MIT` copyright; A8 exception) registered via craft-ui `AppIcons`/`IconSpec::svg` and tinted by theme ink/state; `check-icons.py` gate + negative self-test; hover/pressed/selected/disabled/focus ring/tooltips/AccessKit preserved; no Microsoft logo/brand-mark/font (Segoe)/screenshot | `icons.rs`, `crates/ui-egui/icons/fluent/`, `scripts/check-icons.py`; icon coverage test; all screenshots |
+| Status bar | 22 px chrome strip, caption 11 text; left status/Page/Words/Proofing/Text Predictions/Accessibility; right local `⋯` menu holding Text mode, Language, AutoSave and Saved/Modified state with tooltips/accessible names; compact icon zoom out/in, slider + percent field, icon presets (Page Width/Fit Page/100%), little-page cap warning | `shell.rs` status panel; `editor-*`, `view-text-mode-*` |
+| Icons / states | Pinned Fluent UI System Icons MIT (131 `UiIcon` mappings / 128 monochrome generic 24 px SVG assets (regular, filled), commit `acc9fdaa…`, manifest SHA-256 + `LICENSE-MIT` copyright; A8 exception) registered via craft-ui `AppIcons`/`IconSpec::svg` and tinted by theme ink/state; `check-icons.py` gate + negative self-test; hover/pressed/selected/disabled/focus ring/tooltips/AccessKit preserved; no Microsoft logo/brand-mark/font (Segoe)/screenshot | `icons.rs`, `crates/ui-egui/icons/fluent/`, `scripts/check-icons.py`; icon coverage test; all screenshots |
 | Office themes/tokens | All raw colours live only in `theme.rs`; explicit palettes for Use system setting (White/Black by OS), White, Dark Gray, Black, Colorful (+accent strip), pinned craft-ui `ThemeDef`s for component pixels; page/shadow/workspace/hover/pressed/selected/disabled/chip/success tokens; white paper default in Dark Gray/Black to match the Word reference capture; unchecking Never change enables dark tile recolor (tested); saved/apply/repaint; invalid values fall back to System | `theme.rs`, `theme::tests::tokens_resolve_for_all_office_themes_and_page_recolor_option`, `semantic_tokens_meet_wcag_aa_and_primary_aaa_contrast_for_every_theme`, state preference test |
 | Elevation / motion | Cards, dialogs, alerts and menus use raised surfaces + border + shadow from craft-theme/egui; page uses explicit layered shadow; no decorative animation added; motion tokens stay in reduced-motion default (`reduced_motion: true` until an OS/preference reduction signal is wired); dialog button order Primary then Cancel/Close; long labels wrap/ellipsize inside fixed-width cards | `page_card`, craft-ui `Dialog`/`Alert`, `theme::resolve_theme`; `dialog-*-*` |
 
@@ -81,8 +81,9 @@ screenshot was edited or sourced externally.
 
 ## 5. Known gaps vs Microsoft Word (truthful)
 
-- Icons use generic Fluent UI System Icons SVGs under MIT (A8 exception); §10 adds filled and color
-  variants for active/Home/format/status icons while the remaining set stays single-ink; exact Office
+- Icons use generic monochrome Fluent UI System Icons SVGs under MIT (A8 exception); §10 adds 8
+  filled variants for active formatting toggles (no color/fixed-layer icon assets) and the original
+  PHO Docs brand logo; exact Office
   ribbon metrics, Mica/OS window rounding, Fluent
   motion/elevation and proprietary fonts (Segoe) are intentionally not copied. Density/palette are
   close in structure, not pixel-identical.
@@ -273,7 +274,7 @@ capture.
   pointer press; Auto-hide shows while the pointer is over the top bar/tabs/ribbon and hides over
   the canvas; no fake pin/collapse state; narrow windows keep tab/chip horizontal scroll and
   tooltips.
-- **Fluent UI System Icons (MIT, A8 exception):** 133 `UiIcon` mappings over 130 monochrome generic 24 px
+- **Fluent UI System Icons (MIT, A8 exception):** 131 `UiIcon` mappings over 128 monochrome generic 24 px
   regular/filled SVG files (pinned commit `acc9fdaa…`, MIT copyright notice + full `LICENSE-MIT`), loaded
   through craft-ui `register_app_icons`/`IconSpec::svg` and tinted by theme ink/state tokens. No
   Microsoft logo/brand icon, Segoe font or screenshot is included; `scripts/check-icons.py` gate +
@@ -482,14 +483,14 @@ or asset provenance change; no Microsoft asset copied).
 **Risk class R2** (UI code, pinned MIT SVG assets, original PHO Suite logo copy and original local
 seeds; no dependency, pin, workflow, backend or Microsoft asset change).
 
-- **Fluent icons (pinned commit `acc9fdaa…`, MIT):** 133 `UiIcon` mappings over 130 monochrome
-  24 px SVG files — regular plus 10 filled toggle variants (Bold/Italic/Underline/Strikeout/
-  alignment/Bullet/Numbering when active). **No color or fixed-layer Fluent SVGs are bundled**;
-  every Fluent icon is tinted by the active theme/state. Color mappings and the two indent filled
-  variants (no real indent state) were removed, with `manifest.json`/`NOTICE.md`/`ATTRIBUTION.md`/
-  `check-icons.py` and its negative self-test updated. Active Bullet/Numbering now follow
-  `document.format.bullet/numbering` (tested); filled icons are only claimed for real active
-  states. Closer Word glyph mappings at the pinned set: Replace `text_replace`, Spelling/Proofing
+- **Fluent icons (pinned commit `acc9fdaa…`, MIT):** 131 `UiIcon` mappings over 128 monochrome
+  24 px SVG files — regular plus 8 filled toggle variants (Bold/Italic/Underline/Strikeout/
+  alignment when active). **No color or fixed-layer Fluent SVGs are bundled**; every Fluent icon is
+  tinted by the active theme/state. Color mappings and the unused indent/Bullet/Numbering filled
+  variants (no real toggle/removal state) were removed, with `manifest.json`/`NOTICE.md`/`ATTRIBUTION.md`/
+  `check-icons.py` and its negative self-test updated. Bullet/Numbering are add-only actions in
+  pinned LOK (no removal schema), so `command_active` reports them false and they never show a
+  stuck pressed/filled state (tested); filled icons are only claimed for real active states. Closer Word glyph mappings at the pinned set: Replace `text_replace`, Spelling/Proofing
   `text_grammar_checkmark`, Editor `pen_sparkle`, Sensitivity `shield`; Borders/Shading are
   truthful disabled placeholders mapped to `border_all`/`paint_bucket`. Remaining documented
   approximations: spacing uses `text_add_space_before/after` (no direct remove-spacing glyph),
@@ -514,7 +515,10 @@ seeds; no dependency, pin, workflow, backend or Microsoft asset change).
   Advanced stay truthful blockers.
 - **Options dialog:** edits are staged in `DocumentWindow.options_draft` and rendered without
   persistence; **OK** saves the full draft privately, applies theme/language/ruler/autosave/QAT/tab
-  changes, keeps the prior status and closes; **Cancel**/Escape discard (tests cover cancel/commit).
+  changes and closes; **Cancel**/Escape discard (tests cover cancel/commit). OK merges only fields
+  changed from the open-time baseline into the current preferences, so concurrent AutoSave/theme/
+  QAT edits from another window are preserved; save errors stay in dialog error state and clear on
+  successful retry or Cancel without erasing the prior document status.
   Category order follows Word: General, Display, Proofing, Save, Language, Accessibility (disabled
   truthful), Advanced (disabled), Customize Ribbon, Quick Access Toolbar, Add-ins (disabled), Trust
   Center. Added truthful rows for multiple-display optimization, Collapse Search box, Display

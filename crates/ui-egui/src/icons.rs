@@ -150,8 +150,6 @@ pub(crate) enum UiIcon {
     AlignCenterFilled,
     AlignRightFilled,
     AlignJustifyFilled,
-    BulletFilled,
-    NumberingFilled,
     Account,
     Sensitivity,
     Borders,
@@ -287,8 +285,6 @@ static GLYPHS: [UiIcon; GLYPH_COUNT] = [
     UiIcon::AlignCenterFilled,
     UiIcon::AlignRightFilled,
     UiIcon::AlignJustifyFilled,
-    UiIcon::BulletFilled,
-    UiIcon::NumberingFilled,
     UiIcon::Account,
     UiIcon::Sensitivity,
     UiIcon::Borders,
@@ -423,8 +419,6 @@ static FLUENT_ICON_FILES: &[(&str, &[u8])] = &[
     ("pho_align_center_filled", include_bytes!("../icons/fluent/ic_fluent_text_align_center_24_filled.svg")),
     ("pho_align_right_filled", include_bytes!("../icons/fluent/ic_fluent_text_align_right_24_filled.svg")),
     ("pho_align_justify_filled", include_bytes!("../icons/fluent/ic_fluent_text_align_justify_24_filled.svg")),
-    ("pho_bullet_filled", include_bytes!("../icons/fluent/ic_fluent_text_bullet_list_24_filled.svg")),
-    ("pho_numbering_filled", include_bytes!("../icons/fluent/ic_fluent_text_number_list_ltr_24_filled.svg")),
     ("pho_account", include_bytes!("../icons/fluent/ic_fluent_person_24_regular.svg")),
     ("pho_sensitivity", include_bytes!("../icons/fluent/ic_fluent_shield_24_regular.svg")),
     ("pho_borders", include_bytes!("../icons/fluent/ic_fluent_border_all_24_regular.svg")),
@@ -572,8 +566,6 @@ pub(crate) fn for_command_active(id: CommandId, active: bool) -> UiIcon {
             CommandId::AlignCenter => return UiIcon::AlignCenterFilled,
             CommandId::AlignRight => return UiIcon::AlignRightFilled,
             CommandId::AlignJustify => return UiIcon::AlignJustifyFilled,
-            CommandId::Bullet => return UiIcon::BulletFilled,
-            CommandId::Numbering => return UiIcon::NumberingFilled,
             _ => {}
         }
     }
