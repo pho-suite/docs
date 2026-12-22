@@ -10,7 +10,10 @@ indicator/toggle, Read/Focus views and local Options pages, vertical ruler, sele
 dialog, basic Font/Paragraph dialog, bounded read-only Outline/Draft views; P2/P3 slices
 provide the protocol, supervisor, hardened C++ LOK bridge, Rust engine and recovery/restart flow.
 The owner target is clean-room 1:1 Word parity in layout/interaction/detail/flow with a fixed
-reference environment (not yet achieved; plan/acceptance in `docs/UI-PLAN.en.md` §8). P0.1 fidelity
+reference environment (not yet achieved; plan/acceptance in `docs/UI-PLAN.en.md` §8). The UI-first
+new Office look slice adds five Office themes (Use system setting/White/Dark Gray/Black/Colorful),
+*Never change the document page color*, Ribbon Display Options, and pinned MIT Fluent UI System
+Icons (manifest/license/check gate; no Microsoft fonts/logos/screenshots). P0.1 fidelity
 baseline: `fixtures/doc-fidelity/` (12 original files, 5 groups) and `scripts/fidelity-check.py`
 pass 12/12 with golden page checks and negative tests. The P0 final SBOM/legal review is deferred
 with its blockers open (see `docs/P0-SPIKE.en.md` §7.1); P0 Go is not claimed.
@@ -25,6 +28,7 @@ Performance/a11y baseline: [docs/PERF.en.md](docs/PERF.en.md) ([Tiếng Việt](
 Visual polish + fixed reference protocol: [docs/DESIGN-POLISH.en.md](docs/DESIGN-POLISH.en.md).
 Backend decision (Option A bounded spike, recorded 2026-12-21): [docs/BACKEND-DECISION.en.md](docs/BACKEND-DECISION.en.md).
 Fidelity corpus harness: `python3 scripts/fidelity-check.py` ([README](fixtures/doc-fidelity/README.md)).
+Fluent UI System Icons provenance/license: `crates/ui-egui/icons/fluent/` (`manifest.json`, `LICENSE-MIT`, `NOTICE.md`); gate `python3 scripts/check-icons.py`.
 Security policy: [SECURITY.md](SECURITY.md).
 
 ## License

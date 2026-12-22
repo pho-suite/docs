@@ -28,6 +28,34 @@ Noto Sans Symbols 2 v2.008, Noto Sans Symbols v2.003, Noto Sans Math v3.000, Not
 Reserved Font Name STIX Fonts; STIX is a trademark of IEEE). No Microsoft proprietary fonts or
 GPL/LGPL/AGPL fonts are bundled.
 
+
+Fluent UI System Icons (MIT License)
+
+PHO Docs includes selected generic SVG icons from Microsoft Fluent UI System Icons,
+<https://github.com/microsoft/fluentui-system-icons>, pinned to commit
+acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331, under the MIT License:
+Copyright (c) 2020 Microsoft Corporation.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+associated documentation files (the "Software"), to deal in the Software without restriction,
+including without limitation the rights to use, copy, modify, merge, publish, distribute,
+sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or
+substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
+NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+The full license and icon manifest live in `crates/ui-egui/icons/fluent/` (`LICENSE-MIT`,
+`NOTICE.md`, `manifest.json`). Packaging-time `THIRD-PARTY-LICENSES.txt` generation must include
+this MIT notice and the Fluent icon manifest provenance. No Microsoft logo, brand-mark icon,
+screenshot or proprietary font (including Segoe Fluent Icons/Segoe MDL2 Assets) is bundled.
+
 When packaged, PHO Docs bundles LibreOffice/LibreOfficeKit as its processing core, licensed under
 the Mozilla Public License 2.0, <https://www.libreoffice.org/>. At packaging time its licence text,
 MPL-2.0 source-availability notice and third-party component notices are generated into

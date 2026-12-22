@@ -45,3 +45,5 @@
 /scripts/compare-word-screenshots.py @NCQH
 /docs/BACKEND-DECISION.en.md @NCQH
 /docs/BACKEND-DECISION.vi.md @NCQH
+/crates/ui-egui/icons/fluent/ @NCQH
+/scripts/check-icons.py @NCQH

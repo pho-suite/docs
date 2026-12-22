@@ -14,9 +14,11 @@ Windows desktop) as documented in the internal behavioural research pack (2026-1
 untracked outside this repository; never committed or shipped). The product is always called
 **PHO Docs**, never Word or Microsoft Office. Parity is behavioural/structural, not asset parity:
 
-- No Microsoft screenshot, image, icon, logo, font, theme, template, string, dialog bitmap or
-  other asset is copied into code, docs or the repository. The research pack is not a runtime
-  input or dependency.
+- No Microsoft screenshot, image, logo, font, theme, template, string, dialog bitmap, trademark or
+  code is copied into code, docs or the repository. **A8 exception (2026-12-21):** generic Fluent UI
+  System Icons SVGs (MIT, pinned commit `acc9fdaa…`, LICENSE/NOTICE/manifest + `scripts/check-icons.py`)
+  are used for UI icons; no Microsoft logo/brand-mark or font (Segoe Fluent Icons/MDL2) is included.
+  The research pack/reference images are not runtime inputs or dependencies and stay untracked.
 - PHO Docs builds every surface in `crates/ui-egui` from `craft-ui`/`craft-theme`/`craft-i18n`
   primitives and original text labels (English/Vietnamese catalogs). Colours come only from
   `theme.rs` tokens (decision A8).
@@ -534,11 +536,13 @@ any surfaced placeholder command is disabled with a P4c/out-of-scope reason.
   seatbelt and Windows Job Object/AppContainer remain not implemented/tested here (blocker, no
   fake); release-build RSS/frame and 3-OS checks remain P5c.
 - **P5d visual polish (done):** clean-room design system in [DESIGN-POLISH.en.md](DESIGN-POLISH.en.md)
-  and 90 real-app light/dark screenshots in [docs/images/visual-polish](images/visual-polish/README.md):
+  and P5d light/dark baseline screenshots in [docs/images/visual-polish](images/visual-polish/README.md) (new Office-theme 1920×1032 recapture pending):
   semantic light/dark tokens + WCAG AA text-contrast unit test, 4/8 spacing/typography scale,
-  original code-drawn vector icons for all commands/Backstage/status, compact Office-style
+  original code-drawn vector icons for all commands/Backstage/status (UI-first slice later
+  replaces them with pinned MIT Fluent SVGs), compact Office-style
   ribbon groups/dividers/bottom labels, QAT/titlebar, page card/shadow/workspace/rulers, card
-  Start/Backstage/Options, icon panes/views/dialogs/status, persisted System/Light/Dark choice.
+  Start/Backstage/Options, icon panes/views/dialogs/status, persisted Office theme/page-color/
+  ribbon-display choice (expanded by the UI-first slice in §9).
   No Microsoft asset/icon/font/screenshot copied; remaining visual gaps (Office overflow,
   floating command search, page gaps feature, OS titlebar, reduced-motion preference, manual
   a11y/3-OS QA) are recorded in DESIGN-POLISH §5 and remain P5c/follow-up.
@@ -612,7 +616,7 @@ The independent review (2026-12-21) reviewed source at `811c2e1` with handoff sc
 `5c38f69`. The merged P5d source is currently `be2cd6d`; any screenshot-based finding in that review
 must be re-checked against fresh captures from `be2cd6d`/the final commit. Substantive corrections:
 
-- Source is available and verified: `cargo test --workspace --offline` → 103 passed (61 UI tests);
+- Source is available and verified: `cargo test --workspace --offline` → 103 passed (61 UI tests at review baseline; current UI tests 65);
   cached-LO `cpp-check.sh` → `SANDBOX_TEST=PASS`, `BRIDGE LOK SMOKE PASS` for 4 formats + edit/save/
   reopen + PDF + find/replace + table/picture/layout/home gaps + negative paths.
 - Start Recent/Pinned lists are implemented in source (bounded/private local files); the handoff
@@ -675,3 +679,41 @@ LOK 26.8.3.1 remains, advanced workflows stay disabled with reasons, and P0 lega
 deferred (no P0/P5 completion claim). Execution order: freeze reference protocol + fresh evidence →
 P0.1 corpus (baseline done) → bounded backend spike A → paged canvas → approved R3 decisions → visual
 round 2 → 3-OS/legal → P2.
+
+## 9. UI-first new Office look slice (2026-12-21)
+
+**Target:** 1:1 Microsoft Word **UI/UX** (visual + interaction + detail + flow) across every screen,
+smallest detail and flow, clean-room A8 with the approved Fluent UI System Icons MIT exception.
+Reference inputs (untracked only, never committed/copied): user screenshot
+`docs/ChatGPTReview/reference/office-new-look-2026-12-21.png`, 37 official Microsoft Support reference
+images + manifest (M01-M12/B01-B06/R01-R02/P01-P04/N01-N03/V01-V03/C01/L01-L06; mixed legacy/web/
+Copilot images are behavioural/layout references, not a fixed pixel baseline), and the independent
+review pack (`PHO_Docs_Independent_Review`). No Microsoft screenshot/logo/avatar/font/trademark/code
+is copied or shipped.
+
+- **Implemented in this slice:** five Office themes (Use system setting/White/Dark Gray/Black/
+  Colorful) persisted/applied immediately with repaint; Never change the document page color option
+  with deterministic dark-page tile recolor for Dark Gray/Black; Ribbon Display Options (Always show
+  ribbon/Show tabs only/Auto-hide ribbon) persisted; Fluent MIT icons (120 mappings/116 SVGs,
+  pinned manifest, full license/copyright, check-icons gate + self-test, via craft-ui AppIcons);
+  new-look title/QAT (AutoSave pill, QAT, title/status, centered Search box, local PHO profile, Help,
+  caption controls), reference tab order including Draw/Design/Mailings/Help with truthful disabled
+  groups, Comments/Editing/Catch up/Share chips (local Read/Edit toggle; cloud features disabled
+  truthfully), rounded ribbon card with Clipboard/Styles card gallery/Voice/Add-ins/Editor
+  placeholders, and theme-consistent Backstage/Options/Dialogs/Panes/Views/Status. Vietnamese i18n,
+  AccessKit names, keyboard/tooltips, truthful disabled reasons and contrast tests preserved.
+- **Scope exclusions:** cloud/Share/account/OneDrive/SharePoint/Copilot, Mail Merge, Macros/VBA and
+  Add-ins remain disabled/omitted truthfully (v1 decision); backend worker prototype is paused; no
+  native picker/rich clipboard/CI workflow change; P0 legal/TDF blockers remain deferred.
+- **Remaining gaps (truthful):** the fixed 88-capture Word 365/Windows 11 reference pack is
+  supplied untracked (§9/§8.1 DESIGN-POLISH) but matching PHO recapture is still pending;
+  OS window rounding/Mica and native caption integration not implemented; Fluent icons are
+  single-ink tinted SVGs (no multi-tone color variants); command search stays a top panel; Backstage/
+  Options/dialogs cover the local subset only. No pixel-perfect/1:1 completion claim.
+- **Evidence/tests:** UI unit tests (theme palettes/page recolor/contrast AA+AAA/preferences/ribbon
+  display/reveal/icon coverage) 66 tests; `scripts/ui-check.sh` runs `check-icons.py` + negative
+  self-test; new Office-theme screenshot recapture at 1920×1032 is pending (see DESIGN-POLISH §8.1);
+  existing P5d light/dark screenshots remain the baseline under `docs/images/visual-polish/`.
+
+
+**Update 2026-12-22:** fixed Windows Word reference now provides 88 captures (44 states × White/Black, MANIFEST in untracked `ChatGPTReview/word-reference/`); measured White/Black chrome/ribbon/status colors and 40/39/98/22 px heights were applied to PHO. The live-verified UI slice adds reusable document-independent Office components in `crates/ui-egui/src/office.rs`, modal Options dialog, docked Navigation-pane Find, separate Find and Replace / Font / Paragraph dialogs, full Home ribbon groups/launchers/Styles cards, full status-bar items and Start/Backstage rails/templates/chips/search/table; four live captures are in `docs/images/visual-polish/live/`. `DESIGN-POLISH` §8.1/§8.2 record remaining gaps (immediate Options apply, local subsets/disabled blockers, 1100×684 live size) and the X11 WM 1920×1032 recapture blocker; no pixel/1:1 claim.

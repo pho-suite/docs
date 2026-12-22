@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use egui::{ColorImage, TextureHandle, TextureId, TextureOptions};
+use egui::{Color32, ColorImage, TextureHandle, TextureId, TextureOptions};
 use pho_docs_engine::{BridgeReply, Command, CommandResult, EngineConfig, EngineError, Session, TileData};
 use pho_docs_protocol::{
     BridgeEvent, BridgeRequest, BridgeResponse, ExtTextInputKind, KeyEventKind, MAX_EXT_TEXT_BYTES, MAX_SELECTION_BYTES, MouseEventKind,
@@ -32,17 +32,39 @@ pub(crate) struct RenderedTile {
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) pixels: Vec<u8>,
-    texture: Option<TextureHandle>,
+    texture: Option<(TextureHandle, Option<Color32>)>,
+}
+
+fn recolor_page_bytes(pixels: &[u8], page: Color32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(pixels.len());
+    let map = |value: u8, surface: u8| -> u8 {
+        let v = u16::from(value);
+        let s = u16::from(surface);
+        (s + ((255 - v) * (255 - s) + 127) / 255) as u8
+    };
+    for pixel in pixels.as_chunks::<4>().0 {
+        out.push(map(pixel[0], page.r()));
+        out.push(map(pixel[1], page.g()));
+        out.push(map(pixel[2], page.b()));
+        out.push(pixel[3]);
+    }
+    out
 }
 
 impl RenderedTile {
-    /// Uploads/refreshes the tile texture and returns its egui id.
-    pub(crate) fn texture_id(&mut self, ctx: &egui::Context, name: String) -> TextureId {
-        if self.texture.is_none() {
-            let image = ColorImage::from_rgba_unmultiplied([self.width as usize, self.height as usize], &self.pixels);
-            self.texture = Some(ctx.load_texture(name, image, TextureOptions::LINEAR));
+    /// Uploads/refreshes the tile texture and returns its egui id. `page_color` applies the
+    /// Office dark/black page recolor transform; `None` keeps the rendered paper unchanged.
+    pub(crate) fn texture_id(&mut self, ctx: &egui::Context, name: String, page_color: Option<Color32>) -> TextureId {
+        let reuse = self.texture.as_ref().is_some_and(|(_, mode)| *mode == page_color);
+        if !reuse {
+            let data = match page_color {
+                Some(page) => recolor_page_bytes(&self.pixels, page),
+                None => self.pixels.clone(),
+            };
+            let image = ColorImage::from_rgba_unmultiplied([self.width as usize, self.height as usize], &data);
+            self.texture = Some((ctx.load_texture(name, image, TextureOptions::LINEAR), page_color));
         }
-        self.texture.as_ref().map_or(TextureId::Managed(0), TextureHandle::id)
+        self.texture.as_ref().map_or(TextureId::Managed(0), |(texture, _)| texture.id())
     }
 }
 
@@ -429,24 +451,63 @@ pub(crate) struct Notice {
 pub(crate) enum RibbonTab {
     Home,
     Insert,
+    Draw,
+    Design,
     Layout,
     References,
+    Mailings,
     Review,
     View,
+    Help,
 }
 
 impl RibbonTab {
-    pub(crate) const ALL: [RibbonTab; 6] =
-        [RibbonTab::Home, RibbonTab::Insert, RibbonTab::Layout, RibbonTab::References, RibbonTab::Review, RibbonTab::View];
+    pub(crate) const ALL: [RibbonTab; 10] = [
+        RibbonTab::Home,
+        RibbonTab::Insert,
+        RibbonTab::Draw,
+        RibbonTab::Design,
+        RibbonTab::Layout,
+        RibbonTab::References,
+        RibbonTab::Mailings,
+        RibbonTab::Review,
+        RibbonTab::View,
+        RibbonTab::Help,
+    ];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Home => i18n::t("Home"),
             Self::Insert => i18n::t("Insert"),
+            Self::Draw => i18n::t("Draw"),
+            Self::Design => i18n::t("Design"),
             Self::Layout => i18n::t("Layout"),
             Self::References => i18n::t("References"),
+            Self::Mailings => i18n::t("Mailings"),
             Self::Review => i18n::t("Review"),
             Self::View => i18n::t("View"),
+            Self::Help => i18n::t("Help"),
+        }
+    }
+}
+
+/// Tabs of the Word-style Navigation (Find) pane.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum FindPaneTab {
+    Headings,
+    Pages,
+    #[default]
+    Results,
+}
+
+impl FindPaneTab {
+    pub(crate) const ALL: [FindPaneTab; 3] = [FindPaneTab::Headings, FindPaneTab::Pages, FindPaneTab::Results];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Headings => i18n::t("Headings"),
+            Self::Pages => i18n::t("Pages"),
+            Self::Results => i18n::t("Results"),
         }
     }
 }
@@ -528,6 +589,8 @@ pub(crate) struct DocumentWindow {
     pub(crate) active_tab: RibbonTab,
     pub(crate) backstage: Option<BackstagePage>,
     pub(crate) backstage_open_path: String,
+    pub(crate) backstage_search: String,
+    pub(crate) backstage_favorites: bool,
     pub(crate) close_dialog: bool,
     pub(crate) recovery_dialog: bool,
     pub(crate) dialog: Option<Notice>,
@@ -545,6 +608,8 @@ pub(crate) struct DocumentWindow {
     pub(crate) caret_position: Option<(i32, i32)>,
     pub(crate) find_open: bool,
     pub(crate) find_replace: bool,
+    pub(crate) replace_dialog: bool,
+    pub(crate) find_pane_tab: FindPaneTab,
     pub(crate) find_query: String,
     pub(crate) find_replacement: String,
     pub(crate) find_status: Option<String>,
@@ -563,12 +628,16 @@ pub(crate) struct DocumentWindow {
     pub(crate) prefs: Arc<Mutex<UiPreferences>>,
     pub(crate) file_root: Option<PathBuf>,
     pub(crate) options_page: OptionsPage,
+    pub(crate) options_dialog: bool,
     pub(crate) ribbon_collapsed: bool,
+    /// Temporary reveal for Show tabs only: set when a tab is clicked, cleared on canvas press.
+    pub(crate) ribbon_reveal: bool,
     pub(crate) read_only_view: bool,
     pub(crate) focus_mode: bool,
     pub(crate) outline_view: bool,
     pub(crate) draft_view: bool,
-    pub(crate) font_paragraph_dialog: bool,
+    pub(crate) font_dialog: bool,
+    pub(crate) paragraph_dialog: bool,
     pub(crate) word_count_dialog: bool,
     pub(crate) has_text_selection: bool,
     pub(crate) zoom_preset: Option<ZoomPreset>,
@@ -650,6 +719,8 @@ impl DocumentWindow {
             active_tab: RibbonTab::Home,
             backstage: None,
             backstage_open_path: String::new(),
+            backstage_search: String::new(),
+            backstage_favorites: false,
             close_dialog: false,
             recovery_dialog: false,
             dialog: None,
@@ -667,6 +738,8 @@ impl DocumentWindow {
             caret_position: None,
             find_open: false,
             find_replace: false,
+            replace_dialog: false,
+            find_pane_tab: FindPaneTab::Results,
             find_query: String::new(),
             find_replacement: String::new(),
             find_status: None,
@@ -685,12 +758,15 @@ impl DocumentWindow {
             prefs,
             file_root,
             options_page: OptionsPage::General,
+            options_dialog: false,
             ribbon_collapsed: false,
+            ribbon_reveal: false,
             read_only_view: false,
             focus_mode: false,
             outline_view: false,
             draft_view: false,
-            font_paragraph_dialog: false,
+            font_dialog: false,
+            paragraph_dialog: false,
             word_count_dialog: false,
             has_text_selection: false,
             zoom_preset: None,
@@ -1218,6 +1294,7 @@ impl DocumentWindow {
         self.command_search_focus = false;
     }
 
+    #[cfg(test)]
     pub(crate) fn toggle_ribbon(&mut self) {
         self.ribbon_collapsed = !self.ribbon_collapsed;
     }
@@ -1286,11 +1363,17 @@ impl DocumentWindow {
     }
 
     pub(crate) fn open_find(&mut self, replace: bool) {
+        if self.read_only_view || self.focus_mode || self.outline_view || self.draft_view {
+            self.close_find();
+            return;
+        }
         self.backstage = None;
         self.action_panel = None;
         self.close_command_search();
-        self.find_open = true;
         self.find_replace = replace;
+        self.replace_dialog = replace;
+        self.find_open = !replace;
+        self.find_pane_tab = FindPaneTab::Results;
         self.find_focus_query = true;
         self.find_status = None;
         self.find_text_focused = false;
@@ -1299,6 +1382,7 @@ impl DocumentWindow {
     pub(crate) fn close_find(&mut self) {
         self.find_open = false;
         self.find_replace = false;
+        self.replace_dialog = false;
         self.find_status = None;
         self.find_focus_query = false;
         self.find_text_focused = false;
@@ -1473,9 +1557,21 @@ impl DocumentWindow {
     }
 
     /// Opens a Backstage (File) page and prepares its path field when needed.
+    /// Options is a modal dialog over the editor (Word flow), not a Backstage page.
     pub(crate) fn open_backstage(&mut self, page: BackstagePage) {
+        if page == BackstagePage::Options {
+            self.open_options_dialog();
+            return;
+        }
         self.backstage = Some(page);
         self.prepare_backstage_page(page);
+    }
+
+    pub(crate) fn open_options_dialog(&mut self) {
+        self.backstage = None;
+        self.action_panel = None;
+        self.close_command_search();
+        self.options_dialog = true;
     }
 
     pub(crate) fn prepare_backstage_page(&mut self, page: BackstagePage) {
@@ -1953,6 +2049,17 @@ mod tests {
 
     fn sample_tile(mode: i32, pixels: Vec<u8>) -> TileData {
         TileData { width: 1, height: 2, tile_mode: mode, pixels }
+    }
+
+    #[test]
+    fn dark_page_recolor_inverts_paper_and_keeps_alpha() {
+        let page = crate::theme::Tokens::from_theme(crate::theme::ThemeChoice::Black, false, true).page;
+        let pixels = [255u8, 255, 255, 200, 0, 0, 0, 64, 128, 64, 32, 255];
+        let out = recolor_page_bytes(&pixels, page);
+        assert_eq!(&out[0..4], &[page.r(), page.g(), page.b(), 200]);
+        assert_eq!(&out[4..8], &[255, 255, 255, 64]);
+        assert_eq!(out[11], 255);
+        assert_ne!(&out[8..11], &pixels[8..11]);
     }
 
     #[test]

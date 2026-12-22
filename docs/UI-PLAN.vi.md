@@ -8,6 +8,9 @@ ranh giới sản phẩm ở [PRODUCT.vi.md](PRODUCT.vi.md).
 
 ## 1. Ranh giới clean-room và chuẩn tương đương
 
+**Ngoại lệ A8 (2026-12-21):** dùng SVG generic Fluent UI System Icons (MIT, commit pin `acc9fdaa…`, LICENSE/NOTICE/manifest + `scripts/check-icons.py`) cho icon UI; không chứa logo/thương hiệu hay font Microsoft (Segoe Fluent Icons/MDL2). Ảnh/gói tham chiếu untracked, không phải input runtime.
+
+
 **Chuẩn tương đương:** khớp **luồng, cấu trúc bố cục, tổ chức nhóm/lệnh, hành vi trạng thái và
 khả năng khám phá** của trình xử lý văn bản desktop tham chiếu (Microsoft Word for Windows desktop)
 theo gói nghiên cứu hành vi nội bộ (2026-12-21, giữ untracked ngoài repo; không bao giờ commit hay
@@ -508,9 +511,11 @@ placeholder nếu hiện đều disabled kèm lý do P4c/ngoài phạm vi.
 - **P5d tinh chỉnh giao diện (xong):** design system clean-room ở [DESIGN-POLISH.vi.md](DESIGN-POLISH.vi.md)
   và 90 ảnh chụp app thật sáng/tối ở [docs/images/visual-polish](images/visual-polish/README.md):
   token sáng/tối ngữ nghĩa + test unit contrast chữ WCAG AA, thang khoảng cách 4/8/typography,
-  icon vector tự vẽ bằng code cho mọi lệnh/Backstage/status, nhóm ribbon kiểu Office gọn/divider/
+  icon vector tự vẽ bằng code cho mọi lệnh/Backstage/status (slice UI-first sau thay bằng SVG Fluent
+  MIT pinned), nhóm ribbon kiểu Office gọn/divider/
   nhãn dưới, QAT/titlebar, card trang/shadow/workspace/ruler, card Start/Backstage/Options, icon
-  pane/view/dialog/status, lưu preference System/Light/Dark. Không sao chép asset/icon/font/
+  pane/view/dialog/status, lưu preference Office theme (Dùng cài đặt hệ thống/Trắng/Xám đậm/Đen/
+  Nhiều màu), màu trang và hiển thị dải lệnh (mở rộng bởi slice UI-first ở §9). Không sao chép asset/icon/font/
   screenshot Microsoft; khoảng trống thị giác còn lại (overflow kiểu Office, command search nổi,
   page gaps là tính năng, titlebar OS, preference reduced-motion, audit tay a11y/3 OS) ghi ở
   DESIGN-POLISH §5 và thuộc P5c/tiếp theo.
@@ -581,7 +586,7 @@ dự án ghi quyết định phạm vi riêng; chỉ tương đương local ho�
 Review độc lập (2026-12-21) xem source `811c2e1` với ảnh handoff từ `5c38f69`. Source P5d đã merge hiện là
 `be2cd6d`; mọi finding dựa trên ảnh của review phải kiểm lại bằng ảnh mới từ `be2cd6d`/commit cuối. Các điểm sửa chính:
 
-- Source có sẵn và đã kiểm: `cargo test --workspace --offline` → 103 pass (61 test UI); cached-LO `cpp-check.sh`
+- Source có sẵn và đã kiểm: `cargo test --workspace --offline` → 108 pass (61 test UI tại baseline review; hiện 66 test UI); cached-LO `cpp-check.sh`
   → `SANDBOX_TEST=PASS`, `BRIDGE LOK SMOKE PASS` cho 4 định dạng + sửa/lưu/mở lại + PDF + find/replace +
   table/picture/layout/home gaps + đường âm.
 - Danh sách Recent/Pinned của Start đã có trong source (file local riêng tư có giới hạn); ảnh handoff chỉ là
@@ -641,3 +646,15 @@ vẫn là R3 riêng chưa duyệt. Tới khi spike kết luận, LOK pinned 26.8
 blocker pháp lý/TDF P0 vẫn để sau (không claim hoàn thành P0/P5). Thứ tự: đóng băng giao thức tham chiếu + bằng chứng
 mới → bộ P0.1 (baseline xong) → spike backend A → canvas nhiều trang → quyết định R3 được duyệt → thị giác vòng 2 →
 3 OS/pháp lý → P2.
+
+## 9. Slice UI-first giao diện Office mới (2026-12-21)
+
+**Mục tiêu:** UI/UX Microsoft Word **1:1** (thị giác + tương tác + chi tiết + flow) mọi màn hình, chi tiết nhỏ và flow, clean-room A8 với ngoại lệ đã duyệt Fluent UI System Icons MIT. Tham chiếu (chỉ untracked, không commit/sao chép): ảnh người dùng `office-new-look-2026-12-21.png`, 37 ảnh Microsoft Support + manifest (M01-M12/B01-B06/R01-R02/P01-P04/N01-N03/V01-V03/C01/L01-L06; nhiều ảnh legacy/web/Copilot chỉ tham chiếu bố cục/hành vi, không phải baseline pixel cố định) và independent review pack.
+
+- **Đã làm trong slice:** 5 giao diện Office (Dùng cài đặt hệ thống/Trắng/Xám đậm/Đen/Nhiều màu) lưu bền/áp ngay + repaint; tùy chọn Không bao giờ đổi màu trang tài liệu với biến đổi tile trang tối xác định cho Xám đậm/Đen; Tùy chọn hiển thị dải lệnh (Luôn hiển thị/Chỉ hiển thị thẻ/Tự ẩn) lưu bền; icon Fluent MIT (120 ánh xạ/116 SVG, manifest/commit pin, license/copyright đầy đủ, gate check-icons + self-test, qua craft-ui AppIcons); title/QAT mới (pill AutoSave, QAT, tên/trạng thái, hộp Search bo tròn căn giữa, hồ sơ PHO local, Help, nút caption), thứ tự tab tham chiếu kèm Draw/Design/Mailings/Help với nhóm disabled trung thực, chip Comments/Editing/Catch up/Share (Editing đổi Read/Edit local; cloud disabled trung thực), ribbon card bo góc với Clipboard/Styles card/Voice/Add-ins/Editor placeholder, Backstage/Options/Dialog/Pane/View/Status đồng bộ theme. Giữ i18n vi, AccessKit, bàn phím/tooltip, lý do disabled trung thực, test contrast.
+- **Loại khỏi phạm vi:** cloud/Share/account/OneDrive/SharePoint/Copilot, Mail Merge, Macros/VBA, Add-ins vẫn disabled/bỏ trung thực (quyết định v1); backend worker prototype tạm hoãn; không native picker/rich clipboard/đổi CI; blocker pháp lý/TDF P0 vẫn để sau.
+- **Gap còn lại (trung thực):** gói tham chiếu 88 ảnh Word 365/Windows 11 cố định đã có untracked (§8.1 DESIGN-POLISH) nhưng chưa chụp lại PHO khớp; chưa làm bo góc cửa sổ OS/Mica và caption native; icon Fluent tô một màu theo ink (không dùng biến thể nhiều màu); command search vẫn panel trên cùng; Backstage/Options/dialog chỉ tập local. Không claim pixel-perfect/1:1 hoàn tất.
+- **Bằng chứng/test:** 66 test UI (palette/theme/page recolor/contrast AA+AAA/preferences/ribbon display/reveal/icon coverage); `scripts/ui-check.sh` chạy thêm `check-icons.py` + self-test negative; chụp lại ảnh theme mới 1920×1032 còn chờ (xem DESIGN-POLISH §8.1); ảnh baseline P5d light/dark hiện có dưới `docs/images/visual-polish/` (xem README).
+
+
+**Cập nhật 2026-12-22:** baseline Word Windows thật đã có 88 ảnh (44 trạng thái × White/Black, MANIFEST ở `ChatGPTReview/word-reference/` untracked); đã áp màu White/Black và chiều cao 40/39/98/22 px đo được vào PHO. Slice UI đã kiểm live bổ sung component Office dùng lại trong `crates/ui-egui/src/office.rs`, Options modal, Find Navigation pane dock, dialog Find and Replace/Font/Paragraph riêng, Home ribbon đủ nhóm/launcher/thẻ Styles, đủ mục status bar và Start/Backstage rail/template/chip/tìm kiếm/bảng; bốn ảnh live ở `docs/images/visual-polish/live/`. `DESIGN-POLISH` §8.1/§8.2 ghi gap còn lại (Options áp ngay, tập local/disabled trung thực, kích thước live 1100×684) và blocker X11 WM recapture 1920×1032; không claim pixel/1:1.

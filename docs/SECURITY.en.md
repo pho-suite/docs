@@ -342,7 +342,7 @@ only updates UI appearance (existing preferences file only), never document byte
 or recovery data; invalid values fall back to System; no feature is faked (page gaps/margins/
 Go To/disabled commands stay disabled); (4) tests cover persisted theme roundtrip, i18n/vi row,
 raw-colour guard, theme contrast test in light/dark, exhaustive icon mapping/stable memo keys,
-61 UI unit tests, 90 real light/dark screenshots, and cached-LO smoke + `./scripts/security-check.sh`
+66 UI unit tests, P5d light/dark screenshot baseline (new-theme recapture pending), and cached-LO smoke + `./scripts/security-check.sh`
 remain green.
 
 **P0.1 R2 threat check (2026-12-21, scripts/fixtures/docs; no product runtime/dependency/workflow change):**
@@ -373,5 +373,8 @@ profile hardening/allowlist/size caps/negative tests, and record license/SBOM de
 adoption requires a separate approved R3 PR and still-open P0 legal/TDF disposition. Cloud/account/
 OneDrive/SharePoint/Copilot, Mail Merge, Macros/VBA and Add-ins are out of v1; native picker/rich
 clipboard/CI wiring remain separate unapproved R3 items.
+
+
+**UI-first new Office look R2 threat check (2026-12-21):** (1) new untrusted inputs are the pinned MIT Fluent UI System Icons SVG files (116 files) parsed only by the existing bounded craft-ui `craft-svg` parser (no network, no external image/DTS loader) and local preference values `theme`, `never_change_page_color`, `ribbon_display` in the existing private 0600 state file; (2) icon assets are loaded from the repo through compile-time `include_bytes!`, checked by `scripts/check-icons.py` in `ui-check.sh` (pinned commit/source, SHA-256 manifest, full MIT license + Microsoft copyright, generic 24 px regular files only, no fonts/logos/brand marks, no unlisted files, with negative self-test), registered via craft-ui `AppIcons` and tinted by theme ink (no SVG from disk/network at runtime, no new dependency/unsafe); (3) theme/ribbon/recolor values are allowlisted (`system`/`white`/`dark-gray`/`black`/`colorful`, `always`/`tabs`/`auto-hide`, boolean), persisted atomically by the existing bounded private writer; page recolor is a pure pixel transform on existing tile data (no engine/document writes), invalid values fall back to defaults; cloud/Share/Catch up/Comments remain disabled with truthful reasons, Editing only toggles local Read Mode; (4) tests cover all themes AA/AAA contrast, preference validation/roundtrip, theme apply/repaint state, page recolor transform, ribbon display modes, icon coverage + manifest/license gate; `./scripts/security-check.sh` remains required. No backend worker/R3 scope opened; P0 legal/TDF still deferred.
 
 Update this section after every review and at the quarterly review.

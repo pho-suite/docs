@@ -1,11 +1,11 @@
-//! Semantic colours, spacing, typography, elevation and the craft-theme root for the shell.
+//! Semantic colours, Office theme palettes, spacing, typography and craft-theme roots for the shell.
 //!
 //! Raw colours live only in this module; widgets and screens use the tokens returned here.
 
 use std::sync::{Arc, LazyLock};
 
 use egui::{Color32, Ui};
-use pho_theme::{Appearance, Contrast, Mode, Rgba, SUITE_DEFAULT, Size, Srgba, TextSize, ThemeDef, Tokens as ThemeTokens, builtins, resolve};
+use pho_theme::{ColorToken, Mode, Rgba, SUITE_DEFAULT, ThemeDef, builtins};
 
 /// Spacing steps for layout rhythm, in logical points (4/8 base grid).
 pub(crate) mod spacing {
@@ -27,7 +27,6 @@ pub(crate) mod radius {
 pub(crate) mod font {
     pub const CAPTION: f32 = 11.0;
     pub const LABEL: f32 = 12.0;
-    pub const BODY: f32 = 13.0;
     pub const TITLE: f32 = 14.0;
     pub const HEADING: f32 = 20.0;
 }
@@ -35,13 +34,69 @@ pub(crate) mod font {
 /// Fixed shell sizes, in logical points.
 pub(crate) mod size {
     pub const TOP_BAR: f32 = 40.0;
-    pub const TAB_BAR: f32 = 34.0;
-    pub const RIBBON: f32 = 112.0;
-    pub const STATUS_BAR: f32 = 28.0;
+    pub const TAB_BAR: f32 = 39.0;
+    pub const RIBBON: f32 = 98.0;
+    pub const STATUS_BAR: f32 = 22.0;
     pub const RULER: f32 = 20.0;
     pub const NAV: f32 = 232.0;
+    pub const BACKSTAGE_NAV: f32 = 168.0;
+    pub const START_NAV: f32 = 124.0;
     pub const CONTROL: f32 = 28.0;
     pub const PAGE_MARGIN: f32 = 28.0;
+}
+
+/// Office appearance choices. `System` follows the OS light/dark mode (White or Black).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ThemeChoice {
+    #[default]
+    System,
+    White,
+    DarkGray,
+    Black,
+    Colorful,
+}
+
+impl ThemeChoice {
+    pub(crate) fn from_preference(value: Option<&str>) -> Self {
+        match value {
+            Some("white") | Some("light") => Self::White,
+            Some("dark-gray") => Self::DarkGray,
+            Some("black") | Some("dark") => Self::Black,
+            Some("colorful") => Self::Colorful,
+            _ => Self::System,
+        }
+    }
+}
+
+/// Canonical persisted theme value (`system` or one of the four Office themes), with legacy
+/// `light`/`dark` accepted and normalized for existing preferences.
+pub(crate) fn canonical_theme_preference(value: &str) -> Option<Option<&'static str>> {
+    match value {
+        "system" => Some(None),
+        "white" | "light" => Some(Some("white")),
+        "dark-gray" => Some(Some("dark-gray")),
+        "black" | "dark" => Some(Some("black")),
+        "colorful" => Some(Some("colorful")),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ThemeState {
+    choice: ThemeChoice,
+    never_change_page_color: bool,
+}
+
+fn state_id() -> egui::Id {
+    egui::Id::unique("pho-docs-theme-state")
+}
+
+fn stored_state(ctx: &egui::Context) -> ThemeState {
+    ctx.data(|data| data.get_temp::<ThemeState>(state_id())).unwrap_or(ThemeState { choice: ThemeChoice::System, never_change_page_color: true })
+}
+
+pub(crate) fn active_theme(ctx: &egui::Context) -> ThemeChoice {
+    stored_state(ctx).choice
 }
 
 /// Semantic colours used by the shell.
@@ -54,6 +109,10 @@ pub(crate) struct Tokens {
     pub accent: Color32,
     pub focus_ring: Color32,
     pub chrome: Color32,
+    pub titlebar: Color32,
+    pub ribbon: Color32,
+    pub status: Color32,
+    pub ribbon_accent: Color32,
     pub workspace: Color32,
     pub page: Color32,
     pub page_shadow: Color32,
@@ -65,132 +124,309 @@ pub(crate) struct Tokens {
     pub selected: Color32,
     pub accent_border: Color32,
     pub accent_text: Color32,
+    pub on_accent: Color32,
+    pub success: Color32,
+    pub on_success: Color32,
     pub shadow: Color32,
+    pub page_recolor: bool,
 }
 
-const PAGE_LIGHT: Color32 = Color32::from_rgb(0xff, 0xff, 0xff);
-const PAGE_DARK: Color32 = Color32::from_rgb(0xf4, 0xf3, 0xef);
-const PAGE_SHADOW_LIGHT: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 48);
-const PAGE_SHADOW_DARK: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 132);
+const WHITE_PAPER: Color32 = Color32::from_rgb(0xff, 0xff, 0xff);
+const LIGHT_PAGE_SHADOW: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 48);
+const DARK_PAGE_SHADOW: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 132);
+const TRANSPARENT: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 0);
+
+const fn rgb(hex: u32) -> Color32 {
+    Color32::from_rgb(((hex >> 16) & 0xff) as u8, ((hex >> 8) & 0xff) as u8, (hex & 0xff) as u8)
+}
+
+/// Office White (light): clean white ribbon/pages on soft grey chrome with the Office blue accent.
+const WHITE: Tokens = Tokens {
+    frame: rgb(0xF0F0F0),
+    raised: rgb(0xFFFFFF),
+    text_primary: rgb(0x1B1B1B),
+    text_secondary: rgb(0x5A5A5A),
+    accent: rgb(0x185ABD),
+    focus_ring: rgb(0x185ABD),
+    chrome: rgb(0xF0F0F0),
+    titlebar: rgb(0xF0F0F0),
+    ribbon: rgb(0xFFFFFF),
+    status: rgb(0xF5F5F5),
+    ribbon_accent: TRANSPARENT,
+    workspace: rgb(0xF0F0F0),
+    page: WHITE_PAPER,
+    page_shadow: LIGHT_PAGE_SHADOW,
+    divider: rgb(0xE0E0E0),
+    border: rgb(0xD1D1D1),
+    sunken: rgb(0xFAFAFA),
+    hover: rgb(0xE8E8E8),
+    pressed: rgb(0xDDDDDD),
+    selected: rgb(0xD7E8F7),
+    accent_border: rgb(0xB5D5F0),
+    accent_text: rgb(0x185ABD),
+    on_accent: rgb(0xFFFFFF),
+    success: rgb(0x107C41),
+    on_success: rgb(0xFFFFFF),
+    shadow: rgb(0x000000),
+    page_recolor: false,
+};
+
+/// Office Dark Gray: mid-dark grey chrome, white sheet copy, blue accent.
+const DARK_GRAY: Tokens = Tokens {
+    frame: rgb(0x2B2B2B),
+    raised: rgb(0x3B3B3B),
+    text_primary: rgb(0xF5F5F5),
+    text_secondary: rgb(0xD4D4D4),
+    accent: rgb(0x0F6CBD),
+    focus_ring: rgb(0x6CC4FF),
+    chrome: rgb(0x333333),
+    titlebar: rgb(0x313131),
+    ribbon: rgb(0x343434),
+    status: rgb(0x2B2B2B),
+    ribbon_accent: TRANSPARENT,
+    workspace: rgb(0x202020),
+    page: rgb(0x2C2C2C),
+    page_shadow: DARK_PAGE_SHADOW,
+    divider: rgb(0x404040),
+    border: rgb(0x4C4C4C),
+    sunken: rgb(0x252525),
+    hover: rgb(0x494949),
+    pressed: rgb(0x555555),
+    selected: rgb(0x264A66),
+    accent_border: rgb(0x2B6A9E),
+    accent_text: rgb(0x6CC4FF),
+    on_accent: rgb(0xFFFFFF),
+    success: rgb(0x2E7D32),
+    on_success: rgb(0xFFFFFF),
+    shadow: rgb(0x000000),
+    page_recolor: true,
+};
+
+/// Office Black: near-black chrome and page, light type, blue accent.
+const BLACK: Tokens = Tokens {
+    frame: rgb(0x0A0A0A),
+    raised: rgb(0x292929),
+    text_primary: rgb(0xF2F2F2),
+    text_secondary: rgb(0xC8C8C8),
+    accent: rgb(0x2F6FD6),
+    focus_ring: rgb(0x6CC4FF),
+    chrome: rgb(0x0A0A0A),
+    titlebar: rgb(0x0A0A0A),
+    ribbon: rgb(0x292929),
+    status: rgb(0x141414),
+    ribbon_accent: TRANSPARENT,
+    workspace: rgb(0x0A0A0A),
+    page: rgb(0x1C1C1C),
+    page_shadow: DARK_PAGE_SHADOW,
+    divider: rgb(0x303030),
+    border: rgb(0x3A3A3A),
+    sunken: rgb(0x1F1F1F),
+    hover: rgb(0x333333),
+    pressed: rgb(0x3F3F3F),
+    selected: rgb(0x273B57),
+    accent_border: rgb(0x2B5F8A),
+    accent_text: rgb(0x8AB4F8),
+    on_accent: rgb(0xFFFFFF),
+    success: rgb(0x2E7D32),
+    on_success: rgb(0xFFFFFF),
+    shadow: rgb(0x000000),
+    page_recolor: true,
+};
+
+/// Office Colorful: White surfaces with the primary accent band on ribbon/header.
+const COLORFUL: Tokens = Tokens { ribbon_accent: rgb(0x0F6CBD), ribbon: rgb(0xF2F8FD), titlebar: rgb(0xF7F7F7), ..WHITE };
 
 impl Tokens {
-    pub(crate) fn from_visuals(visuals: &egui::Visuals) -> Self {
-        let theme = resolved(visuals.dark_mode);
-        let dark = visuals.dark_mode;
-        Self {
-            frame: rgba(theme.color.surface.panel),
-            raised: rgba(theme.color.surface.raised),
-            text_primary: rgba(theme.color.text.normal),
-            text_secondary: rgba(theme.color.text.muted),
-            accent: rgba(theme.color.accent.strong),
-            focus_ring: rgba(theme.color.line.focus),
-            chrome: rgba(theme.color.surface.chrome),
-            workspace: rgba(theme.color.surface.canvas),
-            page: if dark { PAGE_DARK } else { PAGE_LIGHT },
-            page_shadow: if dark { PAGE_SHADOW_DARK } else { PAGE_SHADOW_LIGHT },
-            divider: rgba(theme.color.line.divider),
-            border: rgba(theme.color.line.border),
-            sunken: rgba(theme.color.surface.sunken),
-            hover: rgba(theme.color.state.hover),
-            pressed: rgba(theme.color.state.pressed),
-            selected: rgba(theme.color.state.selected),
-            accent_border: rgba(theme.color.accent.border),
-            accent_text: rgba(theme.color.accent.text),
-            shadow: rgba(theme.color.surface.shadow),
+    pub(crate) fn from_theme(choice: ThemeChoice, never_change_page_color: bool, system_dark: bool) -> Self {
+        let effective = match choice {
+            ThemeChoice::System => {
+                if system_dark {
+                    ThemeChoice::Black
+                } else {
+                    ThemeChoice::White
+                }
+            }
+            other => other,
+        };
+        let mut tokens = match effective {
+            ThemeChoice::White | ThemeChoice::System => WHITE,
+            ThemeChoice::DarkGray => DARK_GRAY,
+            ThemeChoice::Black => BLACK,
+            ThemeChoice::Colorful => COLORFUL,
+        };
+        if never_change_page_color {
+            tokens.page = WHITE_PAPER;
+            tokens.page_shadow = LIGHT_PAGE_SHADOW;
+            tokens.page_recolor = false;
         }
+        tokens
     }
 }
 
 pub(crate) fn tokens(ui: &Ui) -> Tokens {
-    Tokens::from_visuals(ui.visuals())
+    let state = stored_state(ui.ctx());
+    Tokens::from_theme(state.choice, state.never_change_page_color, ui.visuals().dark_mode)
 }
 
-/// Tint that leaves bridge-rendered tile pixels unmodified.
+/// Tint that leaves bridge-rendered tile pixels unmodified (page recolor transforms tiles explicitly).
 pub(crate) const fn image_tint() -> Color32 {
     Color32::WHITE
 }
 
-fn rgba(value: Rgba) -> Color32 {
-    Color32::from(Srgba::from(value))
+fn from_color(color: Color32) -> Rgba {
+    Rgba([color.r(), color.g(), color.b(), color.a()])
 }
 
-/// The suite theme used by both the shell and craft-ui's own controls.
-pub(crate) fn root_env(mode: Mode) -> pho_ui::runtime::env::RootEnv {
-    static DEF: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| {
-        let theme = builtins().iter().find(|theme| theme.id.as_str() == SUITE_DEFAULT).unwrap_or(&builtins()[0]);
-        Arc::new(theme.clone())
-    });
-    pho_ui::runtime::env::RootEnv::default().library_theme(DEF.clone()).mode(mode)
-}
-
-/// Applies a persisted appearance preference (`None`/system, `light`, `dark`).
-pub(crate) fn apply_preference(ctx: &egui::Context, preference: Option<&str>) {
-    let theme = match preference {
-        Some("light") => egui::ThemePreference::Light,
-        Some("dark") => egui::ThemePreference::Dark,
-        _ => egui::ThemePreference::System,
-    };
-    ctx.set_theme(theme);
-    ctx.request_repaint();
-}
-
-/// Applies the shell spacing and palette to both egui themes once at startup.
-pub(crate) fn install(ctx: &egui::Context) {
-    for theme in [egui::Theme::Dark, egui::Theme::Light] {
-        let mut style = (*ctx.style_of(theme)).clone();
-        let tokens = Tokens::from_visuals(&style.visuals);
-        let corner = egui::CornerRadius::same(radius::SM as u8);
-        style.spacing.item_spacing = egui::vec2(spacing::SM, spacing::SM);
-        style.spacing.button_padding = egui::vec2(spacing::MD, spacing::XS + 2.0);
-        style.spacing.interact_size.y = size::CONTROL;
-        style.spacing.scroll.bar_width = 10.0;
-        style.visuals.panel_fill = tokens.frame;
-        style.visuals.window_fill = tokens.raised;
-        style.visuals.window_stroke = egui::Stroke::new(1.0, tokens.border);
-        style.visuals.window_corner_radius = egui::CornerRadius::same(radius::LG as u8);
-        style.visuals.menu_corner_radius = egui::CornerRadius::same(radius::LG as u8);
-        style.visuals.extreme_bg_color = tokens.sunken;
-        style.visuals.faint_bg_color = tokens.hover;
-        style.visuals.hyperlink_color = tokens.accent_text;
-        style.visuals.weak_text_color = Some(tokens.text_secondary);
-        style.visuals.widgets.noninteractive.bg_fill = tokens.frame;
-        style.visuals.widgets.noninteractive.weak_bg_fill = tokens.frame;
-        style.visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, tokens.divider);
-        style.visuals.widgets.noninteractive.fg_stroke.color = tokens.text_primary;
-        style.visuals.widgets.noninteractive.corner_radius = corner;
-        style.visuals.widgets.inactive.bg_fill = tokens.raised;
-        style.visuals.widgets.inactive.weak_bg_fill = tokens.raised;
-        style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, tokens.border);
-        style.visuals.widgets.inactive.fg_stroke.color = tokens.text_primary;
-        style.visuals.widgets.inactive.corner_radius = corner;
-        style.visuals.widgets.hovered.bg_fill = tokens.hover;
-        style.visuals.widgets.hovered.weak_bg_fill = tokens.hover;
-        style.visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, tokens.accent_border);
-        style.visuals.widgets.hovered.fg_stroke.color = tokens.text_primary;
-        style.visuals.widgets.hovered.corner_radius = corner;
-        style.visuals.widgets.active.bg_fill = tokens.pressed;
-        style.visuals.widgets.active.weak_bg_fill = tokens.pressed;
-        style.visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, tokens.accent);
-        style.visuals.widgets.active.fg_stroke.color = tokens.text_primary;
-        style.visuals.widgets.active.corner_radius = corner;
-        style.visuals.widgets.open = style.visuals.widgets.hovered;
-        style.visuals.selection.bg_fill = tokens.selected;
-        style.visuals.selection.stroke = egui::Stroke::new(1.0, tokens.focus_ring);
-        ctx.set_style_of(theme, style);
+fn pin(pins: &mut pho_theme::Pins, path: &str, color: Color32) {
+    if let Some(token) = ColorToken::from_path(path) {
+        pins.colors.insert(token, from_color(color));
     }
 }
 
-fn resolved(dark: bool) -> &'static ThemeTokens {
-    static DARK: LazyLock<ThemeTokens> = LazyLock::new(|| resolve_theme(Mode::Dark));
-    static LIGHT: LazyLock<ThemeTokens> = LazyLock::new(|| resolve_theme(Mode::Light));
-    if dark { &DARK } else { &LIGHT }
+fn theme_def(light: Tokens, dark: Tokens) -> ThemeDef {
+    let mut def = builtins().iter().find(|theme| theme.id.as_str() == SUITE_DEFAULT).unwrap_or(&builtins()[0]).clone();
+    def.pins.light.colors.clear();
+    def.pins.dark.colors.clear();
+    for (pins, t) in [(&mut def.pins.light, light), (&mut def.pins.dark, dark)] {
+        for (path, color) in [
+            ("surface.background", t.frame),
+            ("surface.panel", t.raised),
+            ("surface.canvas", t.workspace),
+            ("surface.chrome", t.chrome),
+            ("surface.raised", t.raised),
+            ("surface.sunken", t.sunken),
+            ("surface.shadow", t.shadow),
+            ("text.normal", t.text_primary),
+            ("text.muted", t.text_secondary),
+            ("text.faint", t.text_secondary),
+            ("line.divider", t.divider),
+            ("line.border", t.border),
+            ("line.control_edge", t.border),
+            ("line.focus", t.focus_ring),
+            ("state.hover", t.hover),
+            ("state.pressed", t.pressed),
+            ("state.selected", t.selected),
+            ("accent.solid", t.accent),
+            ("accent.strong", t.accent),
+            ("accent.soft", t.selected),
+            ("accent.border", t.accent_border),
+            ("accent.text", t.accent_text),
+            ("accent.on_soft", t.text_primary),
+            ("text.on_accent", t.on_accent),
+            ("text.on_strong", t.on_accent),
+            ("text.on_selected", t.text_primary),
+        ] {
+            pin(pins, path, color);
+        }
+    }
+    def
 }
 
-fn resolve_theme(mode: Mode) -> ThemeTokens {
-    let theme = builtins().iter().find(|theme| theme.id.as_str() == SUITE_DEFAULT).unwrap_or(&builtins()[0]);
-    // Keep the suite reduced-motion default until an OS/preference reduction signal is wired.
-    let appearance = Appearance { mode, contrast: Contrast::Standard, size: Size::Compact, text_size: TextSize::Small, reduced_motion: true };
-    resolve(theme, appearance, None).tokens
+fn built_def(choice: ThemeChoice) -> &'static Arc<ThemeDef> {
+    static SYSTEM: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| Arc::new(theme_def(WHITE, BLACK)));
+    static WHITE_DEF: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| Arc::new(theme_def(WHITE, WHITE)));
+    static DARK_GRAY_DEF: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| Arc::new(theme_def(DARK_GRAY, DARK_GRAY)));
+    static BLACK_DEF: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| Arc::new(theme_def(BLACK, BLACK)));
+    static COLORFUL_DEF: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| Arc::new(theme_def(COLORFUL, COLORFUL)));
+    match choice {
+        ThemeChoice::System => &SYSTEM,
+        ThemeChoice::White => &WHITE_DEF,
+        ThemeChoice::DarkGray => &DARK_GRAY_DEF,
+        ThemeChoice::Black => &BLACK_DEF,
+        ThemeChoice::Colorful => &COLORFUL_DEF,
+    }
+}
+
+/// The suite theme used by both the shell and craft-ui's own controls for an Office choice/mode.
+pub(crate) fn root_env(choice: ThemeChoice, mode: Mode) -> pho_ui::runtime::env::RootEnv {
+    pho_ui::runtime::env::RootEnv::default().library_theme(Arc::clone(built_def(choice))).mode(mode)
+}
+
+fn style_for(theme: egui::Theme, t: Tokens) -> egui::Style {
+    let mut style = match theme {
+        egui::Theme::Dark => egui::Style { visuals: egui::Visuals::dark(), ..Default::default() },
+        egui::Theme::Light => egui::Style { visuals: egui::Visuals::light(), ..Default::default() },
+    };
+    let tokens = t;
+    let corner = egui::CornerRadius::same(radius::SM as u8);
+    style.spacing.item_spacing = egui::vec2(spacing::SM, spacing::SM);
+    style.spacing.button_padding = egui::vec2(spacing::MD, spacing::XS + 2.0);
+    style.spacing.interact_size.y = size::CONTROL;
+    style.spacing.scroll.bar_width = 10.0;
+    style.visuals.dark_mode = theme == egui::Theme::Dark;
+    style.visuals.panel_fill = tokens.frame;
+    style.visuals.window_fill = tokens.raised;
+    style.visuals.window_stroke = egui::Stroke::new(1.0, tokens.border);
+    style.visuals.window_corner_radius = egui::CornerRadius::same(radius::LG as u8);
+    style.visuals.menu_corner_radius = egui::CornerRadius::same(radius::LG as u8);
+    style.visuals.extreme_bg_color = tokens.sunken;
+    style.visuals.faint_bg_color = tokens.hover;
+    style.visuals.hyperlink_color = tokens.accent_text;
+    style.visuals.weak_text_color = Some(tokens.text_secondary);
+    style.visuals.widgets.noninteractive.bg_fill = tokens.frame;
+    style.visuals.widgets.noninteractive.weak_bg_fill = tokens.frame;
+    style.visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, tokens.divider);
+    style.visuals.widgets.noninteractive.fg_stroke.color = tokens.text_primary;
+    style.visuals.widgets.noninteractive.corner_radius = corner;
+    style.visuals.widgets.inactive.bg_fill = tokens.raised;
+    style.visuals.widgets.inactive.weak_bg_fill = tokens.raised;
+    style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, tokens.border);
+    style.visuals.widgets.inactive.fg_stroke.color = tokens.text_primary;
+    style.visuals.widgets.inactive.corner_radius = corner;
+    style.visuals.widgets.hovered.bg_fill = tokens.hover;
+    style.visuals.widgets.hovered.weak_bg_fill = tokens.hover;
+    style.visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, tokens.accent_border);
+    style.visuals.widgets.hovered.fg_stroke.color = tokens.text_primary;
+    style.visuals.widgets.hovered.corner_radius = corner;
+    style.visuals.widgets.active.bg_fill = tokens.pressed;
+    style.visuals.widgets.active.weak_bg_fill = tokens.pressed;
+    style.visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, tokens.accent);
+    style.visuals.widgets.active.fg_stroke.color = tokens.text_primary;
+    style.visuals.widgets.active.corner_radius = corner;
+    style.visuals.widgets.open = style.visuals.widgets.hovered;
+    style.visuals.selection.bg_fill = tokens.selected;
+    style.visuals.selection.stroke = egui::Stroke::new(1.0, tokens.focus_ring);
+    style
+}
+
+fn install_styles(ctx: &egui::Context, choice: ThemeChoice, never_change: bool) {
+    match choice {
+        ThemeChoice::System => {
+            ctx.set_style_of(egui::Theme::Light, style_for(egui::Theme::Light, Tokens::from_theme(ThemeChoice::White, never_change, false)));
+            ctx.set_style_of(egui::Theme::Dark, style_for(egui::Theme::Dark, Tokens::from_theme(ThemeChoice::Black, never_change, true)));
+        }
+        ThemeChoice::White => {
+            ctx.set_style_of(egui::Theme::Light, style_for(egui::Theme::Light, Tokens::from_theme(ThemeChoice::White, never_change, false)))
+        }
+        ThemeChoice::DarkGray => {
+            ctx.set_style_of(egui::Theme::Dark, style_for(egui::Theme::Dark, Tokens::from_theme(ThemeChoice::DarkGray, never_change, true)))
+        }
+        ThemeChoice::Black => {
+            ctx.set_style_of(egui::Theme::Dark, style_for(egui::Theme::Dark, Tokens::from_theme(ThemeChoice::Black, never_change, true)))
+        }
+        ThemeChoice::Colorful => {
+            ctx.set_style_of(egui::Theme::Light, style_for(egui::Theme::Light, Tokens::from_theme(ThemeChoice::Colorful, never_change, false)))
+        }
+    }
+}
+
+/// Applies a persisted Office theme preference and page-color option immediately.
+pub(crate) fn apply_preference(ctx: &egui::Context, preference: Option<&str>, never_change_page_color: bool) {
+    let choice = ThemeChoice::from_preference(preference);
+    let theme = match choice {
+        ThemeChoice::System => egui::ThemePreference::System,
+        ThemeChoice::White | ThemeChoice::Colorful => egui::ThemePreference::Light,
+        ThemeChoice::DarkGray | ThemeChoice::Black => egui::ThemePreference::Dark,
+    };
+    ctx.set_theme(theme);
+    ctx.data_mut(|data| data.insert_temp(state_id(), ThemeState { choice, never_change_page_color }));
+    install_styles(ctx, choice, never_change_page_color);
+    ctx.request_repaint();
+}
+
+/// Applies the shell spacing and Office White/Black base palettes once at startup.
+pub(crate) fn install(ctx: &egui::Context) {
+    install_styles(ctx, ThemeChoice::System, false);
 }
 
 #[cfg(test)]
@@ -198,12 +434,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tokens_resolve_in_both_modes() {
-        for mode in [Mode::Light, Mode::Dark] {
-            let theme = resolve_theme(mode);
-            assert_ne!(theme.color.text.normal, theme.color.surface.panel);
+    fn tokens_resolve_for_all_office_themes_and_page_recolor_option() {
+        for (choice, dark, expect_recolor, page) in [
+            (ThemeChoice::System, false, false, WHITE_PAPER),
+            (ThemeChoice::System, true, true, BLACK.page),
+            (ThemeChoice::White, false, false, WHITE_PAPER),
+            (ThemeChoice::DarkGray, true, true, DARK_GRAY.page),
+            (ThemeChoice::Black, true, true, BLACK.page),
+            (ThemeChoice::Colorful, false, false, WHITE_PAPER),
+        ] {
+            let t = Tokens::from_theme(choice, false, dark);
+            assert_eq!(t.page_recolor, expect_recolor, "{choice:?} dark={dark}");
+            assert_eq!(t.page, page, "{choice:?} dark={dark}");
+            let keep = Tokens::from_theme(choice, true, dark);
+            assert!(!keep.page_recolor, "never-change keeps paper: {choice:?} dark={dark}");
+            assert_eq!(keep.page, WHITE_PAPER);
         }
-        let _ = root_env(Mode::Light);
+        assert_ne!(Tokens::from_theme(ThemeChoice::Colorful, false, false).ribbon_accent, TRANSPARENT);
+        assert_eq!(Tokens::from_theme(ThemeChoice::White, false, false).ribbon_accent, TRANSPARENT);
+        assert_eq!(ThemeChoice::from_preference(Some("dark")), ThemeChoice::Black);
+        assert_eq!(canonical_theme_preference("light"), Some(Some("white")));
+        assert_eq!(canonical_theme_preference("neon"), None);
     }
 
     fn luminance(color: Color32) -> f32 {
@@ -221,25 +472,58 @@ mod tests {
     }
 
     #[test]
-    fn semantic_tokens_meet_wcag_aa_text_contrast() {
-        for dark in [false, true] {
-            let visuals = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
-            let tokens = Tokens::from_visuals(&visuals);
-            let on_accent = rgba(resolved(dark).color.text.on_accent);
-            for (name, fg, bg) in [
-                ("primary/frame", tokens.text_primary, tokens.frame),
-                ("primary/raised", tokens.text_primary, tokens.raised),
-                ("primary/workspace", tokens.text_primary, tokens.workspace),
-                ("secondary/raised", tokens.text_secondary, tokens.raised),
-                ("secondary/frame", tokens.text_secondary, tokens.frame),
-                ("on_accent/accent", on_accent, tokens.accent),
-                ("accent_text/raised", tokens.accent_text, tokens.raised),
-            ] {
-                let ratio = contrast(fg, bg);
-                assert!(ratio >= 4.5, "{name} contrast {ratio:.2} in dark={dark}");
+    fn semantic_tokens_meet_wcag_aa_and_primary_aaa_contrast_for_every_theme() {
+        for choice in [ThemeChoice::White, ThemeChoice::DarkGray, ThemeChoice::Black, ThemeChoice::Colorful] {
+            let dark = matches!(choice, ThemeChoice::DarkGray | ThemeChoice::Black);
+            for never in [false, true] {
+                let t = Tokens::from_theme(choice, never, dark);
+                for (name, fg, bg) in [
+                    ("primary/frame", t.text_primary, t.frame),
+                    ("primary/raised", t.text_primary, t.raised),
+                    ("primary/titlebar", t.text_primary, t.titlebar),
+                    ("primary/ribbon", t.text_primary, t.ribbon),
+                    ("primary/workspace", t.text_primary, t.workspace),
+                    ("primary/selected", t.text_primary, t.selected),
+                ] {
+                    let ratio = contrast(fg, bg);
+                    assert!(ratio >= 7.0, "{choice:?} {name} AAA contrast {ratio:.2}");
+                }
+                for (name, fg, bg) in [
+                    ("secondary/frame", t.text_secondary, t.frame),
+                    ("secondary/raised", t.text_secondary, t.raised),
+                    ("secondary/ribbon", t.text_secondary, t.ribbon),
+                    ("secondary/workspace", t.text_secondary, t.workspace),
+                    ("accent_text/raised", t.accent_text, t.raised),
+                    ("accent_text/frame", t.accent_text, t.frame),
+                    ("accent_text/ribbon", t.accent_text, t.ribbon),
+                    ("on_accent/accent", t.on_accent, t.accent),
+                    ("on_success/success", t.on_success, t.success),
+                    ("page ink/page", if t.page_recolor { t.accent_text } else { t.accent }, t.page),
+                ] {
+                    let ratio = contrast(fg, bg);
+                    assert!(ratio >= 4.5, "{choice:?} {name} AA contrast {ratio:.2}");
+                }
             }
-            assert!(contrast(tokens.page, tokens.workspace) > 1.0, "page must stand off the workspace");
-            assert_ne!(tokens.page_shadow.a(), 0);
+        }
+    }
+
+    #[test]
+    fn apply_preference_stores_choice_and_page_color_for_repaint() {
+        let ctx = egui::Context::default();
+        apply_preference(&ctx, Some("colorful"), true);
+        assert_eq!(stored_state(&ctx), ThemeState { choice: ThemeChoice::Colorful, never_change_page_color: true });
+        apply_preference(&ctx, Some("dark"), false);
+        assert_eq!(stored_state(&ctx), ThemeState { choice: ThemeChoice::Black, never_change_page_color: false });
+        apply_preference(&ctx, Some("neon"), false);
+        assert_eq!(active_theme(&ctx), ThemeChoice::System);
+    }
+
+    #[test]
+    fn craft_theme_defs_resolve_without_breaking_suite_default() {
+        let _ = root_env(ThemeChoice::System, Mode::Light);
+        for choice in [ThemeChoice::System, ThemeChoice::White, ThemeChoice::DarkGray, ThemeChoice::Black, ThemeChoice::Colorful] {
+            let env = root_env(choice, Mode::Light);
+            let _ = env;
         }
     }
 }

@@ -70,7 +70,8 @@ pub(crate) enum CommandId {
     PageGaps,
     GoToPage,
     WordCountDialog,
-    FontParagraphDialog,
+    FontDialog,
+    ParagraphDialog,
     InsertPagebreak,
     // Planned commands: surfaced disabled with a truthful reason (never fake working state).
     InsertTable,
@@ -94,6 +95,10 @@ pub(crate) enum CommandId {
     TableDesign,
     TableLayout,
     PictureFormat,
+    DrawInk,
+    DesignTheme,
+    MailingsStart,
+    HelpSupport,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -251,13 +256,8 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
     CommandSpec { id: CommandId::PageGaps, label: "Page Gaps", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
     CommandSpec { id: CommandId::GoToPage, label: "Go To Page", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
     CommandSpec { id: CommandId::WordCountDialog, label: "Word Count", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
-    CommandSpec {
-        id: CommandId::FontParagraphDialog,
-        label: "Font and Paragraph…",
-        shortcuts: NO_SHORTCUTS,
-        implemented: true,
-        requires_core: false,
-    },
+    CommandSpec { id: CommandId::FontDialog, label: "Font Dialog…", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
+    CommandSpec { id: CommandId::ParagraphDialog, label: "Paragraph Dialog…", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
     CommandSpec { id: CommandId::InsertPagebreak, label: "Page Break", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
     CommandSpec { id: CommandId::InsertTable, label: "Table", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
     CommandSpec { id: CommandId::InsertPicture, label: "Picture", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
@@ -280,6 +280,10 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
     CommandSpec { id: CommandId::TableDesign, label: "Table Design", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
     CommandSpec { id: CommandId::TableLayout, label: "Table Layout", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
     CommandSpec { id: CommandId::PictureFormat, label: "Picture Format", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+    CommandSpec { id: CommandId::DrawInk, label: "Ink", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: false },
+    CommandSpec { id: CommandId::DesignTheme, label: "Designer", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: false },
+    CommandSpec { id: CommandId::MailingsStart, label: "Start Mail Merge", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: false },
+    CommandSpec { id: CommandId::HelpSupport, label: "Help", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: false },
 ];
 
 pub(crate) fn command_key(id: CommandId) -> String {
@@ -287,6 +291,10 @@ pub(crate) fn command_key(id: CommandId) -> String {
 }
 
 pub(crate) fn command_from_key(key: &str) -> Option<CommandId> {
+    // Legacy persisted QAT key from before Font/Paragraph dialogs were split.
+    if key == "FontParagraphDialog" {
+        return Some(CommandId::FontDialog);
+    }
     COMMAND_SPECS.iter().find(|spec| format!("{:?}", spec.id) == key).map(|spec| spec.id)
 }
 
@@ -344,7 +352,8 @@ pub(crate) fn command_actionable(id: CommandId) -> bool {
             | CommandId::DraftView
             | CommandId::VerticalRuler
             | CommandId::WordCountDialog
-            | CommandId::FontParagraphDialog
+            | CommandId::FontDialog
+            | CommandId::ParagraphDialog
             | CommandId::InsertPagebreak
             | CommandId::InsertTable
             | CommandId::InsertPicture
@@ -430,6 +439,10 @@ pub(crate) fn command_availability(id: CommandId, state: CommandState) -> Availa
             CommandId::GoToPage => {
                 i18n::t("Go To Page is disabled: pinned LibreOfficeKit's GoToPage command had no non-interactive document effect (P4c1 probe).")
             }
+            CommandId::DrawInk => i18n::t("Draw tools are out of scope for this local-first prototype; no drawing backend is wired."),
+            CommandId::DesignTheme => i18n::t("Designer themes and templates are not implemented in this local-first prototype."),
+            CommandId::MailingsStart => i18n::t("Mail Merge is out of scope for v1: no external data sources or cloud merge are used."),
+            CommandId::HelpSupport => i18n::t("Offline help center is not implemented; no network support links are opened."),
             _ => i18n::t("This command is not implemented yet (planned for P4c3 or later)."),
         };
         return Availability::Disabled(reason);
@@ -526,7 +539,7 @@ pub(crate) const RIBBON_GROUPS: &[RibbonGroup] = &[
             CommandId::SuperScript,
             CommandId::FontColor,
             CommandId::Highlight,
-            CommandId::FontParagraphDialog,
+            CommandId::FontDialog,
         ],
     },
     RibbonGroup {
@@ -549,16 +562,11 @@ pub(crate) const RIBBON_GROUPS: &[RibbonGroup] = &[
             CommandId::ParagraphSpacingDecrease,
             CommandId::FormattingMarks,
             CommandId::ClearFormatting,
+            CommandId::ParagraphDialog,
         ],
     },
     RibbonGroup { tab: RibbonTab::Home, label: "Styles", commands: &[CommandId::ParagraphStyle, CommandId::ToggleStylesPane] },
     RibbonGroup { tab: RibbonTab::Home, label: "Editing", commands: &[CommandId::Find, CommandId::Replace, CommandId::SelectAll] },
-    RibbonGroup { tab: RibbonTab::Home, label: "History", commands: &[CommandId::Undo, CommandId::Redo] },
-    RibbonGroup {
-        tab: RibbonTab::Home,
-        label: "Zoom",
-        commands: &[CommandId::ZoomOut, CommandId::ZoomIn, CommandId::ZoomReset, CommandId::DiscardDraft],
-    },
     RibbonGroup {
         tab: RibbonTab::Insert,
         label: "Pages",
@@ -610,6 +618,10 @@ pub(crate) const RIBBON_GROUPS: &[RibbonGroup] = &[
         label: "Zoom",
         commands: &[CommandId::ZoomOut, CommandId::ZoomIn, CommandId::ZoomReset, CommandId::ZoomPageWidth, CommandId::ZoomPage],
     },
+    RibbonGroup { tab: RibbonTab::Draw, label: "Drawing", commands: &[CommandId::DrawInk] },
+    RibbonGroup { tab: RibbonTab::Design, label: "Design", commands: &[CommandId::DesignTheme] },
+    RibbonGroup { tab: RibbonTab::Mailings, label: "Mailings", commands: &[CommandId::MailingsStart] },
+    RibbonGroup { tab: RibbonTab::Help, label: "Help", commands: &[CommandId::HelpSupport] },
 ];
 
 pub(crate) fn ribbon_groups(tab: RibbonTab) -> impl Iterator<Item = &'static RibbonGroup> {
@@ -699,6 +711,9 @@ mod tests {
         for tab in RibbonTab::ALL {
             assert!(ribbon_groups(tab).next().is_some(), "tab {tab:?} has no registry groups");
         }
+        assert_eq!(command_from_key("FontDialog"), Some(CommandId::FontDialog));
+        assert_eq!(command_from_key("ParagraphDialog"), Some(CommandId::ParagraphDialog));
+        assert_eq!(command_from_key("FontParagraphDialog"), Some(CommandId::FontDialog), "legacy persisted QAT key maps to the split Font dialog");
     }
 
     #[test]
@@ -738,7 +753,8 @@ mod tests {
             CommandId::FocusMode,
             CommandId::VerticalRuler,
             CommandId::WordCountDialog,
-            CommandId::FontParagraphDialog,
+            CommandId::FontDialog,
+            CommandId::ParagraphDialog,
             CommandId::OutlineView,
             CommandId::DraftView,
         ] {

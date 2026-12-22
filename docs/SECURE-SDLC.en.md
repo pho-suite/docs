@@ -124,3 +124,6 @@ R2 paths in this repo: `crates/protocol/`, `crates/core/`, `crates/engine/`, `co
 
 Use `.github/pull_request_template.md` (added with CODEOWNERS in an R2 PR): risk class,
 threat-check, description, command evidence, docs updated, rollback/monitoring.
+
+
+**UI-first new Office look (2026-12-21):** R2 change (MIT SVG icon assets + check script + UI/preferences). Assets are vendored from a pinned commit with full license/copyright/manifest hash gate (`check-icons.py`) and no font/logo/network; no dependency/pin/workflow change, no backend/R3 scope. Tests + security gate remain required.
