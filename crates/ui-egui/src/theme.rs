@@ -27,7 +27,6 @@ pub(crate) mod radius {
 pub(crate) mod font {
     pub const CAPTION: f32 = 11.0;
     pub const LABEL: f32 = 12.0;
-    pub const BODY: f32 = 13.0;
     pub const TITLE: f32 = 14.0;
     pub const HEADING: f32 = 20.0;
 }
@@ -40,6 +39,8 @@ pub(crate) mod size {
     pub const STATUS_BAR: f32 = 22.0;
     pub const RULER: f32 = 20.0;
     pub const NAV: f32 = 232.0;
+    pub const BACKSTAGE_NAV: f32 = 168.0;
+    pub const START_NAV: f32 = 124.0;
     pub const CONTROL: f32 = 28.0;
     pub const PAGE_MARGIN: f32 = 28.0;
 }

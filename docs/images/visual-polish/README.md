@@ -6,6 +6,12 @@
 > 1920×1032 is still pending due the current X11 window-manager geometry blocker (see
 > `docs/DESIGN-POLISH.en.md` §8.1); no new-theme screenshots are committed yet. Earlier note
 > about a 2026-12-21 White/Black recapture is superseded by this baseline status.
+>
+> **Live UI-first captures (2026-12-22):** [`live/`](live/) contains four uncropped app captures from
+> the current shell (`live-white-editor.png`, `live-white-start.png`, `live-black-editor.png`,
+> `live-black-start.png`; document 1100×684, Start 1280×684 due X11 WM placement limits). They are
+> live verification evidence, not the 1920×1032 fixed-geometry comparison set, and contain no
+> Microsoft reference assets.
 
 
 Original screenshots of the running PHO Docs desktop app for P5d visual polish. Every screen is captured in **light and dark** themes: `<screen>-light.png` and `<screen>-dark.png` (45 screens × 2 = 90 PNG files).

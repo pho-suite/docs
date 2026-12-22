@@ -317,23 +317,62 @@ uses `#2F6FD6` for AA contrast with white primary-button text; recorded deviatio
 to `TOP_BAR=40`, `TAB_BAR=39`, `RIBBON=98`, `STATUS_BAR=22`, measured White/Black colors and
 white paper default in Black (the *Never change document page color* checkbox can be unchecked for
 dark-page recolor; default keeps white paper to match the reference capture). MANIFEST mapping
-deviations are recorded: `backstage-open`≈`backstage-recent`, `backstage-save`=post-save editor,
-Options is a dialog in Word (PHO still uses its Backstage Options card — **gap**), Options Keyboard
-≈ Word QAT page, `dialog-font-paragraph`≈Word Font dialog (Word has a separate Paragraph dialog),
-Find≈Word Navigation Pane (PHO still top bar — **gap**), Replace dialog/native picture picker/
-recovery banner/unsaved prompt/mini toolbar have local equivalents.
+deviations/equivalents are recorded: `backstage-open`≈`backstage-recent`, `backstage-save`=post-save
+editor, Options is now a modal dialog over the editor close to the Word capture, Options Keyboard ≈
+Word QAT page, `dialog-font-paragraph` maps to separate local Font and Paragraph dialogs (Font matches
+the capture's dialog; Paragraph is the separate Word flow), Find = docked Navigation pane, Replace =
+modal Find and Replace dialog, native picture picker/recovery banner/unsaved prompt/mini toolbar have
+local equivalents.
 
-**Remaining gaps vs the 88-capture baseline (not claimed as identical):** Options is not yet a modal
-dialog over the editor; Find/Replace do not use Word's Navigation Pane/Replace dialog layout; Start/
-Backstage templates/recent table and status-bar full Word item order (Page X of Y, proofing, Text
-Predictions, Accessibility, Focus/view buttons) are only partially matched; separate Font and
-Paragraph dialogs are not split; native Windows picker/printer/cloud Share/Account/Copilot/Mailings/
-sensitivity are disabled/omitted truthfully. **1920×1032 PHO recapture blocker:** the current Linux
-X11 window manager refused external resize/move of document/root windows (winit viewport size
-remained 1100×684/1280×684; only a clipped client resize to 1510×909 was observable), so the
-committed PHO evidence remains at 1100×684/1280×684 and `scripts/compare-word-screenshots.py`
-reports `size_mismatch` unless `--allow-resize` is used (qualitative only). Re-capturing all
-44×2 states at 1920×1032 requires a fixed-geometry capture host; no pixel-perfect/1:1 claim is made.
+**Remaining gaps vs the 88-capture baseline (not claimed as identical, updated 2026-12-22):**
+Options applies preferences immediately and its OK/Cancel both close without staged rollback; Find
+Navigation pane shows local Results/Headings/Pages guidance (no per-match result list and no page
+geometry); Replace dialog's More >> and Go To tabs are disabled truthfully (advanced options/GoTo
+blocker); Font dialog's Advanced tab and unsupported effects/styles are disabled, absolute size is
+blocked; Paragraph dialog's first-line/right indent, exact before/after spacing and At least line
+spacing are disabled with supported local actions instead; Start/Backstage uses local template cards,
+sample files, Recent/Favorites chips, local search and a local table (no online templates, cloud
+Shared, file picker or account); status bar shows `Page X` (no total page count callback), proofing/
+Accessibility/Text Predictions are truthful unavailable/off placeholders, and shows Focus/Read
+Mode/Print Layout/Web Layout (disabled) and zoom controls; titlebar caption buttons are drawn by the
+app while the OS frame integration remains follow-up; Home ribbon uses pinned single-ink Fluent SVGs
+and horizontal scroll instead of Word's overflow dock; native Windows picker/printer/cloud
+Share/Account/Copilot/Mailings/sensitivity are disabled/omitted truthfully. **1920×1032 PHO
+recapture blocker:** the Linux X11 WM still places/resizes document/root windows at 1100×684/1280×684
+(forced client resize to 1920×1032 succeeds but the WM keeps the window at +410+171, so the visible
+capture clips; `PHO_DOCS_WINDOW_SIZE` initial-size override is ignored by this WM); committed live
+evidence is therefore 1100×684/1280×684 in `docs/images/visual-polish/live/`, and
+`scripts/compare-word-screenshots.py` reports `size_mismatch` unless `--allow-resize` (qualitative
+only). Re-capturing all 44×2 states at 1920×1032 requires a fixed-geometry capture host; no
+pixel-perfect/1:1 claim is made.
+
+### 8.2 Reusable Office components and live-verified parity slice (2026-12-22)
+
+- **Shared components:** `crates/ui-egui/src/office.rs` is document-independent UI (tokens, icons,
+  i18n only): caption buttons, AutoSave pill, titlebar search box, local account placeholder,
+  ribbon surface/group/launcher/tab, Start/Backstage search/chip/template-card/rail/table helpers,
+  reusable modal `dialog_shell`/`options_dialog`, and status labels. Sheets/Presentations can reuse
+  the same crate module or move it to a shared craft crate later.
+- **Closed live gaps:** Options is a centered modal over the editor with category rail, content
+  scroll, title-bar close and OK/Cancel; Find (Ctrl+F) is a docked Navigation pane with search field,
+  Headings/Pages/Results tabs, hints and Previous/Next; Replace (Ctrl+H) is a separate modal with
+  Find/Replace/Go To tabs, Find what/Replace with fields and Replace/Replace All/Find Next/Cancel;
+  Font and Paragraph are separate dialogs (Font: local fonts, style, color/underline, supported
+  effects, preview; Paragraph: alignment, indentation actions, line/paragraph spacing, truthful
+  blockers); Home ribbon renders Clipboard/Font/Paragraph/Styles/Editing plus Voice/Sensitivity/
+  Editor/Add-ins groups with launchers, six Styles cards (including truthful disabled No Spacing),
+  more-styles arrow and full command groups; status bar re-orders Page/Words/proofing/Text
+  Predictions/Accessibility left and Focus/Read Mode/Print Layout/Web Layout/zoom right; Start/
+  Backstage use the narrower Start/Backstage rails, template-card rows, Recent/Favorites/Shared
+  chips, working local file search and an Open table; the ribbon no longer paints a black gap or
+  scrollbar strip, and launcher arrows are painter-drawn (no missing glyph).
+- **Live verification (headless-only capture, controlled single launches, process closed after):** app
+  launched with `DISPLAY=:1`, `env -u WAYLAND_DISPLAY`, private state dirs and cached LibreOffice;
+  White and Black live screenshots committed under `docs/images/visual-polish/live/` (1100×684
+  document, 1280×684 Start). Options modal, Find Navigation pane and Replace modal were exercised live
+  and captured during verification; no Microsoft reference image was copied into the repo.
+- **Still open:** listed in §8.1; live 1920×1032 recapture and OS titlebar/Mica remain blocked/out of
+  scope for this slice.
 
 **Review fixes (2026-12-22):** old preference files lacking `never_change_page_color` now default to
 checked (white paper), matching `UiPreferences::default()`/`theme::stored_state`; caption buttons are

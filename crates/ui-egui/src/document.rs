@@ -491,6 +491,27 @@ impl RibbonTab {
     }
 }
 
+/// Tabs of the Word-style Navigation (Find) pane.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum FindPaneTab {
+    Headings,
+    Pages,
+    #[default]
+    Results,
+}
+
+impl FindPaneTab {
+    pub(crate) const ALL: [FindPaneTab; 3] = [FindPaneTab::Headings, FindPaneTab::Pages, FindPaneTab::Results];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Headings => i18n::t("Headings"),
+            Self::Pages => i18n::t("Pages"),
+            Self::Results => i18n::t("Results"),
+        }
+    }
+}
+
 /// Office-style Backstage (File) pages in the left navigation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BackstagePage {
@@ -568,6 +589,8 @@ pub(crate) struct DocumentWindow {
     pub(crate) active_tab: RibbonTab,
     pub(crate) backstage: Option<BackstagePage>,
     pub(crate) backstage_open_path: String,
+    pub(crate) backstage_search: String,
+    pub(crate) backstage_favorites: bool,
     pub(crate) close_dialog: bool,
     pub(crate) recovery_dialog: bool,
     pub(crate) dialog: Option<Notice>,
@@ -585,6 +608,8 @@ pub(crate) struct DocumentWindow {
     pub(crate) caret_position: Option<(i32, i32)>,
     pub(crate) find_open: bool,
     pub(crate) find_replace: bool,
+    pub(crate) replace_dialog: bool,
+    pub(crate) find_pane_tab: FindPaneTab,
     pub(crate) find_query: String,
     pub(crate) find_replacement: String,
     pub(crate) find_status: Option<String>,
@@ -603,6 +628,7 @@ pub(crate) struct DocumentWindow {
     pub(crate) prefs: Arc<Mutex<UiPreferences>>,
     pub(crate) file_root: Option<PathBuf>,
     pub(crate) options_page: OptionsPage,
+    pub(crate) options_dialog: bool,
     pub(crate) ribbon_collapsed: bool,
     /// Temporary reveal for Show tabs only: set when a tab is clicked, cleared on canvas press.
     pub(crate) ribbon_reveal: bool,
@@ -610,7 +636,8 @@ pub(crate) struct DocumentWindow {
     pub(crate) focus_mode: bool,
     pub(crate) outline_view: bool,
     pub(crate) draft_view: bool,
-    pub(crate) font_paragraph_dialog: bool,
+    pub(crate) font_dialog: bool,
+    pub(crate) paragraph_dialog: bool,
     pub(crate) word_count_dialog: bool,
     pub(crate) has_text_selection: bool,
     pub(crate) zoom_preset: Option<ZoomPreset>,
@@ -692,6 +719,8 @@ impl DocumentWindow {
             active_tab: RibbonTab::Home,
             backstage: None,
             backstage_open_path: String::new(),
+            backstage_search: String::new(),
+            backstage_favorites: false,
             close_dialog: false,
             recovery_dialog: false,
             dialog: None,
@@ -709,6 +738,8 @@ impl DocumentWindow {
             caret_position: None,
             find_open: false,
             find_replace: false,
+            replace_dialog: false,
+            find_pane_tab: FindPaneTab::Results,
             find_query: String::new(),
             find_replacement: String::new(),
             find_status: None,
@@ -727,13 +758,15 @@ impl DocumentWindow {
             prefs,
             file_root,
             options_page: OptionsPage::General,
+            options_dialog: false,
             ribbon_collapsed: false,
             ribbon_reveal: false,
             read_only_view: false,
             focus_mode: false,
             outline_view: false,
             draft_view: false,
-            font_paragraph_dialog: false,
+            font_dialog: false,
+            paragraph_dialog: false,
             word_count_dialog: false,
             has_text_selection: false,
             zoom_preset: None,
@@ -1333,8 +1366,10 @@ impl DocumentWindow {
         self.backstage = None;
         self.action_panel = None;
         self.close_command_search();
-        self.find_open = true;
         self.find_replace = replace;
+        self.replace_dialog = replace;
+        self.find_open = !replace;
+        self.find_pane_tab = FindPaneTab::Results;
         self.find_focus_query = true;
         self.find_status = None;
         self.find_text_focused = false;
@@ -1343,6 +1378,7 @@ impl DocumentWindow {
     pub(crate) fn close_find(&mut self) {
         self.find_open = false;
         self.find_replace = false;
+        self.replace_dialog = false;
         self.find_status = None;
         self.find_focus_query = false;
         self.find_text_focused = false;
@@ -1517,9 +1553,21 @@ impl DocumentWindow {
     }
 
     /// Opens a Backstage (File) page and prepares its path field when needed.
+    /// Options is a modal dialog over the editor (Word flow), not a Backstage page.
     pub(crate) fn open_backstage(&mut self, page: BackstagePage) {
+        if page == BackstagePage::Options {
+            self.open_options_dialog();
+            return;
+        }
         self.backstage = Some(page);
         self.prepare_backstage_page(page);
+    }
+
+    pub(crate) fn open_options_dialog(&mut self) {
+        self.backstage = None;
+        self.action_panel = None;
+        self.close_command_search();
+        self.options_dialog = true;
     }
 
     pub(crate) fn prepare_backstage_page(&mut self, page: BackstagePage) {

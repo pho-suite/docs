@@ -70,7 +70,8 @@ pub(crate) enum CommandId {
     PageGaps,
     GoToPage,
     WordCountDialog,
-    FontParagraphDialog,
+    FontDialog,
+    ParagraphDialog,
     InsertPagebreak,
     // Planned commands: surfaced disabled with a truthful reason (never fake working state).
     InsertTable,
@@ -255,13 +256,8 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
     CommandSpec { id: CommandId::PageGaps, label: "Page Gaps", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
     CommandSpec { id: CommandId::GoToPage, label: "Go To Page", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
     CommandSpec { id: CommandId::WordCountDialog, label: "Word Count", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
-    CommandSpec {
-        id: CommandId::FontParagraphDialog,
-        label: "Font and Paragraph…",
-        shortcuts: NO_SHORTCUTS,
-        implemented: true,
-        requires_core: false,
-    },
+    CommandSpec { id: CommandId::FontDialog, label: "Font Dialog…", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
+    CommandSpec { id: CommandId::ParagraphDialog, label: "Paragraph Dialog…", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
     CommandSpec { id: CommandId::InsertPagebreak, label: "Page Break", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
     CommandSpec { id: CommandId::InsertTable, label: "Table", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
     CommandSpec { id: CommandId::InsertPicture, label: "Picture", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
@@ -352,7 +348,8 @@ pub(crate) fn command_actionable(id: CommandId) -> bool {
             | CommandId::DraftView
             | CommandId::VerticalRuler
             | CommandId::WordCountDialog
-            | CommandId::FontParagraphDialog
+            | CommandId::FontDialog
+            | CommandId::ParagraphDialog
             | CommandId::InsertPagebreak
             | CommandId::InsertTable
             | CommandId::InsertPicture
@@ -538,7 +535,7 @@ pub(crate) const RIBBON_GROUPS: &[RibbonGroup] = &[
             CommandId::SuperScript,
             CommandId::FontColor,
             CommandId::Highlight,
-            CommandId::FontParagraphDialog,
+            CommandId::FontDialog,
         ],
     },
     RibbonGroup {
@@ -561,16 +558,11 @@ pub(crate) const RIBBON_GROUPS: &[RibbonGroup] = &[
             CommandId::ParagraphSpacingDecrease,
             CommandId::FormattingMarks,
             CommandId::ClearFormatting,
+            CommandId::ParagraphDialog,
         ],
     },
     RibbonGroup { tab: RibbonTab::Home, label: "Styles", commands: &[CommandId::ParagraphStyle, CommandId::ToggleStylesPane] },
     RibbonGroup { tab: RibbonTab::Home, label: "Editing", commands: &[CommandId::Find, CommandId::Replace, CommandId::SelectAll] },
-    RibbonGroup { tab: RibbonTab::Home, label: "History", commands: &[CommandId::Undo, CommandId::Redo] },
-    RibbonGroup {
-        tab: RibbonTab::Home,
-        label: "Zoom",
-        commands: &[CommandId::ZoomOut, CommandId::ZoomIn, CommandId::ZoomReset, CommandId::DiscardDraft],
-    },
     RibbonGroup {
         tab: RibbonTab::Insert,
         label: "Pages",
@@ -754,7 +746,8 @@ mod tests {
             CommandId::FocusMode,
             CommandId::VerticalRuler,
             CommandId::WordCountDialog,
-            CommandId::FontParagraphDialog,
+            CommandId::FontDialog,
+            CommandId::ParagraphDialog,
             CommandId::OutlineView,
             CommandId::DraftView,
         ] {

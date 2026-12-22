@@ -113,7 +113,11 @@ original P5d code-drawn glyphs), compact icon ribbon groups/dividers/bottom labe
 QAT/titlebar, paper card shadow on gray workspace, card Start/Backstage/Options, icon panes/
 views/dialogs/status, persisted Office theme (Use system setting/White/Dark Gray/Black/Colorful),
 page-color and ribbon-display preferences in the existing private state file, WCAG AA/AAA contrast
-tests across the Office themes; the P5d light/dark screenshots remain under
+tests across the Office themes; document-independent reusable Office chrome lives in
+`crates/ui-egui/src/office.rs` (titlebar/ribbon/Backstage/Options modal/Navigation pane/status
+components for later Sheets/Presentations), with modal Options, docked Navigation-pane Find,
+separate Replace/Font/Paragraph dialogs and live White/Black captures in
+`docs/images/visual-polish/live/`; the P5d light/dark screenshots remain under
 `docs/images/visual-polish/` (new Office-theme 1920×1032 recapture pending due X11 WM geometry) with spec in `docs/DESIGN-POLISH.en/vi.md`; no Microsoft asset/icon/
 font/screenshot copied and no new dependency; merged as PR #31 (`be2cd6d`). The independent
 review (2026-12-21) corrections are integrated: handoff screenshots were from `5c38f69` (stale vs

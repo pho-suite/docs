@@ -13,6 +13,7 @@ mod document;
 mod handoff;
 mod i18n;
 mod icons;
+mod office;
 mod shell;
 mod state;
 mod theme;
@@ -31,12 +32,26 @@ pub fn decide_frame() -> Decision {
     policy::decide_for(Prefix::new("PHO_DOCS"), Backend::from_env(), TitleBarPref::System)
 }
 
+/// Optional fixed reference-capture window size (`PHO_DOCS_WINDOW_SIZE=1920x1032`).
+pub(crate) fn window_size(default: [f32; 2]) -> [f32; 2] {
+    std::env::var("PHO_DOCS_WINDOW_SIZE")
+        .ok()
+        .and_then(|value| {
+            let (width, height) = value.split_once('x')?;
+            let width: f32 = width.parse().ok()?;
+            let height: f32 = height.parse().ok()?;
+            (width.is_finite() && height.is_finite() && width >= 640.0 && height >= 480.0 && width <= 7680.0 && height <= 4320.0)
+                .then_some([width, height])
+        })
+        .unwrap_or(default)
+}
+
 /// Applies the A7 frame policy to the root viewport builder.
 pub fn viewport(decision: &Decision) -> egui::ViewportBuilder {
     let builder = egui::ViewportBuilder::default()
         .with_app_id(APP_ID)
         .with_title("PHO Docs")
-        .with_inner_size([1280.0, 820.0])
+        .with_inner_size(window_size([1280.0, 820.0]))
         .with_min_inner_size([900.0, 600.0]);
     policy::apply(builder, &decision.frame)
 }

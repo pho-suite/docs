@@ -22,11 +22,12 @@ use crate::commands::{
     consume_shortcut, contextual_tabs, ribbon_groups, search_commands,
 };
 use crate::document::{
-    AUTOSAVE_DELAY, Alignment, BackstagePage, DocumentWindow, FONT_FAMILIES, HIGHLIGHTS, InsertPanel, LineSpacing, Notice, PageOrientation, PageSize,
-    ParagraphStyle, PathPanelKind, RibbonTab, TEXT_COLORS, TWIPS_PER_PIXEL, ZoomPreset, key_edits, lok_key_code,
+    AUTOSAVE_DELAY, Alignment, BackstagePage, DocumentWindow, FONT_FAMILIES, FindPaneTab, HIGHLIGHTS, InsertPanel, LineSpacing, Notice,
+    PageOrientation, PageSize, ParagraphStyle, PathPanelKind, RibbonTab, TEXT_COLORS, TWIPS_PER_PIXEL, ZoomPreset, key_edits, lok_key_code,
 };
 use crate::i18n;
 use crate::icons::{self, UiIcon};
+use crate::office;
 use crate::state::{self, OptionsPage, RibbonDisplay, UiPreferences};
 use crate::theme;
 use crate::versions;
@@ -38,6 +39,8 @@ pub(crate) struct Workspace {
     next_untitled: u64,
     config_override: Option<EngineConfig>,
     path_input: String,
+    backstage_search: String,
+    backstage_favorites: bool,
     initial_paths: Vec<PathBuf>,
     started: bool,
     exit_requested: bool,
@@ -73,6 +76,8 @@ impl Workspace {
             next_untitled: 1,
             config_override,
             path_input: String::new(),
+            backstage_search: String::new(),
+            backstage_favorites: false,
             initial_paths,
             started: false,
             exit_requested: false,
@@ -291,6 +296,7 @@ impl Workspace {
 
     fn show_root(&mut self, ui: &mut Ui) {
         let tokens = theme::tokens(ui);
+        ui.painter().rect_filled(ui.max_rect(), 0.0, tokens.frame);
         let mut open_input = false;
         let mut open_sample = false;
         let mut open_blank = false;
@@ -331,18 +337,8 @@ impl Workspace {
                     ui.separator();
                     ui.label(RichText::new(page.label()).size(theme::font::LABEL).color(tokens.text_secondary));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        caption_buttons(ui, tokens);
-                        let profile = ui.add(
-                            egui::Button::new(RichText::new("PHO").size(theme::font::CAPTION).strong().color(tokens.accent_text))
-                                .fill(tokens.selected)
-                                .stroke(egui::Stroke::new(1.0, tokens.accent_border))
-                                .corner_radius(12.0)
-                                .min_size(egui::vec2(34.0, 24.0)),
-                        );
-                        profile.widget_info(|| {
-                            egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::t("Local profile placeholder (no account or cloud)"))
-                        });
-                        profile.on_hover_text(i18n::t("Local profile placeholder (no account or cloud)"));
+                        office::caption_buttons(ui, tokens);
+                        office::account_placeholder(ui, tokens, "PHO", i18n::t("Local profile placeholder (no account or cloud)"));
                         let output =
                             Button::new(language_label).icon(icons::spec(UiIcon::Language)).variant(Variant::GHOST).size(ControlSize::Sm).show(ui);
                         let clicked = output.clicked();
@@ -363,12 +359,13 @@ impl Workspace {
             });
 
         egui::Panel::left("pho-docs-root-nav")
-            .exact_size(theme::size::NAV)
+            .exact_size(theme::size::START_NAV)
             .resizable(false)
             .show_separator_line(true)
             .frame(egui::Frame::new().fill(tokens.chrome).inner_margin(egui::Margin::symmetric(theme::spacing::SM as i8, theme::spacing::SM as i8)))
             .show(ui, |ui| {
                 ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
                     for entry in BackstagePage::ALL {
                         let availability = backstage_availability(entry, registry_state);
                         let enabled = matches!(availability, Availability::Enabled);
@@ -376,7 +373,8 @@ impl Workspace {
                             Availability::Disabled(reason) => reason.to_owned(),
                             Availability::Enabled => entry.label().to_owned(),
                         };
-                        if nav_button(ui, tokens, entry.label(), icons::for_backstage(entry), entry == page, enabled, &tooltip) {
+                        if office::rail_item_stacked(ui, tokens, entry.label(), icons::for_backstage(entry), entry == page, enabled, tooltip.as_str())
+                        {
                             new_page = Some(entry);
                         }
                     }
@@ -385,177 +383,176 @@ impl Workspace {
 
         egui::CentralPanel::default().frame(egui::Frame::new().fill(tokens.frame)).show(ui, |ui| {
             egui::ScrollArea::vertical().id_salt("pho-docs-root-scroll").auto_shrink([false, false]).show(ui, |ui| {
-                ui.add_space(theme::spacing::XXL);
-                page_card(ui, tokens, |ui| match page {
-                    BackstagePage::Home => {
-                        page_heading(ui, tokens, "PHO Docs");
-                        page_subtitle(
-                            ui,
-                            tokens,
-                            i18n::t("Open a document in its own window. Editing, tile rendering, Save and Export PDF use the local document core."),
-                        );
-                        ui.add_space(theme::spacing::MD);
-                        if icon_text_button(ui, i18n::t("Open"), UiIcon::Open, Variant::PRIMARY) {
-                            new_page = Some(BackstagePage::Open);
-                        }
-                        if icon_text_button(ui, i18n::t("Open sample"), UiIcon::Sample, Variant::GHOST) {
-                            open_sample = true;
-                        }
-                        if icon_text_button(ui, i18n::t("Blank document"), UiIcon::NewDocument, Variant::PRIMARY) {
-                            open_blank = true;
-                        }
-                        for (title, paths) in [(i18n::t("Pinned"), &pinned), (i18n::t("Recent"), &recent)] {
-                            if paths.is_empty() {
-                                continue;
+                egui::Frame::new().inner_margin(egui::Margin::symmetric(theme::spacing::XXL as i8, 0)).show(ui, |ui| {
+                    ui.add_space(theme::spacing::XL);
+                    let samples = local_samples();
+                    match page {
+                        BackstagePage::Home => {
+                            page_heading(ui, tokens, i18n::t("New"));
+                            if let Some(status) = &self.root_status {
+                                ui.label(RichText::new(status).color(tokens.text_secondary));
                             }
                             ui.add_space(theme::spacing::MD);
-                            section_label(ui, tokens, title);
-                            for path in paths {
-                                ui.horizontal(|ui| {
-                                    let _ = Icon::new(icons::spec(UiIcon::File)).show(ui);
-                                    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("?").to_owned();
-                                    ui.label(RichText::new(&name).size(theme::font::LABEL)).on_hover_text(path.to_string_lossy());
-                                    if icon_text_button(ui, i18n::t("Open"), UiIcon::Open, Variant::GHOST) {
-                                        open_path = Some(path.clone());
-                                    }
-                                    let is_pinned = pinned.contains(path);
-                                    let pin_label = if is_pinned { i18n::t("Unpin") } else { i18n::t("Pin") };
-                                    if icon_text_button(ui, pin_label, UiIcon::Pin, Variant::GHOST) {
-                                        toggle_pin = Some(path.clone());
-                                    }
-                                });
-                            }
-                        }
-                        if let Some(status) = &self.root_status {
-                            ui.label(RichText::new(status).color(tokens.text_secondary));
-                        }
-                        if self.exit_requested {
+                            render_local_template_cards(ui, tokens, samples, &mut open_blank, &mut open_path);
                             ui.add_space(theme::spacing::MD);
-                            ui.label(RichText::new(i18n::t("Close all document windows to exit PHO Docs.")).color(tokens.text_secondary));
-                        }
-                    }
-                    BackstagePage::New => {
-                        ui.heading(i18n::t("New"));
-                        ui.label(
-                            RichText::new(i18n::t("Create a blank local document; Save As chooses where it is written."))
-                                .color(tokens.text_secondary),
-                        );
-                        ui.add_space(theme::spacing::MD);
-                        if icon_text_button(ui, i18n::t("Blank document"), UiIcon::NewDocument, Variant::PRIMARY) {
-                            open_blank = true;
-                        }
-                        ui.add_space(theme::spacing::SM);
-                        ui.label(RichText::new(i18n::t("Local sample gallery (bundled sample/p0 files only)")).strong().color(tokens.text_primary));
-                        let samples = local_samples();
-                        if samples.is_empty() {
-                            ui.label(RichText::new(i18n::t("No local sample documents are available.")).color(tokens.text_secondary));
-                        }
-                        for entry in samples {
                             ui.horizontal(|ui| {
-                                ui.label(&entry.name);
-                                ui.label(RichText::new(entry.format).color(tokens.text_secondary));
-                                if icon_text_button(ui, i18n::t("Preview"), UiIcon::Picture, Variant::GHOST) {
-                                    sample_preview = Some(entry.path.clone());
+                                if icon_text_button(ui, i18n::t("Open"), UiIcon::Open, Variant::PRIMARY) {
+                                    new_page = Some(BackstagePage::Open);
                                 }
-                                if icon_text_button(ui, i18n::t("Open"), UiIcon::Open, Variant::GHOST) {
-                                    open_path = Some(entry.path.clone());
+                                if icon_text_button(ui, i18n::t("Open sample"), UiIcon::Sample, Variant::GHOST) {
+                                    open_sample = true;
                                 }
                             });
-                        }
-                        if let Some(selected) = &sample_preview
-                            && let Some(entry) = samples.iter().find(|entry| &entry.path == selected)
-                        {
-                            ui.separator();
-                            ui.label(RichText::new(i18n::t("Sample preview")).strong().color(tokens.text_primary));
-                            ui.label(&entry.name);
-                            ui.label(RichText::new(sample_details(entry)).color(tokens.text_secondary));
-                        }
-                    }
-                    BackstagePage::Open => {
-                        ui.heading(i18n::t("Open"));
-                        ui.label(RichText::new(i18n::t("Open a document from its absolute path.")).color(tokens.text_secondary));
-                        ui.add_space(theme::spacing::SM);
-                        ui.label(RichText::new(i18n::t("Document path")).strong().color(tokens.text_primary));
-                        ui.horizontal(|ui| {
-                            let response = ui.add(
-                                egui::TextEdit::singleline(&mut self.path_input)
-                                    .desired_width(520.0)
-                                    .hint_text(i18n::t("Absolute path to an ODT, DOCX, RTF or TXT file")),
-                            );
-                            if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
-                                open_input = true;
-                            }
-                            if icon_text_button(ui, i18n::t("Open"), UiIcon::Open, Variant::PRIMARY) {
-                                open_input = true;
-                            }
-                            if button(ui, i18n::t("Open sample"), Variant::GHOST) {
-                                open_sample = true;
-                            }
-                        });
-                    }
-                    BackstagePage::Recent => {
-                        ui.heading(i18n::t("Recent"));
-                        ui.label(RichText::new(i18n::t("Open documents")).strong().color(tokens.text_primary));
-                        if menu.entries().is_empty() {
-                            ui.label(RichText::new(i18n::t("No document is open.")).color(tokens.text_secondary));
-                        }
-                        for entry in menu.entries() {
-                            let label = if entry.dirty { format!("{} *", entry.title) } else { entry.title.clone() };
-                            let variant = if entry.active { Variant::PRIMARY } else { Variant::GHOST };
-                            if button(ui, &label, variant) {
-                                focus = Some(entry.id);
-                            }
-                        }
-                        for (title, paths) in [(i18n::t("Pinned"), &pinned), (i18n::t("Recent"), &recent)] {
-                            if paths.is_empty() {
-                                continue;
-                            }
+                            ui.add_space(theme::spacing::MD);
+                            render_backstage_chips(ui, tokens, &mut self.backstage_search, &mut self.backstage_favorites);
                             ui.add_space(theme::spacing::SM);
-                            ui.label(RichText::new(title).strong().color(tokens.text_primary));
-                            for path in paths {
+                            let paths = if self.backstage_favorites { &pinned } else { &recent };
+                            if let Some(path) = render_recent_table(ui, tokens, paths, &self.backstage_search) {
+                                open_path = Some(path);
+                            }
+                            if self.exit_requested {
+                                ui.add_space(theme::spacing::MD);
+                                ui.label(RichText::new(i18n::t("Close all document windows to exit PHO Docs.")).color(tokens.text_secondary));
+                            }
+                        }
+                        BackstagePage::New => {
+                            page_heading(ui, tokens, i18n::t("New"));
+                            ui.label(
+                                RichText::new(i18n::t(
+                                    "Create a blank local document; Save As chooses where it is written. Online templates require network access and are not used.",
+                                ))
+                                .color(tokens.text_secondary),
+                            );
+                            ui.add_space(theme::spacing::MD);
+                            render_local_template_cards(ui, tokens, samples, &mut open_blank, &mut open_path);
+                            ui.add_space(theme::spacing::SM);
+                            ui.label(RichText::new(i18n::t("Local sample gallery (bundled sample/p0 files only)")).strong().color(tokens.text_primary));
+                            if samples.is_empty() {
+                                ui.label(RichText::new(i18n::t("No local sample documents are available.")).color(tokens.text_secondary));
+                            }
+                            for entry in samples {
                                 ui.horizontal(|ui| {
-                                    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("?").to_owned();
-                                    ui.label(&name).on_hover_text(path.to_string_lossy());
-                                    if icon_text_button(ui, i18n::t("Open"), UiIcon::Open, Variant::GHOST) {
-                                        open_path = Some(path.clone());
+                                    ui.label(&entry.name);
+                                    ui.label(RichText::new(entry.format).color(tokens.text_secondary));
+                                    if icon_text_button(ui, i18n::t("Preview"), UiIcon::Picture, Variant::GHOST) {
+                                        sample_preview = Some(entry.path.clone());
                                     }
-                                    let is_pinned = pinned.contains(path);
-                                    let pin_label = if is_pinned { i18n::t("Unpin") } else { i18n::t("Pin") };
-                                    if button(ui, pin_label, Variant::GHOST) {
-                                        toggle_pin = Some(path.clone());
+                                    if icon_text_button(ui, i18n::t("Open"), UiIcon::Open, Variant::GHOST) {
+                                        open_path = Some(entry.path.clone());
                                     }
                                 });
                             }
+                            if let Some(selected) = &sample_preview
+                                && let Some(entry) = samples.iter().find(|entry| &entry.path == selected)
+                            {
+                                ui.separator();
+                                ui.label(RichText::new(i18n::t("Sample preview")).strong().color(tokens.text_primary));
+                                ui.label(&entry.name);
+                                ui.label(RichText::new(sample_details(entry)).color(tokens.text_secondary));
+                            }
+                        }
+                        BackstagePage::Open => {
+                            page_heading(ui, tokens, i18n::t("Open"));
+                            ui.label(RichText::new(i18n::t("Open a document from its absolute path.")).color(tokens.text_secondary));
+                            ui.add_space(theme::spacing::SM);
+                            ui.label(RichText::new(i18n::t("Document path")).strong().color(tokens.text_primary));
+                            ui.horizontal(|ui| {
+                                let response = ui.add(
+                                    egui::TextEdit::singleline(&mut self.path_input)
+                                        .desired_width(520.0)
+                                        .hint_text(i18n::t("Absolute path to an ODT, DOCX, RTF or TXT file")),
+                                );
+                                if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                                    open_input = true;
+                                }
+                                if icon_text_button(ui, i18n::t("Open"), UiIcon::Open, Variant::PRIMARY) {
+                                    open_input = true;
+                                }
+                                if button(ui, i18n::t("Open sample"), Variant::GHOST) {
+                                    open_sample = true;
+                                }
+                            });
+                            ui.add_space(theme::spacing::MD);
+                            ui.separator();
+                            ui.add_space(theme::spacing::SM);
+                            render_backstage_chips(ui, tokens, &mut self.backstage_search, &mut self.backstage_favorites);
+                            ui.add_space(theme::spacing::SM);
+                            let paths = if self.backstage_favorites { &pinned } else { &recent };
+                            if let Some(path) = render_recent_table(ui, tokens, paths, &self.backstage_search) {
+                                open_path = Some(path);
+                            }
+                        }
+                        BackstagePage::Recent => {
+                            page_heading(ui, tokens, i18n::t("Recent"));
+                            if menu.entries().is_empty() {
+                                ui.label(RichText::new(i18n::t("No document is open.")).color(tokens.text_secondary));
+                            }
+                            for entry in menu.entries() {
+                                let label = if entry.dirty { format!("{} *", entry.title) } else { entry.title.clone() };
+                                let variant = if entry.active { Variant::PRIMARY } else { Variant::GHOST };
+                                if button(ui, &label, variant) {
+                                    focus = Some(entry.id);
+                                }
+                            }
+                            ui.add_space(theme::spacing::SM);
+                            render_backstage_chips(ui, tokens, &mut self.backstage_search, &mut self.backstage_favorites);
+                            ui.add_space(theme::spacing::SM);
+                            let paths = if self.backstage_favorites { &pinned } else { &recent };
+                            if let Some(path) = render_recent_table(ui, tokens, paths, &self.backstage_search) {
+                                open_path = Some(path);
+                            }
+                            ui.add_space(theme::spacing::SM);
+                            for (title, paths) in [(i18n::t("Pinned"), &pinned), (i18n::t("Recent"), &recent)] {
+                                if paths.is_empty() {
+                                    continue;
+                                }
+                                ui.label(RichText::new(title).strong().color(tokens.text_primary));
+                                for path in paths {
+                                    ui.horizontal(|ui| {
+                                        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("?").to_owned();
+                                        ui.label(&name).on_hover_text(path.to_string_lossy());
+                                        if icon_text_button(ui, i18n::t("Open"), UiIcon::Open, Variant::GHOST) {
+                                            open_path = Some(path.clone());
+                                        }
+                                        let is_pinned = pinned.contains(path);
+                                        let pin_label = if is_pinned { i18n::t("Unpin") } else { i18n::t("Pin") };
+                                        if button(ui, pin_label, Variant::GHOST) {
+                                            toggle_pin = Some(path.clone());
+                                        }
+                                    });
+                                }
+                            }
+                        }
+                        BackstagePage::Info => {
+                            page_heading(ui, tokens, i18n::t("Info"));
+                            ui.label(
+                                RichText::new(i18n::t(
+                                    "PHO Docs prototype: clean-room Office-style shell over LibreOfficeKit, local-first with no network access.",
+                                ))
+                                .color(tokens.text_secondary),
+                            );
+                            ui.add_space(theme::spacing::SM);
+                            if let Some(root) = &file_root {
+                                let root_text = root.to_string_lossy();
+                                ui.label(i18n::tf("Local state directory: {path}", &[("path", &root_text)]));
+                            }
+                            ui.label(i18n::t("Open a document to see local Inspect Document information."));
+                            render_office_theme_summary(ui, tokens, &prefs);
+                        }
+                        BackstagePage::Save | BackstagePage::SaveAs | BackstagePage::Print | BackstagePage::ExportPdf => {
+                            page_heading(ui, tokens, page.label());
+                            ui.label(RichText::new(i18n::t("Saving and export need an open document.")).color(tokens.text_secondary));
+                            if icon_text_button(ui, i18n::t("Open"), UiIcon::Open, Variant::PRIMARY) {
+                                new_page = Some(BackstagePage::Open);
+                            }
+                        }
+                        BackstagePage::Options => {
+                            page_heading(ui, tokens, i18n::t("Options"));
+                            let mut no_ruler = |_value: bool| {};
+                            render_options_page(ui, &mut options_page, &prefs, file_root.as_deref(), &mut options_status, &options_ctx, &mut no_ruler);
                         }
                     }
-                    BackstagePage::Info => {
-                        ui.heading(i18n::t("Info"));
-                        ui.label(
-                            RichText::new(i18n::t(
-                                "PHO Docs prototype: clean-room Office-style shell over LibreOfficeKit, local-first with no network access.",
-                            ))
-                            .color(tokens.text_secondary),
-                        );
-                        ui.add_space(theme::spacing::SM);
-                        if let Some(root) = &file_root {
-                            let root_text = root.to_string_lossy();
-                            ui.label(i18n::tf("Local state directory: {path}", &[("path", &root_text)]));
-                        }
-                        ui.label(i18n::t("Open a document to see local Inspect Document information."));
-                        render_office_theme_summary(ui, tokens, &prefs);
-                    }
-                    BackstagePage::Save | BackstagePage::SaveAs | BackstagePage::Print | BackstagePage::ExportPdf => {
-                        ui.heading(page.label());
-                        ui.label(RichText::new(i18n::t("Saving and export need an open document.")).color(tokens.text_secondary));
-                        if icon_text_button(ui, i18n::t("Open"), UiIcon::Open, Variant::PRIMARY) {
-                            new_page = Some(BackstagePage::Open);
-                        }
-                    }
-                    BackstagePage::Options => {
-                        page_heading(ui, tokens, i18n::t("Options"));
-                        let mut no_ruler = |_value: bool| {};
-                        render_options_page(ui, &mut options_page, &prefs, file_root.as_deref(), &mut options_status, &options_ctx, &mut no_ruler);
-                    }
+                    ui.add_space(theme::spacing::XXL);
                 });
             });
         });
@@ -641,7 +638,7 @@ impl Workspace {
             let mut builder = egui::ViewportBuilder::default()
                 .with_app_id(crate::APP_ID)
                 .with_title(title)
-                .with_inner_size([1100.0, 800.0])
+                .with_inner_size(crate::window_size([1100.0, 800.0]))
                 .with_min_inner_size([640.0, 480.0]);
             if document.activate_once {
                 builder = builder.with_active(true);
@@ -784,7 +781,8 @@ enum ToolbarAction {
     ToggleOutlineView,
     ToggleDraftView,
     OpenWordCount,
-    OpenFontParagraph,
+    OpenFontDialog,
+    OpenParagraphDialog,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -815,7 +813,10 @@ fn modal_overlay_open(document: &DocumentWindow) -> bool {
         || document.dialog.is_some()
         || document.action_panel.is_some()
         || document.insert_panel.is_some()
-        || document.font_paragraph_dialog
+        || document.options_dialog
+        || document.replace_dialog
+        || document.font_dialog
+        || document.paragraph_dialog
         || document.word_count_dialog
 }
 
@@ -831,8 +832,83 @@ fn auxiliary_exit_blocked(document: &DocumentWindow) -> bool {
     modal_overlay_open(document) || document.find_open || document.command_search_open
 }
 
+fn render_local_template_cards(ui: &mut Ui, tokens: theme::Tokens, samples: &[SampleEntry], open_blank: &mut bool, open_path: &mut Option<PathBuf>) {
+    egui::ScrollArea::horizontal().id_salt("pho-docs-template-cards").auto_shrink([false, true]).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XL, theme::spacing::MD);
+            if office::template_card(ui, tokens, i18n::t("Blank document"), "", 118.0, 130.0, true) {
+                *open_blank = true;
+            }
+            for entry in samples {
+                if office::template_card(ui, tokens, &entry.name, entry.format, 118.0, 130.0, true) {
+                    *open_path = Some(entry.path.clone());
+                }
+            }
+        });
+    });
+}
+
+fn filtered_paths(paths: &[PathBuf], search: &str) -> Vec<PathBuf> {
+    let needle = search.trim().to_lowercase();
+    paths
+        .iter()
+        .filter(|path| {
+            if needle.is_empty() {
+                return true;
+            }
+            let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default().to_lowercase();
+            let text = path.to_string_lossy().to_lowercase();
+            name.contains(&needle) || text.contains(&needle)
+        })
+        .cloned()
+        .collect()
+}
+
+/// Recent file table matching the Word Backstage "Name" table; returns the chosen path.
+fn render_recent_table(ui: &mut Ui, tokens: theme::Tokens, paths: &[PathBuf], search: &str) -> Option<PathBuf> {
+    let filtered = filtered_paths(paths, search);
+    let mut chosen = None;
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(i18n::t("Name")).size(theme::font::CAPTION).strong().color(tokens.text_secondary));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(RichText::new(i18n::t("Location")).size(theme::font::CAPTION).color(tokens.text_secondary));
+        });
+    });
+    ui.separator();
+    if filtered.is_empty() {
+        ui.label(RichText::new(i18n::t("No matching local documents.")).size(theme::font::CAPTION).color(tokens.text_secondary));
+    }
+    for path in filtered {
+        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("?").to_owned();
+        let detail = path.to_string_lossy();
+        if office::table_row(ui, tokens, &name, &detail, i18n::t("Open"), true) {
+            chosen = Some(path);
+        }
+        ui.separator();
+    }
+    chosen
+}
+
+fn render_backstage_chips(ui: &mut Ui, tokens: theme::Tokens, search: &mut String, favorites: &mut bool) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = theme::spacing::SM;
+        if office::chip(ui, tokens, i18n::t("Recent"), !*favorites, true, i18n::t("Recent local documents")) {
+            *favorites = false;
+        }
+        if office::chip(ui, tokens, i18n::t("Favorites"), *favorites, true, i18n::t("Pinned local documents")) {
+            *favorites = true;
+        }
+        let shared_reason = i18n::t("Shared files require cloud/account services, which are out of scope for this local-first v1.");
+        let _ = office::chip(ui, tokens, i18n::t("Shared with Me"), false, false, shared_reason);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let _ = office::search_field(ui, tokens, search, i18n::t("Search for a file"), 300.0);
+        });
+    });
+}
+
 fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) -> Option<DocAction> {
     let tokens = theme::tokens(ui);
+    ui.painter().rect_filled(ui.max_rect(), 0.0, tokens.workspace);
 
     if ui.input(|input| input.viewport().close_requested()) {
         if document.is_dirty() {
@@ -854,6 +930,23 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         run_autosave_if_due(document, ui);
         let close = show_overlays(document, ui);
         return close.or(action);
+    }
+
+    if (document.options_dialog || document.replace_dialog || document.font_dialog || document.paragraph_dialog || document.find_open)
+        && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+    {
+        if document.options_dialog {
+            document.options_dialog = false;
+        } else if document.replace_dialog {
+            document.close_find();
+        } else if document.font_dialog {
+            document.font_dialog = false;
+        } else if document.paragraph_dialog {
+            document.paragraph_dialog = false;
+        } else if document.find_open {
+            document.close_find();
+        }
+        ui.ctx().request_repaint();
     }
 
     if (document.read_only_view || document.focus_mode || document.outline_view || document.draft_view)
@@ -879,6 +972,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     }
 
     let mut toolbar: Option<ToolbarAction> = None;
+    let mut find_action: Option<FindAction> = None;
     let mut window_focus: Option<WindowId> = None;
     let mut tab_request: Option<RibbonTab> = None;
     let mut backstage_request: Option<BackstagePage> = None;
@@ -902,7 +996,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 let _ = Icon::new(icons::spec(UiIcon::AppMark)).show(ui);
-                if auto_save_pill(ui, tokens, document.autosave_enabled()) {
+                if office::auto_save_pill(ui, tokens, document.autosave_enabled()) {
                     top_autosave_toggle = true;
                 }
                 if compact_chrome {
@@ -967,29 +1061,20 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                 }));
                 state_response.on_hover_text(state_detail);
                 ui.add_space(theme::spacing::XL);
-                if top_search_box(ui, tokens) {
+                let search_width = (ui.available_width() * 0.34).clamp(190.0, 340.0);
+                if office::search_box(ui, tokens, search_width, i18n::t("Search"), i18n::t("Search commands (Alt+Q)")) {
                     document.open_command_search();
                     ui.ctx().request_repaint();
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    caption_buttons(ui, tokens);
+                    office::caption_buttons(ui, tokens);
                     let help = IconButton::new(icons::spec(UiIcon::Help)).label(i18n::t("Help")).size(ControlSize::Sm).show(ui);
                     let help_clicked = help.clicked();
                     help.response.on_hover_text(i18n::t("Help"));
                     if help_clicked && !compact_chrome {
                         tab_request = Some(RibbonTab::Help);
                     }
-                    let profile = ui.add(
-                        egui::Button::new(RichText::new("PHO").size(theme::font::CAPTION).strong().color(tokens.accent_text))
-                            .fill(tokens.selected)
-                            .stroke(egui::Stroke::new(1.0, tokens.accent_border))
-                            .corner_radius(12.0)
-                            .min_size(egui::vec2(34.0, 24.0)),
-                    );
-                    profile.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::t("Local profile placeholder (no account or cloud)"))
-                    });
-                    profile.on_hover_text(i18n::t("Local profile placeholder (no account or cloud)"));
+                    office::account_placeholder(ui, tokens, "PHO", i18n::t("Local profile placeholder (no account or cloud)"));
                     let (window_menu, _) = egui::containers::menu::MenuButton::from_button(
                         egui::Button::new(RichText::new(i18n::t("Window")).size(theme::font::LABEL).color(tokens.text_primary)).frame(false),
                     )
@@ -1047,28 +1132,14 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                                 ui.spacing_mut().item_spacing.x = theme::spacing::SM;
                                 ui.spacing_mut().button_padding = egui::vec2(6.0, 4.0);
                                 let file_label = if document.key_tips { format!("{} [F]", i18n::t("File")) } else { i18n::t("File").to_owned() };
-                                let file = ui.add(
-                                    egui::Button::new(RichText::new(file_label).size(theme::font::LABEL).color(tokens.text_primary)).frame(false),
-                                );
-                                if file.clicked() {
+                                if office::ribbon_tab(ui, tokens, &file_label, false) {
                                     backstage_request = Some(BackstagePage::Home);
                                 }
                                 for tab in &visible_tabs {
                                     let tab = *tab;
                                     let label =
                                         if document.key_tips { format!("{} [{}]", tab.label(), tab_key(tab)) } else { tab.label().to_owned() };
-                                    let response = ui.add(
-                                        egui::Button::new(RichText::new(label).size(theme::font::LABEL).color(tokens.text_primary)).frame(false),
-                                    );
-                                    let rect = response.rect;
-                                    if tab == active_tab {
-                                        let underline = egui::Stroke::new(2.0, tokens.accent);
-                                        ui.painter().line_segment(
-                                            [egui::pos2(rect.left() + 4.0, rect.bottom() - 1.0), egui::pos2(rect.right() - 4.0, rect.bottom() - 1.0)],
-                                            underline,
-                                        );
-                                    }
-                                    if response.clicked() {
+                                    if office::ribbon_tab(ui, tokens, &label, tab == active_tab) {
                                         tab_request = Some(tab);
                                     }
                                 }
@@ -1120,9 +1191,14 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
             });
     }
 
-    // Ribbon body: card surface; rendered from the command registry + truthful placeholder groups.
-    if show_ribbon && let Some(mode) = render_ribbon(document, ui, active_tab, &mut toolbar, ribbon_display) {
-        ribbon_display_change = Some(mode);
+    // Ribbon body: full-width Word-style strip; rendered from the command registry + truthful placeholder groups.
+    if show_ribbon {
+        let saved_spacing = ui.spacing().item_spacing;
+        ui.spacing_mut().item_spacing.y = 0.0;
+        if let Some(mode) = render_ribbon(document, ui, active_tab, &mut toolbar, ribbon_display) {
+            ribbon_display_change = Some(mode);
+        }
+        ui.spacing_mut().item_spacing = saved_spacing;
     }
     if let Some(mode) = ribbon_display_change {
         let prefs = Arc::clone(&document.prefs);
@@ -1133,19 +1209,6 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         }
         document.status = status;
         ui.ctx().request_repaint();
-    }
-
-    if document.find_open {
-        let mut find_action: Option<FindAction> = None;
-        render_find_bar(document, ui, &mut find_action);
-        if let Some(action) = find_action {
-            apply_find_action(document, action);
-            ui.ctx().request_repaint();
-        }
-        if document.find_open && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-            document.close_find();
-            ui.ctx().request_repaint();
-        }
     }
 
     if document.command_search_open {
@@ -1247,10 +1310,15 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         return None;
     }
 
-    // Status bar: compact status, real LOK page/word callbacks, real zoom controls, language and dirty state.
+    // Status bar: Word-style left metadata, local controls and right-aligned view/zoom controls.
     let mut language_change: Option<String> = None;
     let mut autosave_toggle = false;
     let autosave_on = document.autosave_enabled();
+    let status_state = CommandState::for_document(document);
+    let proofing_reason = i18n::t("Proofing is unavailable: no offline dictionary engine is wired and network proofing is never used.");
+    let predictions_reason = i18n::t("Text Predictions are off: local predictions are not implemented in this prototype.");
+    let accessibility_reason = i18n::t("Accessibility checker is unavailable in this prototype.");
+    let web_layout_reason = command_tooltip(CommandId::WebLayout, status_state);
     egui::Panel::bottom(("pho-docs-doc-status", &document.session_id))
         .exact_size(theme::size::STATUS_BAR)
         .show_separator_line(true)
@@ -1259,11 +1327,15 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = theme::spacing::XS + 1.0;
                 let status = document.status.clone().unwrap_or_else(|| i18n::t("Ready").to_owned());
-                ui.label(RichText::new(status).size(theme::font::CAPTION).color(tokens.text_secondary));
+                let _ = office::status_label(ui, tokens, &status, None);
                 ui.separator();
                 let page = document.page_number.map_or_else(|| "—".to_owned(), |page| page.to_string());
-                let _ = Icon::new(icons::spec(UiIcon::File)).show(ui);
-                ui.label(RichText::new(i18n::tf("Page {page}", &[("page", &page)])).size(theme::font::CAPTION).color(tokens.text_secondary));
+                let _ = office::status_label(
+                    ui,
+                    tokens,
+                    &i18n::tf("Page {page}", &[("page", &page)]),
+                    Some(i18n::t("Current page reported by the local document core")),
+                );
                 ui.separator();
                 let words = document.word_count.map_or_else(|| "—".to_owned(), |words| words.to_string());
                 let words_label = i18n::tf("Words: {count}", &[("count", &words)]);
@@ -1273,49 +1345,13 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                     words_response.on_hover_text(i18n::tf("Characters: {count}", &[("count", &text)]));
                 }
                 ui.separator();
-                let zoom_out = IconButton::new(icons::spec(UiIcon::ZoomOut)).label(i18n::t("Zoom out")).size(ControlSize::Sm).show(ui);
-                let zoom_out_clicked = zoom_out.clicked();
-                zoom_out.response.on_hover_text(i18n::t("Zoom out"));
-                if zoom_out_clicked {
-                    toolbar = Some(ToolbarAction::ZoomOut);
-                }
-                let zoom_field = pho_ui::form::SliderField::new(i18n::t("Zoom"), Bind::given(f64::from(document.zoom) * 100.0), 50.0..=300.0)
-                    .step(1.0)
-                    .layout(pho_ui::form::SliderFieldLayout::Inline)
-                    .unit_kind(pho_ui::runtime::env::UnitKind::Percent)
-                    .short(true)
-                    .id_salt(("pho-docs-zoom", &document.session_id))
-                    .show(ui);
-                if let Some(next) = zoom_field.value().copied() {
-                    let next = (next / 100.0).clamp(0.5, 3.0) as f32;
-                    if (next - document.zoom).abs() > 0.0005 {
-                        document.zoom = next;
-                        document.clear_zoom_preset();
-                        ui.ctx().request_repaint();
-                    }
-                }
-                let zoom_in = IconButton::new(icons::spec(UiIcon::ZoomIn)).label(i18n::t("Zoom in")).size(ControlSize::Sm).show(ui);
-                let zoom_in_clicked = zoom_in.clicked();
-                zoom_in.response.on_hover_text(i18n::t("Zoom in"));
-                if zoom_in_clicked {
-                    toolbar = Some(ToolbarAction::ZoomIn);
-                }
-                for (label, preset, active, icon) in [
-                    (i18n::t("Page Width"), Some(ZoomPreset::PageWidth), document.zoom_preset == Some(ZoomPreset::PageWidth), UiIcon::ZoomPageWidth),
-                    (i18n::t("Fit Page"), Some(ZoomPreset::WholePage), document.zoom_preset == Some(ZoomPreset::WholePage), UiIcon::ZoomPage),
-                    ("100%", None, document.zoom_preset.is_none() && (document.zoom - 1.0).abs() < 0.001, UiIcon::ZoomReset),
-                ] {
-                    let response = IconButton::new(icons::spec(icon)).label(label).size(ControlSize::Sm).selected(active).show(ui);
-                    let clicked = response.clicked();
-                    response.response.on_hover_text(label);
-                    if clicked {
-                        match preset {
-                            Some(preset) => document.set_zoom_preset(preset),
-                            None => document.reset_zoom(),
-                        }
-                        ui.ctx().request_repaint();
-                    }
-                }
+                let proofing = ui.add_enabled_ui(false, |ui| {
+                    IconButton::new(icons::spec(UiIcon::Spelling)).label(i18n::t("Proofing")).size(ControlSize::Sm).show(ui)
+                });
+                proofing.response.on_hover_text(proofing_reason);
+                let _ = office::status_label(ui, tokens, i18n::t("Text Predictions: Off"), Some(predictions_reason));
+                let _ = office::status_label(ui, tokens, i18n::t("Accessibility: Unavailable"), Some(accessibility_reason));
+                ui.separator();
                 let fallback_label = if document.text_fallback { i18n::t("Leave text mode") } else { i18n::t("Text mode") };
                 let fallback = IconButton::new(icons::spec(UiIcon::DraftView))
                     .label(fallback_label)
@@ -1332,7 +1368,6 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                     }
                     ui.ctx().request_repaint();
                 }
-                ui.separator();
                 let language = i18n::language();
                 let next_language = if language == "vi" { "en" } else { "vi" };
                 let language_label = if language == "vi" { i18n::t("Tiếng Việt") } else { i18n::t("English") };
@@ -1352,7 +1387,6 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                 if autosave_clicked {
                     autosave_toggle = true;
                 }
-                ui.separator();
                 let (state_label, state_detail) = if document.is_dirty() {
                     let detail = if document.recovery_draft_present {
                         i18n::t("Modified — recovery draft saved")
@@ -1374,12 +1408,98 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                 state_response.on_hover_text(state_detail);
                 if document.tile_truncated {
                     ui.separator();
-                    ui.label(
-                        RichText::new(i18n::t("Only part of the document is rendered (tile limit)."))
-                            .size(theme::font::CAPTION)
-                            .color(tokens.text_secondary),
-                    );
+                    let _ = office::status_label(ui, tokens, i18n::t("Only part of the document is rendered (tile limit)."), None);
                 }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = theme::spacing::XS + 1.0;
+                    let zoom_field = pho_ui::form::SliderField::new(i18n::t("Zoom"), Bind::given(f64::from(document.zoom) * 100.0), 50.0..=300.0)
+                        .step(1.0)
+                        .layout(pho_ui::form::SliderFieldLayout::Inline)
+                        .unit_kind(pho_ui::runtime::env::UnitKind::Percent)
+                        .short(true)
+                        .id_salt(("pho-docs-zoom", &document.session_id))
+                        .show(ui);
+                    if let Some(next) = zoom_field.value().copied() {
+                        let next = (next / 100.0).clamp(0.5, 3.0) as f32;
+                        if (next - document.zoom).abs() > 0.0005 {
+                            document.zoom = next;
+                            document.clear_zoom_preset();
+                            ui.ctx().request_repaint();
+                        }
+                    }
+                    let zoom_in = IconButton::new(icons::spec(UiIcon::ZoomIn)).label(i18n::t("Zoom in")).size(ControlSize::Sm).show(ui);
+                    let zoom_in_clicked = zoom_in.clicked();
+                    zoom_in.response.on_hover_text(i18n::t("Zoom in"));
+                    if zoom_in_clicked {
+                        toolbar = Some(ToolbarAction::ZoomIn);
+                    }
+                    let zoom_out = IconButton::new(icons::spec(UiIcon::ZoomOut)).label(i18n::t("Zoom out")).size(ControlSize::Sm).show(ui);
+                    let zoom_out_clicked = zoom_out.clicked();
+                    zoom_out.response.on_hover_text(i18n::t("Zoom out"));
+                    if zoom_out_clicked {
+                        toolbar = Some(ToolbarAction::ZoomOut);
+                    }
+                    for (label, preset, active, icon) in [
+                        (
+                            i18n::t("Page Width"),
+                            Some(ZoomPreset::PageWidth),
+                            document.zoom_preset == Some(ZoomPreset::PageWidth),
+                            UiIcon::ZoomPageWidth,
+                        ),
+                        (i18n::t("Fit Page"), Some(ZoomPreset::WholePage), document.zoom_preset == Some(ZoomPreset::WholePage), UiIcon::ZoomPage),
+                        ("100%", None, document.zoom_preset.is_none() && (document.zoom - 1.0).abs() < 0.001, UiIcon::ZoomReset),
+                    ] {
+                        let response = IconButton::new(icons::spec(icon)).label(label).size(ControlSize::Sm).selected(active).show(ui);
+                        let clicked = response.clicked();
+                        response.response.on_hover_text(label);
+                        if clicked {
+                            match preset {
+                                Some(preset) => document.set_zoom_preset(preset),
+                                None => document.reset_zoom(),
+                            }
+                            ui.ctx().request_repaint();
+                        }
+                    }
+                    ui.separator();
+                    let web_layout = ui.add_enabled_ui(false, |ui| {
+                        IconButton::new(icons::spec(UiIcon::WebLayout)).label(i18n::t("Web Layout")).size(ControlSize::Sm).show(ui)
+                    });
+                    web_layout.response.on_hover_text(web_layout_reason);
+                    let print_layout_active = !document.read_only_view && !document.outline_view && !document.draft_view;
+                    let print_layout = IconButton::new(icons::spec(UiIcon::PrintPreview))
+                        .label(i18n::t("Print Layout"))
+                        .size(ControlSize::Sm)
+                        .selected(print_layout_active)
+                        .show(ui);
+                    let print_clicked = print_layout.clicked();
+                    print_layout.response.on_hover_text(i18n::t("Print Layout"));
+                    if print_clicked {
+                        let _ = document.exit_auxiliary_views();
+                        document.close_find();
+                        document.close_command_search();
+                        ui.ctx().request_repaint();
+                    }
+                    let read_mode = IconButton::new(icons::spec(UiIcon::ReadMode))
+                        .label(i18n::t("Read Mode"))
+                        .size(ControlSize::Sm)
+                        .selected(document.read_only_view)
+                        .show(ui);
+                    let read_clicked = read_mode.clicked();
+                    read_mode.response.on_hover_text(i18n::t("Read Mode"));
+                    if read_clicked {
+                        toolbar = Some(ToolbarAction::ToggleReadMode);
+                    }
+                    let focus = IconButton::new(icons::spec(UiIcon::FocusMode))
+                        .label(i18n::t("Focus"))
+                        .size(ControlSize::Sm)
+                        .selected(document.focus_mode)
+                        .show(ui);
+                    let focus_clicked = focus.clicked();
+                    focus.response.on_hover_text(i18n::t("Focus"));
+                    if focus_clicked {
+                        toolbar = Some(ToolbarAction::ToggleFocusMode);
+                    }
+                });
             });
         });
 
@@ -1399,7 +1519,19 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         document.status = status;
         apply_language_preference(Some(&language), ui.ctx());
     }
-    if !compact_chrome && document.nav_open {
+    if !compact_chrome && document.find_open {
+        egui::Panel::left(("pho-docs-find-pane", &document.session_id))
+            .exact_size(theme::size::NAV)
+            .resizable(false)
+            .show_separator_line(true)
+            .frame(egui::Frame::new().fill(tokens.chrome).inner_margin(egui::Margin::symmetric(theme::spacing::MD as i8, theme::spacing::SM as i8)))
+            .show(ui, |ui| render_find_pane(document, ui, &mut find_action));
+    }
+    if let Some(action) = find_action {
+        apply_find_action(document, action);
+        ui.ctx().request_repaint();
+    }
+    if !compact_chrome && document.nav_open && !document.find_open {
         egui::Panel::left(("pho-docs-nav-pane", &document.session_id))
             .exact_size(theme::size::NAV)
             .resizable(false)
@@ -1451,62 +1583,145 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     show_overlays(document, ui)
 }
 
-fn render_find_bar(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Option<FindAction>) {
+fn render_find_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Option<FindAction>) {
     let tokens = theme::tokens(ui);
+    ui.add_space(theme::spacing::SM);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(i18n::t("Navigation")).strong().size(theme::font::TITLE).color(tokens.text_primary));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let close = IconButton::new(icons::spec(UiIcon::Close)).label(i18n::t("Close")).size(ControlSize::Sm).show(ui);
+            let clicked = close.clicked();
+            close.response.on_hover_text(i18n::t("Close"));
+            if clicked {
+                *action = Some(FindAction::Close);
+            }
+            let _ = Icon::new(icons::spec(UiIcon::ChevronDown)).show(ui);
+        });
+    });
+    ui.add_space(theme::spacing::XS);
     let mut focused = false;
-    egui::Panel::top(("pho-docs-find-bar", &document.session_id))
-        .show_separator_line(true)
-        .frame(egui::Frame::new().fill(tokens.chrome).inner_margin(egui::Margin::symmetric(theme::spacing::SM as i8, theme::spacing::XS as i8)))
-        .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                let _ = Icon::new(icons::spec(UiIcon::Find)).show(ui);
-                ui.label(RichText::new(i18n::t("Find")).strong().size(theme::font::LABEL).color(tokens.text_primary));
-                let query = ui.add(egui::TextEdit::singleline(&mut document.find_query).desired_width(180.0).hint_text(i18n::t("Find text")));
-                if document.find_focus_query {
-                    query.request_focus();
-                    document.find_focus_query = false;
+    let frame = egui::Frame::new()
+        .fill(tokens.raised)
+        .stroke(egui::Stroke::new(1.0, tokens.border))
+        .corner_radius(theme::radius::SM)
+        .inner_margin(egui::Margin::symmetric(theme::spacing::SM as i8, theme::spacing::XS as i8));
+    frame.show(ui, |ui| {
+        ui.horizontal(|ui| {
+            let _ = Icon::new(icons::spec(UiIcon::Search)).show(ui);
+            let width = (ui.available_width() - 4.0).max(80.0);
+            let query = ui.add(egui::TextEdit::singleline(&mut document.find_query).desired_width(width).hint_text(i18n::t("Find text")));
+            if document.find_focus_query {
+                query.request_focus();
+                document.find_focus_query = false;
+            }
+            focused = query.has_focus();
+        });
+    });
+    if focused {
+        let (enter, shift, escape) =
+            ui.input(|input| (input.key_pressed(egui::Key::Enter), input.modifiers.shift, input.key_pressed(egui::Key::Escape)));
+        if escape {
+            *action = Some(FindAction::Close);
+        } else if enter {
+            *action = Some(if shift { FindAction::Previous } else { FindAction::Next });
+        }
+    }
+    ui.add_space(theme::spacing::SM);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = theme::spacing::MD;
+        for tab in FindPaneTab::ALL {
+            let selected = document.find_pane_tab == tab;
+            let color = if selected { tokens.accent_text } else { tokens.text_secondary };
+            let response = ui.add(egui::Button::new(RichText::new(tab.label()).size(theme::font::LABEL).color(color)).frame(false));
+            let rect = response.rect;
+            if selected {
+                ui.painter().line_segment(
+                    [egui::pos2(rect.left() + 4.0, rect.bottom() - 1.0), egui::pos2(rect.right() - 4.0, rect.bottom() - 1.0)],
+                    egui::Stroke::new(2.0, tokens.accent),
+                );
+            }
+            if response.clicked() {
+                document.find_pane_tab = tab;
+                if tab == FindPaneTab::Headings && !document.nav_loaded {
+                    if let Err(error) = document.refresh_navigation_outline() {
+                        document.handle_error(error);
+                    } else {
+                        paint_if_needed(document);
+                    }
                 }
-                if query.has_focus() {
-                    focused = true;
+            }
+        }
+    });
+    ui.add_space(theme::spacing::XS);
+    ui.separator();
+    ui.add_space(theme::spacing::XS);
+    match document.find_pane_tab {
+        FindPaneTab::Headings => {
+            ui.label(
+                RichText::new(i18n::t("Text outline (bounded, read-only; heading jump is not available in this prototype)."))
+                    .size(theme::font::CAPTION)
+                    .color(tokens.text_secondary),
+            );
+            ui.add_space(theme::spacing::XS);
+            if !document.nav_loaded {
+                ui.label(RichText::new(i18n::t("Refresh to read the document outline.")).color(tokens.text_secondary));
+                if button(ui, i18n::t("Refresh"), Variant::GHOST) {
+                    if let Err(error) = document.refresh_navigation_outline() {
+                        document.handle_error(error);
+                    } else {
+                        paint_if_needed(document);
+                    }
                 }
+                return;
+            }
+            if document.nav_truncated {
+                ui.label(RichText::new(i18n::t("Outline truncated at the 256 KiB text cap.")).color(tokens.text_secondary));
+            }
+            if document.nav_lines_truncated {
+                ui.label(RichText::new(i18n::t("Outline limited to the first 100 text lines.")).color(tokens.text_secondary));
+            }
+            if document.nav_chars_truncated {
+                ui.label(RichText::new(i18n::t("Long outline lines were shortened to 80 characters.")).color(tokens.text_secondary));
+            }
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                if document.nav_outline.is_empty() {
+                    ui.label(RichText::new(i18n::t("The document has no text.")).color(tokens.text_secondary));
+                }
+                for (index, line) in document.nav_outline.iter().enumerate() {
+                    ui.label(RichText::new(format!("{}. {line}", index + 1)).color(tokens.text_primary));
+                }
+            });
+        }
+        FindPaneTab::Pages => {
+            ui.label(
+                RichText::new(i18n::t(
+                    "Page navigation is unavailable: pinned LibreOfficeKit reports the current page and paper size but not per-page layout geometry.",
+                ))
+                .color(tokens.text_secondary),
+            );
+        }
+        FindPaneTab::Results => {
+            if let Some(status) = &document.find_status {
+                ui.label(RichText::new(status).strong().size(theme::font::LABEL).color(tokens.text_primary));
+                ui.add_space(theme::spacing::XS);
+            }
+            let hint = if document.find_query.trim().is_empty() {
+                i18n::t("Type in the search box to find text. Enter goes to the next match and Shift+Enter to the previous match.")
+            } else {
+                i18n::t("Press Enter to find the next match or Shift+Enter for the previous match.")
+            };
+            ui.label(RichText::new(hint).color(tokens.text_secondary));
+            ui.add_space(theme::spacing::SM);
+            ui.horizontal(|ui| {
                 if button(ui, i18n::t("Previous"), Variant::GHOST) {
                     *action = Some(FindAction::Previous);
                 }
                 if button(ui, i18n::t("Next"), Variant::GHOST) {
                     *action = Some(FindAction::Next);
                 }
-                if document.find_replace {
-                    ui.separator();
-                    ui.label(RichText::new(i18n::t("Replace")).color(tokens.text_secondary));
-                    let replacement =
-                        ui.add(egui::TextEdit::singleline(&mut document.find_replacement).desired_width(180.0).hint_text(i18n::t("Replace with")));
-                    if replacement.has_focus() {
-                        focused = true;
-                    }
-                    if button(ui, i18n::t("Replace"), Variant::GHOST) {
-                        *action = Some(FindAction::Replace);
-                    }
-                    if button(ui, i18n::t("Replace All"), Variant::GHOST) {
-                        *action = Some(FindAction::ReplaceAll);
-                    }
-                }
-                if icon_text_button(ui, i18n::t("Close"), UiIcon::Close, Variant::GHOST) {
-                    *action = Some(FindAction::Close);
-                }
-                if focused {
-                    if ui.input(|input| input.key_pressed(egui::Key::Enter)) {
-                        *action = Some(if ui.input(|input| input.modifiers.shift) { FindAction::Previous } else { FindAction::Next });
-                    }
-                    if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
-                        *action = Some(FindAction::Close);
-                    }
-                }
-                if let Some(status) = &document.find_status {
-                    ui.separator();
-                    ui.label(RichText::new(status).color(tokens.text_secondary));
-                }
             });
-        });
+        }
+    }
     document.find_text_focused = focused;
 }
 
@@ -1534,6 +1749,7 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
     let mut new_page: Option<BackstagePage> = None;
     let mut focus: Option<WindowId> = None;
     let mut action: Option<DocAction> = None;
+    let mut action_path: Option<PathBuf> = None;
 
     egui::Panel::top(("pho-docs-backstage-top", &document.session_id))
         .exact_size(theme::size::TOP_BAR)
@@ -1548,18 +1764,8 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
                 ui.label(RichText::new(i18n::t("File")).strong().size(theme::font::TITLE).color(tokens.text_primary));
                 ui.label(RichText::new(&document.name).size(theme::font::LABEL).color(tokens.text_secondary));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    caption_buttons(ui, tokens);
-                    let profile = ui.add(
-                        egui::Button::new(RichText::new("PHO").size(theme::font::CAPTION).strong().color(tokens.accent_text))
-                            .fill(tokens.selected)
-                            .stroke(egui::Stroke::new(1.0, tokens.accent_border))
-                            .corner_radius(12.0)
-                            .min_size(egui::vec2(34.0, 24.0)),
-                    );
-                    profile.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::t("Local profile placeholder (no account or cloud)"))
-                    });
-                    profile.on_hover_text(i18n::t("Local profile placeholder (no account or cloud)"));
+                    office::caption_buttons(ui, tokens);
+                    office::account_placeholder(ui, tokens, "PHO", i18n::t("Local profile placeholder (no account or cloud)"));
                 });
             });
             if tokens.ribbon_accent.a() > 0 {
@@ -1577,12 +1783,13 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
     }
 
     egui::Panel::left(("pho-docs-backstage-nav", &document.session_id))
-        .exact_size(theme::size::NAV)
+        .exact_size(theme::size::BACKSTAGE_NAV)
         .resizable(false)
         .show_separator_line(true)
         .frame(egui::Frame::new().fill(tokens.chrome).inner_margin(egui::Margin::symmetric(theme::spacing::SM as i8, theme::spacing::SM as i8)))
         .show(ui, |ui| {
             ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
                 let state = CommandState::for_document(document);
                 for entry in BackstagePage::ALL {
                     let availability = backstage_availability(entry, state);
@@ -1591,7 +1798,7 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
                         Availability::Disabled(reason) => reason.to_owned(),
                         Availability::Enabled => entry.label().to_owned(),
                     };
-                    if nav_button(ui, tokens, entry.label(), icons::for_backstage(entry), entry == page, enabled, &tooltip) {
+                    if office::rail_item(ui, tokens, entry.label(), icons::for_backstage(entry), entry == page, enabled, tooltip.as_str()) {
                         new_page = Some(entry);
                     }
                 }
@@ -1609,20 +1816,22 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
     let mut options_status = document.status.clone();
     let mut ruler_change: Option<bool> = None;
     let options_ctx = ui.ctx().clone();
-    let (pinned_paths, recent_paths) = if page == BackstagePage::Recent {
+    let (pinned_paths, recent_paths) = if matches!(page, BackstagePage::Home | BackstagePage::Open | BackstagePage::Recent) {
         document.file_root.as_deref().map(|root| (state::load_pinned(root), state::load_recent(root))).unwrap_or_default()
     } else {
         (Vec::new(), Vec::new())
     };
+    let samples = local_samples();
     let snapshot_root = document.version_root().to_path_buf();
     let snapshot_doc = document.destination_path().to_path_buf();
     let snapshots = if page == BackstagePage::Info { versions::list_snapshots(&snapshot_root, &snapshot_doc) } else { Vec::new() };
 
     egui::CentralPanel::default().frame(egui::Frame::new().fill(tokens.frame)).show(ui, |ui| {
         egui::ScrollArea::vertical().id_salt(("pho-docs-backstage-scroll", &document.session_id)).auto_shrink([false, false]).show(ui, |ui| {
-        ui.add_space(theme::spacing::XXL);
-        page_card(ui, tokens, |ui| {
-        page_heading(ui, tokens, page.label());
+        egui::Frame::new().inner_margin(egui::Margin::symmetric(theme::spacing::XL as i8, 0)).show(ui, |ui| {
+        ui.add_space(theme::spacing::XL);
+        let heading = if page == BackstagePage::Home { i18n::t("New") } else { page.label() };
+        page_heading(ui, tokens, heading);
         ui.add_space(theme::spacing::SM);
         match page {
             BackstagePage::Home => {
@@ -1630,23 +1839,36 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
                     RichText::new(i18n::t("Backstage is the File view: open, save, export and see document information."))
                         .color(tokens.text_secondary),
                 );
+                ui.add_space(theme::spacing::SM);
+                render_local_template_cards(ui, tokens, samples, &mut false, &mut action_path);
+                ui.add_space(theme::spacing::SM);
+                ui.horizontal(|ui| {
+                    if icon_text_button(ui, i18n::t("Open"), UiIcon::Open, Variant::PRIMARY) {
+                        new_page = Some(BackstagePage::Open);
+                    }
+                    if icon_text_button(ui, i18n::t("Back to document"), UiIcon::Back, Variant::GHOST) {
+                        leave = true;
+                    }
+                });
                 ui.add_space(theme::spacing::MD);
-                if icon_text_button(ui, i18n::t("Back to document"), UiIcon::Back, Variant::PRIMARY) {
-                    leave = true;
+                render_backstage_chips(ui, tokens, &mut document.backstage_search, &mut document.backstage_favorites);
+                ui.add_space(theme::spacing::SM);
+                let paths = if document.backstage_favorites { &pinned_paths } else { &recent_paths };
+                if let Some(path) = render_recent_table(ui, tokens, paths, &document.backstage_search) {
+                    action = Some(DocAction::OpenPath(path));
                 }
             }
             BackstagePage::New => {
                 ui.label(
-                    RichText::new(i18n::t("Create a blank local document; Save As chooses where it is written."))
-                        .color(tokens.text_secondary),
+                    RichText::new(i18n::t(
+                        "Create a blank local document; Save As chooses where it is written. Online templates require network access and are not used.",
+                    ))
+                    .color(tokens.text_secondary),
                 );
-                ui.add_space(theme::spacing::MD);
-                if button(ui, i18n::t("Blank document"), Variant::PRIMARY) {
-                    action = Some(DocAction::NewBlank);
-                }
+                ui.add_space(theme::spacing::SM);
+                render_local_template_cards(ui, tokens, samples, &mut true, &mut action_path);
                 ui.add_space(theme::spacing::SM);
                 ui.label(RichText::new(i18n::t("Local sample gallery (bundled sample/p0 files only)")).strong().color(tokens.text_primary));
-                let samples = local_samples();
                 if samples.is_empty() {
                     ui.label(RichText::new(i18n::t("No local sample documents are available.")).color(tokens.text_secondary));
                 }
@@ -1693,30 +1915,33 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
                         }
                     }
                 });
+                ui.add_space(theme::spacing::MD);
+                ui.separator();
+                ui.add_space(theme::spacing::SM);
+                render_backstage_chips(ui, tokens, &mut document.backstage_search, &mut document.backstage_favorites);
+                ui.add_space(theme::spacing::SM);
+                let paths = if document.backstage_favorites { &pinned_paths } else { &recent_paths };
+                if let Some(path) = render_recent_table(ui, tokens, paths, &document.backstage_search) {
+                    action = Some(DocAction::OpenPath(path));
+                }
             }
             BackstagePage::Recent => {
-                ui.label(RichText::new(i18n::t("Open documents")).strong().color(tokens.text_primary));
-                for entry in menu.entries() {
-                    let label = if entry.dirty { format!("{} *", entry.title) } else { entry.title.clone() };
-                    let variant = if menu.entries().first().is_some_and(|first| first.id == entry.id) { Variant::PRIMARY } else { Variant::GHOST };
-                    if button(ui, &label, variant) {
-                        focus = Some(entry.id);
-                    }
-                }
-                for (title, paths) in [(i18n::t("Pinned"), &pinned_paths), (i18n::t("Recent"), &recent_paths)] {
-                    if paths.is_empty() {
-                        continue;
-                    }
-                    ui.add_space(theme::spacing::SM);
-                    ui.label(RichText::new(title).strong().color(tokens.text_primary));
-                    for path in paths {
-                        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("?").to_owned();
-                        let response = ui.add_enabled_ui(!document.core_crashed, |ui| button(ui, &name, Variant::GHOST));
-                        response.response.on_hover_text(path.to_string_lossy());
-                        if response.inner && !document.core_crashed {
-                            action = Some(DocAction::OpenPath(path.clone()));
+                if !menu.entries().is_empty() {
+                    ui.label(RichText::new(i18n::t("Open documents")).strong().color(tokens.text_primary));
+                    for entry in menu.entries() {
+                        let label = if entry.dirty { format!("{} *", entry.title) } else { entry.title.clone() };
+                        let variant = if entry.active { Variant::PRIMARY } else { Variant::GHOST };
+                        if button(ui, &label, variant) {
+                            focus = Some(entry.id);
                         }
                     }
+                    ui.add_space(theme::spacing::SM);
+                }
+                render_backstage_chips(ui, tokens, &mut document.backstage_search, &mut document.backstage_favorites);
+                ui.add_space(theme::spacing::SM);
+                let paths = if document.backstage_favorites { &pinned_paths } else { &recent_paths };
+                if let Some(path) = render_recent_table(ui, tokens, paths, &document.backstage_search) {
+                    action = Some(DocAction::OpenPath(path));
                 }
             }
             BackstagePage::Info => {
@@ -1873,6 +2098,9 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
         });
     });
 
+    if let Some(path) = action_path {
+        action = Some(DocAction::OpenPath(path));
+    }
     document.options_page = options_page;
     if options_status != document.status {
         document.status = options_status;
@@ -2114,67 +2342,6 @@ fn ribbon_visible(display: RibbonDisplay, collapsed: bool, pointer_over_top: boo
     }
 }
 
-fn top_search_box(ui: &mut Ui, tokens: theme::Tokens) -> bool {
-    let width = (ui.available_width() * 0.34).clamp(190.0, 340.0);
-    let frame = egui::Frame::new()
-        .fill(tokens.sunken)
-        .stroke(egui::Stroke::new(1.0, tokens.border))
-        .corner_radius(theme::radius::LG + 6.0)
-        .inner_margin(egui::Margin::symmetric(theme::spacing::MD as i8, theme::spacing::XS as i8));
-    let shown = frame.show(ui, |ui| {
-        ui.set_width(width - 2.0 * theme::spacing::MD);
-        ui.horizontal_centered(|ui| {
-            let _ = Icon::new(icons::spec(UiIcon::Search)).show(ui);
-            ui.label(RichText::new(i18n::t("Search")).size(theme::font::LABEL).color(tokens.text_secondary));
-        });
-    });
-    let rect = shown.response.rect;
-    let response = ui.interact(rect, ui.make_persistent_id("pho-docs-top-search"), egui::Sense::click());
-    let clicked = response.clicked();
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::t("Search commands (Alt+Q)")));
-    response.on_hover_text(i18n::t("Search commands (Alt+Q)"));
-    clicked
-}
-
-fn auto_save_pill(ui: &mut Ui, tokens: theme::Tokens, enabled: bool) -> bool {
-    let label = if enabled { i18n::t("AutoSave On") } else { i18n::t("AutoSave Off") };
-    let button =
-        egui::Button::new(RichText::new(label).size(theme::font::CAPTION).color(if enabled { tokens.on_success } else { tokens.text_secondary }))
-            .fill(if enabled { tokens.success } else { tokens.raised })
-            .stroke(egui::Stroke::new(1.0, if enabled { tokens.success } else { tokens.border }))
-            .corner_radius(12.0)
-            .min_size(egui::vec2(92.0, 24.0));
-    let response = ui.add(button);
-    let clicked = response.clicked();
-    response.on_hover_text(format!("{} — {}", label, i18n::t("Local recovery-draft autosave (no cloud AutoSave)")));
-    clicked
-}
-
-const CAPTION_BUTTON_ORDER: [(UiIcon, u8); 3] = [(UiIcon::Close, 2), (UiIcon::Maximize, 1), (UiIcon::Minimize, 0)];
-
-fn caption_buttons(ui: &mut Ui, _tokens: theme::Tokens) {
-    for (icon, action) in CAPTION_BUTTON_ORDER {
-        let label = match action {
-            0 => i18n::t("Minimize"),
-            1 => i18n::t("Maximize"),
-            _ => i18n::t("Close"),
-        };
-        let shown = IconButton::new(icons::spec(icon)).label(label).size(ControlSize::Sm).show(ui);
-        let clicked = shown.clicked();
-        shown.response.on_hover_text(label);
-        if clicked {
-            match action {
-                0 => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
-                1 => {
-                    let maximized = ui.input(|input| input.viewport().maximized.unwrap_or(false));
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
-                }
-                _ => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
-            }
-        }
-    }
-}
-
 fn render_options_page(
     ui: &mut Ui,
     page: &mut OptionsPage,
@@ -2207,8 +2374,21 @@ fn render_options_page(
         ui.label(RichText::new(reason).color(tokens.text_secondary));
         return;
     }
+    render_options_content(*page, ui, prefs, file_root, status, ctx, on_ruler);
+}
+
+fn render_options_content(
+    page: OptionsPage,
+    ui: &mut Ui,
+    prefs: &Arc<Mutex<UiPreferences>>,
+    file_root: Option<&Path>,
+    status: &mut Option<String>,
+    ctx: &egui::Context,
+    on_ruler: &mut dyn FnMut(bool),
+) {
+    let tokens = theme::tokens(ui);
     let current = prefs.lock().unwrap_or_else(|poison| poison.into_inner()).clone();
-    match *page {
+    match page {
         OptionsPage::General => {
             render_theme_controls(ui, prefs, file_root, status, ctx);
             ui.add_space(theme::spacing::MD);
@@ -2549,82 +2729,466 @@ fn show_word_count_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<
     None
 }
 
-fn show_font_paragraph_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction> {
-    if !document.font_paragraph_dialog {
+fn show_font_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction> {
+    if !document.font_dialog {
         return None;
     }
+    let tokens = theme::tokens(ui);
+    let font_name = document.format.font_name;
+    let bold = document.format.bold;
+    let italic = document.format.italic;
+    let underline = document.format.underline;
+    let strikeout = document.format.strikeout;
+    let subscript = document.format.subscript;
+    let superscript = document.format.superscript;
+    let text_color = document.format.text_color;
     let mut open = true;
-    let mut close_clicked = false;
-    let mut pending: Option<ToolbarAction> = None;
-    let title = i18n::t("Font and Paragraph");
-    let _ = Dialog::new(title).pad(Pad::Control).opened(Bind::bound(&mut open)).show(ui, |ui, _cx| {
-        let measuring = pho_ui::runtime::measure::active(ui.ctx());
-        let draw = |ui: &mut Ui, pending: &mut Option<ToolbarAction>, close_clicked: &mut bool| {
-            ui.label(RichText::new(i18n::t("Verified formatting controls")).strong().color(theme::tokens(ui).text_primary));
-            let ids = [
-                CommandId::FontFamily,
-                CommandId::GrowFont,
-                CommandId::ShrinkFont,
-                CommandId::Bold,
-                CommandId::Italic,
-                CommandId::Underline,
-                CommandId::Strikeout,
-                CommandId::SubScript,
-                CommandId::SuperScript,
-                CommandId::FontColor,
-                CommandId::Highlight,
-                CommandId::AlignLeft,
-                CommandId::AlignCenter,
-                CommandId::AlignRight,
-                CommandId::AlignJustify,
-                CommandId::Bullet,
-                CommandId::Numbering,
-                CommandId::IndentDecrease,
-                CommandId::IndentIncrease,
-                CommandId::HangingIndent,
-                CommandId::LineSpacing,
-                CommandId::ParagraphSpacingIncrease,
-                CommandId::ParagraphSpacingDecrease,
-                CommandId::ParagraphStyle,
-                CommandId::ClearFormatting,
-            ];
-            for chunk in ids.chunks(8) {
-                ui.horizontal(|ui| {
-                    for id in chunk {
-                        render_compact_command(document, ui, *id, pending);
+    let mut close = false;
+    let mut pending: Vec<ToolbarAction> = Vec::new();
+    let effect_reason = i18n::t("This text effect is not exposed by pinned LibreOfficeKit in this prototype.");
+    let _ = office::dialog_shell(ui, i18n::t("Font"), &mut open, 560.0, |ui| {
+        ui.spacing_mut().item_spacing.x = theme::spacing::MD;
+        ui.horizontal(|ui| {
+            let active = ui.add(egui::Button::new(RichText::new(i18n::t("Font")).size(theme::font::LABEL).color(tokens.accent_text)).frame(false));
+            let rect = active.rect;
+            ui.painter().line_segment(
+                [egui::pos2(rect.left() + 4.0, rect.bottom() - 1.0), egui::pos2(rect.right() - 4.0, rect.bottom() - 1.0)],
+                egui::Stroke::new(2.0, tokens.accent),
+            );
+            let advanced = ui.add_enabled(
+                false,
+                egui::Button::new(RichText::new(i18n::t("Advanced")).size(theme::font::LABEL).color(tokens.text_secondary)).frame(false),
+            );
+            advanced.on_hover_text(i18n::t("Advanced character spacing and typography options are not exposed by pinned LibreOfficeKit."));
+        });
+        ui.separator();
+        ui.add_space(theme::spacing::SM);
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(180.0);
+                ui.label(RichText::new(i18n::t("Font:")).strong().color(tokens.text_primary));
+                ui.add_space(theme::spacing::XS);
+                egui::ScrollArea::vertical().id_salt("pho-docs-font-family-list").max_height(170.0).auto_shrink([false, false]).show(ui, |ui| {
+                    for font in FONT_FAMILIES {
+                        if office::choice_button(ui, tokens, font, font_name == font, true, 164.0) {
+                            pending.push(ToolbarAction::FontName(font));
+                        }
                     }
                 });
-            }
-            ui.separator();
-            ui.label(
-                RichText::new(i18n::t(
-                    "Absolute font size, first-line/right indent, separate before/after paragraph spacing and At least line spacing stay disabled with blockers in pinned LibreOfficeKit. Styles creation/modification is not offered (P4c1 probe showed no non-interactive effect).",
-                ))
-                .color(theme::tokens(ui).text_secondary),
-            );
-            ui.add_space(theme::spacing::MD);
-            if button(ui, i18n::t("Close"), Variant::PRIMARY) {
-                *close_clicked = true;
-            }
-        };
-        if measuring {
-            ui.push_id("measuring", |ui| {
-                let mut ignored = None;
-                let mut ignored_close = false;
-                draw(ui, &mut ignored, &mut ignored_close);
             });
-        } else {
-            draw(ui, &mut pending, &mut close_clicked);
-        }
-        let _ = ui.allocate_space(egui::vec2(1.0, theme::spacing::MD));
+            ui.vertical(|ui| {
+                ui.set_width(150.0);
+                ui.label(RichText::new(i18n::t("Font style:")).strong().color(tokens.text_primary));
+                ui.add_space(theme::spacing::XS);
+                for (label, want_bold, want_italic) in [
+                    (i18n::t("Regular"), false, false),
+                    (i18n::t("Italic"), false, true),
+                    (i18n::t("Bold"), true, false),
+                    (i18n::t("Bold Italic"), true, true),
+                ] {
+                    let selected = bold == want_bold && italic == want_italic;
+                    if office::choice_button(ui, tokens, label, selected, true, 134.0) && !selected {
+                        if bold != want_bold {
+                            pending.push(ToolbarAction::Bold);
+                        }
+                        if italic != want_italic {
+                            pending.push(ToolbarAction::Italic);
+                        }
+                    }
+                }
+            });
+            ui.vertical(|ui| {
+                ui.set_width(120.0);
+                ui.label(RichText::new(i18n::t("Size:")).strong().color(tokens.text_primary));
+                ui.add_space(theme::spacing::XS);
+                let size_blocked = ui.add_enabled(
+                    false,
+                    egui::Button::new(RichText::new(i18n::t("12 pt (Grow/Shrink only)")).size(theme::font::LABEL).color(tokens.text_secondary))
+                        .min_size(egui::vec2(110.0, 24.0)),
+                );
+                size_blocked.on_hover_text(i18n::t("Absolute font sizes are unavailable with pinned LibreOfficeKit; use Grow Font and Shrink Font."));
+            });
+        });
+        ui.add_space(theme::spacing::SM);
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label(RichText::new(i18n::t("Font color:")).strong().color(tokens.text_primary));
+                egui::ComboBox::from_id_salt("pho-docs-font-color").selected_text(text_color).show_ui(ui, |ui| {
+                    for (label, value) in TEXT_COLORS {
+                        if ui.selectable_label(text_color == label, label).clicked() && text_color != label {
+                            pending.push(ToolbarAction::FontColor(label, value));
+                        }
+                    }
+                });
+            });
+            ui.vertical(|ui| {
+                ui.label(RichText::new(i18n::t("Underline style:")).strong().color(tokens.text_primary));
+                let selected = if underline { i18n::t("Single") } else { i18n::t("None") };
+                egui::ComboBox::from_id_salt("pho-docs-font-underline").selected_text(selected).show_ui(ui, |ui| {
+                    for (label, value) in [(i18n::t("None"), false), (i18n::t("Single"), true)] {
+                        if ui.selectable_label(underline == value, label).clicked() && underline != value {
+                            pending.push(ToolbarAction::Underline);
+                        }
+                    }
+                });
+            });
+        });
+        ui.add_space(theme::spacing::SM);
+        ui.separator();
+        ui.add_space(theme::spacing::XS);
+        ui.label(RichText::new(i18n::t("Effects")).strong().color(tokens.text_primary));
+        let effect_box = |ui: &mut Ui, label: &'static str, checked: bool, enabled: bool, id_salt: &'static str| -> bool {
+            let shown =
+                ui.add_enabled_ui(enabled, |ui| pho_ui::choice::Checkbox::new(Bind::given(checked)).label(i18n::t(label)).id_salt(id_salt).show(ui));
+            if !enabled {
+                shown.response.on_hover_text(effect_reason);
+            }
+            let next = shown.inner.value().copied().unwrap_or(checked);
+            enabled && next != checked
+        };
+        egui::Grid::new("pho-docs-font-effects").num_columns(3).spacing([18.0, 4.0]).show(ui, |ui| {
+            if effect_box(ui, "Strikethrough", strikeout, true, "pho-docs-font-strike") {
+                pending.push(ToolbarAction::Strikeout);
+            }
+            let _ = effect_box(ui, "Shadow", false, false, "pho-docs-font-shadow");
+            let _ = effect_box(ui, "Small caps", false, false, "pho-docs-font-smallcaps");
+            ui.end_row();
+            let _ = effect_box(ui, "Double strikethrough", false, false, "pho-docs-font-double-strike");
+            let _ = effect_box(ui, "Outline", false, false, "pho-docs-font-outline");
+            let _ = effect_box(ui, "All caps", false, false, "pho-docs-font-allcaps");
+            ui.end_row();
+            if effect_box(ui, "Superscript", superscript, true, "pho-docs-font-super") {
+                pending.push(ToolbarAction::SuperScript);
+            }
+            let _ = effect_box(ui, "Emboss", false, false, "pho-docs-font-emboss");
+            let _ = effect_box(ui, "Hidden", false, false, "pho-docs-font-hidden");
+            ui.end_row();
+            if effect_box(ui, "Subscript", subscript, true, "pho-docs-font-sub") {
+                pending.push(ToolbarAction::SubScript);
+            }
+            let _ = effect_box(ui, "Engrave", false, false, "pho-docs-font-engrave");
+            ui.end_row();
+        });
+        ui.add_space(theme::spacing::SM);
+        ui.label(RichText::new(i18n::t("Preview")).strong().color(tokens.text_primary));
+        egui::Frame::new()
+            .fill(tokens.sunken)
+            .stroke(egui::Stroke::new(1.0, tokens.border))
+            .corner_radius(theme::radius::SM)
+            .inner_margin(egui::Margin::same(theme::spacing::SM as i8))
+            .show(ui, |ui| {
+                ui.centered_and_justified(|ui| {
+                    ui.label(
+                        RichText::new(i18n::tf("Preview: {font}", &[("font", font_name)]))
+                            .strong()
+                            .size(theme::font::TITLE)
+                            .color(tokens.text_primary),
+                    );
+                });
+            });
+        ui.add_space(theme::spacing::SM);
+        ui.horizontal(|ui| {
+            let set_default =
+                ui.add_enabled_ui(false, |ui| Button::new(i18n::t("Set As Default")).variant(Variant::GHOST).size(ControlSize::Sm).show(ui));
+            set_default.response.on_hover_text(i18n::t("Changing the document default font is not implemented in this prototype."));
+            let text_effects =
+                ui.add_enabled_ui(false, |ui| Button::new(i18n::t("Text Effects...")).variant(Variant::GHOST).size(ControlSize::Sm).show(ui));
+            text_effects.response.on_hover_text(effect_reason);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let done = Button::new(i18n::t("Close")).variant(Variant::PRIMARY).size(ControlSize::Sm).show(ui);
+                if done.clicked() {
+                    close = true;
+                }
+            });
+        });
     });
-    if close_clicked || !open {
-        document.font_paragraph_dialog = false;
+    if close || !open {
+        document.font_dialog = false;
+    }
+    for action in pending {
+        if let Some(close_doc) = apply_toolbar_action(document, action, ui.ctx()) {
+            return Some(close_doc);
+        }
+    }
+    None
+}
+
+fn show_paragraph_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction> {
+    if !document.paragraph_dialog {
+        return None;
+    }
+    let tokens = theme::tokens(ui);
+    let alignment = document.format.alignment;
+    let line_spacing = document.format.line_spacing;
+    let mut open = true;
+    let mut close = false;
+    let mut pending: Option<ToolbarAction> = None;
+    let _ = office::dialog_shell(ui, i18n::t("Paragraph"), &mut open, 560.0, |ui| {
+        ui.spacing_mut().item_spacing.x = theme::spacing::MD;
+        ui.horizontal(|ui| {
+            let active = ui.add(
+                egui::Button::new(RichText::new(i18n::t("Indents and Spacing")).size(theme::font::LABEL).color(tokens.accent_text)).frame(false),
+            );
+            let rect = active.rect;
+            ui.painter().line_segment(
+                [egui::pos2(rect.left() + 4.0, rect.bottom() - 1.0), egui::pos2(rect.right() - 4.0, rect.bottom() - 1.0)],
+                egui::Stroke::new(2.0, tokens.accent),
+            );
+            let breaks = ui.add_enabled(
+                false,
+                egui::Button::new(RichText::new(i18n::t("Line and Page Breaks")).size(theme::font::LABEL).color(tokens.text_secondary)).frame(false),
+            );
+            breaks.on_hover_text(i18n::t("Line and page break flags are not exposed by pinned LibreOfficeKit."));
+        });
+        ui.separator();
+        ui.add_space(theme::spacing::SM);
+        ui.label(RichText::new(i18n::t("General")).strong().color(tokens.text_primary));
+        ui.add_space(theme::spacing::XS);
+        ui.label(RichText::new(i18n::t("Alignment:")).color(tokens.text_primary));
+        ui.horizontal(|ui| {
+            for (label, value) in [
+                (i18n::t("Left"), Alignment::Left),
+                (i18n::t("Center"), Alignment::Center),
+                (i18n::t("Right"), Alignment::Right),
+                (i18n::t("Justify"), Alignment::Justify),
+            ] {
+                if office::choice_button(ui, tokens, label, alignment == value, true, 92.0) && alignment != value {
+                    pending = Some(ToolbarAction::Align(value));
+                }
+            }
+        });
+        ui.add_space(theme::spacing::SM);
+        ui.label(RichText::new(i18n::t("Indentation")).strong().color(tokens.text_primary));
+        ui.label(
+            RichText::new(i18n::t(
+                "Absolute left/right and first-line indent fields are unavailable with pinned LibreOfficeKit; use the supported indent actions:",
+            ))
+            .color(tokens.text_secondary),
+        );
+        ui.horizontal(|ui| {
+            if Button::new(i18n::t("Decrease Indent"))
+                .icon(icons::spec(UiIcon::IndentDecrease))
+                .variant(Variant::GHOST)
+                .size(ControlSize::Sm)
+                .show(ui)
+                .clicked()
+            {
+                pending = Some(ToolbarAction::IndentDecrease);
+            }
+            if Button::new(i18n::t("Increase Indent"))
+                .icon(icons::spec(UiIcon::IndentIncrease))
+                .variant(Variant::GHOST)
+                .size(ControlSize::Sm)
+                .show(ui)
+                .clicked()
+            {
+                pending = Some(ToolbarAction::IndentIncrease);
+            }
+            if Button::new(i18n::t("Hanging Indent"))
+                .icon(icons::spec(UiIcon::HangingIndent))
+                .variant(Variant::GHOST)
+                .size(ControlSize::Sm)
+                .show(ui)
+                .clicked()
+            {
+                pending = Some(ToolbarAction::HangingIndent);
+            }
+        });
+        ui.add_space(theme::spacing::SM);
+        ui.label(RichText::new(i18n::t("Spacing")).strong().color(tokens.text_primary));
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(i18n::t("Line spacing:")).color(tokens.text_primary));
+            egui::ComboBox::from_id_salt("pho-docs-paragraph-line-spacing").selected_text(line_spacing.label()).show_ui(ui, |ui| {
+                for spacing in LineSpacing::ALL {
+                    if ui.selectable_label(line_spacing == spacing, spacing.label()).clicked() && line_spacing != spacing {
+                        pending = Some(ToolbarAction::LineSpacing(spacing));
+                    }
+                }
+            });
+        });
+        ui.label(
+            RichText::new(i18n::t(
+                "Exact before/after paragraph fields and At least line spacing are unavailable; use the local paragraph spacing actions:",
+            ))
+            .color(tokens.text_secondary),
+        );
+        ui.horizontal(|ui| {
+            if Button::new(i18n::t("Decrease paragraph spacing"))
+                .icon(icons::spec(UiIcon::SpacingDecrease))
+                .variant(Variant::GHOST)
+                .size(ControlSize::Sm)
+                .show(ui)
+                .clicked()
+            {
+                pending = Some(ToolbarAction::ParagraphSpacingDecrease);
+            }
+            if Button::new(i18n::t("Increase paragraph spacing"))
+                .icon(icons::spec(UiIcon::SpacingIncrease))
+                .variant(Variant::GHOST)
+                .size(ControlSize::Sm)
+                .show(ui)
+                .clicked()
+            {
+                pending = Some(ToolbarAction::ParagraphSpacingIncrease);
+            }
+        });
+        ui.add_space(theme::spacing::MD);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(i18n::tf("Preview line spacing: {value}", &[("value", line_spacing.label())])).color(tokens.text_secondary));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let done = Button::new(i18n::t("Close")).variant(Variant::PRIMARY).size(ControlSize::Sm).show(ui);
+                if done.clicked() {
+                    close = true;
+                }
+            });
+        });
+    });
+    if close || !open {
+        document.paragraph_dialog = false;
     }
     if let Some(action) = pending
-        && let Some(close) = apply_toolbar_action(document, action, ui.ctx())
+        && let Some(close_doc) = apply_toolbar_action(document, action, ui.ctx())
     {
-        return Some(close);
+        return Some(close_doc);
+    }
+    None
+}
+
+fn show_options_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction> {
+    if !document.options_dialog {
+        return None;
+    }
+    let prefs = Arc::clone(&document.prefs);
+    let root = document.file_root.clone();
+    let ctx = ui.ctx().clone();
+    let mut page = document.options_page;
+    let mut status = document.status.clone();
+    let mut open = true;
+    let selected = OptionsPage::ALL.iter().position(|entry| *entry == page).unwrap_or(0);
+    let nav: Vec<(&str, bool)> = OptionsPage::ALL.iter().map(|entry| (entry.label(), true)).collect();
+    let mut pending_page = selected;
+    let closed = office::options_dialog(
+        ui,
+        i18n::t("Options"),
+        &mut open,
+        &nav,
+        selected,
+        &mut |index| {
+            pending_page = index;
+            index
+        },
+        |ui| {
+            if let Some(message) = &status {
+                ui.label(RichText::new(message).color(theme::tokens(ui).text_secondary));
+            }
+            if let Some(reason) = page.disabled_reason() {
+                ui.label(RichText::new(reason).color(theme::tokens(ui).text_secondary));
+            } else {
+                let mut no_ruler = |_value: bool| {};
+                render_options_content(page, ui, &prefs, root.as_deref(), &mut status, &ctx, &mut no_ruler);
+            }
+        },
+    );
+    if let Some(entry) = OptionsPage::ALL.get(pending_page) {
+        page = *entry;
+        document.options_page = page;
+    }
+    document.status = status;
+    if closed || !open {
+        document.options_dialog = false;
+    }
+    ui.ctx().request_repaint();
+    None
+}
+
+fn show_replace_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction> {
+    if !document.replace_dialog {
+        return None;
+    }
+    let tokens = theme::tokens(ui);
+    let mut open = true;
+    let mut close = false;
+    let mut action: Option<FindAction> = None;
+    let mut switch_to_find = false;
+    let _ = office::dialog_shell(ui, i18n::t("Find and Replace"), &mut open, 560.0, |ui| {
+        ui.spacing_mut().item_spacing.x = theme::spacing::MD;
+        ui.horizontal(|ui| {
+            if ui.add(egui::Button::new(RichText::new(i18n::t("Find")).size(theme::font::LABEL).color(tokens.text_primary)).frame(false)).clicked() {
+                switch_to_find = true;
+            }
+            let active = ui.add(egui::Button::new(RichText::new(i18n::t("Replace")).size(theme::font::LABEL).color(tokens.accent_text)).frame(false));
+            let rect = active.rect;
+            ui.painter().line_segment(
+                [egui::pos2(rect.left() + 4.0, rect.bottom() - 1.0), egui::pos2(rect.right() - 4.0, rect.bottom() - 1.0)],
+                egui::Stroke::new(2.0, tokens.accent),
+            );
+            let goto = ui.add_enabled(
+                false,
+                egui::Button::new(RichText::new(i18n::t("Go To")).size(theme::font::LABEL).color(tokens.text_secondary)).frame(false),
+            );
+            goto.on_hover_text(i18n::t("Go To is unavailable: pinned LibreOfficeKit's GoToPage command had no non-interactive document effect."));
+        });
+        ui.separator();
+        ui.add_space(theme::spacing::SM);
+        ui.label(RichText::new(i18n::t("Find what")).size(theme::font::LABEL).color(tokens.text_primary));
+        let query = ui.add(egui::TextEdit::singleline(&mut document.find_query).desired_width(f32::INFINITY).hint_text(i18n::t("Find text")));
+        if document.find_focus_query {
+            query.request_focus();
+            document.find_focus_query = false;
+        }
+        let query_focused = query.has_focus();
+        ui.add_space(theme::spacing::SM);
+        ui.label(RichText::new(i18n::t("Replace with")).size(theme::font::LABEL).color(tokens.text_primary));
+        let replacement =
+            ui.add(egui::TextEdit::singleline(&mut document.find_replacement).desired_width(f32::INFINITY).hint_text(i18n::t("Replace with")));
+        let replacement_focused = replacement.has_focus();
+        if query_focused && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+            action = Some(FindAction::Next);
+        } else if replacement_focused && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+            action = Some(FindAction::Replace);
+        }
+        if let Some(status) = &document.find_status {
+            ui.add_space(theme::spacing::XS);
+            ui.label(RichText::new(status).strong().color(tokens.text_primary));
+        }
+        ui.add_space(theme::spacing::MD);
+        ui.horizontal(|ui| {
+            let more = ui.add_enabled(
+                false,
+                egui::Button::new(RichText::new(i18n::t("More >>")).size(theme::font::LABEL).color(tokens.text_secondary)).frame(false),
+            );
+            more.on_hover_text(i18n::t("Advanced search options (match case, whole words, wildcards) are not available in this prototype."));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if Button::new(i18n::t("Cancel")).variant(Variant::GHOST).size(ControlSize::Sm).show(ui).clicked() {
+                    close = true;
+                }
+                if Button::new(i18n::t("Find Next")).variant(Variant::GHOST).size(ControlSize::Sm).show(ui).clicked() {
+                    action = Some(FindAction::Next);
+                }
+                if Button::new(i18n::t("Replace All")).variant(Variant::GHOST).size(ControlSize::Sm).show(ui).clicked() {
+                    action = Some(FindAction::ReplaceAll);
+                }
+                if Button::new(i18n::t("Replace")).variant(Variant::GHOST).size(ControlSize::Sm).show(ui).clicked() {
+                    action = Some(FindAction::Replace);
+                }
+            });
+        });
+    });
+    if switch_to_find {
+        document.replace_dialog = false;
+        document.find_replace = false;
+        document.find_open = true;
+        document.find_pane_tab = FindPaneTab::Results;
+        document.find_focus_query = true;
+        document.find_status = None;
+    } else if close || !open {
+        document.close_find();
+    } else if let Some(action) = action {
+        apply_find_action(document, action);
+        ui.ctx().request_repaint();
+        if matches!(action, FindAction::Close) {
+            document.close_find();
+        }
     }
     None
 }
@@ -2682,7 +3246,16 @@ fn show_overlays(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction
     if let Some(close) = show_word_count_dialog(document, ui) {
         return Some(close);
     }
-    if let Some(close) = show_font_paragraph_dialog(document, ui) {
+    if let Some(close) = show_options_dialog(document, ui) {
+        return Some(close);
+    }
+    if let Some(close) = show_replace_dialog(document, ui) {
+        return Some(close);
+    }
+    if let Some(close) = show_font_dialog(document, ui) {
+        return Some(close);
+    }
+    if let Some(close) = show_paragraph_dialog(document, ui) {
         return Some(close);
     }
     if let Some(notice) = document.dialog.clone() {
@@ -2856,8 +3429,12 @@ fn apply_toolbar_action(document: &mut DocumentWindow, action: ToolbarAction, ct
             document.word_count_dialog = true;
             ctx.request_repaint();
         }
-        ToolbarAction::OpenFontParagraph => {
-            document.font_paragraph_dialog = true;
+        ToolbarAction::OpenFontDialog => {
+            document.font_dialog = true;
+            ctx.request_repaint();
+        }
+        ToolbarAction::OpenParagraphDialog => {
+            document.paragraph_dialog = true;
             ctx.request_repaint();
         }
     }
@@ -3001,7 +3578,8 @@ fn toolbar_action_for_command(id: CommandId) -> Option<ToolbarAction> {
         CommandId::OutlineView => ToolbarAction::ToggleOutlineView,
         CommandId::DraftView => ToolbarAction::ToggleDraftView,
         CommandId::WordCountDialog => ToolbarAction::OpenWordCount,
-        CommandId::FontParagraphDialog => ToolbarAction::OpenFontParagraph,
+        CommandId::FontDialog => ToolbarAction::OpenFontDialog,
+        CommandId::ParagraphDialog => ToolbarAction::OpenParagraphDialog,
         CommandId::ZoomOut => ToolbarAction::ZoomOut,
         CommandId::ZoomIn => ToolbarAction::ZoomIn,
         CommandId::ZoomReset => ToolbarAction::ZoomReset,
@@ -3172,17 +3750,50 @@ fn render_disabled_placeholder(ui: &mut Ui, label: &'static str, icon: UiIcon, t
     let _ = tokens;
 }
 
+fn render_horizontal_command(document: &DocumentWindow, ui: &mut Ui, id: CommandId, action: &mut Option<ToolbarAction>) {
+    let state = CommandState::for_document(document);
+    let availability = command_availability(id, state);
+    let enabled = matches!(availability, Availability::Enabled);
+    let tooltip = command_tooltip(id, state);
+    let active = command_active(document, id);
+    let label = i18n::t(command_spec(id).label);
+    let icon = icons::for_command(id);
+    let variant = if active { Variant::PRIMARY } else { Variant::GHOST };
+    let shown = ui.add_enabled_ui(enabled, |ui| Button::new(label).icon(icons::spec(icon)).variant(variant).size(ControlSize::Sm).show(ui));
+    shown.response.on_hover_text(tooltip);
+    if shown.inner.clicked()
+        && enabled
+        && let Some(command) = toolbar_action_for_command(id)
+    {
+        *action = Some(command);
+    }
+}
+
 fn render_style_gallery(document: &DocumentWindow, ui: &mut Ui, action: &mut Option<ToolbarAction>) {
     let tokens = theme::tokens(ui);
     let state = CommandState::for_document(document);
-    let enabled = matches!(command_availability(CommandId::ParagraphStyle, state), Availability::Enabled);
+    let style_enabled = matches!(command_availability(CommandId::ParagraphStyle, state), Availability::Enabled);
+    let no_spacing_reason = i18n::t("The No Spacing paragraph style is not available in the pinned LibreOfficeKit style set.");
+    let entries: [(&'static str, Option<ParagraphStyle>, f32); 6] = [
+        ("Normal", Some(ParagraphStyle::Normal), theme::font::LABEL),
+        ("No Spacing", None, theme::font::LABEL),
+        ("Heading 1", Some(ParagraphStyle::Heading1), theme::font::TITLE),
+        ("Heading 2", Some(ParagraphStyle::Heading2), theme::font::TITLE),
+        ("Title", Some(ParagraphStyle::Title), theme::font::HEADING),
+        ("Subtitle", Some(ParagraphStyle::Subtitle), theme::font::TITLE),
+    ];
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
-        for style in ParagraphStyle::ALL {
-            let active = document.format.style == style;
-            let (rect, response) = ui.allocate_exact_size(egui::vec2(64.0, 42.0), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
-            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, style.label()));
-            if response.clicked() && enabled {
+        for (label, style, font_size) in entries {
+            let enabled = style.is_some() && style_enabled;
+            let active = style.is_some_and(|style| document.format.style == style);
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(68.0, 42.0), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
+            let display = style.map_or_else(|| i18n::t(label), ParagraphStyle::label);
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, display));
+            if response.clicked()
+                && enabled
+                && let Some(style) = style
+            {
                 *action = Some(ToolbarAction::Style(style));
             }
             let fill = if !enabled {
@@ -3202,23 +3813,32 @@ fn render_style_gallery(document: &DocumentWindow, ui: &mut Ui, action: &mut Opt
             ui.painter().rect_filled(rect, theme::radius::SM, fill);
             ui.painter().rect_stroke(rect, theme::radius::SM, egui::Stroke::new(if active { 1.5 } else { 1.0 }, stroke), egui::StrokeKind::Inside);
             let text_color = if enabled { tokens.text_primary } else { tokens.text_secondary };
-            ui.painter().text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                style.label(),
-                egui::FontId::proportional(theme::font::CAPTION),
-                text_color,
-            );
-            response.on_hover_text(command_tooltip(CommandId::ParagraphStyle, state));
+            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, display, egui::FontId::proportional(font_size), text_color);
+            if style.is_some() {
+                response.on_hover_text(command_tooltip(CommandId::ParagraphStyle, state));
+            } else {
+                response.on_hover_text(no_spacing_reason);
+            }
         }
-        render_compact_command(document, ui, CommandId::ToggleStylesPane, action);
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(22.0, 42.0), egui::Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::t("More styles")));
+        let clicked = response.clicked();
+        response.on_hover_text(i18n::t("More styles (opens the Styles pane)"));
+        ui.painter().rect_filled(rect, theme::radius::SM, tokens.raised);
+        ui.painter().rect_stroke(rect, theme::radius::SM, egui::Stroke::new(1.0, tokens.border), egui::StrokeKind::Inside);
+        let c = rect.center();
+        let stroke = egui::Stroke::new(1.5, tokens.text_secondary);
+        ui.painter().line_segment([egui::pos2(c.x - 4.0, c.y - 2.0), egui::pos2(c.x, c.y + 2.0)], stroke);
+        ui.painter().line_segment([egui::pos2(c.x, c.y + 2.0), egui::pos2(c.x + 4.0, c.y - 2.0)], stroke);
+        if clicked {
+            *action = Some(ToolbarAction::ToggleStylesPane);
+        }
     });
 }
 
 fn render_clipboard_group(document: &DocumentWindow, ui: &mut Ui, group: &crate::commands::RibbonGroup, action: &mut Option<ToolbarAction>) {
     let tokens = theme::tokens(ui);
-    ui.vertical(|ui| {
-        ui.set_min_height((theme::size::RIBBON - 12.0).max(24.0));
+    office::ribbon_group(ui, tokens, i18n::t(group.label), |ui| {
         ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
@@ -3226,35 +3846,33 @@ fn render_clipboard_group(document: &DocumentWindow, ui: &mut Ui, group: &crate:
                 render_stacked_command(document, ui, *paste, action);
             }
             ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
-                for chunk in group.commands.iter().skip(1).collect::<Vec<_>>().chunks(2) {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
-                        for command in chunk {
-                            render_compact_command(document, ui, **command, action);
-                        }
-                    });
+                ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, 2.0);
+                for command in group.commands.iter().skip(1) {
+                    render_horizontal_command(document, ui, *command, action);
                 }
             });
-        });
-        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-            ui.label(RichText::new(i18n::t(group.label)).size(theme::font::CAPTION).color(tokens.text_secondary));
         });
     });
 }
 
-fn render_ribbon_group(document: &DocumentWindow, ui: &mut Ui, group: &crate::commands::RibbonGroup, action: &mut Option<ToolbarAction>) {
+fn render_ribbon_group(document: &mut DocumentWindow, ui: &mut Ui, group: &crate::commands::RibbonGroup, action: &mut Option<ToolbarAction>) {
     if group.tab == RibbonTab::Home && group.label == "Clipboard" {
         render_clipboard_group(document, ui, group, action);
         return;
     }
     if group.tab == RibbonTab::Home && group.label == "Styles" {
         let tokens = theme::tokens(ui);
-        ui.vertical(|ui| {
-            ui.set_min_height((theme::size::RIBBON - 12.0).max(24.0));
-            render_style_gallery(document, ui, action);
-            ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                ui.label(RichText::new(i18n::t(group.label)).size(theme::font::CAPTION).color(tokens.text_secondary));
+        office::ribbon_group(ui, tokens, i18n::t(group.label), |ui| render_style_gallery(document, ui, action));
+        return;
+    }
+    if group.tab == RibbonTab::Home && group.label == "Editing" {
+        let tokens = theme::tokens(ui);
+        office::ribbon_group(ui, tokens, i18n::t(group.label), |ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, 2.0);
+                for command in group.commands {
+                    render_horizontal_command(document, ui, *command, action);
+                }
             });
         });
         return;
@@ -3263,81 +3881,101 @@ fn render_ribbon_group(document: &DocumentWindow, ui: &mut Ui, group: &crate::co
     let commands = group.commands;
     let combos: Vec<CommandId> = commands.iter().copied().filter(|id| is_combo_command(*id)).collect();
     let mut icons: Vec<CommandId> = commands.iter().copied().filter(|id| !is_combo_command(*id)).collect();
-    ui.vertical(|ui| {
-        ui.set_min_height((theme::size::RIBBON - 12.0).max(24.0));
-        ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
-        if combos.is_empty() && commands.len() <= 4 {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
-                for command in commands {
-                    render_stacked_command(document, ui, *command, action);
-                }
-            });
-        } else if !combos.is_empty() {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
-                for command in &combos {
-                    render_combo_control(document, ui, *command, action);
-                }
-                let take = icons.len().min(3);
-                for command in icons.drain(..take) {
-                    render_compact_command(document, ui, command, action);
-                }
-            });
-            if !icons.is_empty() {
+    let is_font = group.tab == RibbonTab::Home && group.label == "Font";
+    let is_paragraph = group.tab == RibbonTab::Home && group.label == "Paragraph";
+    let launcher = if is_font {
+        Some(("▾", i18n::t("Font dialog launcher")))
+    } else if is_paragraph {
+        Some(("▾", i18n::t("Paragraph dialog launcher")))
+    } else {
+        None
+    };
+    let launcher_clicked = office::ribbon_group_with_launcher(
+        ui,
+        tokens,
+        i18n::t(group.label),
+        |ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
+            if combos.is_empty() && commands.len() <= 4 {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
-                    for command in icons.drain(..) {
+                    for command in commands {
+                        render_stacked_command(document, ui, *command, action);
+                    }
+                });
+            } else if !combos.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
+                    for command in &combos {
+                        render_combo_control(document, ui, *command, action);
+                    }
+                    let take = icons.len().min(2);
+                    for command in icons.drain(..take) {
                         render_compact_command(document, ui, command, action);
                     }
                 });
-            }
-        } else if icons.len() <= 8 {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
-                for command in icons {
-                    render_compact_command(document, ui, command, action);
+                if !icons.is_empty() {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
+                        for command in icons.drain(..) {
+                            render_compact_command(document, ui, command, action);
+                        }
+                    });
                 }
-            });
-        } else {
-            let mid = icons.len() / 2;
-            for chunk in [&icons[..mid], &icons[mid..]] {
+            } else if icons.len() <= 8 {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
-                    for command in chunk {
-                        render_compact_command(document, ui, *command, action);
+                    for command in icons {
+                        render_compact_command(document, ui, command, action);
                     }
                 });
+            } else {
+                let mid = icons.len() / 2;
+                for chunk in [&icons[..mid], &icons[mid..]] {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
+                        for command in chunk {
+                            render_compact_command(document, ui, *command, action);
+                        }
+                    });
+                }
             }
+        },
+        launcher,
+    );
+    if launcher_clicked {
+        if is_font {
+            *action = Some(ToolbarAction::OpenFontDialog);
+        } else if is_paragraph {
+            *action = Some(ToolbarAction::OpenParagraphDialog);
         }
-        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-            ui.label(RichText::new(i18n::t(group.label)).size(theme::font::CAPTION).color(tokens.text_secondary));
-        });
-    });
+    }
 }
 
 fn render_home_extra_groups(ui: &mut Ui) {
     let tokens = theme::tokens(ui);
     let definitions = [
         ("Voice", "Dictate", UiIcon::Dictate, "Local dictation is not implemented in this prototype; network dictation is out of scope for v1."),
-        ("Add-ins", "Add-ins", UiIcon::AddIns, "Add-ins are disabled in this local-first v1 prototype."),
+        (
+            "Sensitivity",
+            "Sensitivity",
+            UiIcon::Info,
+            "Sensitivity labels require cloud/tenant services, which are out of scope for this local-first v1.",
+        ),
         (
             "Editor",
             "Editor",
             UiIcon::Editor,
             "Editor suggestions require a local proofing backend and are unavailable offline; no cloud editor is used.",
         ),
+        ("Add-ins", "Add-ins", UiIcon::AddIns, "Add-ins are disabled in this local-first v1 prototype."),
     ];
     for (group, label, icon, reason) in definitions {
         ui.add_space(theme::spacing::MD);
         ui.separator();
         ui.add_space(theme::spacing::MD);
-        ui.vertical(|ui| {
-            ui.set_min_height((theme::size::RIBBON - 12.0).max(24.0));
+        office::ribbon_group(ui, tokens, i18n::t(group), |ui| {
             render_disabled_placeholder(ui, label, icon, i18n::t(reason));
-            ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                ui.label(RichText::new(i18n::t(group)).size(theme::font::CAPTION).color(tokens.text_secondary));
-            });
         });
     }
 }
@@ -3351,53 +3989,41 @@ fn render_ribbon(
 ) -> Option<RibbonDisplay> {
     let tokens = theme::tokens(ui);
     let mut chosen = None;
-    egui::Frame::new()
-        .fill(tokens.ribbon)
-        .stroke(egui::Stroke::new(1.0, tokens.border))
-        .corner_radius(theme::radius::LG)
-        .inner_margin(egui::Margin::symmetric(theme::spacing::SM as i8, theme::spacing::XS as i8))
-        .show(ui, |ui| {
-            if tokens.ribbon_accent.a() > 0 {
-                let rect = ui.max_rect();
-                ui.painter().rect_filled(
-                    egui::Rect::from_min_max(egui::pos2(rect.left(), rect.top()), egui::pos2(rect.right(), rect.top() + 3.0)),
-                    0.0,
-                    tokens.ribbon_accent,
-                );
-                ui.add_space(3.0);
-            }
-            ui.horizontal(|ui| {
-                let content_height = (theme::size::RIBBON - 20.0).max(48.0);
-                ui.allocate_ui_with_layout(
-                    egui::vec2((ui.available_width() - 38.0).max(120.0), content_height),
-                    Layout::left_to_right(Align::Min),
-                    |ui| {
-                        egui::ScrollArea::horizontal().id_salt(("pho-docs-ribbon-scroll", &document.session_id)).auto_shrink([false, false]).show(
-                            ui,
-                            |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-                                    for (index, group) in ribbon_groups(tab).enumerate() {
-                                        if index > 0 {
-                                            ui.add_space(theme::spacing::MD);
-                                            ui.separator();
-                                            ui.add_space(theme::spacing::MD);
-                                        }
-                                        render_ribbon_group(document, ui, group, action);
+    office::ribbon_surface(ui, tokens, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+            let content_height = (theme::size::RIBBON - 8.0).max(48.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2((ui.available_width() - 30.0).max(120.0), content_height),
+                Layout::left_to_right(Align::Min),
+                |ui| {
+                    egui::ScrollArea::horizontal()
+                        .id_salt(("pho-docs-ribbon-scroll", &document.session_id))
+                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                                for (index, group) in ribbon_groups(tab).enumerate() {
+                                    if index > 0 {
+                                        ui.add_space(theme::spacing::MD);
+                                        ui.separator();
+                                        ui.add_space(theme::spacing::MD);
                                     }
-                                    if tab == RibbonTab::Home {
-                                        render_home_extra_groups(ui);
-                                    }
-                                });
-                            },
-                        );
-                    },
-                );
-                ui.with_layout(Layout::right_to_left(Align::Max), |ui| {
-                    chosen = ribbon_display_menu(ui, tokens, display);
-                });
+                                    render_ribbon_group(document, ui, group, action);
+                                }
+                                if tab == RibbonTab::Home {
+                                    render_home_extra_groups(ui);
+                                }
+                            });
+                        });
+                },
+            );
+            ui.with_layout(Layout::right_to_left(Align::Max), |ui| {
+                chosen = ribbon_display_menu(ui, tokens, display);
             });
         });
+    });
     chosen
 }
 
@@ -4324,14 +4950,6 @@ fn page_card(ui: &mut Ui, tokens: theme::Tokens, add: impl FnOnce(&mut Ui)) {
 
 fn page_heading(ui: &mut Ui, tokens: theme::Tokens, text: &str) {
     ui.label(RichText::new(text).strong().size(theme::font::HEADING).color(tokens.text_primary));
-}
-
-fn page_subtitle(ui: &mut Ui, tokens: theme::Tokens, text: &str) {
-    ui.label(RichText::new(text).size(theme::font::BODY).color(tokens.text_secondary));
-}
-
-fn section_label(ui: &mut Ui, tokens: theme::Tokens, text: &str) {
-    ui.label(RichText::new(text).strong().size(theme::font::LABEL).color(tokens.text_primary));
 }
 
 pub(crate) fn absolute_path(path: &Path) -> Result<PathBuf, EngineError> {
@@ -5612,14 +6230,38 @@ mod tests {
         assert!(document.word_count_dialog, "dialog stays open until user closes it");
         document.word_count_dialog = false;
 
-        let _ = apply_toolbar_action(document, ToolbarAction::OpenFontParagraph, &ctx);
-        assert!(document.font_paragraph_dialog);
-        let mut output = ctx.run_ui(input, |ui| {
-            let _ = show_font_paragraph_dialog(document, ui);
+        let _ = apply_toolbar_action(document, ToolbarAction::OpenFontDialog, &ctx);
+        assert!(document.font_dialog);
+        let mut output = ctx.run_ui(input.clone(), |ui| {
+            let _ = show_font_dialog(document, ui);
         });
         output.textures_delta.clear();
-        assert!(document.font_paragraph_dialog);
-        document.font_paragraph_dialog = false;
+        assert!(document.font_dialog);
+        document.font_dialog = false;
+        let _ = apply_toolbar_action(document, ToolbarAction::OpenParagraphDialog, &ctx);
+        assert!(document.paragraph_dialog);
+        let mut output = ctx.run_ui(input.clone(), |ui| {
+            let _ = show_paragraph_dialog(document, ui);
+        });
+        output.textures_delta.clear();
+        assert!(document.paragraph_dialog);
+        document.paragraph_dialog = false;
+        document.options_dialog = true;
+        assert!(document_shortcuts_blocked(document));
+        let mut output = ctx.run_ui(input.clone(), |ui| {
+            let _ = show_options_dialog(document, ui);
+        });
+        output.textures_delta.clear();
+        assert!(document.options_dialog);
+        document.options_dialog = false;
+        document.replace_dialog = true;
+        document.find_replace = true;
+        let mut output = ctx.run_ui(input, |ui| {
+            let _ = show_replace_dialog(document, ui);
+        });
+        output.textures_delta.clear();
+        assert!(document.replace_dialog);
+        document.close_find();
 
         let state = CommandState::for_document(document);
         assert!(matches!(command_availability(CommandId::PageGaps, state), Availability::Disabled(reason) if reason.contains("total page count")));
@@ -5635,9 +6277,12 @@ mod tests {
         document.word_count_dialog = true;
         assert!(document_shortcuts_blocked(document));
         document.word_count_dialog = false;
-        document.font_paragraph_dialog = true;
+        document.font_dialog = true;
         assert!(document_shortcuts_blocked(document));
-        document.font_paragraph_dialog = false;
+        document.font_dialog = false;
+        document.paragraph_dialog = true;
+        assert!(document_shortcuts_blocked(document));
+        document.paragraph_dialog = false;
         assert!(!document_shortcuts_blocked(document));
         document.read_only_view = true;
         assert!(document_shortcuts_blocked(document));
@@ -5677,9 +6322,18 @@ mod tests {
         document.word_count_dialog = true;
         assert!(document_shortcuts_blocked(document) && auxiliary_exit_blocked(document));
         document.word_count_dialog = false;
-        document.font_paragraph_dialog = true;
+        document.font_dialog = true;
         assert!(document_shortcuts_blocked(document) && auxiliary_exit_blocked(document));
-        document.font_paragraph_dialog = false;
+        document.font_dialog = false;
+        document.paragraph_dialog = true;
+        assert!(document_shortcuts_blocked(document) && auxiliary_exit_blocked(document));
+        document.paragraph_dialog = false;
+        document.options_dialog = true;
+        assert!(document_shortcuts_blocked(document) && auxiliary_exit_blocked(document) && canvas_input_blocked(document));
+        document.options_dialog = false;
+        document.replace_dialog = true;
+        assert!(document_shortcuts_blocked(document) && auxiliary_exit_blocked(document));
+        document.replace_dialog = false;
         assert!(!document_shortcuts_blocked(document) && !auxiliary_exit_blocked(document));
         document.focus_mode = false;
         drop(workspace);
@@ -5914,7 +6568,7 @@ mod tests {
         assert!(!ribbon_visible(RibbonDisplay::AutoHide, false, false, false));
         assert!(!ribbon_visible(RibbonDisplay::AutoHide, true, true, true));
         assert_eq!(
-            CAPTION_BUTTON_ORDER,
+            crate::office::CAPTION_BUTTON_ORDER,
             [(UiIcon::Close, 2), (UiIcon::Maximize, 1), (UiIcon::Minimize, 0)],
             "right-to-left Layout adds Close first so it ends rightmost"
         );

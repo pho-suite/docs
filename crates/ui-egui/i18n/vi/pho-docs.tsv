@@ -32,7 +32,6 @@
 	No document is open.	Chưa mở tài liệu nào.
 	No document path	Chưa có đường dẫn tài liệu
 	Only part of the document is rendered (tile limit).	Chỉ một phần tài liệu được hiển thị (giới hạn tile).
-	Open a document in its own window. Editing, tile rendering, Save and Export PDF use the local document core.	Mở tài liệu trong cửa sổ riêng. Chỉnh sửa, hiển thị tile, Lưu và Xuất PDF dùng lõi tài liệu cục bộ.
 	Open documents	Tài liệu đang mở
 	Open sample	Mở mẫu
 	Recovery draft available	Có bản nháp khôi phục
@@ -334,7 +333,6 @@
 	Version snapshot created, but cleanup failed: {detail}	Đã tạo ảnh chụp phiên bản nhưng dọn dẹp thất bại: {detail}
 	The file on disk changed after it was opened, or the destination changed before writing. Overwriting is blocked to protect external changes. Use Save As to keep your work in a new file; local AutoSave is off, so no recovery draft was written.	Tệp trên đĩa đã đổi sau khi mở, hoặc đích đã đổi trước khi ghi. Ghi đè bị chặn để bảo vệ thay đổi bên ngoài. Dùng Lưu thành để giữ công việc trong tệp mới; Tự lưu cục bộ đang tắt nên không có bản nháp khôi phục nào được ghi.
 	Saved; version snapshot skipped: file is larger than the 64 MiB snapshot cap.	Đã lưu; bỏ qua ảnh chụp phiên bản: tệp lớn hơn giới hạn ảnh chụp 64 MiB.
-	Absolute font size, first-line/right indent, separate before/after paragraph spacing and At least line spacing stay disabled with blockers in pinned LibreOfficeKit. Styles creation/modification is not offered (P4c1 probe showed no non-interactive effect).	Cỡ chữ tuyệt đối, thụt đầu dòng/phải, khoảng cách trước/sau riêng và giãn dòng At least vẫn bị tắt kèm blocker trong LibreOfficeKit được ghim. Không cung cấp tạo/sửa Styles (thăm dò P4c1 không thấy tác dụng phi tương tác).
 	Current page: {value}	Trang hiện tại: {value}
 	Font and Paragraph	Phông chữ và Đoạn
 	Keep Source Formatting	Giữ định dạng nguồn
@@ -342,7 +340,6 @@
 	Paste options	Tùy chọn dán
 	Rich HTML/RTF paste is disabled: it requires a sanitized R3 clipboard backend.	Dán HTML/RTF giàu định dạng bị tắt: cần backend clipboard R3 đã làm sạch.
 	Statistics come from local LibreOfficeKit state callbacks; no network or document upload is used.	Số liệu đến từ callback trạng thái LibreOfficeKit cục bộ; không dùng mạng hay tải tài liệu lên.
-	Verified formatting controls	Điều khiển định dạng đã kiểm chứng
 	Vertical Ruler	Thước dọc
 	Vertical ruler (page height geometry from LibreOfficeKit; margin handles are unavailable)	Thước dọc (hình học chiều cao trang từ LibreOfficeKit; không có tay nắm lề)
 	Word Count	Đếm từ
@@ -412,3 +409,64 @@
 	Designer	Trình thiết kế
 	Start Mail Merge	Bắt đầu trộn thư
 	Drawing	Vẽ
+	12 pt (Grow/Shrink only)	12 pt (chỉ Tăng/Giảm cỡ chữ)
+	Absolute font sizes are unavailable with pinned LibreOfficeKit; use Grow Font and Shrink Font.	Cỡ chữ tuyệt đối không khả dụng với LibreOfficeKit được ghim; dùng Tăng cỡ chữ và Giảm cỡ chữ.
+	Absolute left/right and first-line indent fields are unavailable with pinned LibreOfficeKit; use the supported indent actions:	Không có trường thụt lề trái/phải và thụt dòng đầu tuyệt đối với LibreOfficeKit được ghim; dùng các lệnh thụt lề được hỗ trợ:
+	Accessibility checker is unavailable in this prototype.	Trình kiểm tra trợ năng không khả dụng trong bản thử nghiệm này.
+	Accessibility: Unavailable	Trợ năng: Không khả dụng
+	Advanced character spacing and typography options are not exposed by pinned LibreOfficeKit.	Tùy chọn giãn chữ và kiểu chữ nâng cao không được LibreOfficeKit ghim cung cấp.
+	Advanced search options (match case, whole words, wildcards) are not available in this prototype.	Tùy chọn tìm kiếm nâng cao (phân biệt hoa thường, toàn từ, ký tự đại diện) không khả dụng trong bản thử nghiệm này.
+	Alignment:	Căn lề:
+	Bold Italic	Đậm Nghiêng
+	Changing the document default font is not implemented in this prototype.	Đổi phông chữ mặc định của tài liệu chưa triển khai trong bản thử nghiệm này.
+	Create a blank local document; Save As chooses where it is written. Online templates require network access and are not used.	Tạo tài liệu trống cục bộ; Lưu thành chọn nơi ghi. Mẫu trực tuyến cần mạng và không được sử dụng.
+	Current page reported by the local document core	Trang hiện tại do lõi tài liệu cục bộ báo
+	Effects	Hiệu ứng
+	Exact before/after paragraph fields and At least line spacing are unavailable; use the local paragraph spacing actions:	Trường khoảng cách trước/sau chính xác và giãn dòng At least không khả dụng; dùng lệnh khoảng cách đoạn cục bộ:
+	Favorites	Yêu thích
+	Find Next	Tìm tiếp
+	Find and Replace	Tìm và Thay thế
+	Find what	Tìm gì
+	Font color:	Màu chữ:
+	Font dialog launcher	Trình khởi chạy hộp thoại Phông chữ
+	Font style:	Kiểu chữ:
+	Font:	Phông chữ:
+	Go To	Đi tới
+	Go To is unavailable: pinned LibreOfficeKit's GoToPage command had no non-interactive document effect.	Đi tới không khả dụng: lệnh GoToPage của LibreOfficeKit ghim không có tác dụng trên tài liệu khi gọi phi tương tác.
+	Headings	Tiêu đề
+	Indentation	Thụt lề
+	Indents and Spacing	Thụt lề và Khoảng cách
+	Line and Page Breaks	Ngắt dòng và Ngắt trang
+	Line and page break flags are not exposed by pinned LibreOfficeKit.	Cờ ngắt dòng/ngắt trang không được LibreOfficeKit ghim cung cấp.
+	Line spacing:	Giãn dòng:
+	Location	Vị trí
+	More >>	Thêm >>
+	More styles	Thêm kiểu
+	More styles (opens the Styles pane)	Thêm kiểu (mở pane Kiểu)
+	Name	Tên
+	No matching local documents.	Không có tài liệu cục bộ phù hợp.
+	OK	OK
+	Page navigation is unavailable: pinned LibreOfficeKit reports the current page and paper size but not per-page layout geometry.	Điều hướng trang không khả dụng: LibreOfficeKit ghim báo trang hiện tại và cỡ giấy nhưng không báo hình học bố cục từng trang.
+	Paragraph dialog launcher	Trình khởi chạy hộp thoại Đoạn văn
+	Pinned local documents	Tài liệu cục bộ đã ghim
+	Press Enter to find the next match or Shift+Enter for the previous match.	Nhấn Enter để tìm kết quả tiếp theo hoặc Shift+Enter cho kết quả trước.
+	Preview line spacing: {value}	Xem trước giãn dòng: {value}
+	Preview: {font}	Xem trước: {font}
+	Print Layout	Bố cục In
+	Proofing is unavailable: no offline dictionary engine is wired and network proofing is never used.	Không có kiểm tra chính tả: chưa nối từ điển ngoại tuyến và không dùng kiểm tra qua mạng.
+	Recent local documents	Tài liệu cục bộ gần đây
+	Regular	Thường
+	Results	Kết quả
+	Search for a file	Tìm tệp
+	Set As Default	Đặt làm mặc định
+	Shared files require cloud/account services, which are out of scope for this local-first v1.	Tệp chia sẻ cần dịch vụ đám mây/tài khoản, ngoài phạm vi bản local-first v1 này.
+	Shared with Me	Được chia sẻ với tôi
+	Size:	Cỡ:
+	Spacing	Khoảng cách
+	Text Effects...	Hiệu ứng chữ...
+	Text Predictions are off: local predictions are not implemented in this prototype.	Dự đoán văn bản đang tắt: chưa triển khai dự đoán cục bộ trong bản thử nghiệm này.
+	Text Predictions: Off	Dự đoán văn bản: Tắt
+	The No Spacing paragraph style is not available in the pinned LibreOfficeKit style set.	Kiểu đoạn No Spacing không có trong bộ kiểu LibreOfficeKit đã ghim.
+	This text effect is not exposed by pinned LibreOfficeKit in this prototype.	Hiệu ứng chữ này không được LibreOfficeKit ghim cung cấp trong bản thử nghiệm này.
+	Type in the search box to find text. Enter goes to the next match and Shift+Enter to the previous match.	Nhập vào ô tìm kiếm để tìm chữ. Enter tới kết quả tiếp theo và Shift+Enter tới kết quả trước.
+	Underline style:	Kiểu gạch chân:

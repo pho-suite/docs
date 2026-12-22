@@ -279,20 +279,54 @@ ribbon `#292929`, search `#1F1F1F`, status `#141414`, trang **vẫn trắng**, a
 `#2F6FD6` để đạt AA với chữ trắng trên nút primary — ghi rõ lệch). PHO đã cập nhật `TOP_BAR=40`,
 `TAB_BAR=39`, `RIBBON=98`, `STATUS_BAR=22`, màu White/Black đo được và giấy trắng mặc định ở Black (bỏ
 tick *Never change document page color* mới đổi trang tối; mặc định giữ giấy trắng khớp ảnh tham chiếu).
-Ghi rõ các lệch mapping MANIFEST: `backstage-open`≈`backstage-recent`, `backstage-save`=editor sau lưu,
-Options là dialog ở Word (PHO vẫn card Backstage Options — **gap**), Options Keyboard ≈ trang QAT Word,
-`dialog-font-paragraph`≈Font dialog Word (Word tách Paragraph), Find≈Navigation Pane Word (PHO vẫn thanh
-trên — **gap**), Replace/native picture picker/recovery banner/unsaved prompt/mini toolbar có tương đương local.
+Ghi rõ các lệch/tương đương mapping MANIFEST: `backstage-open`≈`backstage-recent`, `backstage-save`=editor
+sau lưu, Options nay là dialog modal trên editor gần ảnh Word, Options Keyboard ≈ trang QAT Word,
+`dialog-font-paragraph` ứng với hai dialog Font và Paragraph riêng (Font khớp dialog trong ảnh; Paragraph là
+flow riêng của Word), Find = Navigation pane dock bên trái, Replace = dialog Find and Replace modal, native
+picture picker/recovery banner/unsaved prompt/mini toolbar có tương đương local.
 
-**Gap còn lại so baseline 88 ảnh (không claim giống hệt):** Options chưa phải dialog modal trên editor;
-Find/Replace chưa theo bố cục Navigation Pane/Replace dialog; Start/Backstage template/recent table và thứ
-tự đầy đủ status Word (Page X of Y, proofing, Text Predictions, Accessibility, Focus/view buttons) mới khớp
-một phần; chưa tách Font và Paragraph dialog riêng; native Windows picker/printer/cloud Share/Account/
-Copilot/Mailings/sensitivity bị disabled/bỏ trung thực. **Blocker recapture PHO 1920×1032:** window manager
-X11 Linux hiện tại từ chối resize/move ngoài document/root window (viewport winit giữ 1100×684/1280×684;
-chỉ resize client bị cắt thành 1510×909), nên bằng chứng PHO đã commit vẫn 1100×684/1280×684 và
+**Gap còn lại so baseline 88 ảnh (không claim giống hệt, cập nhật 2026-12-22):** Options áp preference ngay
+và OK/Cancel đều đóng, chưa có rollback tạm; Find Navigation pane là hướng dẫn Results/Headings/Pages local
+(chưa có danh sách từng kết quả hay hình học trang); Replace dialog có More >> và tab Go To disabled trung
+thực (blocker tùy chọn nâng cao/GoTo); Font dialog có tab Advanced và hiệu ứng/kiểu chưa hỗ trợ disabled,
+cỡ tuyệt đối bị chặn; Paragraph dialog để first-line/right indent, before/after chính xác và At least line
+spacing disabled kèm hành động local được hỗ trợ; Start/Backstage dùng template card local, file mẫu, chip
+Recent/Favorites, tìm file local và bảng local (không có template online, Shared cloud, file picker hay tài
+khoản); status bar hiển thị `Page X` (không có callback tổng số trang), proofing/Accessibility/Text
+Predictions là placeholder trung thực, có Focus/Read Mode/Print Layout/Web Layout (disabled) và zoom; nút
+caption do app vẽ còn tích hợp frame OS là việc sau; Home ribbon dùng SVG Fluent một màu và cuộn ngang thay
+vì overflow dock kiểu Word; native Windows picker/printer/cloud Share/Account/Copilot/Mailings/sensitivity
+bị disabled/bỏ trung thực. **Blocker recapture PHO 1920×1032:** WM X11 Linux vẫn đặt/giữ cửa sổ document/
+root ở 1100×684/1280×684 (resize client cưỡng bức lên 1920×1032 thành công nhưng WM giữ vị trí +410+171 nên
+ảnh chụp bị cắt; override kích thước khởi tạo `PHO_DOCS_WINDOW_SIZE` bị WM này bỏ qua); bằng chứng live đã
+commit vì vậy là 1100×684/1280×684 trong `docs/images/visual-polish/live/`, và
 `scripts/compare-word-screenshots.py` báo `size_mismatch` trừ khi dùng `--allow-resize` (chỉ qualitative).
 Recapture đủ 44×2 ở 1920×1032 cần host chụp có geometry cố định; không claim pixel-perfect/1:1.
+
+### 8.2 Component Office dùng lại và slice parity đã kiểm live (2026-12-22)
+
+- **Component dùng chung:** `crates/ui-egui/src/office.rs` là UI không phụ thuộc document (chỉ tokens,
+  icon, i18n): nút caption, pill AutoSave, hộp search titlebar, placeholder hồ sơ local, ribbon surface/
+  group/launcher/tab, helper Start/Backstage search/chip/template-card/rail/table, `dialog_shell`/
+  `options_dialog` modal dùng lại, và status label. Sheets/Presentations có thể dùng cùng module crate
+  hoặc tách shared craft crate sau.
+- **Gap đã đóng khi kiểm live:** Options là modal căn giữa trên editor với rail danh mục, nội dung cuộn,
+  nút đóng titlebar và OK/Cancel; Find (Ctrl+F) là Navigation pane dock trái với ô tìm, tab Headings/
+  Pages/Results, gợi ý và Previous/Next; Replace (Ctrl+H) là modal riêng với tab Find/Replace/Go To, ô
+  Find what/Replace with và Replace/Replace All/Find Next/Cancel; Font và Paragraph là hai dialog riêng
+  (Font: font local, kiểu, màu/underline, hiệu ứng hỗ trợ, preview; Paragraph: căn lề, hành động thụt lề,
+  giãn dòng/đoạn, blocker trung thực); Home ribbon render các nhóm Clipboard/Font/Paragraph/Styles/
+  Editing cùng Voice/Sensitivity/Editor/Add-ins có launcher, sáu card Styles (gồm No Spacing disabled
+  trung thực), mũi tên more-styles và đủ nhóm lệnh; status bar xếp lại Page/Words/proofing/Text
+  Predictions/Accessibility bên trái và Focus/Read Mode/Print Layout/Web Layout/zoom bên phải; Start/
+  Backstage dùng rail hẹp hơn, hàng template card, chip Recent/Favorites/Shared, tìm file local hoạt động
+  và bảng Open; ribbon không còn dải đen/gap hay scrollbar strip, mũi tên launcher vẽ bằng painter (không
+  lỗi glyph thiếu).
+- **Kiểm live (chỉ chụp, mở một lần có kiểm soát, đóng process sau):** app chạy với `DISPLAY=:1`,
+  `env -u WAYLAND_DISPLAY`, state dir riêng và LibreOffice cache; ảnh live White/Black đã commit dưới
+  `docs/images/visual-polish/live/` (document 1100×684, Start 1280×684). Options modal, Find Navigation
+  pane và Replace modal đã thao tác/chụp live trong lúc kiểm; không copy ảnh tham chiếu Microsoft vào repo.
+- **Còn mở:** liệt kê ở §8.1; recapture 1920×1032 và titlebar/Mica OS vẫn bị chặn/ngoài slice này.
 
 **Sửa theo review (2026-12-22):** file preference cũ thiếu `never_change_page_color` nay mặc định
 tick (giấy trắng), khớp `UiPreferences::default()`/`theme::stored_state`; nút caption xếp Close ngoài
