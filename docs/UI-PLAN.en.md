@@ -694,7 +694,7 @@ is copied or shipped.
 - **Implemented in this slice:** five Office themes (Use system setting/White/Dark Gray/Black/
   Colorful) persisted/applied immediately with repaint; Never change the document page color option
   with deterministic dark-page tile recolor for Dark Gray/Black; Ribbon Display Options (Always show
-  ribbon/Show tabs only/Auto-hide ribbon) persisted; Fluent MIT icons (131 mappings/128 monochrome regular/filled SVGs; 8 filled active toggles only, plus original PHO Docs brand logo;
+  ribbon/Show tabs only/Auto-hide ribbon) persisted; Fluent MIT icons (136 mappings/132 monochrome regular/filled SVGs; 8 filled active toggles only, plus original PHO Docs brand logo;
   pinned manifest, full license/copyright, check-icons gate + self-test, via craft-ui AppIcons);
   new-look title/QAT (AutoSave pill, QAT, title/status, centered Search box, local PHO profile, Help,
   caption controls), reference tab order including Draw/Design/Mailings/Help with truthful disabled
@@ -713,7 +713,7 @@ is copied or shipped.
   cover the local subset only. §10 of DESIGN-POLISH records the Word parity slice 2 (staged Options,
   eight local templates, Date modified, status cleanup, Font group); no pixel-perfect/1:1 claim.
 - **Evidence/tests:** UI unit tests (theme palettes/page recolor/contrast AA+AAA/preferences/ribbon
-  display/reveal/icon coverage) 79 tests; `scripts/ui-check.sh` runs `check-icons.py` + negative
+  display/reveal/icon coverage) 81 tests; `scripts/ui-check.sh` runs `check-icons.py` + negative
   self-test; live 1920×1032 captures are committed (see DESIGN-POLISH §9); full 44×2 recapture is follow-up;
   existing P5d light/dark screenshots remain the baseline under `docs/images/visual-polish/`.
 

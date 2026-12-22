@@ -109,28 +109,34 @@ pub(crate) fn tip(response: egui::Response, enabled: bool, text: &str) -> egui::
     if enabled { response.on_hover_text(text) } else { disabled_tip(response, text) }
 }
 
-/// Word-style AutoSave toggle pill (local recovery-draft autosave; no cloud claim).
+/// Word-style AutoSave control: text label outside, then outlined switch pill with knob and On/Off text.
 pub(crate) fn auto_save_pill(ui: &mut Ui, tokens: theme::Tokens, enabled: bool) -> bool {
-    let label = if enabled { crate::i18n::t("AutoSave On") } else { crate::i18n::t("AutoSave Off") };
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(118.0, 24.0), egui::Sense::click());
-    let fill = tokens.raised;
-    let stroke = tokens.border;
-    ui.painter().rect_filled(rect, 12.0, fill);
-    ui.painter().rect_stroke(rect, 12.0, egui::Stroke::new(1.0, stroke), egui::StrokeKind::Inside);
-    let track = egui::Rect::from_min_size(egui::pos2(rect.left() + 8.0, rect.center().y - 6.0), egui::vec2(26.0, 12.0));
-    ui.painter().rect_filled(track, 6.0, if enabled { tokens.success } else { tokens.divider });
-    let knob_x = if enabled { track.right() - 6.0 } else { track.left() + 6.0 };
-    ui.painter().circle_filled(egui::pos2(knob_x, track.center().y), 4.5, if enabled { tokens.on_success } else { tokens.raised });
-    ui.painter().text(
-        egui::pos2(rect.left() + 40.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        label,
-        egui::FontId::proportional(theme::font::CAPTION),
-        tokens.text_primary,
+    let label = crate::i18n::t("AutoSave");
+    let state = if enabled { crate::i18n::t("On") } else { crate::i18n::t("Off") };
+    let accessible = if enabled { crate::i18n::t("AutoSave On") } else { crate::i18n::t("AutoSave Off") };
+    let font = egui::FontId::proportional(theme::font::TITLE);
+    let label_width = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), tokens.text_primary).size().x;
+    let pill_width = 46.0;
+    let gap = 8.0;
+    let height = 24.0;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(label_width + gap + pill_width, height), egui::Sense::click());
+    ui.painter().text(egui::pos2(rect.left(), rect.center().y), egui::Align2::LEFT_CENTER, label, font, tokens.text_primary);
+    let pill = egui::Rect::from_min_size(egui::pos2(rect.left() + label_width + gap, rect.center().y - 11.0), egui::vec2(pill_width, 22.0));
+    ui.painter().rect_filled(pill, 11.0, tokens.titlebar);
+    ui.painter().rect_stroke(
+        pill,
+        11.0,
+        egui::Stroke::new(1.2, if enabled { tokens.accent } else { tokens.text_secondary }),
+        egui::StrokeKind::Inside,
     );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.to_owned()));
+    let knob_x = if enabled { pill.right() - 11.5 } else { pill.left() + 11.5 };
+    ui.painter().circle_filled(egui::pos2(knob_x, pill.center().y), 7.5, if enabled { tokens.accent } else { tokens.text_secondary });
+    let text_pos = if enabled { egui::pos2(pill.left() + 15.0, pill.center().y) } else { egui::pos2(pill.right() - 8.0, pill.center().y) };
+    let align = if enabled { egui::Align2::LEFT_CENTER } else { egui::Align2::RIGHT_CENTER };
+    ui.painter().text(text_pos, align, state, egui::FontId::proportional(theme::font::CAPTION), tokens.text_primary);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, accessible.to_owned()));
     let clicked = response.clicked();
-    response.on_hover_text(format!("{} — {}", label, crate::i18n::t("Local recovery-draft autosave (no cloud AutoSave)")));
+    response.on_hover_text(format!("{accessible} — {}", crate::i18n::t("Local recovery-draft autosave (no cloud AutoSave)")));
     clicked
 }
 
@@ -282,7 +288,7 @@ pub(crate) fn options_dialog(
     ui: &mut Ui,
     title: &'static str,
     open: &mut bool,
-    nav: &[(&'static str, bool, &'static str)],
+    nav: &[(&'static str, bool, &'static str, crate::icons::UiIcon)],
     mut selected: usize,
     on_nav: &mut dyn FnMut(usize) -> usize,
     mut body: impl FnMut(&mut Ui),
@@ -297,7 +303,7 @@ pub(crate) fn options_dialog(
             ui.set_min_height(body_height);
             ui.vertical(|ui| {
                 ui.set_width(160.0);
-                for (index, (label, enabled, tooltip)) in nav.iter().enumerate() {
+                for (index, (label, enabled, tooltip, icon)) in nav.iter().enumerate() {
                     let active = index == selected;
                     let text = if !*enabled {
                         tokens.text_secondary
@@ -307,14 +313,20 @@ pub(crate) fn options_dialog(
                         tokens.text_primary
                     };
                     let fill = if !*enabled || !active { tokens.frame } else { tokens.selected };
-                    let response = ui.add_enabled(
-                        *enabled,
-                        egui::Button::new(RichText::new(*label).size(theme::font::LABEL).color(text))
-                            .fill(fill)
-                            .stroke(egui::Stroke::new(1.0, if active && *enabled { tokens.accent } else { tokens.frame }))
-                            .corner_radius(theme::radius::SM)
-                            .min_size(egui::vec2(148.0, 28.0)),
-                    );
+                    let response = ui
+                        .horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            let _ = Icon::new(crate::icons::spec(*icon)).show(ui);
+                            ui.add_enabled(
+                                *enabled,
+                                egui::Button::new(RichText::new(*label).size(theme::font::LABEL).color(text))
+                                    .fill(fill)
+                                    .stroke(egui::Stroke::new(1.0, if active && *enabled { tokens.accent } else { tokens.frame }))
+                                    .corner_radius(theme::radius::SM)
+                                    .min_size(egui::vec2(140.0, 28.0)),
+                            )
+                        })
+                        .inner;
                     if *enabled && response.clicked() {
                         chosen_nav = Some(index);
                     }
@@ -336,11 +348,19 @@ pub(crate) fn options_dialog(
         ui.separator();
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let cancel = Button::new(crate::i18n::t("Cancel")).variant(Variant::GHOST).size(ControlSize::Sm).show(ui);
+                let cancel = Button::new(crate::i18n::t("Cancel"))
+                    .icon(crate::icons::spec(crate::icons::UiIcon::Close))
+                    .variant(Variant::GHOST)
+                    .size(ControlSize::Sm)
+                    .show(ui);
                 if cancel.clicked() {
                     cancel_pressed = true;
                 }
-                let ok = Button::new(crate::i18n::t("OK")).variant(Variant::PRIMARY).size(ControlSize::Sm).show(ui);
+                let ok = Button::new(crate::i18n::t("OK"))
+                    .icon(crate::icons::spec(crate::icons::UiIcon::Check))
+                    .variant(Variant::PRIMARY)
+                    .size(ControlSize::Sm)
+                    .show(ui);
                 if ok.clicked() {
                     accepted = true;
                 }

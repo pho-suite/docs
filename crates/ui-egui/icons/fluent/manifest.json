@@ -64,12 +64,12 @@
       "style": "regular"
     },
     "SelectAll": {
-      "fluent_name": "select_all_on",
-      "file": "ic_fluent_select_all_on_24_regular.svg",
-      "sha256": "0926e4a839486f338a88df22b671398dbac3ae08921c552d4bb5635dad6ad0d5",
-      "source_path": "assets/Select All On/SVG/ic_fluent_select_all_on_24_regular.svg",
-      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Select%20All%20On/SVG/ic_fluent_select_all_on_24_regular.svg",
-      "style": "regular"
+      "file": "ic_fluent_cursor_24_regular.svg",
+      "fluent_name": "cursor",
+      "style": "regular",
+      "source_path": "assets/Cursor/SVG/ic_fluent_cursor_24_regular.svg",
+      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Cursor/SVG/ic_fluent_cursor_24_regular.svg",
+      "sha256": "efe2e0a90260aedc81fefc45658d0e7d77ce78e09bf345ad8aedc6b0e28fd043"
     },
     "Bold": {
       "fluent_name": "text_bold",
@@ -1054,6 +1054,46 @@
       "source_path": "assets/Paint Bucket/SVG/ic_fluent_paint_bucket_24_regular.svg",
       "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Paint%20Bucket/SVG/ic_fluent_paint_bucket_24_regular.svg",
       "sha256": "88dc28a6ff16bf9f652432be4a0490f917625258ed44bfeb6e9d0f448fe7c16e"
+    },
+    "ChangeCase": {
+      "file": "ic_fluent_text_change_case_24_regular.svg",
+      "fluent_name": "text_change_case",
+      "style": "regular",
+      "source_path": "assets/Text Change Case/SVG/ic_fluent_text_change_case_24_regular.svg",
+      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Change%20Case/SVG/ic_fluent_text_change_case_24_regular.svg",
+      "sha256": "39295f06b343818c63cb5e97df880d66f25e66fda9b62f46c163a87da781fd18"
+    },
+    "TextEffects": {
+      "file": "ic_fluent_text_effects_24_regular.svg",
+      "fluent_name": "text_effects",
+      "style": "regular",
+      "source_path": "assets/Text Effects/SVG/ic_fluent_text_effects_24_regular.svg",
+      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Effects/SVG/ic_fluent_text_effects_24_regular.svg",
+      "sha256": "be745a0545f0835717a1c164a110c1db812b27d58ce9e2a264526d761f86dc26"
+    },
+    "MultilevelList": {
+      "fluent_name": "text_bullet_list_ltr",
+      "file": "ic_fluent_text_bullet_list_ltr_24_regular.svg",
+      "sha256": "579ae8ffa11cb8d15c8b0ba97aaf6bc76230ea3db12407acad018d1702d226c4",
+      "source_path": "assets/Text Bullet List LTR/SVG/ic_fluent_text_bullet_list_ltr_24_regular.svg",
+      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Bullet%20List%20LTR/SVG/ic_fluent_text_bullet_list_ltr_24_regular.svg",
+      "style": "regular"
+    },
+    "Sort": {
+      "file": "ic_fluent_arrow_sort_24_regular.svg",
+      "fluent_name": "arrow_sort",
+      "style": "regular",
+      "source_path": "assets/Arrow Sort/SVG/ic_fluent_arrow_sort_24_regular.svg",
+      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Arrow%20Sort/SVG/ic_fluent_arrow_sort_24_regular.svg",
+      "sha256": "f95fb569a4ce30336a11bab1c5a90a465f7f1b1987b191977f1cd2e1f824e48f"
+    },
+    "Next": {
+      "file": "ic_fluent_arrow_right_24_regular.svg",
+      "fluent_name": "arrow_right",
+      "style": "regular",
+      "source_path": "assets/Arrow Right/SVG/ic_fluent_arrow_right_24_regular.svg",
+      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Arrow%20Right/SVG/ic_fluent_arrow_right_24_regular.svg",
+      "sha256": "4f415858d01fce575cf40c9a17f336ea848017b5697ccb464f6e0789116d60e3"
     }
   }
 }

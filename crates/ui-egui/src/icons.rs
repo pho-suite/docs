@@ -154,9 +154,14 @@ pub(crate) enum UiIcon {
     Sensitivity,
     Borders,
     Shading,
+    ChangeCase,
+    TextEffects,
+    MultilevelList,
+    Sort,
+    Next,
 }
 
-const GLYPH_COUNT: usize = UiIcon::Shading as usize;
+const GLYPH_COUNT: usize = UiIcon::Next as usize;
 static GLYPHS: [UiIcon; GLYPH_COUNT] = [
     UiIcon::Save,
     UiIcon::SaveAs,
@@ -289,6 +294,11 @@ static GLYPHS: [UiIcon; GLYPH_COUNT] = [
     UiIcon::Sensitivity,
     UiIcon::Borders,
     UiIcon::Shading,
+    UiIcon::ChangeCase,
+    UiIcon::TextEffects,
+    UiIcon::MultilevelList,
+    UiIcon::Sort,
+    UiIcon::Next,
 ];
 
 static FLUENT_ICON_FILES: &[(&str, &[u8])] = &[
@@ -299,7 +309,7 @@ static FLUENT_ICON_FILES: &[(&str, &[u8])] = &[
     ("pho_cut", include_bytes!("../icons/fluent/ic_fluent_cut_24_regular.svg")),
     ("pho_copy", include_bytes!("../icons/fluent/ic_fluent_copy_24_regular.svg")),
     ("pho_paste", include_bytes!("../icons/fluent/ic_fluent_clipboard_paste_24_regular.svg")),
-    ("pho_select_all", include_bytes!("../icons/fluent/ic_fluent_select_all_on_24_regular.svg")),
+    ("pho_select_all", include_bytes!("../icons/fluent/ic_fluent_cursor_24_regular.svg")),
     ("pho_bold", include_bytes!("../icons/fluent/ic_fluent_text_bold_24_regular.svg")),
     ("pho_italic", include_bytes!("../icons/fluent/ic_fluent_text_italic_24_regular.svg")),
     ("pho_underline", include_bytes!("../icons/fluent/ic_fluent_text_underline_24_regular.svg")),
@@ -423,6 +433,11 @@ static FLUENT_ICON_FILES: &[(&str, &[u8])] = &[
     ("pho_sensitivity", include_bytes!("../icons/fluent/ic_fluent_shield_24_regular.svg")),
     ("pho_borders", include_bytes!("../icons/fluent/ic_fluent_border_all_24_regular.svg")),
     ("pho_shading", include_bytes!("../icons/fluent/ic_fluent_paint_bucket_24_regular.svg")),
+    ("pho_change_case", include_bytes!("../icons/fluent/ic_fluent_text_change_case_24_regular.svg")),
+    ("pho_text_effects", include_bytes!("../icons/fluent/ic_fluent_text_effects_24_regular.svg")),
+    ("pho_multilevel_list", include_bytes!("../icons/fluent/ic_fluent_text_bullet_list_ltr_24_regular.svg")),
+    ("pho_sort", include_bytes!("../icons/fluent/ic_fluent_arrow_sort_24_regular.svg")),
+    ("pho_next", include_bytes!("../icons/fluent/ic_fluent_arrow_right_24_regular.svg")),
 ];
 
 static FLUENT_ICONS: AppIcons = AppIcons::new("pho-docs-fluent", None, FLUENT_ICON_FILES);
@@ -551,6 +566,10 @@ pub(crate) fn for_command(id: CommandId) -> UiIcon {
         HelpSupport => UiIcon::Help,
         Borders => UiIcon::Borders,
         Shading => UiIcon::Shading,
+        ChangeCase => UiIcon::ChangeCase,
+        TextEffects => UiIcon::TextEffects,
+        MultilevelList => UiIcon::MultilevelList,
+        Sort => UiIcon::Sort,
     }
 }
 
@@ -597,7 +616,7 @@ mod tests {
         install();
         assert_eq!(GLYPHS.len(), GLYPH_COUNT);
         assert_eq!(FLUENT_ICON_FILES.len(), GLYPH_COUNT);
-        assert_eq!(UiIcon::Shading as usize, GLYPH_COUNT);
+        assert_eq!(UiIcon::Next as usize, GLYPH_COUNT);
         for command_spec in COMMAND_SPECS {
             let _ = spec(for_command(command_spec.id));
         }
@@ -613,5 +632,53 @@ mod tests {
         assert_eq!(for_command_active(CommandId::Bold, false), UiIcon::Bold);
         assert!(spec(UiIcon::Bold) != spec(UiIcon::BoldFilled));
         assert!(spec(UiIcon::AppMark) != spec(UiIcon::Account));
+    }
+
+    #[test]
+    fn every_ribbon_and_status_icon_has_a_nonempty_monochrome_asset() {
+        use crate::commands::RIBBON_GROUPS;
+        let nonempty = |icon: UiIcon| {
+            if icon == UiIcon::AppMark {
+                assert!(!PHO_DOCS_BRAND_SVG.is_empty());
+            } else {
+                let index = icon as usize - 1;
+                assert_eq!(GLYPHS[index], icon);
+                assert!(!FLUENT_ICON_FILES[index].1.is_empty(), "empty icon asset for {icon:?}");
+            }
+            let _ = spec(icon);
+        };
+        for group in RIBBON_GROUPS {
+            for &id in group.commands {
+                let _ = crate::commands::command_spec(id);
+                nonempty(for_command(id));
+                nonempty(for_command_active(id, false));
+                nonempty(for_command_active(id, true));
+            }
+        }
+        for icon in [
+            UiIcon::Spelling,
+            UiIcon::Search,
+            UiIcon::Language,
+            UiIcon::AutoSave,
+            UiIcon::Saved,
+            UiIcon::Modified,
+            UiIcon::ZoomOut,
+            UiIcon::ZoomIn,
+            UiIcon::ZoomReset,
+            UiIcon::ZoomPageWidth,
+            UiIcon::ZoomPage,
+            UiIcon::WebLayout,
+            UiIcon::PrintPreview,
+            UiIcon::ReadMode,
+            UiIcon::FocusMode,
+            UiIcon::DraftView,
+            UiIcon::More,
+            UiIcon::Account,
+        ] {
+            nonempty(icon);
+        }
+        for filled in [UiIcon::BoldFilled, UiIcon::ItalicFilled, UiIcon::UnderlineFilled, UiIcon::StrikeoutFilled] {
+            nonempty(filled);
+        }
     }
 }

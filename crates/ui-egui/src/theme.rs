@@ -99,6 +99,12 @@ pub(crate) fn active_theme(ctx: &egui::Context) -> ThemeChoice {
     stored_state(ctx).choice
 }
 
+/// RGB swatch for a text/highlight palette value (raw colour construction stays in theme.rs).
+pub(crate) fn palette_color(value: i64) -> egui::Color32 {
+    let value = value.max(0) as u32;
+    egui::Color32::from_rgb(((value >> 16) & 0xff) as u8, ((value >> 8) & 0xff) as u8, (value & 0xff) as u8)
+}
+
 /// Semantic colours used by the shell.
 #[derive(Clone, Copy)]
 pub(crate) struct Tokens {
@@ -125,8 +131,6 @@ pub(crate) struct Tokens {
     pub accent_border: Color32,
     pub accent_text: Color32,
     pub on_accent: Color32,
-    pub success: Color32,
-    pub on_success: Color32,
     pub shadow: Color32,
     pub page_recolor: bool,
 }
@@ -165,8 +169,6 @@ const WHITE: Tokens = Tokens {
     accent_border: rgb(0xB5D5F0),
     accent_text: rgb(0x185ABD),
     on_accent: rgb(0xFFFFFF),
-    success: rgb(0x107C41),
-    on_success: rgb(0xFFFFFF),
     shadow: rgb(0x000000),
     page_recolor: false,
 };
@@ -196,8 +198,6 @@ const DARK_GRAY: Tokens = Tokens {
     accent_border: rgb(0x2B6A9E),
     accent_text: rgb(0x6CC4FF),
     on_accent: rgb(0xFFFFFF),
-    success: rgb(0x2E7D32),
-    on_success: rgb(0xFFFFFF),
     shadow: rgb(0x000000),
     page_recolor: true,
 };
@@ -227,8 +227,6 @@ const BLACK: Tokens = Tokens {
     accent_border: rgb(0x2B5F8A),
     accent_text: rgb(0x8AB4F8),
     on_accent: rgb(0xFFFFFF),
-    success: rgb(0x2E7D32),
-    on_success: rgb(0xFFFFFF),
     shadow: rgb(0x000000),
     page_recolor: true,
 };
@@ -497,7 +495,6 @@ mod tests {
                     ("accent_text/frame", t.accent_text, t.frame),
                     ("accent_text/ribbon", t.accent_text, t.ribbon),
                     ("on_accent/accent", t.on_accent, t.accent),
-                    ("on_success/success", t.on_success, t.success),
                     ("page ink/page", if t.page_recolor { t.accent_text } else { t.accent }, t.page),
                 ] {
                     let ratio = contrast(fg, bg);

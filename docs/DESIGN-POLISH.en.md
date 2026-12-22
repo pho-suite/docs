@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [DESIGN-POLISH.vi.md](DESIGN-POLISH.vi.md)
 
-**Updated:** 2026-12-23. **Status:** P5d clean-room visual polish (merged `be2cd6d`) plus the UI-first **new Office look** slice (5 Office themes, page-color option, ribbon display options, Fluent MIT icons, redesigned titlebar/ribbon/Backstage/Options), merged as PR #33 (`d1b9ecc`), and the Word live-parity slice (1920×1032 captures, integrated titlebar, Word-style Options, reusable `office.rs` components), and the Word parity slice 2 (monochrome filled Fluent icons and the original PHO Docs brand logo, Font group, staged Options, 8 local templates, date column, status cleanup); see §8, §9, §10 and UI-PLAN §9. The independent review corrections remain in §5, the 1:1 parity program/fixed reference protocol in §7 and UI-PLAN §8.
+**Updated:** 2026-12-23. **Status:** P5d clean-room visual polish (merged `be2cd6d`) plus the UI-first **new Office look** slice (5 Office themes, page-color option, ribbon display options, Fluent MIT icons, redesigned titlebar/ribbon/Backstage/Options), merged as PR #33 (`d1b9ecc`), and the Word live-parity slice (1920×1032 captures, integrated titlebar, Word-style Options, reusable `office.rs` components), and the Word parity slice 2 (monochrome filled Fluent icons and the original PHO Docs brand logo, Font group, staged Options, 8 local templates, date column, status cleanup); see §8, §9, §10, §11 and UI-PLAN §9. The independent review corrections remain in §5, the 1:1 parity program/fixed reference protocol in §7 and UI-PLAN §8.
 (themes/tokens, Fluent MIT icons, compact ribbon/QAT/tabs, page canvas,
 Backstage/Start, Options, panes/views, dialogs and status bar; plus the new Office look slice in §8);
 real-app screenshots are in
@@ -44,7 +44,7 @@ Backstage/status icon to the registered craft-ui `AppIcons` set (no new dependen
 | Options | Icon page buttons (enabled/disabled truthful), card surface; General holds Office Theme (Use system setting/White/Dark Gray/Black/Colorful) and Never change the document page color; the Options dialog stages edits and persists/applies on OK (§10; the Backstage page remains immediate); Display summarizes theme/ruler/zoom; checkbox/label styling follows theme | `render_options_page`, `render_theme_controls`, `state.rs` preferences; `options-*-*` |
 | Canvas / paper | Gray workspace from `surface.canvas`; centred paper page (white light / warm white dark) with 4 px radius, 1 px edge, layered soft shadow, 28 px workspace margin; tile raster painted on the page; page stays single-page (no fake page gaps); `Page Width`/`Fit Page` account for 2×`PAGE_MARGIN` so no scrollbars appear at fit; rulers are raised strips with divider/ticks/accent margin markers, vertical ruler consumes width before the horizontal ruler, zero item-spacing + `ruler_layout` align both ruler edges to the page when fit (no 8 px double spacing) | `render_canvas`, `ruler_layout`, `render_ruler`, `preset_zoom`; tests `p5d_preset_zoom_accounts_page_margins_and_rulers`, `p5d_ruler_layout_aligns_page_edges_when_fit`; `editor-*-*`, `panes-rulers-*` |
 | Status bar | 22 px chrome strip, caption 11 text; left status/Page/Words/Proofing/Text Predictions/Accessibility; right local `⋯` menu holding Text mode, Language, AutoSave and Saved/Modified state with tooltips/accessible names; compact icon zoom out/in, slider + percent field, icon presets (Page Width/Fit Page/100%), little-page cap warning | `shell.rs` status panel; `editor-*`, `view-text-mode-*` |
-| Icons / states | Pinned Fluent UI System Icons MIT (131 `UiIcon` mappings / 128 monochrome generic 24 px SVG assets (regular, filled), commit `acc9fdaa…`, manifest SHA-256 + `LICENSE-MIT` copyright; A8 exception) registered via craft-ui `AppIcons`/`IconSpec::svg` and tinted by theme ink/state; `check-icons.py` gate + negative self-test; hover/pressed/selected/disabled/focus ring/tooltips/AccessKit preserved; no Microsoft logo/brand-mark/font (Segoe)/screenshot | `icons.rs`, `crates/ui-egui/icons/fluent/`, `scripts/check-icons.py`; icon coverage test; all screenshots |
+| Icons / states | Pinned Fluent UI System Icons MIT (136 `UiIcon` mappings / 132 monochrome generic 24 px SVG assets (regular, filled), commit `acc9fdaa…`, manifest SHA-256 + `LICENSE-MIT` copyright; A8 exception) registered via craft-ui `AppIcons`/`IconSpec::svg` and tinted by theme ink/state; `check-icons.py` gate + negative self-test; hover/pressed/selected/disabled/focus ring/tooltips/AccessKit preserved; no Microsoft logo/brand-mark/font (Segoe)/screenshot | `icons.rs`, `crates/ui-egui/icons/fluent/`, `scripts/check-icons.py`; icon coverage test; all screenshots |
 | Office themes/tokens | All raw colours live only in `theme.rs`; explicit palettes for Use system setting (White/Black by OS), White, Dark Gray, Black, Colorful (+accent strip), pinned craft-ui `ThemeDef`s for component pixels; page/shadow/workspace/hover/pressed/selected/disabled/chip/success tokens; white paper default in Dark Gray/Black to match the Word reference capture; unchecking Never change enables dark tile recolor (tested); saved/apply/repaint; invalid values fall back to System | `theme.rs`, `theme::tests::tokens_resolve_for_all_office_themes_and_page_recolor_option`, `semantic_tokens_meet_wcag_aa_and_primary_aaa_contrast_for_every_theme`, state preference test |
 | Elevation / motion | Cards, dialogs, alerts and menus use raised surfaces + border + shadow from craft-theme/egui; page uses explicit layered shadow; no decorative animation added; motion tokens stay in reduced-motion default (`reduced_motion: true` until an OS/preference reduction signal is wired); dialog button order Primary then Cancel/Close; long labels wrap/ellipsize inside fixed-width cards | `page_card`, craft-ui `Dialog`/`Alert`, `theme::resolve_theme`; `dialog-*-*` |
 
@@ -62,7 +62,7 @@ fallback, selection mini toolbar and context menu. These 90 PNGs predate the UI-
 look slice (§8); the Word live-parity slice added nine exact 1920×1032 live captures under
 `docs/images/visual-polish/live/` (§9), while a full 44×2 Office-theme recapture remains follow-up.
 
-Automated checks: `./scripts/security-check.sh` (fmt/clippy/79 UI tests/i18n/raw-colour/C++
+Automated checks: `./scripts/security-check.sh` (fmt/clippy/81 UI tests/i18n/raw-colour/C++
 sandbox + smoke/MSRV/cargo-deny); UI tests include the token contrast test, icon coverage/stable
 key test, preferences roundtrip (including persisted theme) and the existing recovery/recovery
 dialog/disabled-reason tests.
@@ -274,7 +274,7 @@ capture.
   pointer press; Auto-hide shows while the pointer is over the top bar/tabs/ribbon and hides over
   the canvas; no fake pin/collapse state; narrow windows keep tab/chip horizontal scroll and
   tooltips.
-- **Fluent UI System Icons (MIT, A8 exception):** 131 `UiIcon` mappings over 128 monochrome generic 24 px
+- **Fluent UI System Icons (MIT, A8 exception):** 136 `UiIcon` mappings over 132 monochrome generic 24 px
   regular/filled SVG files (pinned commit `acc9fdaa…`, MIT copyright notice + full `LICENSE-MIT`), loaded
   through craft-ui `register_app_icons`/`IconSpec::svg` and tinted by theme ink/state tokens. No
   Microsoft logo/brand icon, Segoe font or screenshot is included; `scripts/check-icons.py` gate +
@@ -303,7 +303,7 @@ capture.
   fixed 88-capture Word 365/Windows 11 reference baseline is supplied untracked (§8.1); live
   PHO captures at 1920×1032 are committed for the §9 states, while full matched recapture remains
   follow-up. No pixel-perfect or 1:1 completion claim is made.
-- **Evidence status:** theme/page-color/icon/ribbon/titlebar changes are covered by 79 headless UI
+- **Evidence status:** theme/page-color/icon/ribbon/titlebar changes are covered by 81 headless UI
   tests (including old preference-file page-color default, caption order, Show tabs only reveal/
   canvas clear, titlebar regions, modal overlay captions and resize blockers); nine exact 1920×1032
   live captures cover White/Black editor/Start and White Options/Find/Replace/Font/Paragraph (§9);
@@ -469,7 +469,7 @@ or asset provenance change; no Microsoft asset copied).
      Options dialog layout, titlebar drag/resize hit helpers and status labels are document-independent.
      Still local to `crates/ui-egui` (not yet a separately versioned shared crate) and tests cover core
      interactions rather than every visual pixel.
-- **Evidence:** `./scripts/ui-check.sh` exit 0 with **79 UI tests** and **121 workspace tests** (including
+- **Evidence:** `./scripts/ui-check.sh` exit 0 with **81 UI tests** and **123 workspace tests** (including
   integrated titlebar/resize tests and positional icon-order self-test); `python3 scripts/fidelity-check.py`
   exit 0 (12/12 fixtures, `NEGATIVE PASS`). Live runs used `DISPLAY=:1` with `env -u WAYLAND_DISPLAY`,
   private state dirs and the cached LibreOffice core; no app process was left running. Full 44×2 live
@@ -483,7 +483,7 @@ or asset provenance change; no Microsoft asset copied).
 **Risk class R2** (UI code, pinned MIT SVG assets, original PHO Suite logo copy and original local
 seeds; no dependency, pin, workflow, backend or Microsoft asset change).
 
-- **Fluent icons (pinned commit `acc9fdaa…`, MIT):** 131 `UiIcon` mappings over 128 monochrome
+- **Fluent icons (pinned commit `acc9fdaa…`, MIT):** 136 `UiIcon` mappings over 132 monochrome
   24 px SVG files — regular plus 8 filled toggle variants (Bold/Italic/Underline/Strikeout/
   alignment when active). **No color or fixed-layer Fluent SVGs are bundled**; every Fluent icon is
   tinted by the active theme/state. Color mappings and the unused indent/Bullet/Numbering filled
@@ -545,7 +545,7 @@ seeds; no dependency, pin, workflow, backend or Microsoft asset change).
   date-aware `table_row`, caption/inset/resize helpers and modal titlebar overlay are
   document-independent; staged preference/commit helpers stay in `shell.rs` beside DocumentWindow
   state. Still inside `crates/ui-egui` for later Sheets/Presentations reuse.
-- **Evidence (2026-12-23):** `./scripts/ui-check.sh` (**79 UI tests / 121 workspace tests**, i18n
+- **Evidence (2026-12-23):** `./scripts/ui-check.sh` (**81 UI tests / 123 workspace tests**, i18n
   vi, icon/font gates) and `python3 scripts/fidelity-check.py` (12/12 fixtures, `NEGATIVE PASS`)
   pass. Controlled single-launch live captures at exact 1920×1032 refreshed
   `docs/images/visual-polish/live/live-white-start.png`, `live-white-editor.png` and
@@ -559,3 +559,20 @@ seeds; no dependency, pin, workflow, backend or Microsoft asset change).
   assets), documented glyph approximations, exact Font/ribbon metrics and dedicated overflow dock,
   full Options pages/controls and live previews, Word's exact template thumbnails/online templates/
   account, total page count, OS-specific smoke and full recapture.
+
+
+## 11. Word parity slice 3: single-window Start/editor, Word AutoSave and icon/detail audit (2026-12-23)
+
+**Risk class R2** (UI/window-host behaviour, monochrome MIT icon assets and local drawing; no dependency, pin, workflow, backend or Microsoft asset change).
+
+- **Single-window Start → document:** the root Start viewport is now the main Word-style window and hosts an open document in the same viewport (`Workspace.root_document`; `DocumentWindow.viewport_id = ViewportId::ROOT`). Start/Blank, all eight local templates, Open/Recent/sample, first CLI initial path and handoff when Start is visible open in the root viewport (no second window); subsequent windows/handoff while a document is active keep the existing separate-window path. Root title switches to the document title and returns to "PHO Docs" on closing the root document; closing it returns to Start rather than closing the app. Tests cover Blank, Open path and startup path; review hook `PHO_DOCS_CAPTURE_STATE=start-blank` opens Blank from Start for exact live capture.
+- **Word AutoSave:** removed the green combined pill. `office::auto_save_pill` now draws the "AutoSave" label outside and a Word-like outlined switch pill with a knob and translated `On`/`Off` text inside (blue accent knob when On, neutral knob when Off; no green/success tokens remain in `Tokens`), truthful local recovery-draft tooltip and AccessKit label. New vi rows for AutoSave/On/Off.
+- **Icon/detail audit (monochrome only, no Microsoft assets):** 136 `UiIcon` mappings over 132 monochrome regular/filled Fluent SVGs (pinned MIT commit; 8 filled active formatting toggles only; no color/fixed-layer assets). Added closer Word glyphs/commands: Change Case (`text_change_case`), Text Effects (`text_effects`), Multilevel List (`text_bullet_list_ltr`, shared with Outline), Sort (`arrow_sort`), Next (`arrow_right`), Select All (`cursor`); Borders/Shading (`border_all`/`paint_bucket`) remain truthful disabled placeholders. Font group now follows the Word two-row model (family/size/grow/shrink/Change Case/Clear Formatting row 1; Bold/Italic/Underline/Strikeout/Sub/Super/Text Effects/Highlight/Font Color row 2), with Highlight/Font Color rendered as icon + theme-colored underline swatch from `theme::palette_color` and an AccessKit combo label; size combo shows parsed `CharHeight` when supplied, else translated `Default` with the FontHeight-disabled tooltip. Paragraph group trims non-Word ribbon entries (kept in registry/search/dialog) and adds Multilevel/Sort/Borders/Shading. Ribbon compact/horizontal commands use the larger `Md` control size; selected `Select All` uses the cursor glyph. Generic Backstage/dialog buttons now map icons by localized action label (Close/Cancel/OK/Save/Save As/Open/Cut/Copy/Paste/Select All/Refresh/Add/Remove/Previous/Next/Find Next/Replace/Restore/Discard/Text mode), Find/Replace dialog controls have icons, Options dialog category/footer buttons have icons, status local menu uses the More icon, and new test asserts every ribbon/group command and status icon maps to a non-empty monochrome asset.
+- **Per-group matched / remaining audit (1920×1032 Word reference):**
+  1. **Titlebar/QAT/AutoSave/search/account/captions:** matched PHO Docs brand logo mark, Word AutoSave label + Off/On switch styling (neutral/blue, no green), QAT save/undo/redo, centered Search, document title + Saved/Modified, local profile pill, Help, Window menu, Help, caption buttons; remaining: exact Word font/metric spacing, version-control/account identity, Word's title-bar command box styling, and exact QAT icon-order differences.
+  2. **Tabs/chips/ribbon:** matched File tab + tab order, comments/editing/catch-up/share chips (cloud disabled truthfully), all Home groups including Add-ins fitting at 1920, Clipboard Paste/Cut/Copy/Format Painter, Font two-row layout with Change Case/Clear Formatting/Text Effects/Highlight/Font Color swatches/truthful size combo, Paragraph align/bullets/numbering/multilevel/indent/line spacing/sort/show-hide/borders/shading, Styles gallery cards widths/spacing, Editing Find/Replace/Select All, Voice/Dictate microphone, Sensitivity shield, Editor pen, Add-ins, group launchers, ribbon display chevron; remaining: exact Word group widths/positions and typography, disabled local placeholders (Format Painter, Change Case, Text Effects, Multilevel List, Sort, Borders, Shading), monochrome glyphs instead of Word multi-tone icons (owner constraint), no dedicated Word-style overflow dock (horizontal scroll remains), and exact Word Help/Design/Mailings placeholders.
+  3. **Page/ruler/status:** matched gray workspace + page card/shadow/25–28 px margins, single-page canvas, horizontal/vertical ruler bands and fit-page math, 22 px status bar left Page/Words/Proofing/Text Predictions/Accessibility and right Focus/Read/Print/Web/zoom/100%, local controls in right More menu; remaining: no total page count (`Page X` only, truthful), proofing/accessibility placeholders, no multi-page/page-gap view, and exact Word status icon glyphs.
+  4. **Start/Backstage/Options/dialogs/Find/Replace/Font/Paragraph:** matched Start→document in one root viewport, eight original local template cards with Blank selection tracking, Recent/Favorites/Shared chips, search field, recent table with Date modified, Account/Options bottom rail, local-only Backstage info/save/print/export, staged Options with Word category order and OK/Cancel icon buttons, Find/Replace dialog icons/buttons, Font/Paragraph basic dialogs with close icons and truthful blockers; remaining: Word exact thumbnail artwork/online templates, Microsoft account/sign-in, fuller Options pages/rows and exact dialog sizing, and a few residual text-only secondary links/status labels.
+  5. **Dark theme:** token-driven neutral AutoSave switch and monochrome icon tinting apply to all themes; remaining: the refreshed live evidence in this slice is White (old black captures predate the AutoSave/icon changes; dark recapture remains follow-up).
+  6. **Reusable `office.rs`:** `auto_save_pill`, dialog/card/table/template/caption helpers remain document-independent; remaining: still local to `crates/ui-egui` rather than a versioned shared crate.
+- **Evidence (2026-12-23):** `./scripts/ui-check.sh` (81 UI tests / 123 workspace tests, icon/font/i18n gates) and `python3 scripts/fidelity-check.py` (12/12 fixtures, `NEGATIVE PASS`) pass. Controlled single-launch captures at 1920×1032 and 1100×800 (`live-white-blank-autosave-off.png` verifies Start→Blank in one root viewport and AutoSave Off; `live-white-editor.png`, `live-white-editor-1100.png` verify all Home groups + On switch + responsive narrow layout; only our own processes were closed). Same-size Word comparison for the refreshed editor: mean abs diff 4.078/255, differing 11.3666% (measurement only; diff/overlay not committed). No input automation was used; full 44×2/OS smoke remains follow-up and no pixel-perfect/1:1 claim is made.

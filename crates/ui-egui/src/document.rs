@@ -230,7 +230,7 @@ fn parse_json_number(payload: &str, key: &str) -> Option<f32> {
 }
 
 /// Two-way ribbon state derived from LOK state callbacks and optimistic UI updates.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FormatState {
     pub(crate) bold: bool,
     pub(crate) italic: bool,
@@ -240,6 +240,8 @@ pub(crate) struct FormatState {
     pub(crate) superscript: bool,
     pub(crate) control_codes: bool,
     pub(crate) font_name: &'static str,
+    /// Optional default/paragraph char height reported by LOK (`CharHeight` callback).
+    pub(crate) font_size: Option<f32>,
     pub(crate) alignment: Alignment,
     pub(crate) bullet: bool,
     pub(crate) numbering: bool,
@@ -260,6 +262,7 @@ impl Default for FormatState {
             superscript: false,
             control_codes: false,
             font_name: "Noto Sans",
+            font_size: None,
             alignment: Alignment::Left,
             bullet: false,
             numbering: false,
@@ -298,6 +301,13 @@ impl FormatState {
                 let exact = FONT_FAMILIES.iter().find(|font| **font == value);
                 if let Some(font) = exact.or_else(|| FONT_FAMILIES.iter().filter(|font| value.starts_with(**font)).max_by_key(|font| font.len())) {
                     self.font_name = font;
+                }
+            }
+            "CharHeight" => {
+                if let Ok(size) = value.trim().parse::<f32>()
+                    && (4.0..=400.0).contains(&size)
+                {
+                    self.font_size = Some(size);
                 }
             }
             "FontColor" => {

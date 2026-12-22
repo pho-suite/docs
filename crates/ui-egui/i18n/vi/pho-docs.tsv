@@ -541,3 +541,17 @@
 	Borders	Đường viền
 	Shading	Tô bóng
 	Borders and shading are disabled: pinned LibreOfficeKit exposes no working non-interactive command (P4c1 probe).	Đường viền và tô bóng bị tắt: LibreOfficeKit ghim không có lệnh phi tương tác hoạt động được (thăm dò P4c1).
+	AutoSave	Tự lưu
+	On	Bật
+	Off	Tắt
+	Default	Mặc định
+	Change Case	Đổi chữ hoa/thường
+	Text Effects	Hiệu ứng chữ
+	Multilevel List	Danh sách nhiều cấp
+	Change Case is disabled: pinned LibreOfficeKit exposes no working non-interactive command in this prototype.	Đổi chữ hoa/thường bị tắt: LibreOfficeKit ghim không có lệnh phi tương tác hoạt động được trong nguyên mẫu này.
+	Text Effects are disabled: pinned LibreOfficeKit exposes no working non-interactive command in this prototype.	Hiệu ứng chữ bị tắt: LibreOfficeKit ghim không có lệnh phi tương tác hoạt động được trong nguyên mẫu này.
+	Multilevel List is disabled: pinned LibreOfficeKit exposes no working non-interactive command in this prototype.	Danh sách nhiều cấp bị tắt: LibreOfficeKit ghim không có lệnh phi tương tác hoạt động được trong nguyên mẫu này.
+	Highlight color	Màu đánh dấu
+	Sort	Sắp xếp
+	Sort is disabled: pinned LibreOfficeKit exposes no working non-interactive command in this prototype.	Sắp xếp bị tắt: LibreOfficeKit ghim không có lệnh phi tương tác hoạt động được trong nguyên mẫu này.
+	Font color	Màu chữ
