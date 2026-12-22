@@ -19,7 +19,7 @@ DEFAULT_DIR = REPO / "crates" / "ui-egui" / "icons" / "fluent"
 DEFAULT_RS = REPO / "crates" / "ui-egui" / "src" / "icons.rs"
 EXPECTED_SOURCE = "https://github.com/microsoft/fluentui-system-icons"
 EXPECTED_COMMIT = "acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331"
-FILE_RE = re.compile(r"^ic_fluent_[a-z0-9_]+_24_regular\.svg$")
+FILE_RE = re.compile(r"^ic_fluent_[a-z0-9_]+_24_(regular|filled|color)\.svg$")
 FORBIDDEN = ("microsoft", "windows", "office", "excel", "powerpoint", "teams", "onedrive", "sharepoint", "copilot", "xbox", "linkedin", "github", "logo")
 
 def sha256(path):
@@ -80,9 +80,22 @@ def check_dir(directory, icons_rs):
             continue
         if fluent == "word" or fluent.startswith("word_") or any(word in fluent for word in FORBIDDEN):
             errors.append(f"brand/logo icon not allowed: {variant} -> {fluent}")
-        if Path(file_name).name != file_name or file_name != f"ic_fluent_{fluent}_24_regular.svg":
-            errors.append(f"file name does not match fluent_name for {variant}")
         path = directory / file_name
+        style = entry.get("style")
+        if style not in ("regular", "filled", "color"):
+            errors.append(f"invalid style for {variant}: {style!r}")
+            continue
+        if Path(file_name).name != file_name or file_name != f"ic_fluent_{fluent}_24_{style}.svg":
+            errors.append(f"file name does not match fluent_name/style for {variant}")
+        if style == "color":
+            if entry.get("derived") != "fluent-color-fixed-class":
+                errors.append(f"color icon {variant} missing derived=fluent-color-fixed-class")
+            raw_sha = entry.get("source_sha256")
+            if not isinstance(raw_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", raw_sha):
+                errors.append(f"color icon {variant} missing source_sha256")
+            text = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+            if not re.search(r"<svg[^>]*\bclass=\"fixed\"", text):
+                errors.append(f"color icon {variant} lacks root class=fixed layer")
         if not path.is_file() or path.is_symlink():
             errors.append(f"missing or symlinked SVG {file_name}")
             continue
@@ -164,15 +177,29 @@ def self_test(directory, icons_rs):
         if not check_dir(copy, icons_rs):
             raise RuntimeError("self-test: unlisted SVG was accepted")
         source = icons_rs.read_text(encoding="utf-8")
-        swapped = re.sub(r'(ic_fluent_apps_24_regular\.svg)(.*?)(ic_fluent_save_24_regular\.svg)', r'\3\2\1', source, count=1, flags=re.S)
+        swapped = re.sub(r'(ic_fluent_apps_24_color\.svg)(.*?)(ic_fluent_save_24_regular\.svg)', r'\3\2\1', source, count=1, flags=re.S)
         if swapped == source:
             raise RuntimeError("self-test: could not build reordered mapping fixture")
         bad_rs = Path(tmp) / "icons_reordered.rs"
         bad_rs.write_text(swapped, encoding="utf-8")
         if not check_dir(directory, bad_rs):
             raise RuntimeError("self-test: reordered FLUENT_ICON_FILES mapping was accepted")
+        shutil.rmtree(copy)
+        shutil.copytree(directory, copy)
+        manifest = json.loads((copy / "manifest.json").read_text(encoding="utf-8"))
+        color_variant = next((variant for variant, entry in manifest["icons"].items() if entry.get("style") == "color"), None)
+        if color_variant is None:
+            raise RuntimeError("self-test: fixture has no color icon to exercise")
+        (copy / manifest["icons"][color_variant]["file"]).write_text(
+            (directory / manifest["icons"][color_variant]["file"]).read_text(encoding="utf-8").replace('class="fixed" ', "", 1),
+            encoding="utf-8",
+        )
+        manifest["icons"][color_variant]["sha256"] = hashlib.sha256((copy / manifest["icons"][color_variant]["file"]).read_bytes()).hexdigest()
+        (copy / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        if not check_dir(copy, icons_rs):
+            raise RuntimeError("self-test: color SVG without fixed layer was accepted")
     print(
-        "ICONS CHECK SELF-TEST PASS: tampered hash, extra font, missing licence, unlisted SVG and reordered mapping rejected"
+        "ICONS CHECK SELF-TEST PASS: tampered hash, extra font, missing licence, unlisted SVG, reordered mapping and color fixed layer rejected"
     )
 
 def main():

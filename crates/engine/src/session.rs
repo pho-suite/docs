@@ -56,6 +56,25 @@ fn is_protected_state_path(path: &Path, state_root: &Path) -> bool {
 /// (`<state>/pho-docs-new/Untitled-N.rtf`, create-new 0600) so the engine can open/copy it like
 /// any user document; the UI treats it as untitled and requires Save As before publishing.
 pub fn create_blank_document(state_root: &Path, serial: u64) -> Result<PathBuf, EngineError> {
+    create_seed_document(state_root, serial, b"{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Noto Sans;}}\\f0\\fs24 }")
+}
+
+/// Original local template seeds (no external/Microsoft template assets).
+pub fn create_template_document(state_root: &Path, serial: u64, template: &str) -> Result<PathBuf, EngineError> {
+    let seed: &[u8] = match template {
+        "welcome" => b"{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Noto Sans;}}\\f0\\fs24 {\\b Welcome to PHO Docs}\\par\\par This local guide introduces the Home ribbon, the Quick Access Toolbar and local-first editing.\\par Use Save As to choose where a new document lives; nothing is sent to a network.\\par}",
+        "spaced" => b"{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Noto Sans;}}\\f0\\fs24\\par\\par\\par }",
+        "calendar" => b"{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Noto Sans;}}\\f0\\fs24 {\\b Calendar snapshot}\\par\\par Monday\\tab Planning and review\\par Tuesday\\tab Local editing and notes\\par Wednesday\\tab Export and archive\\par\\par Keep this page in the current local folder.\\par}",
+        "contents" => b"{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Noto Sans;}}\\f0\\fs24 {\\b Table of contents}\\par\\par Introduction\\tab 1\\par Local editing flow\\tab 3\\par Layout and printing\\tab 7\\par Summary\\tab 9\\par}",
+        "resume" => b"{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Noto Sans;}}\\f0\\fs24 {\\b Local Chronicle Resume}\\par Name and contact\\par\\par {\\b Profile}\\par Concise summary of experience and local projects.\\par\\par {\\b Experience}\\par Team projects and clear outcomes.\\par\\par {\\b Education}\\par Relevant coursework and training.\\par}",
+        "cover" => b"{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Noto Sans;}}\\f0\\fs24 {\\b Local Chronicle Cover Letter}\\par Dear Hiring Team,\\par\\par I am writing to share my interest in this role and my local project experience.\\par I welcome the opportunity to discuss how my work can contribute to your team.\\par\\par Sincerely,\\par Local Author\\par}",
+        "report" => b"{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Noto Sans;}}\\f0\\fs24 {\\b Local Project Report}\\par\\par {\\b Purpose}\\par Describe the goal and local scope in one paragraph.\\par\\par {\\b Findings}\\par Record observations and decisions from your notes.\\par\\par {\\b Next steps}\\par List the follow-up actions and owners.\\par}",
+        _ => return Err(EngineError::InvalidDocument("unknown local template".into())),
+    };
+    create_seed_document(state_root, serial, seed)
+}
+
+fn create_seed_document(state_root: &Path, serial: u64, seed: &[u8]) -> Result<PathBuf, EngineError> {
     let state_root = resolve_state_root(state_root)?;
     match fs::symlink_metadata(&state_root) {
         Ok(metadata) if metadata.file_type().is_dir() && !metadata.file_type().is_symlink() => {}
@@ -68,7 +87,6 @@ pub fn create_blank_document(state_root: &Path, serial: u64) -> Result<PathBuf, 
     let dir = state_root.join("pho-docs-new");
     ensure_private_dir(&dir)?;
     let path = dir.join(format!("Untitled-{serial}.rtf"));
-    let seed = b"{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Noto Sans;}}\\f0\\fs24 }";
     let mut file = create_private_file(&path)?;
     let write_result = (|| -> io::Result<()> {
         file.write_all(seed)?;

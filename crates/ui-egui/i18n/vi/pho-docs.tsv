@@ -268,7 +268,6 @@
 	Subject	Chủ đề
 	System	Hệ thống
 	Tags	Thẻ
-	The language choice is saved locally and applied immediately.	Lựa chọn ngôn ngữ được lưu cục bộ và áp dụng ngay.
 	Trust Center	Trung tâm tin cậy
 	Unavailable	Không khả dụng
 	Unpin	Bỏ ghim
@@ -366,7 +365,6 @@
 	Dark Gray	Xám đậm
 	Colorful	Nhiều màu
 	Never change the document page color	Không bao giờ đổi màu trang tài liệu
-	The Office theme is saved locally and applied immediately; Use system setting follows the desktop light/dark mode (White or Black).	Giao diện Office được lưu cục bộ và áp dụng ngay; Dùng cài đặt hệ thống theo chế độ sáng/tối của máy tính (Trắng hoặc Đen).
 	White paper is kept by default in Dark Gray and Black; unchecking this option recolors document pages to match the theme. It has no effect on White or Colorful.	Giấy trắng được giữ mặc định ở Xám đậm và Đen; bỏ tick tùy chọn này sẽ đổi màu trang tài liệu theo giao diện. Không ảnh hưởng tới Trắng hay Nhiều màu.
 	Current Office theme: {theme}	Giao diện Office hiện tại: {theme}
 	Local profile placeholder (no account or cloud)	Hồ sơ cục bộ thay thế (không tài khoản hay đám mây)
@@ -506,3 +504,34 @@
 	Words: —	Từ: —
 	PHO Docs	PHO Docs
 	PD	PD
+	Accessibility	Trợ năng
+	Accessibility checker settings are not available in this prototype; no unverified accessibility claims are exposed.	Cài đặt trình kiểm tra trợ năng không khả dụng trong nguyên mẫu này; không đưa ra tuyên bố trợ năng chưa kiểm chứng.
+	Account	Tài khoản
+	Collapse the Search box by default	Thu gọn hộp Tìm kiếm theo mặc định
+	Date modified	Ngày sửa đổi
+	Local proofing languages require an offline dictionary backend; no network proofing is used.	Ngôn ngữ soát lỗi cục bộ cần backend từ điển ngoại tuyến; không dùng soát lỗi qua mạng.
+	Local status and controls	Trạng thái và điều khiển cục bộ
+	Multiple-display optimization is not configurable in this local prototype; windows use the system scale.	Tối ưu nhiều màn hình không cấu hình được trong nguyên mẫu cục bộ này; cửa sổ dùng tỷ lệ hệ thống.
+	New document: {name}	Tài liệu mới: {name}
+	Office authoring languages and proofing	Ngôn ngữ soạn thảo Office và soát lỗi
+	Optimize for best appearance	Tối ưu hiển thị đẹp nhất
+	Optimize for compatibility (application restart required)	Tối ưu tương thích (cần khởi động lại ứng dụng)
+	Original local template (no network templates)	Mẫu cục bộ gốc (không dùng mẫu qua mạng)
+	Page background, field shading and print-layout display switches are not configurable in this prototype.	Các tùy chọn nền trang, tô trường và hiển thị bố cục in không cấu hình được trong nguyên mẫu này.
+	Show document tooltips on hover	Hiện chú thích tài liệu khi rê chuột
+	Show highlighter marks	Hiện dấu đánh dấu
+	Show white space between pages in Print Layout	Hiện khoảng trắng giữa các trang ở Bố cục in
+	The language choice is saved locally and applied when Options is accepted.	Lựa chọn ngôn ngữ được lưu cục bộ và áp dụng khi chấp nhận Tùy chọn.
+	When using multiple displays	Khi dùng nhiều màn hình
+	just now	vừa xong
+	{count}d ago	{count} ngày trước
+	{count}h ago	{count} giờ trước
+	{count}m ago	{count} phút trước
+	Welcome guide	Hướng dẫn chào mừng
+	Single spaced (blank)	Giãn dòng đơn (trống)
+	Calendar snapshot	Bản chụp lịch
+	Table of contents	Mục lục
+	Chronicle resume	Sơ yếu lý lịch Chronicle
+	Chronicle cover letter	Thư xin việc Chronicle
+	Project report	Báo cáo dự án
+	The Office theme is saved locally and applied when Options is accepted; Use system setting follows the desktop light/dark mode (White or Black).	Giao diện Office được lưu cục bộ và áp dụng khi chấp nhận Tùy chọn; Dùng cài đặt hệ thống theo chế độ sáng/tối của màn hình (Trắng hoặc Đen).

@@ -235,7 +235,7 @@ under `<state>/pho-docs/ui/` with 0700 directory (rejecting non-directory/symlin
 created via create_new temp+`fsync`+atomic rename, 16 KiB content cap, symlink/non-regular/oversize
 read rejection, bounded recent/pinned 20 and QAT 12, validated absolute UTF-8 no-`./..` paths,
 and state-path exclusion from recent; on Unix the 0700/0600 modes are enforced, while other platforms rely on the per-user state directory ACLs (Windows ACL hardening is deferred; no 0600 claim there); path records preserve whitespace, reject control/newline/NUL characters, and save payloads stay inside the 16 KiB budget by dropping only trailing entries that do not fit; read opens verify the post-open device/inode against the pre-open regular-file check and reads never chmod the directory; QAT accepts actionable commands only and an explicit empty `qat=` marker distinguishes empty QAT from an old file; Options supports only General/Display/Save/Language/
-Keyboard+QAT, saves before committing in-memory changes (rollback + visible status on save error or unavailable state directory), and leaves Proofing/Advanced/Customize Ribbon/Add-ins/Trust Center disabled with reasons; local sample gallery/preview only reads regular files (no symlink, ≤10 MiB) with
+Quick Access Toolbar, saves before committing in-memory changes (rollback + visible status on save error or unavailable state directory), and leaves Proofing/Advanced/Customize Ribbon/Add-ins/Trust Center disabled with reasons; local sample gallery/preview only reads regular files (no symlink, ≤10 MiB) with
 odt/docx/rtf/txt extensions under bundled `sample/p0` and never copies them; command search reads
 only static registry labels/shortcuts/reasons; no network, shell, unsafe, new dependency, remote
 picker or fake snapshot is added; (3) data safety: parse failures/oversize/symlink state fall back
@@ -342,7 +342,7 @@ only updates UI appearance (existing preferences file only), never document byte
 or recovery data; invalid values fall back to System; no feature is faked (page gaps/margins/
 Go To/disabled commands stay disabled); (4) tests cover persisted theme roundtrip, i18n/vi row,
 raw-colour guard, theme contrast test in light/dark, exhaustive icon mapping/stable memo keys,
-75 UI unit tests, P5d light/dark screenshot baseline plus exact 1920×1032 live captures (full 44×2 recapture pending), and cached-LO smoke + `./scripts/security-check.sh`
+77 UI unit tests, P5d light/dark screenshot baseline plus exact 1920×1032 live captures (full 44×2 recapture pending), and cached-LO smoke + `./scripts/security-check.sh`
 remain green.
 
 **P0.1 R2 threat check (2026-12-21, scripts/fixtures/docs; no product runtime/dependency/workflow change):**

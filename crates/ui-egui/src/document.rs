@@ -629,6 +629,8 @@ pub(crate) struct DocumentWindow {
     pub(crate) file_root: Option<PathBuf>,
     pub(crate) options_page: OptionsPage,
     pub(crate) options_dialog: bool,
+    /// Staged Options edits (applied only on OK; Cancel/Escape discards).
+    pub(crate) options_draft: Option<UiPreferences>,
     pub(crate) ribbon_collapsed: bool,
     /// Temporary reveal for Show tabs only: set when a tab is clicked, cleared on canvas press.
     pub(crate) ribbon_reveal: bool,
@@ -759,6 +761,7 @@ impl DocumentWindow {
             file_root,
             options_page: OptionsPage::General,
             options_dialog: false,
+            options_draft: None,
             ribbon_collapsed: false,
             ribbon_reveal: false,
             read_only_view: false,
@@ -1571,7 +1574,20 @@ impl DocumentWindow {
         self.backstage = None;
         self.action_panel = None;
         self.close_command_search();
+        self.options_draft = Some(self.prefs.lock().unwrap_or_else(|poison| poison.into_inner()).clone());
         self.options_dialog = true;
+    }
+
+    pub(crate) fn cancel_options_dialog(&mut self) {
+        self.options_dialog = false;
+        self.options_draft = None;
+    }
+
+    pub(crate) fn apply_options_preferences(&mut self, previous: &UiPreferences, next: &UiPreferences) {
+        if next.ruler_default != previous.ruler_default {
+            self.ruler_open = next.ruler_default;
+        }
+        self.session.set_autosave(next.autosave);
     }
 
     pub(crate) fn prepare_backstage_page(&mut self, page: BackstagePage) {

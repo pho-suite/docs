@@ -31,10 +31,12 @@ GPL/LGPL/AGPL fonts are bundled.
 
 Fluent UI System Icons (MIT License)
 
-PHO Docs includes selected generic SVG icons from Microsoft Fluent UI System Icons,
-<https://github.com/microsoft/fluentui-system-icons>, pinned to commit
-acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331, under the MIT License:
+PHO Docs includes selected generic 24 px SVG icons (regular, filled and color variants) from
+Microsoft Fluent UI System Icons, <https://github.com/microsoft/fluentui-system-icons>, pinned to
+commit acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331, under the MIT License:
 Copyright (c) 2020 Microsoft Corporation.
+Color SVG files are MIT source files with class="fixed" added to the root element so the pinned
+craft-ui renderer keeps their original colours; manifest.json records both hashes.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
 associated documentation files (the "Software"), to deal in the Software without restriction,

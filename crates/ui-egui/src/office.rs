@@ -269,8 +269,15 @@ pub(crate) fn dialog_shell<R>(ui: &mut Ui, title: &'static str, open: &mut bool,
     result
 }
 
+/// Outcome of the reusable Options dialog footer/close handling.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OptionsDialogOutcome {
+    Open,
+    Accepted,
+    Cancelled,
+}
+
 /// Reusable Options dialog: left category rail, right scrollable content and OK/Cancel footer.
-/// Returns true when the dialog was closed (OK, Cancel, close action or Escape).
 pub(crate) fn options_dialog(
     ui: &mut Ui,
     title: &'static str,
@@ -279,9 +286,9 @@ pub(crate) fn options_dialog(
     mut selected: usize,
     on_nav: &mut dyn FnMut(usize) -> usize,
     mut body: impl FnMut(&mut Ui),
-) -> bool {
+) -> OptionsDialogOutcome {
     let tokens = theme::tokens(ui);
-    let mut closed = false;
+    let mut accepted = false;
     let mut chosen_nav: Option<usize> = None;
     let mut cancel_pressed = false;
     let body_height = (ui.ctx().input(|input| input.viewport_rect().height()) - 230.0).clamp(380.0, 640.0);
@@ -332,11 +339,10 @@ pub(crate) fn options_dialog(
                 let cancel = Button::new(crate::i18n::t("Cancel")).variant(Variant::GHOST).size(ControlSize::Sm).show(ui);
                 if cancel.clicked() {
                     cancel_pressed = true;
-                    closed = true;
                 }
                 let ok = Button::new(crate::i18n::t("OK")).variant(Variant::PRIMARY).size(ControlSize::Sm).show(ui);
                 if ok.clicked() {
-                    closed = true;
+                    accepted = true;
                 }
             });
         });
@@ -345,11 +351,14 @@ pub(crate) fn options_dialog(
         selected = on_nav(index);
     }
     let _ = shown;
-    if closed || !*open || cancel_pressed {
-        return true;
+    if accepted {
+        return OptionsDialogOutcome::Accepted;
+    }
+    if cancel_pressed || !*open {
+        return OptionsDialogOutcome::Cancelled;
     }
     let _ = selected;
-    false
+    OptionsDialogOutcome::Open
 }
 
 /// A compact label + optional icon used by status bars and inline metadata.
@@ -362,13 +371,14 @@ pub(crate) fn status_label(ui: &mut Ui, tokens: theme::Tokens, label: &str, tool
 /// Returns `(primary_clicked, secondary_clicked)`; the optional secondary action sits left of the primary.
 pub(crate) fn table_row(
     ui: &mut Ui,
-    tokens: theme::Tokens,
     name: &str,
     detail: &str,
+    date: &str,
     action_label: &str,
     enabled: bool,
     secondary_label: Option<&str>,
 ) -> (bool, bool) {
+    let tokens = theme::tokens(ui);
     let mut clicked = false;
     let mut secondary_clicked = false;
     ui.horizontal(|ui| {
@@ -380,6 +390,7 @@ pub(crate) fn table_row(
             }
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.add_sized([110.0, 20.0], egui::Label::new(RichText::new(date).size(theme::font::CAPTION).color(tokens.text_secondary)));
             let response = ui
                 .add_enabled(enabled, egui::Button::new(RichText::new(action_label).size(theme::font::LABEL).color(tokens.accent_text)).frame(false));
             if response.clicked() {
@@ -426,29 +437,182 @@ pub(crate) fn choice_button(ui: &mut Ui, tokens: theme::Tokens, label: &str, sel
     clicked
 }
 
-/// A Start/Backstage template card with a paper thumbnail, title and optional subtitle.
-pub(crate) fn template_card(ui: &mut Ui, tokens: theme::Tokens, title: &str, subtitle: &str, width: f32, height: f32, enabled: bool) -> bool {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, title.to_owned()));
-    let clicked = enabled && response.clicked();
-    let hovered = enabled && response.hovered();
-    response.on_hover_text(if subtitle.is_empty() { title.to_owned() } else { format!("{title} — {subtitle}") });
-    let thumb = egui::Rect::from_min_size(rect.min, egui::vec2(width, (height - 30.0).max(32.0)));
-    ui.painter().rect_filled(thumb, 0.0, tokens.page);
-    ui.painter().rect_stroke(thumb, 0.0, egui::Stroke::new(1.0, tokens.border), egui::StrokeKind::Inside);
-    if !subtitle.is_empty() {
-        let ink = if tokens.page_recolor { tokens.accent_text } else { tokens.accent };
-        ui.painter().text(thumb.center(), egui::Align2::CENTER_CENTER, subtitle, egui::FontId::proportional(theme::font::CAPTION), ink);
-    }
-    if hovered {
-        ui.painter().rect_stroke(thumb, 0.0, egui::Stroke::new(2.0, tokens.accent), egui::StrokeKind::Inside);
+/// Original local template thumbnail kinds for the Start/New gallery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TemplatePreview {
+    Blank,
+    Welcome,
+    Spaced,
+    Calendar,
+    Contents,
+    Resume,
+    CoverLetter,
+    Report,
+}
+
+/// Word-style template card with an original local paper thumbnail, title and selected/hover state.
+pub(crate) fn template_card_preview(
+    ui: &mut Ui,
+    tokens: theme::Tokens,
+    title: &str,
+    tooltip: &str,
+    preview: TemplatePreview,
+    size: egui::Vec2,
+    selected: bool,
+) -> bool {
+    let (width, height) = (size.x, size.y);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title.to_owned()));
+    let clicked = response.clicked();
+    let hovered = response.hovered();
+    response.on_hover_text(tooltip);
+    let card_fill = if selected {
+        tokens.selected
+    } else if hovered {
+        tokens.raised
+    } else {
+        tokens.frame
+    };
+    ui.painter().rect_filled(rect, theme::radius::SM, card_fill);
+    ui.painter().rect_stroke(
+        rect,
+        theme::radius::SM,
+        egui::Stroke::new(
+            if selected {
+                2.0
+            } else if hovered {
+                1.0
+            } else {
+                0.0
+            },
+            tokens.accent,
+        ),
+        egui::StrokeKind::Inside,
+    );
+    let thumb = egui::Rect::from_center_size(
+        egui::pos2(rect.center().x, rect.top() + 12.0 + (height - 54.0) * 0.5),
+        egui::vec2((width - 28.0).min(100.0), (height - 54.0).min(96.0)),
+    );
+    let p = ui.painter();
+    p.rect_filled(thumb, 0.0, tokens.page);
+    p.rect_stroke(thumb, 0.0, egui::Stroke::new(1.0, tokens.border), egui::StrokeKind::Inside);
+    let line = |y: f32, left: f32, right: f32, stroke: egui::Stroke| {
+        p.line_segment(
+            [
+                egui::pos2(thumb.left() + thumb.width() * left, thumb.top() + thumb.height() * y),
+                egui::pos2(thumb.left() + thumb.width() * right, thumb.top() + thumb.height() * y),
+            ],
+            stroke,
+        );
+    };
+    let ink = egui::Stroke::new(1.0, tokens.text_secondary);
+    let faint = egui::Stroke::new(1.0, tokens.divider);
+    let accent = egui::Stroke::new(2.0, tokens.accent);
+    match preview {
+        TemplatePreview::Blank => {}
+        TemplatePreview::Spaced => {
+            for y in [0.28, 0.40, 0.52, 0.64, 0.76] {
+                line(y, 0.16, 0.84, faint);
+            }
+        }
+        TemplatePreview::Welcome => {
+            line(0.20, 0.20, 0.76, ink);
+            line(0.32, 0.20, 0.72, faint);
+            line(0.42, 0.20, 0.68, faint);
+            p.rect_filled(
+                egui::Rect::from_min_max(egui::pos2(thumb.left(), thumb.bottom() - thumb.height() * 0.22), thumb.right_bottom()),
+                0.0,
+                tokens.accent,
+            );
+            let c = egui::pos2(thumb.center().x, thumb.bottom() - thumb.height() * 0.11);
+            p.circle_filled(c, 7.0, tokens.raised);
+            p.circle_stroke(c, 7.0, egui::Stroke::new(1.0, tokens.accent));
+        }
+        TemplatePreview::Calendar => {
+            p.rect_filled(
+                egui::Rect::from_min_max(thumb.left_top(), egui::pos2(thumb.right(), thumb.top() + thumb.height() * 0.20)),
+                0.0,
+                tokens.accent,
+            );
+            for row in 0..4 {
+                for col in 0..5 {
+                    let x = thumb.left() + thumb.width() * (0.14 + 0.169 * col as f32);
+                    let y = thumb.top() + thumb.height() * (0.32 + 0.15 * row as f32);
+                    p.rect_filled(
+                        egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(thumb.width() * 0.12, thumb.height() * 0.075)),
+                        1.0,
+                        tokens.raised,
+                    );
+                    p.rect_stroke(
+                        egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(thumb.width() * 0.12, thumb.height() * 0.075)),
+                        1.0,
+                        egui::Stroke::new(0.6, tokens.divider),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+            }
+        }
+        TemplatePreview::Contents => {
+            line(0.18, 0.18, 0.56, accent);
+            for y in [0.32, 0.45, 0.58, 0.71] {
+                line(y, 0.18, 0.72, faint);
+            }
+            p.rect_filled(
+                egui::Rect::from_min_max(egui::pos2(thumb.left(), thumb.bottom() - thumb.height() * 0.15), thumb.right_bottom()),
+                0.0,
+                tokens.accent,
+            );
+        }
+        TemplatePreview::Resume => {
+            p.rect_filled(egui::Rect::from_min_max(thumb.min, egui::pos2(thumb.left() + thumb.width() * 0.30, thumb.bottom())), 0.0, tokens.selected);
+            line(0.14, 0.38, 0.82, accent);
+            for y in [0.30, 0.40, 0.55, 0.65, 0.78] {
+                line(y, 0.38, 0.80, ink);
+                line(y + 0.04, 0.38, 0.72, faint);
+            }
+        }
+        TemplatePreview::CoverLetter => {
+            p.rect_stroke(
+                egui::Rect::from_min_max(egui::pos2(thumb.left(), thumb.top()), thumb.right_bottom()).shrink(5.0),
+                0.0,
+                egui::Stroke::new(1.0, tokens.accent),
+                egui::StrokeKind::Inside,
+            );
+            line(0.22, 0.22, 0.70, accent);
+            for y in [0.38, 0.50, 0.62, 0.74] {
+                line(y, 0.20, 0.80, faint);
+            }
+        }
+        TemplatePreview::Report => {
+            p.rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(thumb.left() + thumb.width() * 0.14, thumb.top() + thumb.height() * 0.20),
+                    egui::pos2(thumb.left() + thumb.width() * 0.44, thumb.top() + thumb.height() * 0.54),
+                ),
+                2.0,
+                tokens.selected,
+            );
+            p.rect_stroke(
+                egui::Rect::from_min_max(
+                    egui::pos2(thumb.left() + thumb.width() * 0.14, thumb.top() + thumb.height() * 0.20),
+                    egui::pos2(thumb.left() + thumb.width() * 0.44, thumb.top() + thumb.height() * 0.54),
+                ),
+                2.0,
+                egui::Stroke::new(1.0, tokens.accent),
+                egui::StrokeKind::Inside,
+            );
+            line(0.20, 0.54, 0.86, ink);
+            line(0.32, 0.54, 0.82, faint);
+            line(0.64, 0.16, 0.84, ink);
+            line(0.76, 0.16, 0.78, faint);
+        }
     }
     ui.painter().text(
-        egui::pos2(rect.center().x, rect.bottom() - 12.0),
+        egui::pos2(rect.center().x, rect.bottom() - 14.0),
         egui::Align2::CENTER_CENTER,
         title,
-        egui::FontId::proportional(theme::font::CAPTION),
-        if enabled { tokens.text_primary } else { tokens.text_secondary },
+        egui::FontId::proportional(theme::font::LABEL),
+        tokens.text_primary,
     );
     clicked
 }
