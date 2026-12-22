@@ -49,6 +49,7 @@ pub(crate) struct Workspace {
     root_dialog: Option<Notice>,
     root_status: Option<String>,
     backstage_page: BackstagePage,
+    template_selected: &'static str,
     options_page: OptionsPage,
     prefs: Arc<Mutex<UiPreferences>>,
     file_root: Option<PathBuf>,
@@ -87,6 +88,7 @@ impl Workspace {
             root_dialog: None,
             root_status: None,
             backstage_page: BackstagePage::Home,
+            template_selected: "blank",
             options_page: OptionsPage::General,
             prefs: Arc::new(Mutex::new(prefs)),
             file_root,
@@ -339,6 +341,7 @@ impl Workspace {
         let next_language = if language == "vi" { "en" } else { "vi" };
         let language_label = if language == "vi" { i18n::t("Tiếng Việt") } else { i18n::t("English") };
         let page = self.backstage_page;
+        let mut template_selected = self.template_selected;
         let mut new_page: Option<BackstagePage> = None;
 
         egui::Panel::top("pho-docs-root-top")
@@ -453,7 +456,7 @@ impl Workspace {
                                 ui.label(RichText::new(status).color(tokens.text_secondary));
                             }
                             ui.add_space(theme::spacing::MD);
-                            render_local_template_cards(ui, tokens, &mut open_template);
+                            render_local_template_cards(ui, tokens, &mut template_selected, &mut open_template);
                             ui.add_space(theme::spacing::MD);
                             render_backstage_chips(ui, tokens, &mut self.backstage_search, &mut self.backstage_favorites);
                             ui.add_space(theme::spacing::SM);
@@ -481,7 +484,7 @@ impl Workspace {
                                 .color(tokens.text_secondary),
                             );
                             ui.add_space(theme::spacing::MD);
-                            render_local_template_cards(ui, tokens, &mut open_template);
+                            render_local_template_cards(ui, tokens, &mut template_selected, &mut open_template);
                             ui.add_space(theme::spacing::SM);
                             ui.label(RichText::new(i18n::t("Local sample gallery (bundled sample/p0 files only)")).strong().color(tokens.text_primary));
                             if samples.is_empty() {
@@ -611,6 +614,7 @@ impl Workspace {
             update_preferences(&prefs, file_root.as_deref(), &mut options_status, |next| next.language = Some(language.clone()));
             apply_language_preference(Some(&language), ui.ctx());
         }
+        self.template_selected = template_selected;
         if options_status != initial_root_status {
             self.root_status = options_status;
         }
@@ -915,13 +919,14 @@ fn template_label(key: &str) -> Option<&'static str> {
     LOCAL_TEMPLATES.iter().find(|(candidate, _, _)| *candidate == key).map(|(_, label, _)| *label)
 }
 
-fn render_local_template_cards(ui: &mut Ui, tokens: theme::Tokens, open_template: &mut Option<&'static str>) {
+fn render_local_template_cards(ui: &mut Ui, tokens: theme::Tokens, selected: &mut &'static str, open_template: &mut Option<&'static str>) {
     let tooltip = i18n::t("Original local template (no network templates)");
     egui::ScrollArea::horizontal().id_salt("pho-docs-template-cards").auto_shrink([false, true]).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(38.0, theme::spacing::MD);
             for (key, label, preview) in LOCAL_TEMPLATES {
-                if office::template_card_preview(ui, tokens, i18n::t(label), tooltip, preview, egui::vec2(126.0, 150.0), false) {
+                if office::template_card_preview(ui, tokens, i18n::t(label), tooltip, preview, egui::vec2(126.0, 150.0), *selected == key) {
+                    *selected = key;
                     *open_template = Some(key);
                 }
             }
@@ -2030,6 +2035,7 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
     let mut focus: Option<WindowId> = None;
     let mut action: Option<DocAction> = None;
     let action_path: Option<PathBuf> = None;
+    let mut template_selected: &'static str = "blank";
     let mut open_template: Option<&'static str> = None;
 
     egui::Panel::top(("pho-docs-backstage-top", &document.session_id))
@@ -2152,7 +2158,7 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
         ui.add_space(theme::spacing::SM);
         match page {
             BackstagePage::Home => {
-                render_local_template_cards(ui, tokens, &mut open_template);
+                render_local_template_cards(ui, tokens, &mut template_selected, &mut open_template);
                 ui.add_space(theme::spacing::MD);
                 render_backstage_chips(ui, tokens, &mut document.backstage_search, &mut document.backstage_favorites);
                 ui.add_space(theme::spacing::SM);
@@ -2169,7 +2175,7 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
                     .color(tokens.text_secondary),
                 );
                 ui.add_space(theme::spacing::SM);
-                render_local_template_cards(ui, tokens, &mut open_template);
+                render_local_template_cards(ui, tokens, &mut template_selected, &mut open_template);
                 ui.add_space(theme::spacing::SM);
                 ui.label(RichText::new(i18n::t("Local sample gallery (bundled sample/p0 files only)")).strong().color(tokens.text_primary));
                 if samples.is_empty() {
