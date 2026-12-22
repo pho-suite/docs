@@ -88,15 +88,13 @@ vào CI trong PR này. P5b thêm giới hạn tài nguyên mặc định (dướ
 
 ## 6. Contrast và a11y tinh chỉnh giao diện P5d (2026-12-21)
 
-P5d thêm token theme sáng/tối ngữ nghĩa trong `crates/ui-egui/src/theme.rs`, thang khoảng cách
-4/8 và typography Inter, icon vector tự vẽ (`icons.rs`), ribbon/QAT/status/tab gọn, card giấy
-trên workspace và bố cục card Start/Backstage/Options. Không thêm dependency, file font hay
-request mạng. Test unit `theme::tests::semantic_tokens_meet_wcag_aa_text_contrast` kiểm WCAG AA
-≥ 4.5 ở cả light/dark cho chữ primary trên frame/raised/workspace, secondary trên frame/raised,
-chữ on-accent trên accent và accent text trên raised; raw-colour guard vẫn chỉ ở `theme.rs`.
-61 test UI đơn vị pass headless (0.54 s trên cùng máy với baseline P5a). Bằng chứng thị giác:
-45 màn × 2 theme trong `docs/images/visual-polish/README.md`; không tuyên bố ngân sách
-timing/frame/RSS mới; đo lại release/3 OS vẫn thuộc P5c.
+P5d ban đầu thêm token theme sáng/tối ngữ nghĩa trong `crates/ui-egui/src/theme.rs`, thang khoảng
+cách 4/8 và typography Inter, ánh xạ icon, ribbon/QAT/status/tab gọn, card giấy trên workspace và
+bố cục card Start/Backstage/Options. Nay được mở rộng bởi slice UI-first giao diện Office mới (§8):
+5 palette Office (Use system/White/Dark Gray/Black/Colorful), tùy chọn màu trang, SVG Fluent UI System
+Icons MIT và ảnh chụp lại. Test unit `semantic_tokens_meet_wcag_aa_and_primary_aaa_contrast_for_every_theme`
+kiểm AA ≥ 4.5 và chữ primary AAA ≥ 7 cho mọi theme (cùng test page-recolor/apply); raw-colour guard
+chỉ ở `theme.rs`. 65 test UI pass headless (0.54 s cùng máy baseline P5a). Bằng chứng thị giác: baseline light/dark P5d vẫn ở `docs/images/visual-polish/README.md`; chụp lại theme Office mới 1920×1032 còn chờ (blocker WM X11). Không tuyên bố ngân sách timing/frame/RSS mới; đo lại release/3 OS vẫn thuộc P5c.
 
 ## 7. Baseline bộ dữ liệu fidelity P0.1 (2026-12-21)
 
@@ -113,3 +111,8 @@ timing/frame/RSS mới; đo lại release/3 OS vẫn thuộc P5c.
   equation/chart/shape, ảnh nổi wrap, phân trang dài/hyphenation và file mã hoá/macro nằm trong
   `unsupported_constructs` của manifest; chụp tham chiếu Word 1920×1080 cố định và budget perf release
   vẫn thuộc P1.9/P2.7. Nối CI là R3 để sau.
+
+## 8. Baseline UI-first giao diện Office mới (2026-12-21)
+
+- Test UI: **65 pass** (thêm palette Office/page recolor/contrast AA+AAA, preference/apply theme, chế độ hiển thị ribbon, phủ icon Fluent); `scripts/ui-check.sh` pass cùng `check-icons.py` (120 ánh xạ / 116 SVG, commit pin + MIT license + hash) và self-test negative.
+- Dung lượng icon Fluent: ~540 KB cho 116 SVG + manifest/license/notice; không thêm dependency; render SVG dùng stack craft-ui/craft-svg đã pin. Không claim đo hiệu năng startup/tile mới ở đây; app smoke và chụp screenshot ghi ở DESIGN-POLISH §8/README.

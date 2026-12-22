@@ -233,13 +233,11 @@
 	Author	Tác giả
 	Characters: {count}	Ký tự: {count}
 	Choose this list command from the ribbon.	Hãy chọn lệnh danh sách này từ dải lệnh.
-	Collapse ribbon	Thu gọn dải lệnh
 	Command Search	Tìm lệnh
 	Customize Ribbon	Tùy chỉnh dải lệnh
 	Display	Hiển thị
 	Document core: {value}	Lõi tài liệu: {value}
 	Document properties are unavailable: pinned LibreOfficeKit exposes no ODT metadata read/write API.	Thuộc tính tài liệu không khả dụng: LibreOfficeKit được ghim không cung cấp API đọc/ghi siêu dữ liệu ODT.
-	Expand ribbon	Mở rộng dải lệnh
 	Fit Page	Vừa trang
 	General	Chung
 	Inspect Document	Kiểm tra tài liệu
@@ -369,8 +367,44 @@
 	Draft preview truncated at the 256 KiB text cap.	Xem trước Nháp bị cắt ở giới hạn văn bản 256 KiB.
 	Long outline lines were shortened to 80 characters.	Dòng dàn ý dài đã được rút gọn còn 80 ký tự.
 	Outline limited to the first 100 text lines.	Dàn ý giới hạn ở 100 dòng văn bản đầu tiên.
-	Theme	Giao diện
-	Light	Sáng
-	Dark	Tối
-	The appearance choice is saved locally and applied immediately; System follows the desktop.	Lựa chọn giao diện được lưu cục bộ và áp dụng ngay; Hệ thống theo giao diện máy tính.
 	Window menu	Menu Cửa sổ
+	Office Theme	Giao diện Office
+	Use system setting	Dùng cài đặt hệ thống
+	White	Trắng
+	Dark Gray	Xám đậm
+	Colorful	Nhiều màu
+	Never change the document page color	Không bao giờ đổi màu trang tài liệu
+	The Office theme is saved locally and applied immediately; Use system setting follows the desktop light/dark mode (White or Black).	Giao diện Office được lưu cục bộ và áp dụng ngay; Dùng cài đặt hệ thống theo chế độ sáng/tối của máy tính (Trắng hoặc Đen).
+	Dark Gray and Black recolor document pages to match the theme by default; this option keeps paper white. It has no effect on White or Colorful.	Xám đậm và Đen đổi màu trang tài liệu theo giao diện mặc định; tùy chọn này giữ giấy màu trắng. Không ảnh hưởng tới Trắng hay Nhiều màu.
+	Current Office theme: {theme}	Giao diện Office hiện tại: {theme}
+	Local profile placeholder (no account or cloud)	Hồ sơ cục bộ thay thế (không tài khoản hay đám mây)
+	Local profile placeholder (no account or cloud); change the theme and page color in Options > General.	Hồ sơ cục bộ thay thế (không tài khoản hay đám mây); đổi giao diện và màu trang trong Tùy chọn > Chung.
+	Office theme: {theme} (configure in Options > General).	Giao diện Office: {theme} (cấu hình trong Tùy chọn > Chung).
+	Ribbon Display Options	Tùy chọn hiển thị dải lệnh
+	Always show ribbon	Luôn hiển thị dải lệnh
+	Show tabs only	Chỉ hiển thị thẻ
+	Auto-hide ribbon	Tự ẩn dải lệnh
+	Draw	Vẽ
+	Design	Thiết kế
+	Mailings	Thư từ
+	Help	Trợ giúp
+	Search	Tìm kiếm
+	AutoSave On	Tự lưu Bật
+	AutoSave Off	Tự lưu Tắt
+	Minimize	Thu nhỏ
+	Maximize	Phóng to
+	Share	Chia sẻ
+	Catch up	Cập nhật
+	Switch between editing and Read Mode (local)	Chuyển giữa chế độ sửa và Chế độ Đọc (cục bộ)
+	Sharing uses cloud/account services, which are out of scope for this local-first v1.	Chia sẻ dùng dịch vụ đám mây/tài khoản, nằm ngoài phạm vi bản local-first v1.
+	Catch up requires cloud/account services, which are out of scope for this local-first v1.	Cập nhật cần dịch vụ đám mây/tài khoản, nằm ngoài phạm vi bản local-first v1.
+	Local dictation is not implemented in this prototype; network dictation is out of scope for v1.	Đọc chính tả cục bộ chưa triển khai trong bản thử nghiệm; đọc chính tả qua mạng ngoài phạm vi v1.
+	Add-ins are disabled in this local-first v1 prototype.	Tiện ích bổ sung bị tắt trong bản local-first v1 này.
+	Editor suggestions require a local proofing backend and are unavailable offline; no cloud editor is used.	Gợi ý của Trình soạn cần backend kiểm tra chính tả cục bộ và không khả dụng offline; không dùng trình soạn đám mây.
+	Draw tools are out of scope for this local-first prototype; no drawing backend is wired.	Công cụ Vẽ ngoài phạm vi bản local-first này; chưa nối backend vẽ.
+	Designer themes and templates are not implemented in this local-first prototype.	Mẫu và giao diện Thiết kế chưa triển khai trong bản local-first này.
+	Mail Merge is out of scope for v1: no external data sources or cloud merge are used.	Trộn thư ngoài phạm vi v1: không dùng nguồn dữ liệu ngoài hay trộn qua đám mây.
+	Offline help center is not implemented; no network support links are opened.	Trung tâm trợ giúp offline chưa triển khai; không mở liên kết hỗ trợ qua mạng.
+	Voice	Giọng nói
+	Editor	Trình soạn
+	Dictate	Đọc chính tả

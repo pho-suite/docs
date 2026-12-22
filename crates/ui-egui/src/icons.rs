@@ -1,12 +1,12 @@
-//! Clean-room vector icons drawn by code (no external asset files or third-party marks).
+//! Fluent UI System Icons (MIT) used by the PHO Docs shell.
 //!
-//! The glyphs are original geometric drawings following common UI conventions (folders, magnifiers,
-//! alignment bars, etc.) and are painted in the colour the craft-ui control supplies.
+//! Assets live in `crates/ui-egui/icons/fluent/` with `LICENSE-MIT`, `NOTICE.md` and
+//! `manifest.json` (pinned commit and SHA-256). Raw colours are never stored here; craft-ui
+//! tints each SVG through the current theme ink/state tokens.
 
-use egui::{Color32, FontFamily, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, pos2};
-use pho_ui::contract::{MemoKey, MemoProps};
-use pho_ui::primitives::{Glyph, IconSpec};
-use pho_ui::style::UiTokens;
+use std::borrow::Cow;
+
+use pho_ui::primitives::{AppIcons, IconSpec, register_app_icons};
 
 use crate::commands::CommandId;
 use crate::document::BackstagePage;
@@ -125,6 +125,12 @@ pub(crate) enum UiIcon {
     Filter,
     Play,
     Pause,
+    Minimize,
+    Maximize,
+    Share,
+    Dictate,
+    AddIns,
+    Editor,
     ChevronDown,
     ChevronUp,
 }
@@ -243,568 +249,150 @@ static GLYPHS: [UiIcon; GLYPH_COUNT] = [
     UiIcon::Filter,
     UiIcon::Play,
     UiIcon::Pause,
+    UiIcon::Minimize,
+    UiIcon::Maximize,
+    UiIcon::Share,
+    UiIcon::Dictate,
+    UiIcon::AddIns,
+    UiIcon::Editor,
     UiIcon::ChevronDown,
     UiIcon::ChevronUp,
 ];
 
-impl MemoProps for UiIcon {
-    fn key(&self, key: &mut MemoKey) {
-        key.write_u32(0x5048_4f49);
-        key.write_u32(*self as u32);
-    }
-}
+static FLUENT_ICON_FILES: &[(&str, &[u8])] = &[
+    ("pho_app_mark", include_bytes!("../icons/fluent/ic_fluent_apps_24_regular.svg")),
+    ("pho_save", include_bytes!("../icons/fluent/ic_fluent_save_24_regular.svg")),
+    ("pho_save_as", include_bytes!("../icons/fluent/ic_fluent_save_copy_24_regular.svg")),
+    ("pho_undo", include_bytes!("../icons/fluent/ic_fluent_arrow_undo_24_regular.svg")),
+    ("pho_redo", include_bytes!("../icons/fluent/ic_fluent_arrow_redo_24_regular.svg")),
+    ("pho_cut", include_bytes!("../icons/fluent/ic_fluent_cut_24_regular.svg")),
+    ("pho_copy", include_bytes!("../icons/fluent/ic_fluent_copy_24_regular.svg")),
+    ("pho_paste", include_bytes!("../icons/fluent/ic_fluent_clipboard_paste_24_regular.svg")),
+    ("pho_select_all", include_bytes!("../icons/fluent/ic_fluent_select_all_on_24_regular.svg")),
+    ("pho_bold", include_bytes!("../icons/fluent/ic_fluent_text_bold_24_regular.svg")),
+    ("pho_italic", include_bytes!("../icons/fluent/ic_fluent_text_italic_24_regular.svg")),
+    ("pho_underline", include_bytes!("../icons/fluent/ic_fluent_text_underline_24_regular.svg")),
+    ("pho_strikeout", include_bytes!("../icons/fluent/ic_fluent_text_strikethrough_24_regular.svg")),
+    ("pho_grow_font", include_bytes!("../icons/fluent/ic_fluent_font_increase_24_regular.svg")),
+    ("pho_shrink_font", include_bytes!("../icons/fluent/ic_fluent_font_decrease_24_regular.svg")),
+    ("pho_font_family", include_bytes!("../icons/fluent/ic_fluent_text_font_24_regular.svg")),
+    ("pho_font_color", include_bytes!("../icons/fluent/ic_fluent_text_color_24_regular.svg")),
+    ("pho_highlight", include_bytes!("../icons/fluent/ic_fluent_highlight_24_regular.svg")),
+    ("pho_align_left", include_bytes!("../icons/fluent/ic_fluent_text_align_left_24_regular.svg")),
+    ("pho_align_center", include_bytes!("../icons/fluent/ic_fluent_text_align_center_24_regular.svg")),
+    ("pho_align_right", include_bytes!("../icons/fluent/ic_fluent_text_align_right_24_regular.svg")),
+    ("pho_align_justify", include_bytes!("../icons/fluent/ic_fluent_text_align_justify_24_regular.svg")),
+    ("pho_bullet", include_bytes!("../icons/fluent/ic_fluent_text_bullet_list_24_regular.svg")),
+    ("pho_numbering", include_bytes!("../icons/fluent/ic_fluent_text_number_list_ltr_24_regular.svg")),
+    ("pho_indent_increase", include_bytes!("../icons/fluent/ic_fluent_text_indent_increase_24_regular.svg")),
+    ("pho_indent_decrease", include_bytes!("../icons/fluent/ic_fluent_text_indent_decrease_24_regular.svg")),
+    ("pho_hanging_indent", include_bytes!("../icons/fluent/ic_fluent_text_indent_decrease_ltr_24_regular.svg")),
+    ("pho_spacing_increase", include_bytes!("../icons/fluent/ic_fluent_text_add_space_before_24_regular.svg")),
+    ("pho_spacing_decrease", include_bytes!("../icons/fluent/ic_fluent_text_add_space_after_24_regular.svg")),
+    ("pho_paragraph_style", include_bytes!("../icons/fluent/ic_fluent_text_edit_style_24_regular.svg")),
+    ("pho_line_spacing", include_bytes!("../icons/fluent/ic_fluent_text_line_spacing_24_regular.svg")),
+    ("pho_sub_script", include_bytes!("../icons/fluent/ic_fluent_text_subscript_24_regular.svg")),
+    ("pho_super_script", include_bytes!("../icons/fluent/ic_fluent_text_superscript_24_regular.svg")),
+    ("pho_clear_formatting", include_bytes!("../icons/fluent/ic_fluent_text_clear_formatting_24_regular.svg")),
+    ("pho_formatting_marks", include_bytes!("../icons/fluent/ic_fluent_text_paragraph_24_regular.svg")),
+    ("pho_format_painter", include_bytes!("../icons/fluent/ic_fluent_paint_brush_24_regular.svg")),
+    ("pho_font_size", include_bytes!("../icons/fluent/ic_fluent_text_font_size_24_regular.svg")),
+    ("pho_zoom_out", include_bytes!("../icons/fluent/ic_fluent_zoom_out_24_regular.svg")),
+    ("pho_zoom_in", include_bytes!("../icons/fluent/ic_fluent_zoom_in_24_regular.svg")),
+    ("pho_zoom_reset", include_bytes!("../icons/fluent/ic_fluent_zoom_fit_24_regular.svg")),
+    ("pho_zoom_page_width", include_bytes!("../icons/fluent/ic_fluent_arrow_autofit_width_24_regular.svg")),
+    ("pho_zoom_page", include_bytes!("../icons/fluent/ic_fluent_page_fit_24_regular.svg")),
+    ("pho_discard_draft", include_bytes!("../icons/fluent/ic_fluent_delete_24_regular.svg")),
+    ("pho_find", include_bytes!("../icons/fluent/ic_fluent_search_24_regular.svg")),
+    ("pho_replace", include_bytes!("../icons/fluent/ic_fluent_arrow_swap_24_regular.svg")),
+    ("pho_new_blank", include_bytes!("../icons/fluent/ic_fluent_document_add_24_regular.svg")),
+    ("pho_print_preview", include_bytes!("../icons/fluent/ic_fluent_document_border_print_24_regular.svg")),
+    ("pho_nav_pane", include_bytes!("../icons/fluent/ic_fluent_panel_left_24_regular.svg")),
+    ("pho_styles_pane", include_bytes!("../icons/fluent/ic_fluent_panel_right_24_regular.svg")),
+    ("pho_read_mode", include_bytes!("../icons/fluent/ic_fluent_book_open_24_regular.svg")),
+    ("pho_focus_mode", include_bytes!("../icons/fluent/ic_fluent_eye_tracking_24_regular.svg")),
+    ("pho_outline_view", include_bytes!("../icons/fluent/ic_fluent_text_bullet_list_ltr_24_regular.svg")),
+    ("pho_draft_view", include_bytes!("../icons/fluent/ic_fluent_drafts_24_regular.svg")),
+    ("pho_web_layout", include_bytes!("../icons/fluent/ic_fluent_globe_24_regular.svg")),
+    ("pho_side_by_side", include_bytes!("../icons/fluent/ic_fluent_dual_screen_24_regular.svg")),
+    ("pho_split_view", include_bytes!("../icons/fluent/ic_fluent_split_vertical_24_regular.svg")),
+    ("pho_vertical_ruler", include_bytes!("../icons/fluent/ic_fluent_text_direction_vertical_24_regular.svg")),
+    ("pho_page_gaps", include_bytes!("../icons/fluent/ic_fluent_document_page_bottom_center_24_regular.svg")),
+    ("pho_go_to_page", include_bytes!("../icons/fluent/ic_fluent_target_arrow_24_regular.svg")),
+    ("pho_word_count", include_bytes!("../icons/fluent/ic_fluent_text_word_count_24_regular.svg")),
+    ("pho_font_paragraph", include_bytes!("../icons/fluent/ic_fluent_text_font_info_24_regular.svg")),
+    ("pho_page_break", include_bytes!("../icons/fluent/ic_fluent_document_page_break_24_regular.svg")),
+    ("pho_table", include_bytes!("../icons/fluent/ic_fluent_table_24_regular.svg")),
+    ("pho_picture", include_bytes!("../icons/fluent/ic_fluent_image_24_regular.svg")),
+    ("pho_link", include_bytes!("../icons/fluent/ic_fluent_link_24_regular.svg")),
+    ("pho_cover_page", include_bytes!("../icons/fluent/ic_fluent_book_letter_24_regular.svg")),
+    ("pho_blank_page", include_bytes!("../icons/fluent/ic_fluent_document_24_regular.svg")),
+    ("pho_page_margins", include_bytes!("../icons/fluent/ic_fluent_document_margins_24_regular.svg")),
+    ("pho_landscape", include_bytes!("../icons/fluent/ic_fluent_document_landscape_24_regular.svg")),
+    ("pho_portrait", include_bytes!("../icons/fluent/ic_fluent_orientation_portrait_24_regular.svg")),
+    ("pho_page_size", include_bytes!("../icons/fluent/ic_fluent_document_fit_24_regular.svg")),
+    ("pho_toc", include_bytes!("../icons/fluent/ic_fluent_text_bullet_list_tree_24_regular.svg")),
+    ("pho_footnote", include_bytes!("../icons/fluent/ic_fluent_text_footnote_24_regular.svg")),
+    ("pho_comments", include_bytes!("../icons/fluent/ic_fluent_comment_24_regular.svg")),
+    ("pho_track_changes", include_bytes!("../icons/fluent/ic_fluent_document_edit_24_regular.svg")),
+    ("pho_spelling", include_bytes!("../icons/fluent/ic_fluent_text_grammar_wand_24_regular.svg")),
+    ("pho_ruler", include_bytes!("../icons/fluent/ic_fluent_ruler_24_regular.svg")),
+    ("pho_table_design", include_bytes!("../icons/fluent/ic_fluent_table_settings_24_regular.svg")),
+    ("pho_table_layout", include_bytes!("../icons/fluent/ic_fluent_table_resize_column_24_regular.svg")),
+    ("pho_picture_format", include_bytes!("../icons/fluent/ic_fluent_image_edit_24_regular.svg")),
+    ("pho_back", include_bytes!("../icons/fluent/ic_fluent_arrow_left_24_regular.svg")),
+    ("pho_file", include_bytes!("../icons/fluent/ic_fluent_document_24_regular.svg")),
+    ("pho_open", include_bytes!("../icons/fluent/ic_fluent_folder_open_24_regular.svg")),
+    ("pho_recent", include_bytes!("../icons/fluent/ic_fluent_history_24_regular.svg")),
+    ("pho_info", include_bytes!("../icons/fluent/ic_fluent_info_24_regular.svg")),
+    ("pho_options", include_bytes!("../icons/fluent/ic_fluent_options_24_regular.svg")),
+    ("pho_close", include_bytes!("../icons/fluent/ic_fluent_dismiss_24_regular.svg")),
+    ("pho_check", include_bytes!("../icons/fluent/ic_fluent_checkmark_24_regular.svg")),
+    ("pho_warning", include_bytes!("../icons/fluent/ic_fluent_warning_24_regular.svg")),
+    ("pho_error", include_bytes!("../icons/fluent/ic_fluent_error_circle_24_regular.svg")),
+    ("pho_more", include_bytes!("../icons/fluent/ic_fluent_more_horizontal_24_regular.svg")),
+    ("pho_language", include_bytes!("../icons/fluent/ic_fluent_local_language_24_regular.svg")),
+    ("pho_saved", include_bytes!("../icons/fluent/ic_fluent_checkmark_circle_24_regular.svg")),
+    ("pho_modified", include_bytes!("../icons/fluent/ic_fluent_edit_24_regular.svg")),
+    ("pho_auto_save", include_bytes!("../icons/fluent/ic_fluent_save_sync_24_regular.svg")),
+    ("pho_search", include_bytes!("../icons/fluent/ic_fluent_search_24_regular.svg")),
+    ("pho_refresh", include_bytes!("../icons/fluent/ic_fluent_arrow_clockwise_24_regular.svg")),
+    ("pho_pin", include_bytes!("../icons/fluent/ic_fluent_pin_24_regular.svg")),
+    ("pho_window", include_bytes!("../icons/fluent/ic_fluent_window_24_regular.svg")),
+    ("pho_theme_light", include_bytes!("../icons/fluent/ic_fluent_weather_sunny_24_regular.svg")),
+    ("pho_theme_dark", include_bytes!("../icons/fluent/ic_fluent_weather_moon_24_regular.svg")),
+    ("pho_theme_system", include_bytes!("../icons/fluent/ic_fluent_desktop_24_regular.svg")),
+    ("pho_new_document", include_bytes!("../icons/fluent/ic_fluent_document_one_page_add_24_regular.svg")),
+    ("pho_sample", include_bytes!("../icons/fluent/ic_fluent_document_copy_24_regular.svg")),
+    ("pho_home", include_bytes!("../icons/fluent/ic_fluent_home_24_regular.svg")),
+    ("pho_print", include_bytes!("../icons/fluent/ic_fluent_print_24_regular.svg")),
+    ("pho_export_pdf", include_bytes!("../icons/fluent/ic_fluent_arrow_export_24_regular.svg")),
+    ("pho_help", include_bytes!("../icons/fluent/ic_fluent_question_circle_24_regular.svg")),
+    ("pho_edit", include_bytes!("../icons/fluent/ic_fluent_edit_24_regular.svg")),
+    ("pho_filter", include_bytes!("../icons/fluent/ic_fluent_filter_24_regular.svg")),
+    ("pho_play", include_bytes!("../icons/fluent/ic_fluent_play_24_regular.svg")),
+    ("pho_pause", include_bytes!("../icons/fluent/ic_fluent_pause_24_regular.svg")),
+    ("pho_minimize", include_bytes!("../icons/fluent/ic_fluent_subtract_24_regular.svg")),
+    ("pho_maximize", include_bytes!("../icons/fluent/ic_fluent_square_24_regular.svg")),
+    ("pho_share", include_bytes!("../icons/fluent/ic_fluent_share_24_regular.svg")),
+    ("pho_dictate", include_bytes!("../icons/fluent/ic_fluent_mic_24_regular.svg")),
+    ("pho_add_ins", include_bytes!("../icons/fluent/ic_fluent_apps_add_in_24_regular.svg")),
+    ("pho_editor", include_bytes!("../icons/fluent/ic_fluent_text_edit_style_24_regular.svg")),
+    ("pho_chevron_down", include_bytes!("../icons/fluent/ic_fluent_chevron_down_24_regular.svg")),
+    ("pho_chevron_up", include_bytes!("../icons/fluent/ic_fluent_chevron_up_24_regular.svg")),
+];
 
-impl Glyph for UiIcon {
-    fn paint(&self, painter: &Painter, _tokens: &UiTokens, rect: Rect, color: Color32, _mirrored: bool) {
-        let side = rect.width().min(rect.height()).max(1.0) * 1.38;
-        let origin = rect.center() - egui::vec2(side / 2.0, side / 2.0);
-        let p = |x: f32, y: f32| pos2(origin.x + x * side / 24.0, origin.y + y * side / 24.0);
-        let stroke_width = (side / 14.0).clamp(1.1, 2.0);
-        let stroke = Stroke::new(stroke_width, color);
-        let line = |a: (f32, f32), b: (f32, f32)| {
-            painter.line_segment([p(a.0, a.1), p(b.0, b.1)], stroke);
-        };
-        let poly = |pts: &[(f32, f32)]| {
-            for pair in pts.windows(2) {
-                painter.line_segment([p(pair[0].0, pair[0].1), p(pair[1].0, pair[1].1)], stroke);
-            }
-        };
-        let rect_of = |x: f32, y: f32, w: f32, h: f32| Rect::from_min_max(p(x, y), p(x + w, y + h));
-        let outline = |x: f32, y: f32, w: f32, h: f32| {
-            painter.rect_stroke(rect_of(x, y, w, h), 1.6, stroke, StrokeKind::Inside);
-        };
-        let fill = |x: f32, y: f32, w: f32, h: f32| {
-            painter.rect_filled(rect_of(x, y, w, h), 1.2, color);
-        };
-        let dot = |x: f32, y: f32, radius: f32| {
-            painter.circle_filled(p(x, y), radius * side / 24.0, color);
-        };
-        let ring = |x: f32, y: f32, radius: f32| {
-            painter.circle_stroke(p(x, y), radius * side / 24.0, stroke);
-        };
-        let glyph = |x: f32, y: f32, size: f32, text: &str| {
-            let max_width = side * 21.0 / 24.0;
-            let mut font_size = side * size / 24.0;
-            for _ in 0..4 {
-                let galley = painter.layout_no_wrap(text.to_owned(), FontId::new(font_size, FontFamily::Proportional), color);
-                if galley.size().x <= max_width {
-                    let center = p(x, y);
-                    painter.galley(center - galley.size() / 2.0, galley, color);
-                    return;
-                }
-                font_size *= (max_width / galley.size().x).max(0.1);
-            }
-        };
-        let hbars = |rows: &[(f32, f32, f32)]| {
-            for (y, x1, x2) in rows {
-                line((*x1, *y), (*x2, *y));
-            }
-        };
-        let page = |x: f32, y: f32, w: f32, h: f32| {
-            outline(x, y, w, h);
-        };
-        let magnifier = |cx: f32, cy: f32| {
-            ring(cx, cy, 5.0);
-            line((cx + 3.4, cy + 3.4), (cx + 8.0, cy + 8.0));
-        };
-        let arrow_right = |x: f32, y: f32, len: f32| {
-            line((x, y), (x + len, y));
-            poly(&[(x + len - 3.0, y - 3.0), (x + len, y), (x + len - 3.0, y + 3.0)]);
-        };
-        let arrow_left = |x: f32, y: f32, len: f32| {
-            line((x, y), (x - len, y));
-            poly(&[(x - len + 3.0, y - 3.0), (x - len, y), (x - len + 3.0, y + 3.0)]);
-        };
-        let arrow_up = |x: f32, y: f32, len: f32| {
-            line((x, y), (x, y - len));
-            poly(&[(x - 3.0, y - len + 3.0), (x, y - len), (x + 3.0, y - len + 3.0)]);
-        };
-        let arrow_down = |x: f32, y: f32, len: f32| {
-            line((x, y), (x, y + len));
-            poly(&[(x - 3.0, y + len - 3.0), (x, y + len), (x + 3.0, y + len - 3.0)]);
-        };
-        let arc = |cx: f32, cy: f32, rx: f32, ry: f32, a0: f32, a1: f32| {
-            let pts: Vec<Pos2> = (0..=16)
-                .map(|i| {
-                    let angle = a0 + (a1 - a0) * i as f32 / 16.0;
-                    p(cx + rx * angle.cos(), cy + ry * angle.sin())
-                })
-                .collect();
-            painter.add(egui::Shape::line(pts, stroke));
-        };
+static FLUENT_ICONS: AppIcons = AppIcons::new("pho-docs-fluent", None, FLUENT_ICON_FILES);
 
-        match self {
-            UiIcon::AppMark => {
-                outline(4.0, 3.0, 16.0, 18.0);
-                poly(&[(13.0, 3.0), (20.0, 10.0), (13.0, 10.0), (13.0, 3.0)]);
-                line((7.0, 13.0), (17.0, 13.0));
-                line((7.0, 16.5), (14.0, 16.5));
-            }
-            UiIcon::Save => {
-                outline(4.0, 4.0, 16.0, 16.0);
-                line((8.0, 4.0), (8.0, 9.0));
-                outline(7.0, 13.0, 10.0, 6.5);
-            }
-            UiIcon::SaveAs => {
-                outline(3.5, 4.0, 13.0, 16.0);
-                poly(&[(7.0, 4.0), (7.0, 9.0), (12.5, 9.0)]);
-                poly(&[(12.0, 16.0), (18.5, 9.5), (21.0, 12.0), (14.5, 18.5), (11.5, 19.0)]);
-            }
-            UiIcon::Undo => {
-                poly(&[(8.0, 8.0), (15.0, 8.0), (19.0, 12.0), (15.0, 16.0), (8.0, 16.0)]);
-                poly(&[(11.0, 5.0), (8.0, 8.0), (11.0, 11.0)]);
-            }
-            UiIcon::Redo => {
-                poly(&[(16.0, 8.0), (9.0, 8.0), (5.0, 12.0), (9.0, 16.0), (16.0, 16.0)]);
-                poly(&[(13.0, 5.0), (16.0, 8.0), (13.0, 11.0)]);
-            }
-            UiIcon::Cut => {
-                ring(7.0, 18.0, 2.7);
-                ring(17.0, 18.0, 2.7);
-                line((9.0, 15.7), (18.0, 5.0));
-                line((15.0, 15.7), (6.0, 5.0));
-            }
-            UiIcon::Copy => {
-                outline(4.0, 4.0, 11.0, 14.0);
-                outline(9.0, 7.0, 11.0, 13.0);
-            }
-            UiIcon::Paste => {
-                outline(5.0, 4.0, 14.0, 17.0);
-                outline(9.0, 2.5, 6.0, 4.0);
-                line((8.0, 11.0), (16.0, 11.0));
-                line((8.0, 15.0), (14.0, 15.0));
-            }
-            UiIcon::SelectAll => {
-                poly(&[(4.0, 8.0), (4.0, 4.0), (8.0, 4.0)]);
-                poly(&[(16.0, 4.0), (20.0, 4.0), (20.0, 8.0)]);
-                poly(&[(20.0, 16.0), (20.0, 20.0), (16.0, 20.0)]);
-                poly(&[(8.0, 20.0), (4.0, 20.0), (4.0, 16.0)]);
-                poly(&[(8.0, 12.0), (11.0, 15.0), (17.0, 9.0)]);
-            }
-            UiIcon::Bold => {
-                glyph(12.0, 11.7, 21.0, "B");
-            }
-            UiIcon::Italic => {
-                line((10.0, 5.0), (16.0, 5.0));
-                line((8.0, 19.0), (14.0, 19.0));
-                line((13.0, 5.0), (10.0, 19.0));
-            }
-            UiIcon::Underline => {
-                glyph(12.0, 10.0, 19.0, "U");
-                line((7.0, 20.0), (17.0, 20.0));
-            }
-            UiIcon::Strikeout => {
-                glyph(12.0, 12.0, 19.0, "S");
-                line((5.0, 12.0), (19.0, 12.0));
-            }
-            UiIcon::GrowFont => {
-                glyph(10.0, 15.0, 17.0, "A");
-                line((17.0, 7.0), (17.0, 13.0));
-                line((14.0, 10.0), (20.0, 10.0));
-            }
-            UiIcon::ShrinkFont => {
-                glyph(10.0, 15.0, 17.0, "A");
-                line((14.0, 10.0), (20.0, 10.0));
-            }
-            UiIcon::FontFamily => {
-                glyph(9.0, 12.0, 18.0, "A");
-                glyph(16.0, 13.0, 15.0, "a");
-            }
-            UiIcon::FontColor => {
-                glyph(12.0, 10.5, 18.0, "A");
-                fill(5.0, 18.0, 14.0, 2.6);
-            }
-            UiIcon::Highlight => {
-                poly(&[(6.0, 17.0), (15.0, 8.0), (18.0, 11.0), (9.0, 20.0), (5.0, 20.0), (6.0, 17.0)]);
-                line((5.0, 5.0), (10.0, 5.0));
-                line((12.0, 4.0), (19.0, 4.0));
-            }
-            UiIcon::AlignLeft => hbars(&[(6.0, 4.0, 20.0), (10.0, 4.0, 15.0), (14.0, 4.0, 20.0), (18.0, 4.0, 13.0)]),
-            UiIcon::AlignCenter => hbars(&[(6.0, 4.0, 20.0), (10.0, 7.0, 17.0), (14.0, 5.0, 19.0), (18.0, 7.0, 17.0)]),
-            UiIcon::AlignRight => hbars(&[(6.0, 4.0, 20.0), (10.0, 9.0, 20.0), (14.0, 4.0, 20.0), (18.0, 11.0, 20.0)]),
-            UiIcon::AlignJustify => hbars(&[(6.0, 4.0, 20.0), (10.0, 4.0, 20.0), (14.0, 4.0, 20.0), (18.0, 4.0, 20.0)]),
-            UiIcon::Bullet => {
-                for y in [7.0, 12.0, 17.0] {
-                    dot(5.5, y, 1.4);
-                    line((9.0, y), (20.0, y));
-                }
-            }
-            UiIcon::Numbering => {
-                glyph(5.5, 7.0, 10.0, "1");
-                glyph(5.5, 12.0, 10.0, "2");
-                glyph(5.5, 17.0, 10.0, "3");
-                hbars(&[(7.0, 9.0, 20.0), (12.0, 9.0, 20.0), (17.0, 9.0, 20.0)]);
-            }
-            UiIcon::IndentIncrease => {
-                hbars(&[(6.0, 10.0, 20.0), (10.0, 10.0, 17.0), (14.0, 10.0, 20.0), (18.0, 10.0, 15.0)]);
-                arrow_right(4.0, 12.0, 5.0);
-            }
-            UiIcon::IndentDecrease => {
-                hbars(&[(6.0, 10.0, 20.0), (10.0, 10.0, 17.0), (14.0, 10.0, 20.0), (18.0, 10.0, 15.0)]);
-                arrow_left(9.0, 12.0, 5.0);
-            }
-            UiIcon::HangingIndent => {
-                hbars(&[(6.0, 10.0, 17.0), (10.0, 10.0, 20.0), (14.0, 10.0, 20.0), (18.0, 10.0, 16.0)]);
-                arrow_left(9.0, 7.0, 5.0);
-            }
-            UiIcon::SpacingIncrease => {
-                hbars(&[(5.0, 9.0, 20.0), (19.0, 9.0, 20.0)]);
-                arrow_up(5.0, 16.0, 5.0);
-                arrow_down(5.0, 9.0, 5.0);
-            }
-            UiIcon::SpacingDecrease => {
-                hbars(&[(5.0, 9.0, 20.0), (19.0, 9.0, 20.0)]);
-                arrow_up(5.0, 10.0, 4.0);
-                arrow_down(5.0, 15.0, 4.0);
-            }
-            UiIcon::ParagraphStyle => glyph(12.0, 12.0, 24.0, "¶"),
-            UiIcon::LineSpacing => {
-                hbars(&[(5.0, 10.0, 20.0), (9.0, 10.0, 17.0), (13.0, 10.0, 20.0), (17.0, 10.0, 18.0), (21.0, 10.0, 16.0)]);
-                line((5.0, 7.0), (5.0, 18.0));
-                poly(&[(3.0, 9.0), (5.0, 7.0), (7.0, 9.0)]);
-                poly(&[(3.0, 16.0), (5.0, 18.0), (7.0, 16.0)]);
-            }
-            UiIcon::SubScript => {
-                glyph(10.0, 10.5, 19.0, "x");
-                glyph(17.5, 18.0, 10.0, "2");
-            }
-            UiIcon::SuperScript => {
-                glyph(10.0, 13.5, 19.0, "x");
-                glyph(17.5, 6.5, 10.0, "2");
-            }
-            UiIcon::ClearFormatting => {
-                glyph(10.0, 12.0, 19.0, "A");
-                poly(&[(4.0, 20.0), (18.0, 4.0)]);
-            }
-            UiIcon::FormattingMarks => {
-                glyph(10.0, 12.0, 22.0, "¶");
-                line((17.0, 5.0), (17.0, 20.0));
-            }
-            UiIcon::FormatPainter => {
-                outline(5.0, 4.0, 9.0, 5.0);
-                poly(&[(9.5, 9.0), (14.0, 9.0), (14.0, 13.0), (11.0, 13.0)]);
-                line((11.0, 13.0), (11.0, 20.0));
-            }
-            UiIcon::FontSize => {
-                glyph(9.0, 15.0, 15.0, "A");
-                glyph(16.5, 16.0, 12.0, "A");
-            }
-            UiIcon::ZoomOut | UiIcon::ZoomIn => {
-                magnifier(10.0, 10.0);
-                line((6.5, 10.0), (13.5, 10.0));
-                if matches!(self, UiIcon::ZoomIn) {
-                    line((10.0, 6.5), (10.0, 13.5));
-                }
-            }
-            UiIcon::ZoomReset => {
-                glyph(12.0, 12.0, 10.0, "1:1");
-            }
-            UiIcon::ZoomPageWidth => {
-                outline(3.0, 7.0, 18.0, 10.0);
-                line((5.0, 12.0), (19.0, 12.0));
-                poly(&[(7.0, 10.0), (5.0, 12.0), (7.0, 14.0)]);
-                poly(&[(17.0, 10.0), (19.0, 12.0), (17.0, 14.0)]);
-            }
-            UiIcon::ZoomPage => {
-                outline(6.0, 4.0, 12.0, 16.0);
-                poly(&[(3.0, 7.0), (6.0, 4.0), (9.0, 7.0)]);
-                poly(&[(3.0, 17.0), (6.0, 20.0), (9.0, 17.0)]);
-                poly(&[(15.0, 7.0), (18.0, 4.0), (21.0, 7.0)]);
-                poly(&[(15.0, 17.0), (18.0, 20.0), (21.0, 17.0)]);
-            }
-            UiIcon::DiscardDraft => {
-                outline(6.0, 7.0, 12.0, 14.0);
-                line((4.0, 7.0), (20.0, 7.0));
-                poly(&[(9.0, 7.0), (9.0, 4.0), (15.0, 4.0), (15.0, 7.0)]);
-                line((10.0, 11.0), (10.0, 17.0));
-                line((14.0, 11.0), (14.0, 17.0));
-            }
-            UiIcon::Find => magnifier(10.0, 10.0),
-            UiIcon::Replace => {
-                magnifier(9.0, 9.0);
-                arrow_right(12.0, 18.0, 8.0);
-            }
-            UiIcon::NewBlank | UiIcon::NewDocument => {
-                page(5.0, 3.5, 12.0, 17.0);
-                line((16.5, 15.0), (22.0, 15.0));
-                line((19.2, 12.0), (19.2, 18.0));
-            }
-            UiIcon::PrintPreview | UiIcon::Print => {
-                outline(6.0, 3.0, 12.0, 6.0);
-                outline(3.0, 9.0, 18.0, 8.0);
-                outline(7.0, 15.0, 10.0, 6.0);
-                line((6.0, 12.0), (8.0, 12.0));
-            }
-            UiIcon::NavPane => {
-                outline(3.5, 5.0, 17.0, 14.0);
-                line((9.0, 5.0), (9.0, 19.0));
-                line((5.5, 8.5), (7.2, 8.5));
-                line((5.5, 12.0), (7.2, 12.0));
-            }
-            UiIcon::StylesPane => {
-                outline(3.5, 5.0, 17.0, 14.0);
-                line((15.0, 5.0), (15.0, 19.0));
-                line((16.7, 8.5), (18.4, 8.5));
-            }
-            UiIcon::ReadMode | UiIcon::FocusMode => {
-                poly(&[(3.0, 12.0), (8.0, 7.5), (12.0, 7.0), (16.0, 7.5), (21.0, 12.0), (16.0, 16.5), (12.0, 17.0), (8.0, 16.5), (3.0, 12.0)]);
-                ring(12.0, 12.0, 3.0);
-            }
-            UiIcon::OutlineView => {
-                dot(4.5, 6.5, 1.1);
-                line((8.0, 6.5), (20.0, 6.5));
-                dot(8.0, 12.0, 1.1);
-                line((11.5, 12.0), (20.0, 12.0));
-                dot(8.0, 17.5, 1.1);
-                line((11.5, 17.5), (20.0, 17.5));
-            }
-            UiIcon::DraftView => {
-                hbars(&[(5.0, 4.0, 20.0), (9.0, 4.0, 17.0), (13.0, 4.0, 20.0), (17.0, 4.0, 15.0)]);
-                line((4.0, 20.0), (20.0, 20.0));
-            }
-            UiIcon::WebLayout => {
-                ring(12.0, 12.0, 8.0);
-                line((4.0, 12.0), (20.0, 12.0));
-                painter.add(egui::Shape::ellipse_stroke(p(12.0, 12.0), egui::vec2(side * 4.0 / 24.0, side * 8.0 / 24.0), stroke));
-            }
-            UiIcon::SideBySide => {
-                outline(3.5, 5.0, 7.5, 14.0);
-                outline(13.0, 5.0, 7.5, 14.0);
-            }
-            UiIcon::SplitView => {
-                outline(4.0, 4.5, 16.0, 15.0);
-                for y in [7.0, 11.0, 15.0] {
-                    line((12.0, y), (12.0, y + 2.0));
-                }
-            }
-            UiIcon::VerticalRuler => {
-                outline(7.0, 3.0, 10.0, 18.0);
-                for y in [6.0, 9.0, 12.0, 15.0, 18.0] {
-                    let len = if (y as i32) % 6 == 0 { 4.0 } else { 2.5 };
-                    line((7.0, y), (7.0 + len, y));
-                }
-            }
-            UiIcon::PageGaps => {
-                page(4.0, 3.0, 14.0, 7.0);
-                page(4.0, 14.0, 14.0, 7.0);
-                line((8.0, 12.0), (20.0, 12.0));
-            }
-            UiIcon::GoToPage => {
-                page(5.0, 4.0, 12.0, 16.0);
-                arrow_right(13.5, 17.0, 7.0);
-            }
-            UiIcon::WordCount => glyph(12.0, 12.0, 11.0, "123"),
-            UiIcon::FontParagraph => {
-                glyph(10.0, 10.5, 17.0, "A");
-                glyph(17.0, 15.0, 13.0, "¶");
-            }
-            UiIcon::PageBreak => {
-                outline(4.0, 3.0, 16.0, 6.0);
-                outline(4.0, 15.0, 16.0, 6.0);
-                for x in [4.0, 9.0, 14.0] {
-                    line((x, 12.0), (x + 2.5, 12.0));
-                }
-            }
-            UiIcon::Table | UiIcon::TableDesign | UiIcon::TableLayout => {
-                outline(3.5, 4.5, 17.0, 15.0);
-                line((3.5, 9.5), (20.5, 9.5));
-                line((3.5, 14.5), (20.5, 14.5));
-                line((9.0, 4.5), (9.0, 19.5));
-                line((15.0, 4.5), (15.0, 19.5));
-            }
-            UiIcon::Picture | UiIcon::PictureFormat | UiIcon::Sample => {
-                outline(3.5, 5.0, 17.0, 14.0);
-                dot(8.5, 9.5, 1.6);
-                poly(&[(4.5, 17.0), (9.5, 12.0), (13.0, 15.0), (16.0, 11.5), (20.0, 16.0)]);
-            }
-            UiIcon::Link => {
-                painter.add(egui::Shape::ellipse_stroke(p(8.0, 12.0), egui::vec2(side * 4.5 / 24.0, side * 2.8 / 24.0), stroke));
-                painter.add(egui::Shape::ellipse_stroke(p(16.0, 12.0), egui::vec2(side * 4.5 / 24.0, side * 2.8 / 24.0), stroke));
-                line((10.5, 12.0), (13.5, 12.0));
-            }
-            UiIcon::CoverPage | UiIcon::BlankPage => {
-                page(5.0, 3.5, 14.0, 17.0);
-                if matches!(self, UiIcon::CoverPage) {
-                    fill(7.0, 6.0, 10.0, 4.0);
-                }
-            }
-            UiIcon::PageMargins => {
-                outline(4.0, 3.5, 16.0, 17.0);
-                for x in [7.5, 16.5] {
-                    line((x, 6.5), (x, 17.5));
-                }
-                for y in [7.0, 17.0] {
-                    line((7.5, y), (16.5, y));
-                }
-            }
-            UiIcon::Landscape | UiIcon::Portrait | UiIcon::PageSize => {
-                let (x, y, w, h) = if matches!(self, UiIcon::Landscape) { (3.5, 6.0, 17.0, 12.0) } else { (6.0, 3.5, 12.0, 17.0) };
-                outline(x, y, w, h);
-                if matches!(self, UiIcon::PageSize) {
-                    line((3.0, 12.0), (21.0, 12.0));
-                }
-            }
-            UiIcon::Toc => {
-                glyph(5.5, 7.0, 10.0, "T");
-                hbars(&[(6.0, 9.0, 20.0), (11.0, 9.0, 17.0), (16.0, 9.0, 20.0), (20.0, 9.0, 15.0)]);
-            }
-            UiIcon::Footnote => {
-                page(6.0, 3.5, 12.0, 17.0);
-                line((8.0, 16.0), (16.0, 16.0));
-                glyph(14.0, 12.0, 9.0, "1");
-            }
-            UiIcon::Comments => {
-                poly(&[(4.0, 5.0), (20.0, 5.0), (20.0, 16.0), (11.0, 16.0), (7.0, 20.0), (7.0, 16.0), (4.0, 16.0), (4.0, 5.0)]);
-                hbars(&[(8.0, 8.0, 16.0), (12.0, 8.0, 14.0)]);
-            }
-            UiIcon::TrackChanges => {
-                page(5.0, 3.5, 12.0, 17.0);
-                arrow_up(18.0, 20.0, 12.0);
-                arrow_down(21.0, 8.0, 4.0);
-            }
-            UiIcon::Spelling => {
-                glyph(10.0, 11.0, 11.0, "ABC");
-                poly(&[(14.0, 17.0), (17.0, 20.0), (22.0, 13.0)]);
-            }
-            UiIcon::Ruler => {
-                outline(3.0, 8.0, 18.0, 8.0);
-                for x in [6.0, 9.0, 12.0, 15.0, 18.0] {
-                    let len = if (x as i32) % 6 == 0 { 4.0 } else { 2.5 };
-                    line((x, 8.0), (x, 8.0 + len));
-                }
-            }
-            UiIcon::Back => {
-                arrow_left(18.0, 12.0, 12.0);
-            }
-            UiIcon::File => {
-                page(5.0, 3.5, 14.0, 17.0);
-                poly(&[(14.0, 3.5), (19.0, 8.5), (14.0, 8.5), (14.0, 3.5)]);
-                line((8.0, 12.5), (16.0, 12.5));
-                line((8.0, 16.0), (14.0, 16.0));
-            }
-            UiIcon::Open => {
-                poly(&[(3.0, 8.0), (3.0, 18.0), (19.0, 18.0), (21.0, 10.0), (7.0, 10.0), (5.0, 6.0), (3.0, 6.0), (3.0, 8.0)]);
-            }
-            UiIcon::Recent => {
-                ring(12.0, 12.0, 8.0);
-                poly(&[(12.0, 7.0), (12.0, 12.0), (16.0, 14.0)]);
-            }
-            UiIcon::Info | UiIcon::Help => {
-                ring(12.0, 12.0, 8.0);
-                if matches!(self, UiIcon::Info) {
-                    dot(12.0, 8.0, 1.1);
-                    line((12.0, 11.0), (12.0, 16.5));
-                } else {
-                    glyph(12.0, 12.0, 16.0, "?");
-                }
-            }
-            UiIcon::Options => {
-                ring(12.0, 12.0, 5.0);
-                for (dx, dy) in [(0.0, -8.0), (0.0, 8.0), (-8.0, 0.0), (8.0, 0.0), (5.7, 5.7), (5.7, -5.7), (-5.7, 5.7), (-5.7, -5.7)] {
-                    line((12.0 + dx * 0.7, 12.0 + dy * 0.7), (12.0 + dx, 12.0 + dy));
-                }
-            }
-            UiIcon::Close => {
-                line((6.0, 6.0), (18.0, 18.0));
-                line((18.0, 6.0), (6.0, 18.0));
-            }
-            UiIcon::Check | UiIcon::Saved => {
-                poly(&[(5.0, 12.5), (10.0, 17.5), (19.0, 7.0)]);
-            }
-            UiIcon::Warning => {
-                poly(&[(12.0, 4.0), (21.0, 20.0), (3.0, 20.0), (12.0, 4.0)]);
-                line((12.0, 9.0), (12.0, 14.5));
-                dot(12.0, 17.0, 1.0);
-            }
-            UiIcon::Error => {
-                ring(12.0, 12.0, 8.0);
-                line((8.5, 8.5), (15.5, 15.5));
-                line((15.5, 8.5), (8.5, 15.5));
-            }
-            UiIcon::More => {
-                for x in [6.0, 12.0, 18.0] {
-                    dot(x, 12.0, 1.5);
-                }
-            }
-            UiIcon::Language => {
-                ring(12.0, 12.0, 8.0);
-                line((4.0, 12.0), (20.0, 12.0));
-                painter.add(egui::Shape::ellipse_stroke(p(12.0, 12.0), egui::vec2(side * 4.0 / 24.0, side * 8.0 / 24.0), stroke));
-                line((6.0, 7.5), (18.0, 7.5));
-                line((6.0, 16.5), (18.0, 16.5));
-            }
-            UiIcon::Modified => {
-                dot(12.0, 12.0, 4.0);
-            }
-            UiIcon::AutoSave => {
-                ring(12.0, 12.0, 7.0);
-                poly(&[(12.0, 5.0), (12.0, 12.0), (16.5, 14.5)]);
-                line((16.0, 5.5), (19.5, 7.5));
-            }
-            UiIcon::Search => magnifier(10.0, 10.0),
-            UiIcon::Refresh => {
-                ring(12.0, 12.0, 7.5);
-                poly(&[(17.0, 6.0), (19.5, 9.5), (15.5, 10.0)]);
-            }
-            UiIcon::Pin => {
-                poly(&[(8.0, 4.0), (16.0, 4.0), (14.5, 10.0), (18.0, 12.0), (6.0, 12.0), (9.5, 10.0), (8.0, 4.0)]);
-                line((12.0, 12.0), (12.0, 20.0));
-            }
-            UiIcon::Window => {
-                outline(4.0, 5.0, 13.0, 12.0);
-                outline(8.0, 8.0, 12.0, 11.0);
-                line((8.0, 12.0), (20.0, 12.0));
-            }
-            UiIcon::ThemeLight => {
-                ring(12.0, 12.0, 4.0);
-                for (dx, dy) in [(0.0, -8.0), (0.0, 8.0), (-8.0, 0.0), (8.0, 0.0), (5.7, 5.7), (5.7, -5.7), (-5.7, 5.7), (-5.7, -5.7)] {
-                    line((12.0 + dx * 0.75, 12.0 + dy * 0.75), (12.0 + dx, 12.0 + dy));
-                }
-            }
-            UiIcon::ThemeDark => {
-                arc(12.0, 12.0, 7.5, 7.5, 0.7, 5.6);
-                line((15.0, 4.5), (19.0, 8.5));
-            }
-            UiIcon::ThemeSystem => {
-                outline(3.5, 5.0, 17.0, 11.0);
-                line((12.0, 16.0), (12.0, 20.0));
-                line((8.0, 20.0), (16.0, 20.0));
-            }
-            UiIcon::Home => {
-                poly(&[(3.5, 11.5), (12.0, 4.0), (20.5, 11.5)]);
-                poly(&[(6.0, 10.0), (6.0, 20.0), (18.0, 20.0), (18.0, 10.0)]);
-                outline(10.0, 14.0, 4.0, 6.0);
-            }
-            UiIcon::ExportPdf => {
-                page(5.0, 3.5, 14.0, 17.0);
-                arrow_right(10.0, 12.5, 8.0);
-            }
-            UiIcon::Edit => {
-                poly(&[(5.0, 19.0), (8.0, 18.0), (19.0, 7.0), (16.0, 4.0), (5.0, 15.0), (5.0, 19.0)]);
-                line((14.0, 6.0), (17.0, 9.0));
-            }
-            UiIcon::Filter => {
-                poly(&[(4.0, 5.0), (20.0, 5.0), (14.0, 12.0), (14.0, 19.0), (10.0, 17.0), (10.0, 12.0), (4.0, 5.0)]);
-            }
-            UiIcon::Play => {
-                poly(&[(8.0, 5.0), (19.0, 12.0), (8.0, 19.0), (8.0, 5.0)]);
-            }
-            UiIcon::Pause => {
-                line((9.0, 5.0), (9.0, 19.0));
-                line((15.0, 5.0), (15.0, 19.0));
-            }
-            UiIcon::ChevronDown => {
-                poly(&[(6.0, 9.0), (12.0, 15.0), (18.0, 9.0)]);
-            }
-            UiIcon::ChevronUp => {
-                poly(&[(6.0, 15.0), (12.0, 9.0), (18.0, 15.0)]);
-            }
-        }
-    }
+pub(crate) fn install() {
+    register_app_icons(&FLUENT_ICONS);
 }
 
 pub(crate) fn spec(icon: UiIcon) -> IconSpec<'static> {
-    IconSpec::glyph(&GLYPHS[icon as usize])
+    debug_assert_eq!(GLYPHS[icon as usize], icon);
+    let name = FLUENT_ICON_FILES[icon as usize].0;
+    let id = Cow::Borrowed(name).into();
+    IconSpec::svg(id)
 }
 
 pub(crate) fn for_command(id: CommandId) -> UiIcon {
@@ -890,6 +478,10 @@ pub(crate) fn for_command(id: CommandId) -> UiIcon {
         TableDesign => UiIcon::TableDesign,
         TableLayout => UiIcon::TableLayout,
         PictureFormat => UiIcon::PictureFormat,
+        DrawInk => UiIcon::Edit,
+        DesignTheme => UiIcon::ThemeLight,
+        MailingsStart => UiIcon::File,
+        HelpSupport => UiIcon::Help,
     }
 }
 
@@ -912,19 +504,23 @@ pub(crate) fn for_backstage(page: BackstagePage) -> UiIcon {
 mod tests {
     use super::*;
     use crate::commands::COMMAND_SPECS;
-    use pho_ui::contract::MemoKey;
 
     #[test]
-    fn icon_catalog_covers_commands_and_backstage_with_stable_keys() {
+    fn fluent_icon_catalog_covers_commands_and_backstage() {
+        install();
+        assert_eq!(GLYPHS.len(), GLYPH_COUNT);
+        assert_eq!(FLUENT_ICON_FILES.len(), GLYPH_COUNT);
+        assert_eq!(UiIcon::ChevronUp as usize + 1, GLYPH_COUNT);
         for command_spec in COMMAND_SPECS {
-            let icon = for_command(command_spec.id);
-            let _ = spec(icon);
+            let _ = spec(for_command(command_spec.id));
         }
         for page in crate::document::BackstagePage::ALL {
             let _ = spec(for_backstage(page));
         }
-        assert_ne!(MemoKey::of(&UiIcon::Save), MemoKey::of(&UiIcon::Copy));
-        assert_ne!(MemoKey::of(&UiIcon::ReadMode), MemoKey::of(&UiIcon::FocusMode));
-        assert_eq!(MemoKey::of(&UiIcon::Save), MemoKey::of(&UiIcon::Save));
+        for glyph in GLYPHS {
+            assert!(spec(glyph) == spec(glyph));
+        }
+        assert!(spec(UiIcon::Save) != spec(UiIcon::Copy));
+        assert!(spec(UiIcon::Minimize) != spec(UiIcon::Maximize));
     }
 }

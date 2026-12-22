@@ -114,3 +114,6 @@ dù do người hay agent viết.
 
 Dùng `.github/pull_request_template.md` (thêm cùng CODEOWNERS, PR R2): risk class, threat-check, mô
 tả, bằng chứng lệnh, tài liệu cập nhật, rollback/theo dõi.
+
+
+**UI-first giao diện Office mới (2026-12-21):** thay đổi R2 (asset SVG MIT + script kiểm + UI/preferences). Asset lấy từ commit pin kèm license/copyright/manifest hash gate (`check-icons.py`), không font/logo/mạng; không đổi dependency/pin/workflow, không mở backend/R3. Vẫn bắt buộc test + security gate.

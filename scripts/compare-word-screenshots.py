@@ -57,7 +57,13 @@ def main():
         raise SystemExit("--pho and --word must be existing directories")
     results = []
     for p in sorted(pho_dir.glob("*.png")):
-        w = word_dir / ("word-" + p.name)
+        candidates = []
+        if p.name.endswith("-white.png"):
+            candidates.append("word-" + p.name[:-10] + "-light.png")
+        elif p.name.endswith("-black.png"):
+            candidates.append("word-" + p.name[:-10] + "-dark.png")
+        candidates.append("word-" + p.name)
+        w = next((word_dir / candidate for candidate in candidates if (word_dir / candidate).is_file()), word_dir / candidates[0])
         if not w.is_file():
             results.append({"pho": str(p), "expected_word": str(w), "status": "missing_word_capture"})
         else:

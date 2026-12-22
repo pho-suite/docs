@@ -68,3 +68,6 @@ Upstream `craft-*` crates are pinned from `storytold/craft-libs` and aliased `ph
 workspace where documented (`LIBRARIES.en.md`); their original names and licences remain recorded
 in `Cargo.lock`, `NOTICE` and the release `THIRD-PARTY-LICENSES.txt` when packaging is added.
 Storytold `egui`/`eframe` and `winit` forks remain MIT OR Apache-2.0 with their own provenance.
+
+
+**Asset note (2026-12-21):** generic UI icons use pinned Fluent UI System Icons under the MIT License (A8 exception, `crates/ui-egui/icons/fluent/` with license/copyright/manifest/check); no Microsoft logo, brand-mark icon, screenshot or proprietary font (Segoe Fluent Icons/MDL2) is used, and the product remains PHO Docs.

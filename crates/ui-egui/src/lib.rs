@@ -79,8 +79,9 @@ impl PhoDocsApp {
             None => i18n::use_system_language(),
         }
         install_runtime(&cc.egui_ctx, decision, i18n::language());
+        icons::install();
         theme::install(&cc.egui_ctx);
-        theme::apply_preference(&cc.egui_ctx, saved.theme.as_deref());
+        theme::apply_preference(&cc.egui_ctx, saved.theme.as_deref(), saved.never_change_page_color);
         let mut workspace = shell::Workspace::new_with_paths(initial_paths, None);
         workspace.attach_handoff(handoff);
         Self { workspace }
@@ -91,7 +92,7 @@ impl eframe::App for PhoDocsApp {
     fn raw_input_hook(&mut self, ctx: &egui::Context, _raw_input: &mut egui::RawInput) {
         pho_ui::shell::embed::before_input(ctx, |_output| {
             let mode = if ctx.global_style().visuals.dark_mode { pho_theme::Mode::Dark } else { pho_theme::Mode::Light };
-            pho_ui::runtime::frame::FrameInput::new(theme::root_env(mode))
+            pho_ui::runtime::frame::FrameInput::new(theme::root_env(theme::active_theme(ctx), mode))
         });
     }
 

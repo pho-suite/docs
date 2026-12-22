@@ -105,13 +105,15 @@ cleans non-source private files while preserving source copies; zero limits fail
 timeout/group cleanup and quota cleanup before restart are preserved, and the recovery dialog now
 blocks canvas input (`canvas_input_blocked`).
 macOS/Windows sandbox is not implemented/tested here (blocker, no fake). P5d clean-room visual
-polish is implemented: semantic light/dark tokens and 4/8 typography/spacing in
-`crates/ui-egui/src/theme.rs`, original code-drawn vector icons in `crates/ui-egui/src/icons.rs`
-for every command/Backstage/status action, compact icon ribbon groups/dividers/bottom labels,
+polish was merged (`be2cd6d`) and has since been extended by the UI-first new Office look slice:
+semantic Office theme palettes and 4/8 typography/spacing in `crates/ui-egui/src/theme.rs`, and
+`crates/ui-egui/src/icons.rs` now maps every command/Backstage/status action to pinned generic
+MIT Fluent UI System Icons SVG assets (with license/manifest/check-icons gate; replacing the
+original P5d code-drawn glyphs), compact icon ribbon groups/dividers/bottom labels,
 QAT/titlebar, paper card shadow on gray workspace, card Start/Backstage/Options, icon panes/
 views/dialogs/status, persisted System/Light/Dark theme preference in the existing private state
-file, WCAG AA contrast unit test, and 45 screens × 2 themes original screenshots under
-`docs/images/visual-polish/` with spec in `docs/DESIGN-POLISH.en/vi.md`; no Microsoft asset/icon/
+file, WCAG AA/AAA contrast tests across the Office themes; the P5d light/dark screenshots remain under
+`docs/images/visual-polish/` (new Office-theme 1920×1032 recapture pending due X11 WM geometry) with spec in `docs/DESIGN-POLISH.en/vi.md`; no Microsoft asset/icon/
 font/screenshot copied and no new dependency; merged as PR #31 (`be2cd6d`). The independent
 review (2026-12-21) corrections are integrated: handoff screenshots were from `5c38f69` (stale vs
 `be2cd6d` recapture), workspace tests 103 (61 UI), Recent/Pinned exist, basic 4-format smoke is
@@ -160,9 +162,11 @@ Layout:
   UI via the Linux handoff channel or opened together); root window via eframe/winit and
   `craft-window` frame policy `policy::apply`.
 - `crates/ui-egui` — P2 slices 3b/3c prototype UI built clean-room Office-style in `crates/ui-egui`
-  (P5d visual polish: `theme.rs` semantic tokens/contrast, `icons.rs` original code-drawn vector
-  icons, compact ribbon/QAT/status, page card/shadow, Start/Backstage/Options cards, saved
-  System/Light/Dark theme preference; screenshots in `docs/images/visual-polish/`)
+  (P5d/UI-first visual polish: `theme.rs` 5 Office theme palettes/contrast/page recolor,
+  `icons.rs` maps every `UiIcon` to pinned MIT Fluent SVG assets in `crates/ui-egui/icons/fluent/`
+  registered through craft-ui AppIcons, compact ribbon/QAT/status, page card/shadow,
+  Start/Backstage/Options cards, persisted theme/page-color/ribbon-display preferences; screenshots
+  in `docs/images/visual-polish/`)
   (not Typeset layout/components): `document.rs` owns one engine `Session` per document window
   (A4) with tile grid/BGRA→RGBA conversion, text/IME/key/mouse relay and allowlisted commands;
   `shell.rs` provides the Office-style shell — Backstage (File) as main navigation (Home/New/Open/
@@ -218,7 +222,8 @@ Layout:
   sandbox and `RLIMIT_FSIZE` test; built
   against cached LOK headers via `PHO_DOCS_LOK_HEADERS`/`PHO_DOCS_LO_PROGRAM` and CMake
   `-DLOK_HEADERS=...`.
-- `scripts/` — `ui-check.sh` (raw-colour guard, i18n catalog checks, fmt, clippy, tests),
+- `scripts/` — `ui-check.sh` (raw-colour guard, i18n catalog checks, fonts/icons manifest gates
+  incl. `check-icons.py` + self-test, fmt, clippy, tests),
   `cpp-check.sh` (C++ ASan/UBSan build, clang-format, clang-tidy, sandbox negative/positive test,
   LOK open/tile/input/save/PDF smoke with negative cases and sandbox env), `security-check.sh`
   (`ui-check.sh` + `cpp-check.sh` + MSRV check + `cargo deny check`), `check-i18n.py`,

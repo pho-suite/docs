@@ -27,6 +27,8 @@ fi
 python3 -I scripts/check-fonts.py
 python3 -I scripts/check-fonts.py --self-test
 python3 -I scripts/check-i18n.py
+python3 -I scripts/check-icons.py
+python3 -I scripts/check-icons.py --self-test
 
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings

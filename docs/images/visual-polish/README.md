@@ -1,5 +1,13 @@
 # Visual polish screenshots (P5d)
 
+
+> **Updated 2026-12-22:** these 90 `*-light.png`/`*-dark.png` captures are the **P5d baseline**
+> (before the UI-first new Office look slice). The new Office-theme (White/Black) recapture at
+> 1920×1032 is still pending due the current X11 window-manager geometry blocker (see
+> `docs/DESIGN-POLISH.en.md` §8.1); no new-theme screenshots are committed yet. Earlier note
+> about a 2026-12-21 White/Black recapture is superseded by this baseline status.
+
+
 Original screenshots of the running PHO Docs desktop app for P5d visual polish. Every screen is captured in **light and dark** themes: `<screen>-light.png` and `<screen>-dark.png` (45 screens × 2 = 90 PNG files).
 
 > Updated 2026-12-21: all 90 screenshots were recaptured after the PR #31 review fixes

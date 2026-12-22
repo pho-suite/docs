@@ -7,6 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::commands::{CommandId, command_actionable, command_from_key, command_key};
+use crate::theme;
 
 /// Local Options pages: first set is wired; unsupported pages stay disabled with reasons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,24 +77,60 @@ pub(crate) const MAX_PINNED: usize = 20;
 pub(crate) const MAX_QAT: usize = 12;
 const MAX_PATH_BYTES: usize = 4096;
 
+/// Ribbon display modes mirrored from the Word-style ribbon display options menu.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum RibbonDisplay {
+    #[default]
+    Always,
+    TabsOnly,
+    AutoHide,
+}
+
+impl RibbonDisplay {
+    pub(crate) const ALL: [RibbonDisplay; 3] = [RibbonDisplay::Always, RibbonDisplay::TabsOnly, RibbonDisplay::AutoHide];
+
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::Always => "always",
+            Self::TabsOnly => "tabs",
+            Self::AutoHide => "auto-hide",
+        }
+    }
+
+    pub(crate) fn from_key(value: &str) -> Option<Self> {
+        match value {
+            "always" => Some(Self::Always),
+            "tabs" => Some(Self::TabsOnly),
+            "auto-hide" => Some(Self::AutoHide),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct UiPreferences {
     pub(crate) language: Option<String>,
-    /// Application appearance: `None` follows the system, otherwise `"light"` or `"dark"`.
+    /// Office theme preference: `None` follows the system; otherwise canonical
+    /// `"white"`, `"dark-gray"`, `"black"` or `"colorful"` (legacy light/dark normalize to white/black).
     pub(crate) theme: Option<String>,
+    /// Word-style "Never change the document page color" option for dark/black themes.
+    pub(crate) never_change_page_color: bool,
+    pub(crate) ribbon_display: RibbonDisplay,
     pub(crate) ruler_default: bool,
     pub(crate) autosave: bool,
     pub(crate) hidden_tabs: Vec<String>,
     pub(crate) qat: Vec<CommandId>,
 }
 
-pub(crate) const HIDEABLE_RIBBON_TABS: [&str; 5] = ["Insert", "Layout", "References", "Review", "View"];
+pub(crate) const HIDEABLE_RIBBON_TABS: [&str; 9] = ["Insert", "Draw", "Design", "Layout", "References", "Mailings", "Review", "View", "Help"];
 
 impl Default for UiPreferences {
     fn default() -> Self {
         Self {
             language: None,
             theme: None,
+            never_change_page_color: true,
+            ribbon_display: RibbonDisplay::Always,
             ruler_default: false,
             autosave: true,
             hidden_tabs: Vec::new(),
@@ -232,7 +269,16 @@ pub(crate) fn load_preferences(state_root: &Path) -> UiPreferences {
     let Some(text) = read_private(state_root, "preferences.txt").ok().flatten() else {
         return UiPreferences::default();
     };
-    let mut prefs = UiPreferences { language: None, theme: None, ruler_default: false, autosave: true, hidden_tabs: Vec::new(), qat: Vec::new() };
+    let mut prefs = UiPreferences {
+        language: None,
+        theme: None,
+        never_change_page_color: false,
+        ribbon_display: RibbonDisplay::Always,
+        ruler_default: false,
+        autosave: true,
+        hidden_tabs: Vec::new(),
+        qat: Vec::new(),
+    };
     let mut saw_qat = false;
     for line in text.lines() {
         let Some((key, value)) = line.split_once('=') else { continue };
@@ -241,7 +287,15 @@ pub(crate) fn load_preferences(state_root: &Path) -> UiPreferences {
                 prefs.language = matches!(value, "en" | "vi").then(|| value.to_owned());
             }
             "theme" => {
-                prefs.theme = matches!(value, "light" | "dark").then(|| value.to_owned());
+                prefs.theme = theme::canonical_theme_preference(value).flatten().map(str::to_owned);
+            }
+            "never_change_page_color" => {
+                prefs.never_change_page_color = value == "1";
+            }
+            "ribbon_display" => {
+                if let Some(mode) = RibbonDisplay::from_key(value) {
+                    prefs.ribbon_display = mode;
+                }
             }
             "ruler_default" => prefs.ruler_default = value == "1",
             "autosave" => prefs.autosave = value != "0",
@@ -272,7 +326,10 @@ pub(crate) fn load_preferences(state_root: &Path) -> UiPreferences {
 pub(crate) fn save_preferences(state_root: &Path, prefs: &UiPreferences) -> Result<(), String> {
     let mut text = String::new();
     text.push_str(&format!("language={}\n", prefs.language.as_deref().filter(|lang| matches!(*lang, "en" | "vi")).unwrap_or("system")));
-    text.push_str(&format!("theme={}\n", prefs.theme.as_deref().filter(|theme| matches!(*theme, "light" | "dark")).unwrap_or("system")));
+    let theme_value = prefs.theme.as_deref().and_then(theme::canonical_theme_preference).flatten().unwrap_or("system");
+    text.push_str(&format!("theme={theme_value}\n"));
+    text.push_str(&format!("never_change_page_color={}\n", if prefs.never_change_page_color { 1 } else { 0 }));
+    text.push_str(&format!("ribbon_display={}\n", prefs.ribbon_display.key()));
     text.push_str(&format!("ruler_default={}\n", if prefs.ruler_default { 1 } else { 0 }));
     text.push_str(&format!("autosave={}\n", if prefs.autosave { 1 } else { 0 }));
     for tab in HIDEABLE_RIBBON_TABS {
@@ -364,7 +421,9 @@ mod tests {
         let state = temp_state("prefs");
         let prefs = UiPreferences {
             language: Some("vi".into()),
-            theme: Some("dark".into()),
+            theme: Some("black".into()),
+            never_change_page_color: true,
+            ribbon_display: RibbonDisplay::TabsOnly,
             ruler_default: true,
             autosave: false,
             hidden_tabs: vec!["Review".into()],
@@ -380,7 +439,16 @@ mod tests {
         assert_eq!(load_preferences(&state), prefs);
 
         // Explicitly empty QAT survives restart (sentinel line), not reloaded as default.
-        let empty_qat = UiPreferences { language: None, theme: None, ruler_default: false, autosave: true, hidden_tabs: Vec::new(), qat: Vec::new() };
+        let empty_qat = UiPreferences {
+            language: None,
+            theme: None,
+            never_change_page_color: false,
+            ribbon_display: RibbonDisplay::Always,
+            ruler_default: false,
+            autosave: true,
+            hidden_tabs: Vec::new(),
+            qat: Vec::new(),
+        };
         save_preferences(&state, &empty_qat).unwrap_or_else(|error| panic!("save empty qat: {error}"));
         assert!(fs::read_to_string(state.join("pho-docs/ui/preferences.txt")).unwrap_or_default().contains("qat=\n"));
         assert_eq!(load_preferences(&state), empty_qat);
@@ -388,14 +456,22 @@ mod tests {
         // Invalid/non-actionable entries are ignored and QAT is bounded.
         fs::write(
             state.join("pho-docs/ui/preferences.txt"),
-            "language=xx\ntheme=neon\nruler_default=1\nqat=Save\nqat=FontFamily\nqat=Unknown\nqat=Save\n",
+            "language=xx\ntheme=neon\nnever_change_page_color=1\nribbon_display=bogus\nruler_default=1\nqat=Save\nqat=FontFamily\nqat=Unknown\nqat=Save\n",
         )
         .unwrap_or_else(|e| panic!("{e}"));
         let parsed = load_preferences(&state);
         assert_eq!(parsed.language, None);
         assert_eq!(parsed.theme, None);
+        assert!(parsed.never_change_page_color);
+        assert_eq!(parsed.ribbon_display, RibbonDisplay::Always);
         assert!(parsed.ruler_default);
         assert_eq!(parsed.qat, vec![CommandId::Save]);
+        fs::write(state.join("pho-docs/ui/preferences.txt"), "theme=light\nnever_change_page_color=0\nribbon_display=auto-hide\n")
+            .unwrap_or_else(|e| panic!("{e}"));
+        let legacy = load_preferences(&state);
+        assert_eq!(legacy.theme.as_deref(), Some("white"));
+        assert_eq!(legacy.ribbon_display, RibbonDisplay::AutoHide);
+        assert!(!legacy.never_change_page_color);
         let mut added = UiPreferences::default();
         assert!(!added.add_qat(CommandId::FontFamily), "combo/list commands cannot be QAT actions");
         assert!(added.add_qat(CommandId::Italic));

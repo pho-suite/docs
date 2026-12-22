@@ -258,7 +258,7 @@ trung thực; contrast WCAG AA được test unit ở cả hai mode; ảnh trong
 giao diện (chỉ file preference hiện có), không đổi byte tài liệu/source/session hay recovery;
 giá trị sai quay về System; không giả tính năng (page gaps/lề/Go To/lệnh disabled vẫn disabled);
 (4) test phủ roundtrip theme lưu bền, dòng vi i18n, raw-colour guard, test contrast theme
-sáng/tối, map icon exhaustive/khóa memo ổn định, 61 test UI, 90 ảnh sáng/tối app thật, và smoke
+sáng/tối, map icon exhaustive/khóa memo ổn định, 65 test UI, bộ ảnh baseline P5d sáng/tối (chụp lại theme mới đang chờ), và smoke
 cached-LO + `./scripts/security-check.sh` vẫn xanh.
 
 **Threat check R2 P0.1 (2026-12-21, script/fixture/docs; không đổi runtime sản phẩm/dependency/workflow):**
@@ -283,5 +283,8 @@ allowlist local. Prototype spike phải giữ local/headless, không socket mạ
 Landlock/seccomp/profile hardening/allowlist/size cap/test negative và ghi chênh lệch license/SBOM; đưa vào production cần
 PR R3 riêng được duyệt và vẫn xử lý blocker pháp lý/TDF P0. Cloud/account/OneDrive/SharePoint/Copilot, Mail Merge,
 Macros/VBA và Add-ins bị loại khỏi v1; native picker/rich clipboard/CI vẫn là R3 riêng chưa duyệt.
+
+
+**Threat check R2 UI-first giao diện Office mới (2026-12-21):** (1) đầu vào không tin cậy mới là file SVG Fluent UI System Icons MIT pin (116 file) chỉ được parser craft-ui `craft-svg` có giới hạn xử lý (không mạng, không loader ảnh/DTS ngoài) và giá trị preference local `theme`, `never_change_page_color`, `ribbon_display` trong file state 0600 riêng tư hiện có; (2) asset icon nạp compile-time bằng `include_bytes!`, được `scripts/check-icons.py` kiểm trong `ui-check.sh` (commit/nguồn pin, manifest SHA-256, license MIT đầy đủ + copyright Microsoft, chỉ file 24 px regular generic, không font/logo/thương hiệu, không file lạ, self-test negative), đăng ký qua craft-ui `AppIcons` và tint bằng ink theme (không đọc SVG từ đĩa/mạng lúc chạy, không thêm dependency/unsafe); (3) giá trị theme/ribbon/recolor nằm trong allowlist (`system`/`white`/`dark-gray`/`black`/`colorful`, `always`/`tabs`/`auto-hide`, boolean), ghi atomic bằng writer riêng tư có giới hạn hiện có; đổi màu trang là biến đổi pixel thuần trên tile hiện có (không ghi engine/tài liệu), giá trị sai quay về mặc định; cloud/Share/Catch up/Comments vẫn disabled kèm lý do trung thực, Editing chỉ đổi Read Mode local; (4) test phủ contrast AA/AAA mọi theme, validate/roundtrip preference, trạng thái apply/repaint theme, biến đổi màu trang, chế độ hiển thị ribbon, phủ icon + gate manifest/license; `./scripts/security-check.sh` vẫn bắt buộc. Không mở backend worker/R3; pháp lý/TDF P0 vẫn để sau.
 
 Cập nhật mục này sau mỗi đợt review và ở rà soát hàng quý.

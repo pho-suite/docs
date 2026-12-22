@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use egui::{ColorImage, TextureHandle, TextureId, TextureOptions};
+use egui::{Color32, ColorImage, TextureHandle, TextureId, TextureOptions};
 use pho_docs_engine::{BridgeReply, Command, CommandResult, EngineConfig, EngineError, Session, TileData};
 use pho_docs_protocol::{
     BridgeEvent, BridgeRequest, BridgeResponse, ExtTextInputKind, KeyEventKind, MAX_EXT_TEXT_BYTES, MAX_SELECTION_BYTES, MouseEventKind,
@@ -32,17 +32,39 @@ pub(crate) struct RenderedTile {
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) pixels: Vec<u8>,
-    texture: Option<TextureHandle>,
+    texture: Option<(TextureHandle, Option<Color32>)>,
+}
+
+fn recolor_page_bytes(pixels: &[u8], page: Color32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(pixels.len());
+    let map = |value: u8, surface: u8| -> u8 {
+        let v = u16::from(value);
+        let s = u16::from(surface);
+        (s + ((255 - v) * (255 - s) + 127) / 255) as u8
+    };
+    for pixel in pixels.as_chunks::<4>().0 {
+        out.push(map(pixel[0], page.r()));
+        out.push(map(pixel[1], page.g()));
+        out.push(map(pixel[2], page.b()));
+        out.push(pixel[3]);
+    }
+    out
 }
 
 impl RenderedTile {
-    /// Uploads/refreshes the tile texture and returns its egui id.
-    pub(crate) fn texture_id(&mut self, ctx: &egui::Context, name: String) -> TextureId {
-        if self.texture.is_none() {
-            let image = ColorImage::from_rgba_unmultiplied([self.width as usize, self.height as usize], &self.pixels);
-            self.texture = Some(ctx.load_texture(name, image, TextureOptions::LINEAR));
+    /// Uploads/refreshes the tile texture and returns its egui id. `page_color` applies the
+    /// Office dark/black page recolor transform; `None` keeps the rendered paper unchanged.
+    pub(crate) fn texture_id(&mut self, ctx: &egui::Context, name: String, page_color: Option<Color32>) -> TextureId {
+        let reuse = self.texture.as_ref().is_some_and(|(_, mode)| *mode == page_color);
+        if !reuse {
+            let data = match page_color {
+                Some(page) => recolor_page_bytes(&self.pixels, page),
+                None => self.pixels.clone(),
+            };
+            let image = ColorImage::from_rgba_unmultiplied([self.width as usize, self.height as usize], &data);
+            self.texture = Some((ctx.load_texture(name, image, TextureOptions::LINEAR), page_color));
         }
-        self.texture.as_ref().map_or(TextureId::Managed(0), TextureHandle::id)
+        self.texture.as_ref().map_or(TextureId::Managed(0), |(texture, _)| texture.id())
     }
 }
 
@@ -429,24 +451,42 @@ pub(crate) struct Notice {
 pub(crate) enum RibbonTab {
     Home,
     Insert,
+    Draw,
+    Design,
     Layout,
     References,
+    Mailings,
     Review,
     View,
+    Help,
 }
 
 impl RibbonTab {
-    pub(crate) const ALL: [RibbonTab; 6] =
-        [RibbonTab::Home, RibbonTab::Insert, RibbonTab::Layout, RibbonTab::References, RibbonTab::Review, RibbonTab::View];
+    pub(crate) const ALL: [RibbonTab; 10] = [
+        RibbonTab::Home,
+        RibbonTab::Insert,
+        RibbonTab::Draw,
+        RibbonTab::Design,
+        RibbonTab::Layout,
+        RibbonTab::References,
+        RibbonTab::Mailings,
+        RibbonTab::Review,
+        RibbonTab::View,
+        RibbonTab::Help,
+    ];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Home => i18n::t("Home"),
             Self::Insert => i18n::t("Insert"),
+            Self::Draw => i18n::t("Draw"),
+            Self::Design => i18n::t("Design"),
             Self::Layout => i18n::t("Layout"),
             Self::References => i18n::t("References"),
+            Self::Mailings => i18n::t("Mailings"),
             Self::Review => i18n::t("Review"),
             Self::View => i18n::t("View"),
+            Self::Help => i18n::t("Help"),
         }
     }
 }
@@ -1218,6 +1258,7 @@ impl DocumentWindow {
         self.command_search_focus = false;
     }
 
+    #[cfg(test)]
     pub(crate) fn toggle_ribbon(&mut self) {
         self.ribbon_collapsed = !self.ribbon_collapsed;
     }
@@ -1953,6 +1994,17 @@ mod tests {
 
     fn sample_tile(mode: i32, pixels: Vec<u8>) -> TileData {
         TileData { width: 1, height: 2, tile_mode: mode, pixels }
+    }
+
+    #[test]
+    fn dark_page_recolor_inverts_paper_and_keeps_alpha() {
+        let page = crate::theme::Tokens::from_theme(crate::theme::ThemeChoice::Black, false, true).page;
+        let pixels = [255u8, 255, 255, 200, 0, 0, 0, 64, 128, 64, 32, 255];
+        let out = recolor_page_bytes(&pixels, page);
+        assert_eq!(&out[0..4], &[page.r(), page.g(), page.b(), 200]);
+        assert_eq!(&out[4..8], &[255, 255, 255, 64]);
+        assert_eq!(out[11], 255);
+        assert_ne!(&out[8..11], &pixels[8..11]);
     }
 
     #[test]

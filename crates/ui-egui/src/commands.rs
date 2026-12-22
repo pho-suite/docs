@@ -94,6 +94,10 @@ pub(crate) enum CommandId {
     TableDesign,
     TableLayout,
     PictureFormat,
+    DrawInk,
+    DesignTheme,
+    MailingsStart,
+    HelpSupport,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -280,6 +284,10 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
     CommandSpec { id: CommandId::TableDesign, label: "Table Design", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
     CommandSpec { id: CommandId::TableLayout, label: "Table Layout", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
     CommandSpec { id: CommandId::PictureFormat, label: "Picture Format", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+    CommandSpec { id: CommandId::DrawInk, label: "Ink", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: false },
+    CommandSpec { id: CommandId::DesignTheme, label: "Designer", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: false },
+    CommandSpec { id: CommandId::MailingsStart, label: "Start Mail Merge", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: false },
+    CommandSpec { id: CommandId::HelpSupport, label: "Help", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: false },
 ];
 
 pub(crate) fn command_key(id: CommandId) -> String {
@@ -430,6 +438,10 @@ pub(crate) fn command_availability(id: CommandId, state: CommandState) -> Availa
             CommandId::GoToPage => {
                 i18n::t("Go To Page is disabled: pinned LibreOfficeKit's GoToPage command had no non-interactive document effect (P4c1 probe).")
             }
+            CommandId::DrawInk => i18n::t("Draw tools are out of scope for this local-first prototype; no drawing backend is wired."),
+            CommandId::DesignTheme => i18n::t("Designer themes and templates are not implemented in this local-first prototype."),
+            CommandId::MailingsStart => i18n::t("Mail Merge is out of scope for v1: no external data sources or cloud merge are used."),
+            CommandId::HelpSupport => i18n::t("Offline help center is not implemented; no network support links are opened."),
             _ => i18n::t("This command is not implemented yet (planned for P4c3 or later)."),
         };
         return Availability::Disabled(reason);
@@ -610,6 +622,10 @@ pub(crate) const RIBBON_GROUPS: &[RibbonGroup] = &[
         label: "Zoom",
         commands: &[CommandId::ZoomOut, CommandId::ZoomIn, CommandId::ZoomReset, CommandId::ZoomPageWidth, CommandId::ZoomPage],
     },
+    RibbonGroup { tab: RibbonTab::Draw, label: "Drawing", commands: &[CommandId::DrawInk] },
+    RibbonGroup { tab: RibbonTab::Design, label: "Design", commands: &[CommandId::DesignTheme] },
+    RibbonGroup { tab: RibbonTab::Mailings, label: "Mailings", commands: &[CommandId::MailingsStart] },
+    RibbonGroup { tab: RibbonTab::Help, label: "Help", commands: &[CommandId::HelpSupport] },
 ];
 
 pub(crate) fn ribbon_groups(tab: RibbonTab) -> impl Iterator<Item = &'static RibbonGroup> {
