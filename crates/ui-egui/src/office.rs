@@ -6,52 +6,129 @@
 
 use egui::{Align, Layout, RichText, Ui};
 use pho_theme::ControlSize;
-use pho_ui::buttons::{Arrangement, Button, IconButton};
+use pho_ui::buttons::{Arrangement, Button};
 use pho_ui::contract::{Bind, Pad, Props as _, Show as _, ShowContainer as _};
 use pho_ui::dialog::Dialog;
 use pho_ui::display::Icon;
+use pho_ui::shell::{Caption, CaptionButton, CaptionEnd, CaptionPlan, Captions};
 use pho_ui::style::Variant;
+use pho_window::policy::Frame;
 
 use crate::icons::UiIcon;
 use crate::theme;
 
-/// A row of right-aligned caption buttons added right-to-left (Close stays rightmost).
-pub(crate) const CAPTION_BUTTON_ORDER: [(UiIcon, u8); 3] = [(UiIcon::Close, 2), (UiIcon::Maximize, 1), (UiIcon::Minimize, 0)];
+/// Which end of the header a caption group sits at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CaptionSide {
+    Left,
+    Right,
+}
 
-pub(crate) fn caption_buttons(ui: &mut Ui, tokens: theme::Tokens) {
-    for (icon, action) in CAPTION_BUTTON_ORDER {
-        let label = match action {
-            0 => crate::i18n::t("Minimize"),
-            1 => crate::i18n::t("Maximize"),
-            _ => crate::i18n::t("Close"),
-        };
-        let shown = IconButton::new(crate::icons::spec(icon)).label(label).size(ControlSize::Sm).show(ui);
-        let clicked = shown.clicked();
-        shown.response.on_hover_text(label);
-        if clicked {
-            match action {
-                0 => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
-                1 => {
-                    let maximized = ui.input(|input| input.viewport().maximized.unwrap_or(false));
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
-                }
-                _ => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
+/// App-drawn captions from the frame policy applied to the viewport builder (family + desktop layout).
+pub(crate) fn captions_for_frame(frame: &Frame) -> Option<(Captions, CaptionPlan)> {
+    match frame {
+        Frame::Integrated(captions) if !captions.is_empty() => {
+            let plan = CaptionPlan::new(captions, false);
+            Some((captions.clone(), plan))
+        }
+        _ => None,
+    }
+}
+
+/// The current viewport's app-drawn captions from craft-window policy (family + layout), if any.
+pub(crate) fn app_captions(_ctx: &egui::Context) -> Option<(Captions, CaptionPlan)> {
+    captions_for_frame(crate::window_frame())
+}
+
+/// Whether the current viewport has an app-drawn integrated frame (so edge-resize zones apply).
+pub(crate) fn has_integrated_frame(_ctx: &egui::Context) -> bool {
+    matches!(crate::window_frame(), Frame::Integrated(_))
+}
+
+/// Left/right titlebar inset for macOS traffic lights: follows `MacInset.lights_right` and fullscreen (none).
+pub(crate) fn titlebar_insets(ctx: &egui::Context) -> (f32, f32) {
+    if ctx.input(|input| input.viewport().fullscreen.unwrap_or(false)) {
+        return (0.0, 0.0);
+    }
+    match crate::window_frame() {
+        Frame::Inset(inset) if inset.lights_right => (0.0, inset.leading),
+        Frame::Inset(inset) => (inset.leading, 0.0),
+        _ => (0.0, 0.0),
+    }
+}
+
+/// Renders the caption buttons of one end with craft-window's family and layout; clicks act on the viewport.
+pub(crate) fn caption_buttons_for(
+    ui: &mut Ui,
+    captions: &Captions,
+    plan: &CaptionPlan,
+    side: CaptionSide,
+    viewport: Option<egui::ViewportId>,
+    maximized: bool,
+) {
+    let mut render = |caption: Caption, outermost: Option<CaptionEnd>| {
+        let button = CaptionButton::new(caption, captions.family).maximized(maximized);
+        let button = if let Some(end) = outermost { button.outermost(end) } else { button };
+        let response = button.show(ui);
+        if response.clicked() {
+            let command = match caption {
+                Caption::Minimize => egui::ViewportCommand::Minimized(true),
+                Caption::Maximize => egui::ViewportCommand::Maximized(!maximized),
+                Caption::Close => egui::ViewportCommand::Close,
+                _ => return,
+            };
+            match viewport {
+                Some(viewport) => ui.ctx().send_viewport_cmd_to(viewport, command),
+                None => ui.ctx().send_viewport_cmd(command),
+            }
+        }
+    };
+    match side {
+        CaptionSide::Left => {
+            for (index, caption) in plan.left().iter().enumerate() {
+                render(*caption, (index == 0).then_some(CaptionEnd::Left));
+            }
+        }
+        CaptionSide::Right => {
+            let len = plan.right().len();
+            for (index, caption) in plan.right().iter().enumerate().rev() {
+                render(*caption, (index + 1 == len).then_some(CaptionEnd::Right));
             }
         }
     }
-    let _ = tokens;
+}
+
+/// Tooltip + AccessKit description for a disabled control (egui skips plain hover tooltips when disabled).
+pub(crate) fn disabled_tip(response: egui::Response, text: &str) -> egui::Response {
+    response.describe_for_accessibility(text);
+    response.on_disabled_hover_text(text)
+}
+
+/// Tooltip helper: enabled responses use the regular hover tooltip, disabled ones the disabled path.
+pub(crate) fn tip(response: egui::Response, enabled: bool, text: &str) -> egui::Response {
+    if enabled { response.on_hover_text(text) } else { disabled_tip(response, text) }
 }
 
 /// Word-style AutoSave toggle pill (local recovery-draft autosave; no cloud claim).
 pub(crate) fn auto_save_pill(ui: &mut Ui, tokens: theme::Tokens, enabled: bool) -> bool {
     let label = if enabled { crate::i18n::t("AutoSave On") } else { crate::i18n::t("AutoSave Off") };
-    let button =
-        egui::Button::new(RichText::new(label).size(theme::font::CAPTION).color(if enabled { tokens.on_success } else { tokens.text_secondary }))
-            .fill(if enabled { tokens.success } else { tokens.raised })
-            .stroke(egui::Stroke::new(1.0, if enabled { tokens.success } else { tokens.border }))
-            .corner_radius(12.0)
-            .min_size(egui::vec2(92.0, 24.0));
-    let response = ui.add(button);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(118.0, 24.0), egui::Sense::click());
+    let fill = tokens.raised;
+    let stroke = tokens.border;
+    ui.painter().rect_filled(rect, 12.0, fill);
+    ui.painter().rect_stroke(rect, 12.0, egui::Stroke::new(1.0, stroke), egui::StrokeKind::Inside);
+    let track = egui::Rect::from_min_size(egui::pos2(rect.left() + 8.0, rect.center().y - 6.0), egui::vec2(26.0, 12.0));
+    ui.painter().rect_filled(track, 6.0, if enabled { tokens.success } else { tokens.divider });
+    let knob_x = if enabled { track.right() - 6.0 } else { track.left() + 6.0 };
+    ui.painter().circle_filled(egui::pos2(knob_x, track.center().y), 4.5, if enabled { tokens.on_success } else { tokens.raised });
+    ui.painter().text(
+        egui::pos2(rect.left() + 40.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(theme::font::CAPTION),
+        tokens.text_primary,
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.to_owned()));
     let clicked = response.clicked();
     response.on_hover_text(format!("{} — {}", label, crate::i18n::t("Local recovery-draft autosave (no cloud AutoSave)")));
     clicked
@@ -59,7 +136,7 @@ pub(crate) fn auto_save_pill(ui: &mut Ui, tokens: theme::Tokens, enabled: bool) 
 
 /// Centered rounded command-search box in the title row.
 pub(crate) fn search_box(ui: &mut Ui, tokens: theme::Tokens, width: f32, label: &str, tooltip: &str, enabled: bool) -> bool {
-    let width = width.clamp(150.0, 360.0);
+    let width = width.clamp(150.0, 370.0);
     let frame = egui::Frame::new()
         .fill(tokens.sunken)
         .stroke(egui::Stroke::new(1.0, tokens.border))
@@ -73,11 +150,11 @@ pub(crate) fn search_box(ui: &mut Ui, tokens: theme::Tokens, width: f32, label: 
         });
     });
     let rect = shown.response.rect;
-    let sense = if enabled { egui::Sense::click() } else { egui::Sense::hover() };
+    let sense = if enabled { egui::Sense::click() } else { egui::Sense::click_and_drag() };
     let response = ui.interact(rect, ui.make_persistent_id("pho-docs-top-search"), sense);
     let clicked = enabled && response.clicked();
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label.to_owned()));
-    response.on_hover_text(tooltip);
+    let _ = tip(response, enabled, tooltip);
     clicked
 }
 
@@ -123,7 +200,7 @@ pub(crate) fn ribbon_group_with_launcher(
 ) -> bool {
     let mut clicked = false;
     ui.vertical(|ui| {
-        ui.set_min_height((theme::size::RIBBON - 12.0).max(24.0));
+        ui.set_min_height((theme::size::RIBBON - 8.0).max(24.0));
         add(ui);
         let group_width = ui.min_rect().width().max(40.0);
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
@@ -153,7 +230,7 @@ pub(crate) fn group_launcher(ui: &mut Ui, tokens: theme::Tokens, _label: &str, t
     ui.painter().line_segment([end, egui::pos2(end.x - 4.0, end.y)], stroke);
     ui.painter().line_segment([end, egui::pos2(end.x, end.y + 4.0)], stroke);
     let clicked = response.clicked();
-    response.on_hover_text(tooltip);
+    let _ = tip(response, enabled, tooltip);
     clicked
 }
 
@@ -175,7 +252,7 @@ pub(crate) fn rail_item(ui: &mut Ui, tokens: theme::Tokens, label: &'static str,
     let variant = if selected { Variant::PRIMARY } else { Variant::GHOST };
     let shown = ui.add_enabled_ui(enabled, |ui| Button::new(label).icon(crate::icons::spec(icon)).variant(variant).size(ControlSize::Sm).show(ui));
     let clicked = shown.inner.clicked();
-    shown.response.on_hover_text(tooltip);
+    let _ = tip(shown.response, enabled, tooltip);
     let _ = tokens;
     clicked
 }
@@ -207,9 +284,10 @@ pub(crate) fn options_dialog(
     let mut closed = false;
     let mut chosen_nav: Option<usize> = None;
     let mut cancel_pressed = false;
+    let body_height = (ui.ctx().input(|input| input.viewport_rect().height()) - 230.0).clamp(380.0, 640.0);
     let shown = dialog_shell(ui, title, open, 820.0, |ui| {
         ui.horizontal(|ui| {
-            ui.set_min_height(500.0);
+            ui.set_min_height(body_height);
             ui.vertical(|ui| {
                 ui.set_width(160.0);
                 for (index, (label, enabled, tooltip)) in nav.iter().enumerate() {
@@ -233,16 +311,19 @@ pub(crate) fn options_dialog(
                     if *enabled && response.clicked() {
                         chosen_nav = Some(index);
                     }
-                    response.on_hover_text(*tooltip);
+                    let _ = tip(response, *enabled, tooltip);
                 }
             });
             ui.separator();
             ui.vertical(|ui| {
                 ui.set_min_width(620.0);
-                egui::ScrollArea::vertical().id_salt("pho-docs-office-options-scroll").max_height(500.0).auto_shrink([false, false]).show(ui, |ui| {
-                    body(ui);
-                    ui.add_space(theme::spacing::SM);
-                });
+                egui::ScrollArea::vertical().id_salt("pho-docs-office-options-scroll").max_height(body_height).auto_shrink([false, false]).show(
+                    ui,
+                    |ui| {
+                        body(ui);
+                        ui.add_space(theme::spacing::SM);
+                    },
+                );
             });
         });
         ui.separator();
@@ -392,7 +473,7 @@ pub(crate) fn chip(ui: &mut Ui, tokens: theme::Tokens, label: &str, active: bool
             .min_size(egui::vec2(64.0, 26.0)),
     );
     let clicked = response.clicked();
-    response.on_hover_text(tooltip);
+    let _ = tip(response, enabled, tooltip);
     clicked
 }
 
@@ -429,7 +510,544 @@ pub(crate) fn rail_item_stacked(
         Button::new(label).icon(crate::icons::spec(icon)).variant(variant).size(ControlSize::Sm).arrangement(Arrangement::Stacked).show(ui)
     });
     let clicked = shown.inner.clicked();
-    shown.response.on_hover_text(tooltip);
+    let _ = tip(shown.response, enabled, tooltip);
     let _ = tokens;
     clicked
+}
+
+/// Section heading used by Options and settings-like panes.
+pub(crate) fn section_heading(ui: &mut Ui, tokens: theme::Tokens, label: &str) {
+    ui.label(RichText::new(label).strong().size(theme::font::LABEL).color(tokens.text_primary));
+}
+
+/// A disabled checkbox with a truthful reason tooltip (placeholders and non-configurable options).
+pub(crate) fn disabled_checkbox(ui: &mut Ui, checked: bool, label: &str, reason: &str) {
+    let shown = ui.add_enabled_ui(false, |ui| {
+        pho_ui::choice::Checkbox::new(Bind::given(checked)).label(label.to_owned()).id_salt(("pho-docs-disabled-option", label)).show(ui)
+    });
+    let _ = disabled_tip(shown.response, reason);
+}
+
+/// Action requested by a press/drag/double-click on an integrated titlebar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TitleBarAction {
+    None,
+    Drag,
+    ToggleMaximize,
+}
+
+fn titlebar_pointer_on_control(ui: &Ui, rect: egui::Rect) -> bool {
+    let Some(pos) = ui.input(|input| input.pointer.press_origin().or(input.pointer.interact_pos())) else { return false };
+    ui.ctx().interactive_rects_last_pass().into_iter().any(|other| other != rect && rect.contains_rect(other) && other.contains(pos))
+}
+
+/// Registers the titlebar drag/double-click region; controls added afterwards stay clickable on top.
+pub(crate) fn titlebar_action(ui: &mut Ui, rect: egui::Rect, id_salt: &'static str) -> TitleBarAction {
+    let response = ui.interact(rect, ui.make_persistent_id(("pho-docs-titlebar", id_salt)), egui::Sense::click_and_drag());
+    if titlebar_pointer_on_control(ui, rect) {
+        return TitleBarAction::None;
+    }
+    if response.drag_started_by(egui::PointerButton::Primary) {
+        TitleBarAction::Drag
+    } else if response.double_clicked_by(egui::PointerButton::Primary) {
+        TitleBarAction::ToggleMaximize
+    } else {
+        TitleBarAction::None
+    }
+}
+
+/// Sends the requested integrated-titlebar command to the root or a document viewport.
+pub(crate) fn apply_titlebar_action(ctx: &egui::Context, viewport: Option<egui::ViewportId>, action: TitleBarAction, maximized: bool) {
+    let command = match action {
+        TitleBarAction::None => return,
+        TitleBarAction::Drag => egui::ViewportCommand::StartDrag,
+        TitleBarAction::ToggleMaximize => egui::ViewportCommand::Maximized(!maximized),
+    };
+    match viewport {
+        Some(viewport) => ctx.send_viewport_cmd_to(viewport, command),
+        None => ctx.send_viewport_cmd(command),
+    }
+}
+
+/// Resize direction for a pointer position on a window's outer edge/corner band.
+#[cfg(test)]
+pub(crate) fn resize_direction_at(pos: egui::Pos2, rect: egui::Rect, grip: f32) -> Option<egui::ResizeDirection> {
+    if !rect.contains(pos) {
+        return None;
+    }
+    let left = pos.x <= rect.left() + grip;
+    let right = pos.x >= rect.right() - grip;
+    let top = pos.y <= rect.top() + grip;
+    let bottom = pos.y >= rect.bottom() - grip;
+    match (left, right, top, bottom) {
+        (true, _, true, _) => Some(egui::ResizeDirection::NorthWest),
+        (_, true, true, _) => Some(egui::ResizeDirection::NorthEast),
+        (true, _, _, true) => Some(egui::ResizeDirection::SouthWest),
+        (_, true, _, true) => Some(egui::ResizeDirection::SouthEast),
+        (true, _, _, _) => Some(egui::ResizeDirection::West),
+        (_, true, _, _) => Some(egui::ResizeDirection::East),
+        (_, _, true, _) => Some(egui::ResizeDirection::North),
+        (_, _, _, true) => Some(egui::ResizeDirection::South),
+        _ => None,
+    }
+}
+
+/// The eight 5 px edge/corner strips around `rect`.
+fn resize_strips(rect: egui::Rect, grip: f32) -> [(egui::Rect, egui::ResizeDirection, egui::CursorIcon); 8] {
+    [
+        (
+            egui::Rect::from_min_max(egui::pos2(rect.left(), rect.top() + grip), egui::pos2(rect.left() + grip, rect.bottom() - grip)),
+            egui::ResizeDirection::West,
+            egui::CursorIcon::ResizeHorizontal,
+        ),
+        (
+            egui::Rect::from_min_max(egui::pos2(rect.right() - grip, rect.top() + grip), egui::pos2(rect.right(), rect.bottom() - grip)),
+            egui::ResizeDirection::East,
+            egui::CursorIcon::ResizeHorizontal,
+        ),
+        (
+            egui::Rect::from_min_max(egui::pos2(rect.left() + grip, rect.top()), egui::pos2(rect.right() - grip, rect.top() + grip)),
+            egui::ResizeDirection::North,
+            egui::CursorIcon::ResizeVertical,
+        ),
+        (
+            egui::Rect::from_min_max(egui::pos2(rect.left() + grip, rect.bottom() - grip), egui::pos2(rect.right() - grip, rect.bottom())),
+            egui::ResizeDirection::South,
+            egui::CursorIcon::ResizeVertical,
+        ),
+        (
+            egui::Rect::from_min_max(rect.left_top(), egui::pos2(rect.left() + grip, rect.top() + grip)),
+            egui::ResizeDirection::NorthWest,
+            egui::CursorIcon::ResizeNwSe,
+        ),
+        (
+            egui::Rect::from_min_max(egui::pos2(rect.right() - grip, rect.top()), egui::pos2(rect.right(), rect.top() + grip)),
+            egui::ResizeDirection::NorthEast,
+            egui::CursorIcon::ResizeNeSw,
+        ),
+        (
+            egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - grip), egui::pos2(rect.left() + grip, rect.bottom())),
+            egui::ResizeDirection::SouthWest,
+            egui::CursorIcon::ResizeNeSw,
+        ),
+        (
+            egui::Rect::from_min_max(egui::pos2(rect.right() - grip, rect.bottom() - grip), rect.right_bottom()),
+            egui::ResizeDirection::SouthEast,
+            egui::CursorIcon::ResizeNwSe,
+        ),
+    ]
+}
+
+fn subtract_interval(segments: Vec<(f32, f32)>, cut: (f32, f32)) -> Vec<(f32, f32)> {
+    if cut.1 <= cut.0 {
+        return segments;
+    }
+    let mut out = Vec::with_capacity(segments.len() + 1);
+    for (start, end) in segments {
+        if cut.1 <= start || cut.0 >= end {
+            out.push((start, end));
+        } else {
+            if cut.0 > start {
+                out.push((start, cut.0));
+            }
+            if cut.1 < end {
+                out.push((cut.1, end));
+            }
+        }
+    }
+    out
+}
+
+fn same_rect(a: egui::Rect, b: egui::Rect) -> bool {
+    (a.min - b.min).length() < 0.01 && (a.max - b.max).length() < 0.01
+}
+
+/// Invisible 5 px edge/corner hit zones for an integrated (decoration-less) viewport.
+/// Strip segments overlapping interactive widgets from the previous pass (scrollbars, status controls)
+/// are cut out so those controls keep their clicks/drags.
+pub(crate) fn resize_zones(ctx: &egui::Context, viewport: Option<egui::ViewportId>, name: &'static str, integrated: bool) {
+    if !integrated {
+        return;
+    }
+    let area_id = egui::Id::unique(("pho-docs-resize-area", name, viewport));
+    let own_key = egui::Id::unique(("pho-docs-resize-own", name, viewport));
+    egui::Area::new(area_id).order(egui::Order::Foreground).fixed_pos(egui::Pos2::ZERO).default_size(egui::vec2(0.0, 0.0)).show(ctx, |ui| {
+        let rect = ctx.input(|input| input.viewport_rect());
+        let grip = 5.0;
+        let strips = resize_strips(rect, grip);
+        let own: Vec<egui::Rect> = strips.iter().map(|(strip, _, _)| *strip).collect();
+        let previous_own: Vec<egui::Rect> = ctx
+            .data(|data| data.get_temp::<Vec<[f32; 4]>>(own_key))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|[min_x, min_y, max_x, max_y]| egui::Rect::from_min_max(egui::pos2(min_x, min_y), egui::pos2(max_x, max_y)))
+            .collect();
+        let blockers: Vec<egui::Rect> = ctx
+            .interactive_rects_last_pass()
+            .into_iter()
+            .filter(|other| {
+                other.width() > 0.0
+                    && other.height() > 0.0
+                    && !own.iter().any(|strip| same_rect(*strip, *other))
+                    && !previous_own.iter().any(|mine| same_rect(*mine, *other))
+            })
+            .collect();
+        let mut current_own: Vec<[f32; 4]> = Vec::new();
+        let remember = |rect: egui::Rect, current_own: &mut Vec<[f32; 4]>| {
+            current_own.push([rect.min.x, rect.min.y, rect.max.x, rect.max.y]);
+        };
+        let send_resize = |direction: egui::ResizeDirection| {
+            let command = egui::ViewportCommand::BeginResize(direction);
+            match viewport {
+                Some(viewport) => ctx.send_viewport_cmd_to(viewport, command),
+                None => ctx.send_viewport_cmd(command),
+            }
+        };
+        for (index, (strip, direction, cursor)) in strips.into_iter().enumerate() {
+            if strip.width() <= 0.0 || strip.height() <= 0.0 {
+                continue;
+            }
+            let corner = matches!(
+                direction,
+                egui::ResizeDirection::NorthWest
+                    | egui::ResizeDirection::NorthEast
+                    | egui::ResizeDirection::SouthWest
+                    | egui::ResizeDirection::SouthEast
+            );
+            if corner {
+                if blockers.iter().any(|blocker| blocker.intersects(strip)) {
+                    continue;
+                }
+                remember(strip, &mut current_own);
+                let response = ui.interact(strip, ui.make_persistent_id(("pho-docs-resize", name, index)), egui::Sense::drag());
+                if response.hovered() {
+                    ctx.set_cursor_icon(cursor);
+                }
+                if response.drag_started_by(egui::PointerButton::Primary) {
+                    send_resize(direction);
+                }
+                continue;
+            }
+            let vertical = matches!(direction, egui::ResizeDirection::West | egui::ResizeDirection::East);
+            let mut segments = vec![if vertical { (strip.top(), strip.bottom()) } else { (strip.left(), strip.right()) }];
+            for blocker in blockers.iter().filter(|blocker| blocker.intersects(strip)) {
+                let cut = if vertical { (blocker.top(), blocker.bottom()) } else { (blocker.left(), blocker.right()) };
+                segments = subtract_interval(segments, cut);
+            }
+            for (part, (start, end)) in segments.into_iter().enumerate() {
+                if end - start <= 0.5 {
+                    continue;
+                }
+                let segment = if vertical {
+                    egui::Rect::from_min_max(egui::pos2(strip.left(), start), egui::pos2(strip.right(), end))
+                } else {
+                    egui::Rect::from_min_max(egui::pos2(start, strip.top()), egui::pos2(end, strip.bottom()))
+                };
+                remember(segment, &mut current_own);
+                let response = ui.interact(segment, ui.make_persistent_id(("pho-docs-resize", name, index, part)), egui::Sense::drag());
+                if response.hovered() {
+                    ctx.set_cursor_icon(cursor);
+                }
+                if response.drag_started_by(egui::PointerButton::Primary) {
+                    send_resize(direction);
+                }
+            }
+        }
+        ctx.data_mut(|data| data.insert_temp(own_key, current_own));
+    });
+}
+
+/// Titlebar drag strip + caption buttons above a craft-ui modal layer (Order::Tooltip is above Foreground).
+pub(crate) fn modal_titlebar_overlay(ctx: &egui::Context, viewport: Option<egui::ViewportId>, name: &'static str) {
+    modal_titlebar_overlay_with(ctx, viewport, name, app_captions(ctx));
+}
+
+fn modal_titlebar_overlay_with(
+    ctx: &egui::Context,
+    viewport: Option<egui::ViewportId>,
+    name: &'static str,
+    captions: Option<(Captions, CaptionPlan)>,
+) {
+    let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
+    let screen = ctx.input(|input| input.viewport_rect());
+    let bar = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(screen.width(), theme::size::TOP_BAR));
+    egui::Area::new(egui::Id::unique(("pho-docs-modal-titlebar-area", name)))
+        .order(egui::Order::Tooltip)
+        .fixed_pos(egui::Pos2::ZERO)
+        .default_size(bar.size())
+        .show(ctx, |ui| {
+            // Keep the Area rect on the titlebar so egui layer hit-testing (and craft parts) sees it.
+            let _ = ui.allocate_rect(bar, egui::Sense::hover());
+            ui.set_clip_rect(bar);
+            let action = titlebar_action(ui, bar, "modal");
+            if let Some((captions, plan)) = &captions {
+                let left_width = plan.left_width();
+                if left_width > 0.0 && !plan.left().is_empty() {
+                    let left_rect =
+                        egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2((left_width + 2.0).min(screen.width()), theme::size::TOP_BAR));
+                    let mut left_ui = ui.new_child(egui::UiBuilder::new().max_rect(left_rect).layout(Layout::left_to_right(Align::Center)));
+                    left_ui.set_clip_rect(left_rect.intersect(ui.clip_rect()));
+                    caption_buttons_for(&mut left_ui, captions, plan, CaptionSide::Left, viewport, maximized);
+                }
+                let right_width = plan.right_width();
+                if right_width > 0.0 && !plan.right().is_empty() {
+                    let right_rect = egui::Rect::from_min_max(
+                        egui::pos2((screen.width() - right_width - 2.0).max(0.0), 0.0),
+                        egui::pos2(screen.width(), theme::size::TOP_BAR),
+                    );
+                    let mut right_ui = ui.new_child(egui::UiBuilder::new().max_rect(right_rect).layout(Layout::right_to_left(Align::Center)));
+                    right_ui.set_clip_rect(right_rect.intersect(ui.clip_rect()));
+                    caption_buttons_for(&mut right_ui, captions, plan, CaptionSide::Right, viewport, maximized);
+                }
+            }
+            apply_titlebar_action(ctx, viewport, action, maximized);
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, ViewportCommand, ViewportId};
+
+    fn pointer(pos: Pos2, pressed: bool) -> Event {
+        Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }
+    }
+
+    fn run(ctx: &egui::Context, events: Vec<Event>, time: f64, mut body: impl FnMut(&mut Ui)) -> egui::FullOutput {
+        let input =
+            RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 500.0))), events, time: Some(time), ..Default::default() };
+        ctx.run_ui(input, |ui| body(ui))
+    }
+
+    fn commands(output: &egui::FullOutput) -> Vec<ViewportCommand> {
+        output.viewport_output.get(&ViewportId::ROOT).map(|viewport| viewport.commands.clone()).unwrap_or_default()
+    }
+
+    #[test]
+    fn resize_direction_at_maps_edges_corners_and_centre() {
+        let rect = Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(300.0, 200.0));
+        assert_eq!(resize_direction_at(egui::pos2(10.0, 120.0), rect, 5.0), Some(egui::ResizeDirection::West));
+        assert_eq!(resize_direction_at(egui::pos2(310.0, 120.0), rect, 5.0), Some(egui::ResizeDirection::East));
+        assert_eq!(resize_direction_at(egui::pos2(160.0, 20.0), rect, 5.0), Some(egui::ResizeDirection::North));
+        assert_eq!(resize_direction_at(egui::pos2(160.0, 220.0), rect, 5.0), Some(egui::ResizeDirection::South));
+        assert_eq!(resize_direction_at(egui::pos2(10.0, 20.0), rect, 5.0), Some(egui::ResizeDirection::NorthWest));
+        assert_eq!(resize_direction_at(egui::pos2(310.0, 20.0), rect, 5.0), Some(egui::ResizeDirection::NorthEast));
+        assert_eq!(resize_direction_at(egui::pos2(10.0, 220.0), rect, 5.0), Some(egui::ResizeDirection::SouthWest));
+        assert_eq!(resize_direction_at(egui::pos2(310.0, 220.0), rect, 5.0), Some(egui::ResizeDirection::SouthEast));
+        assert_eq!(resize_direction_at(egui::pos2(160.0, 120.0), rect, 5.0), None);
+        assert_eq!(resize_direction_at(egui::pos2(0.0, 0.0), rect, 5.0), None);
+    }
+
+    #[test]
+    fn integrated_titlebar_drags_and_maximizes_but_controls_do_not_drag() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(egui::FontDefinitions::empty());
+        let title = Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 40.0));
+        let control = Rect::from_min_max(egui::pos2(720.0, 8.0), egui::pos2(790.0, 32.0));
+        let mut control_clicks = 0;
+        let body = |ctx: &egui::Context, events: Vec<Event>, time: f64, control_clicks: &mut i32| {
+            let mut output = run(ctx, events, time, |ui| {
+                let action = titlebar_action(ui, title, "test");
+                apply_titlebar_action(ui.ctx(), None, action, false);
+                let response = ui.interact(control, ui.make_persistent_id("titlebar-control"), egui::Sense::click());
+                if response.clicked() {
+                    *control_clicks += 1;
+                }
+            });
+            output.textures_delta.clear();
+            output
+        };
+        let empty = egui::pos2(300.0, 20.0);
+        let _ = body(&ctx, vec![Event::PointerMoved(empty)], 0.10, &mut control_clicks);
+        let _ = body(&ctx, vec![pointer(empty, true)], 0.20, &mut control_clicks);
+        let dragged = body(&ctx, vec![Event::PointerMoved(egui::pos2(340.0, 20.0))], 0.30, &mut control_clicks);
+        assert!(commands(&dragged).contains(&ViewportCommand::StartDrag), "titlebar drag hands move to the OS: {:?}", commands(&dragged));
+        let _ = body(&ctx, vec![pointer(egui::pos2(340.0, 20.0), false)], 0.40, &mut control_clicks);
+
+        let mut maximized = false;
+        for (index, time) in [(0, 0.60), (1, 0.66), (2, 0.70), (3, 0.76)] {
+            let pressed = index % 2 == 0;
+            let output = body(&ctx, vec![pointer(empty, pressed)], time, &mut control_clicks);
+            maximized |= commands(&output).contains(&ViewportCommand::Maximized(true));
+        }
+        assert!(maximized, "double-clicking the titlebar toggles maximize");
+
+        let output = body(&ctx, vec![pointer(control.center(), false)], 0.90, &mut control_clicks);
+        assert!(!commands(&output).contains(&ViewportCommand::StartDrag));
+        let _ = body(&ctx, vec![Event::PointerMoved(control.center())], 1.0, &mut control_clicks);
+        let _ = body(&ctx, vec![pointer(control.center(), true)], 1.1, &mut control_clicks);
+        let _ = body(&ctx, vec![pointer(control.center(), false)], 1.2, &mut control_clicks);
+        assert_eq!(control_clicks, 1, "caption control receives its click");
+        let _ = body(&ctx, vec![Event::PointerMoved(control.center()), pointer(control.center(), true)], 1.3, &mut control_clicks);
+        let output = body(&ctx, vec![Event::PointerMoved(egui::pos2(700.0, 20.0))], 1.4, &mut control_clicks);
+        assert!(!commands(&output).contains(&ViewportCommand::StartDrag), "dragging from a caption control never moves the window");
+    }
+
+    #[test]
+    fn integrated_resize_edge_requests_begin_resize() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(egui::FontDefinitions::empty());
+        let body = |events: Vec<Event>, time: f64| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 500.0))),
+                events,
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let _ = ui;
+                resize_zones(ui.ctx(), None, "edge-test", true);
+            });
+            output.textures_delta.clear();
+            output
+        };
+        let edge = egui::pos2(2.0, 250.0);
+        let _ = body(vec![], 0.05);
+        let _ = body(vec![Event::PointerMoved(edge)], 0.1);
+        let press = body(vec![pointer(edge, true)], 0.2);
+        let moved = body(vec![Event::PointerMoved(egui::pos2(10.0, 250.0))], 0.3);
+        let found = commands(&press)
+            .iter()
+            .chain(commands(&moved).iter())
+            .any(|command| matches!(command, ViewportCommand::BeginResize(egui::ResizeDirection::West)));
+        assert!(found, "left edge press/drag requests west resize: {:?} {:?}", commands(&press), commands(&moved));
+        let _ = body(vec![pointer(egui::pos2(10.0, 250.0), false)], 0.4);
+    }
+
+    #[test]
+    fn resize_zones_leave_scrollbar_and_status_controls_clickable() {
+        let scrollbar = Rect::from_min_max(egui::pos2(792.0, 80.0), egui::pos2(800.0, 420.0));
+        let slider = Rect::from_min_max(egui::pos2(520.0, 486.0), egui::pos2(680.0, 500.0));
+        let resized = |start: Pos2, end: Pos2, direction: egui::ResizeDirection| {
+            let ctx = egui::Context::default();
+            ctx.set_fonts(egui::FontDefinitions::empty());
+            let body = |events: Vec<Event>, time: f64| {
+                let input = RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 500.0))),
+                    events,
+                    time: Some(time),
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    let _ = ui.interact(scrollbar, ui.make_persistent_id("test-scrollbar"), egui::Sense::click_and_drag());
+                    let _ = ui.interact(slider, ui.make_persistent_id("test-status-slider"), egui::Sense::click_and_drag());
+                    resize_zones(ui.ctx(), None, "blocker-test", true);
+                });
+                output.textures_delta.clear();
+                output
+            };
+            let _ = body(vec![], 0.05);
+            let _ = body(vec![Event::PointerMoved(start)], 0.1);
+            let press = body(vec![pointer(start, true)], 0.2);
+            let moved = body(vec![Event::PointerMoved(end)], 0.3);
+            let _ = body(vec![pointer(end, false)], 0.4);
+            commands(&press)
+                .iter()
+                .chain(commands(&moved).iter())
+                .any(|command| matches!(command, ViewportCommand::BeginResize(actual) if *actual == direction))
+        };
+        assert!(!resized(egui::pos2(797.0, 250.0), egui::pos2(780.0, 250.0), egui::ResizeDirection::East));
+        assert!(resized(egui::pos2(797.0, 40.0), egui::pos2(780.0, 40.0), egui::ResizeDirection::East));
+        assert!(!resized(egui::pos2(600.0, 498.0), egui::pos2(600.0, 480.0), egui::ResizeDirection::South));
+        assert!(resized(egui::pos2(200.0, 498.0), egui::pos2(200.0, 480.0), egui::ResizeDirection::South));
+    }
+
+    #[test]
+    fn modal_titlebar_overlay_stays_above_foreground_dialog() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(egui::FontDefinitions::empty());
+        let mut modal_clicks = 0;
+        let body = |events: Vec<Event>, time: f64, modal_clicks: &mut i32| {
+            let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 500.0));
+            let mut output = run(&ctx, events, time, |ui| {
+                egui::Area::new(egui::Id::unique("test-foreground-modal")).order(egui::Order::Foreground).fixed_pos(Pos2::ZERO).show(
+                    ui.ctx(),
+                    |ui| {
+                        let response = ui.interact(rect, ui.make_persistent_id("modal-blocker"), egui::Sense::click());
+                        if response.clicked() {
+                            *modal_clicks += 1;
+                        }
+                    },
+                );
+                modal_titlebar_overlay(ui.ctx(), None, "test-modal");
+            });
+            output.textures_delta.clear();
+            output
+        };
+        let bar_point = egui::pos2(300.0, theme::size::TOP_BAR * 0.5);
+        let _ = body(vec![], 0.05, &mut modal_clicks);
+        let _ = body(vec![Event::PointerMoved(bar_point)], 0.10, &mut modal_clicks);
+        let press = body(vec![pointer(bar_point, true)], 0.20, &mut modal_clicks);
+        let moved = body(vec![Event::PointerMoved(egui::pos2(340.0, bar_point.y))], 0.30, &mut modal_clicks);
+        let dragged = commands(&press).iter().chain(commands(&moved).iter()).any(|command| matches!(command, ViewportCommand::StartDrag));
+        let _ = body(vec![pointer(egui::pos2(340.0, bar_point.y), false)], 0.40, &mut modal_clicks);
+        assert!(dragged, "modal titlebar strip still starts a window drag above the modal layer");
+        let below = egui::pos2(300.0, 300.0);
+        let _ = body(vec![Event::PointerMoved(below)], 0.50, &mut modal_clicks);
+        let _ = body(vec![pointer(below, true)], 0.60, &mut modal_clicks);
+        let _ = body(vec![pointer(below, false)], 0.70, &mut modal_clicks);
+        assert_eq!(modal_clicks, 1, "the modal still receives clicks below the titlebar strip");
+    }
+
+    #[test]
+    fn modal_titlebar_overlay_close_button_works_above_dialog() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(egui::FontDefinitions::empty());
+        crate::install_ui_fonts(&ctx, "en");
+        let decision = pho_window::policy::Decision {
+            frame: Frame::Integrated(Captions {
+                family: pho_ui::shell::CaptionFamily::Windows,
+                layout: pho_window::Layout {
+                    left: Vec::new(),
+                    right: vec![pho_window::Button::Minimize, pho_window::Button::Maximize, pho_window::Button::Close],
+                },
+            }),
+            overridden: None,
+            desktop: pho_window::desktop::Desktop { kind: pho_window::desktop::DesktopKind::Other, ssd: None, gtk_theme: None, icon_theme: None },
+        };
+        crate::install_runtime(&ctx, decision, "en");
+        let captions = Captions {
+            family: pho_ui::shell::CaptionFamily::Windows,
+            layout: pho_window::Layout {
+                left: Vec::new(),
+                right: vec![pho_window::Button::Minimize, pho_window::Button::Maximize, pho_window::Button::Close],
+            },
+        };
+        let plan = CaptionPlan::new(&captions, false);
+        let mut modal_clicks = 0;
+        let body = |events: Vec<Event>, time: f64, modal_clicks: &mut i32| {
+            let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 500.0));
+            let mut output = run(&ctx, events, time, |ui| {
+                egui::Area::new(egui::Id::unique("modal-fg-caption-test")).order(egui::Order::Foreground).fixed_pos(Pos2::ZERO).show(
+                    ui.ctx(),
+                    |ui| {
+                        let response = ui.interact(screen, ui.make_persistent_id("modal-fg-caption-block"), egui::Sense::click());
+                        if response.clicked() {
+                            *modal_clicks += 1;
+                        }
+                    },
+                );
+                modal_titlebar_overlay_with(ui.ctx(), None, "caption-test", Some((captions.clone(), plan.clone())));
+            });
+            output.textures_delta.clear();
+            output
+        };
+        let close = egui::pos2(777.0, theme::size::TOP_BAR * 0.5);
+        let _ = body(vec![], 0.05, &mut modal_clicks);
+        let _ = body(vec![Event::PointerMoved(close)], 0.10, &mut modal_clicks);
+        let _ = body(vec![pointer(close, true)], 0.20, &mut modal_clicks);
+        let released = body(vec![pointer(close, false)], 0.30, &mut modal_clicks);
+        assert!(commands(&released).contains(&ViewportCommand::Close), "modal titlebar Close closes: {:?}", commands(&released));
+        let _ = body(vec![Event::PointerMoved(egui::pos2(777.0, 20.0))], 0.40, &mut modal_clicks);
+        let _ = body(vec![pointer(egui::pos2(777.0, 20.0), true)], 0.50, &mut modal_clicks);
+        let moved = body(vec![Event::PointerMoved(egui::pos2(700.0, 20.0))], 0.60, &mut modal_clicks);
+        assert!(!commands(&moved).contains(&ViewportCommand::StartDrag), "dragging from caption button above modal does not move window");
+        let _ = body(vec![pointer(egui::pos2(700.0, 20.0), false)], 0.70, &mut modal_clicks);
+        assert_eq!(modal_clicks, 0);
+        let below = egui::pos2(300.0, 300.0);
+        let _ = body(vec![Event::PointerMoved(below)], 0.80, &mut modal_clicks);
+        let _ = body(vec![pointer(below, true)], 0.90, &mut modal_clicks);
+        let _ = body(vec![pointer(below, false)], 1.00, &mut modal_clicks);
+        assert_eq!(modal_clicks, 1);
+    }
 }

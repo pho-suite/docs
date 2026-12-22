@@ -2,7 +2,7 @@
 
 **Tiếng Việt:** [DESIGN-POLISH.vi.md](DESIGN-POLISH.vi.md)
 
-**Updated:** 2026-12-22. **Status:** P5d clean-room visual polish (merged `be2cd6d`) plus the UI-first **new Office look** slice (5 Office themes, page-color option, ribbon display options, Fluent MIT icons, redesigned titlebar/ribbon/Backstage/Options) implemented; see §8 and UI-PLAN §9. The independent review corrections remain in §5, the 1:1 parity program/fixed reference protocol in §7 and UI-PLAN §8.
+**Updated:** 2026-12-22. **Status:** P5d clean-room visual polish (merged `be2cd6d`) plus the UI-first **new Office look** slice (5 Office themes, page-color option, ribbon display options, Fluent MIT icons, redesigned titlebar/ribbon/Backstage/Options), merged as PR #33 (`d1b9ecc`), and the Word live-parity slice (1920×1032 captures, integrated titlebar, Word-style Options, reusable `office.rs` components); see §8, §9 and UI-PLAN §9. The independent review corrections remain in §5, the 1:1 parity program/fixed reference protocol in §7 and UI-PLAN §8.
 (themes/tokens, Fluent MIT icons, compact ribbon/QAT/tabs, page canvas,
 Backstage/Start, Options, panes/views, dialogs and status bar; plus the new Office look slice in §8);
 real-app screenshots are in
@@ -35,7 +35,7 @@ Backstage/status icon to the registered craft-ui `AppIcons` set (no new dependen
 
 | Area | Measured P5d rule | Implementation evidence |
 |---|---|---|
-| Layout grid / density | 4/8 px base spacing; chrome heights aligned to Word reference: title/QAT 40, tabs 39, ribbon 98, status 22, ruler 20, nav 232; control height 28; page outer margin 28; rounded cards/ribbon (8 px), flat lighter chrome, accent strip for Colorful | `theme::spacing`, `theme::size`; theme unit tests |
+| Layout grid / density | 4/8 px base spacing; chrome heights aligned to Word reference: title/QAT 40, tabs 39, ribbon 98, status 22, ruler 20, nav 270; control height 28; page outer margin 28; rounded cards/ribbon (8 px), flat lighter chrome, accent strip for Colorful; integrated app-drawn window frame by default | `theme::spacing`, `theme::size`; theme unit tests |
 | Typography hierarchy | Inter Regular/SemiBold (craft-ui): caption 11, label 12, body 13, title 14, heading 20, display token 26; strong labels for titles; secondary muted text; all user-facing strings through i18n + vi catalog | `theme::font`, `shell.rs`, `cargo test -p pho-docs-ui-egui` (i18n tests) |
 | Ribbon | Compact Office-style groups: controls on one/two rows (2 rows max; combos + icon buttons or up to 4 stacked icon+label actions), 1 px group dividers, group label caption 11 at the bottom, padding 4/8; icons with tooltip + accessible name; active underlines/toggles; disabled controls dimmed with truthful blocker tooltip; horizontal scroll overflow | `render_ribbon`, `render_ribbon_group`, `render_compact_command`, `render_stacked_command`; `editor-*-{light,dark}.png` |
 | QAT / titlebar | New-look 40 px bar: app mark, AutoSave On/Off pill, compact QAT icons (per saved QAT), document name (14 SemiBold) with Modified/Saved status (kept in compact Read/Focus/Outline/Draft chrome too), centered rounded Search box, local PHO profile pill, Help, Window menu, and caption buttons added right-to-left in Close→Maximize→Minimize order (Close rightmost); accent strip for Colorful | `shell.rs` `show_document`/`caption_buttons`; titlebar/compact tests |
@@ -54,14 +54,15 @@ The P5d baseline screens have light + dark captures from the real app using the 
 LibreOfficeKit bridge (45 named screens × 2 themes = 90 PNGs) in
 [`docs/images/visual-polish/`](images/visual-polish/README.md): Start, editor tabs (Home/Insert/
 Layout/References/Review/View), Backstage (Home/New/Open/Recent/Info/Info-history/Save/Save As/
-Print/Export PDF/Options), Options pages (General/Display/Save/Language/Keyboard and QAT/
+Print/Export PDF/Options), Options pages (General/Display/Save/Language/Quick Access Toolbar/
 Proofing/Customize Ribbon/Trust Center; Advanced/Add-ins stay disabled truthful), Find/Replace,
 Command Search, Insert Table/Picture, Word Count, Font/Paragraph, Alert, Unsaved close,
 Recovery draft, Navigation + Styles panes, rulers, Read/Focus/Outline/Draft views, Text mode
 fallback, selection mini toolbar and context menu. These 90 PNGs predate the UI-first new Office
-look slice (§8); no Office-theme 45×2 recapture is committed yet (X11 WM geometry blocker, §8.1).
+look slice (§8); the Word live-parity slice added nine exact 1920×1032 live captures under
+`docs/images/visual-polish/live/` (§9), while a full 44×2 Office-theme recapture remains follow-up.
 
-Automated checks: `./scripts/security-check.sh` (fmt/clippy/66 UI tests/i18n/raw-colour/C++
+Automated checks: `./scripts/security-check.sh` (fmt/clippy/75 UI tests/i18n/raw-colour/C++
 sandbox + smoke/MSRV/cargo-deny); UI tests include the token contrast test, icon coverage/stable
 key test, preferences roundtrip (including persisted theme) and the existing recovery/recovery
 dialog/disabled-reason tests.
@@ -73,7 +74,8 @@ program/fontconfig (`PHO_DOCS_CORE`, `PHO_DOCS_LO_PROGRAM`, `PHO_DOCS_FONT_CONFI
 `PHO_DOCS_STATE_DIR`); the P5d baseline wrote the legacy `theme=light|dark` preference to the private
 state file and each named screen was driven by real UI clicks/keys with a local XTest helper and
 captured with `import -window <client>`. The current UI-first slice uses the persisted Office theme
-(Options → General / `theme=...`) and awaits the same headless capture at fixed geometry (§8.1). The root Start window was
+(Options → General / `theme=...`) and can be captured at fixed geometry with
+`scripts/capture-live-window.py` (§9). The root Start window was
 captured before unmapping it; the doc viewport was captured as its own client window. No
 screenshot was edited or sourced externally.
 
@@ -117,7 +119,7 @@ but complex DOCX fidelity/pagination is still unproven (P0.1 corpus now covers b
 lists/tables/sections only; unsupported constructs remain explicitly listed). Draw/Mailings/Help/
 Developer/cloud omissions are scope decisions where recorded, not all accidental defects; missing
 References/Review/contextual workflows are pinned-LOK backend blockers (see BACKEND-DECISION).
-The fixed Word 365 Windows 11 reference pack (88 captures) is now supplied untracked (§8.1); matched PHO recapture remains blocked.
+The fixed Word 365 Windows 11 reference pack (88 captures) is now supplied untracked (§8.1); matched PHO captures at 1920×1032 are available for the live states in §9, while full paired measurement remains follow-up.
 
 ## 6. Detail-level + flow parity audit (expanded P5d request)
 
@@ -128,7 +130,7 @@ logo, screenshot, font, trademark or code is copied, and PHO Docs is not called 
 ### 6.1 Detail tokens (measured/implemented)
 
 - **Chrome heights**: title/QAT 40, tabs 39, ribbon 98 (controls 1–2 rows, group caption bottom),
-  status 22, ruler 20, nav 232; control height 28; page workspace margin 28; page card side gutter
+  status 22, ruler 20, nav 270; control height 28; page workspace margin 28; page card side gutter
   16 each; card max width 920, inner padding 24, radius 8, border 1, shadow offset [0,4] blur 14;
   page radius 4; status card shadow none.
 - **Spacing**: 4/8 scale (`XS=4, SM=8, MD=12, XL=24, XXL=32`), 2 px micro gap inside ribbon rows,
@@ -160,7 +162,7 @@ logo, screenshot, font, trademark or code is copied, and PHO Docs is not called 
 | Ribbon tabs/groups/command order | Home (Clipboard/Font/Paragraph/Styles/Editing/History/Zoom), Insert (Pages/Tables/Illustrations/Links), Layout, References, Review, View per registry order; compact icon groups with truthful disabled placeholders | `editor-*`; registry tests |
 | Ribbon Display Options, QAT/contextual | Fluent ChevronDown menu with persisted Always/Show tabs only/Auto-hide; Show tabs only reveals the ribbon on tab click until a canvas press, Auto-hide follows the pointer over the top/ribbon region; icon QAT persisted; contextual tabs disabled until pinned LOK exposes object selection | `editor-*`, options keyboard, registry tests |
 | Backstage File nav order | Home, New, Open, Recent, Info, Save, Save As, Print, Export PDF, Options; Print preview PDF + Save As/Export path panels | `backstage-*`, `backstage-info-history-*` |
-| Options pages | General (Office Theme 5 choices, Never change document page color), Display (theme/ruler/zoom summary), Save, Language, Keyboard and QAT, Proofing, Customize Ribbon, Trust Center; Advanced/Add-ins disabled truthful | `options-*-*` |
+| Options pages | General (Office Theme 5 choices, Never change document page color), Display (theme/ruler/zoom summary), Save, Language, Quick Access Toolbar, Proofing, Customize Ribbon, Trust Center; Advanced/Add-ins disabled truthful | `options-*-*` |
 | Selection mini toolbar/context menu/Paste options | Shown on LOK nonempty selection + caret; icon+label actions; pointer blocking uses measured actual Area rect (Vietnamese labels included); plain-text Paste options, rich HTML/RTF blocked R3 | `selection-mini-toolbar-*`, `context-menu-*`; p5d mini-toolbar test |
 | Find/Replace, Command Search | Ctrl+F/H bars, Ctrl/Alt+Q search panel with icons, disabled reasons and shortcut metadata | `dialog-find-*`, `dialog-replace-*`, `command-search-*`; tests |
 | Font/Paragraph, Word Count, Insert Table/Picture | Craft-ui dialogs with verified controls, compact icon rows, truthful blockers; Insert Table rows/cols 1..20; picture 10 MiB local path | `dialog-*`; UI/engine tests |
@@ -169,10 +171,11 @@ logo, screenshot, font, trademark or code is copied, and PHO Docs is not called 
 | Shortcuts/key tips/Alt navigation | Registry shortcuts (Ctrl+S/Shift+S, Z/Y, F/H, B/I/U, N/P etc), Alt key tips F/H/I/L/R/E/V, key-tip Escape cancellation | `commands`/`shell` tests |
 | Close/unsaved/recovery/SourceChanged | Dirty close Save/Discard/Cancel dialog, recovery Restore/Discard/Keep, 2-crash breaker, SourceChanged refusal warning | `dialog-unsaved-*`, `dialog-recovery-*`, `dialog-alert-*`; UI/engine tests |
 | Multi-window / Window menu / empty-dirty-error | One viewport/window per document, Window menu focus, Start recent/pinned, empty/gallery states, alerts | `start-*`, tests; handoff Linux only |
-| Not faked / blockers | Page gaps/multi-page paper layout, true Go To page, contextual selection, OS print dialog, system font opt-in, rich clipboard, titlebar caption drawing, reduced-motion preference | Disabled with reasons or documented DESIGN-POLISH §5/P4/P5c; no fake features |
+| Not faked / blockers | Page gaps/multi-page paper layout, true Go To page, contextual selection, OS print dialog, system font opt-in, rich clipboard, reduced-motion preference | Disabled with reasons or documented DESIGN-POLISH §5/P4/P5c; no fake features |
 
-Evidence set in `docs/images/visual-polish/` remains the P5d light/dark baseline (90 screenshots)
-until the new Office-theme recapture can run on a fixed 1920×1032 geometry; see README and §8.1. Code review fixes
+The `docs/images/visual-polish/` baseline remains the P5d light/dark 90 screenshots; the
+Word live-parity slice adds nine exact 1920×1032 live captures under `live/` (§9), and a full
+Office-theme 44×2 recapture remains follow-up. Code review fixes
 also added tests for fit-page margins, page-card gutters/narrow widths, ruler edge alignment and
 measured mini-toolbar pointer edges (including Vietnamese labels).
 
@@ -181,8 +184,8 @@ measured mini-toolbar pointer edges (including Vietnamese labels).
 This protocol governs any claim that PHO Docs matches Microsoft Word's desktop shell layout,
 interaction, detail or flow. It is a **measurement protocol**; it does not copy Word assets or
 fonts into the product. The independent review on 2026-12-21 found no live fixed Word baseline
-available in this Linux workspace, so all pixel/overlay claims remain pending until matched
-captures exist. The handoff screenshot pack was from `5c38f69` (before the P5d review fixes);
+available in this Linux workspace; the fixed reference pack and live 1920×1032 PHO captures
+now exist (§8.1, §9), but full matched pixel/overlay comparisons remain pending. The handoff screenshot pack was from `5c38f69` (before the P5d review fixes);
 the merged P5d source is `be2cd6d` (recaptured 90 screenshots) and must be the comparison source.
 
 ### 7.1 Required reference environment
@@ -242,8 +245,8 @@ as blockers/scope, not simulated.
    before calling any pair a pass.
 6. Never claim pixel identity or final 1:1 parity from qualitative pairs, mixed-language
    screenshots or stale commits. The fixed 88-capture Word 365 / Windows 11 reference pack is now
-   supplied untracked (§8.1), but PHO recapture at 1920×1032 is still blocked, so comparisons remain
-   qualitative only.
+   supplied untracked (§8.1), and live PHO captures at 1920×1032 exist for the states in §9, but
+   full matched pair comparisons remain qualitative only.
 
 ## 8. UI-first new Office look slice (2026-12-21)
 
@@ -289,19 +292,22 @@ capture.
   tabs at narrow width. Backstage/Options/Dialogs/Panes/Views/Status inherit the same
   token/radius/typography/Fluent-icon language. Built-in craft-ui `ThemeDef`s are cached
   `LazyLock<Arc<_>>` and borrowed per frame.
-- **Known gaps vs references (honest):** OS window rounding/Mica transparency and OS caption
-  integration are not implemented (native window frame still OS-provided; no Mica); multi-tone
+- **Known gaps vs references (honest):** OS window rounding/Mica transparency are not implemented; the integrated app titlebar and
+  caption plan are implemented for captured frames (§9), while macOS inset/tiling-native frames stay
+  platform-provided; multi-tone
   color icon variants are not used (Fluent SVGs tint by ink/state), Word account/avatar/Copilot,
   cloud Share/Comments/Catch up, Mail Merge, Macros, Add-ins and cloud dictionaries remain
   omitted/disabled truthfully; Backstage/Options/dialogs implement only the local subset; the
-  fixed 88-capture Word 365/Windows 11 reference baseline is supplied untracked (§8.1), but matched
-  PHO recapture at 1920×1032 is still pending. No pixel-perfect or 1:1 completion claim is made.
-- **Evidence status:** theme/page-color/icon/ribbon changes are covered by 66 headless UI tests
-  (including old preference-file page-color default, caption order, Show tabs only reveal/canvas
-  clear, and theme-cache assertions); recapturing all 44 states in White/Black at 1920×1032 is still
-  pending (X11 WM geometry blocker, see §8.1). Existing `docs/images/visual-polish/*-light.png`/
-  `*-dark.png` are the P5d baseline and do not show the new themes; no reference image is committed
-  or edited into screenshots.
+  fixed 88-capture Word 365/Windows 11 reference baseline is supplied untracked (§8.1); live
+  PHO captures at 1920×1032 are committed for the §9 states, while full matched recapture remains
+  follow-up. No pixel-perfect or 1:1 completion claim is made.
+- **Evidence status:** theme/page-color/icon/ribbon/titlebar changes are covered by 75 headless UI
+  tests (including old preference-file page-color default, caption order, Show tabs only reveal/
+  canvas clear, titlebar regions, modal overlay captions and resize blockers); nine exact 1920×1032
+  live captures cover White/Black editor/Start and White Options/Find/Replace/Font/Paragraph (§9);
+  recapturing all 44 states in White/Black remains follow-up. Existing
+  `docs/images/visual-polish/*-light.png`/`*-dark.png` are the P5d baseline and do not show the new
+  themes; no reference image is committed or edited into screenshots.
 
 ### 8.1 Fixed Word baseline now supplied (2026-12-22)
 
@@ -334,17 +340,13 @@ spacing are disabled with supported local actions instead; Start/Backstage uses 
 sample files, Recent/Favorites chips, local search and a local table (no online templates, cloud
 Shared, file picker or account); status bar shows `Page X` (no total page count callback), proofing/
 Accessibility/Text Predictions are truthful unavailable/off placeholders, and shows Focus/Read
-Mode/Print Layout/Web Layout (disabled) and zoom controls; titlebar caption buttons are drawn by the
-app while the OS frame integration remains follow-up; Home ribbon uses pinned single-ink Fluent SVGs
-and horizontal scroll instead of Word's overflow dock; native Windows picker/printer/cloud
-Share/Account/Copilot/Mailings/sensitivity are disabled/omitted truthfully. **1920×1032 PHO
-recapture blocker:** the Linux X11 WM still places/resizes document/root windows at 1100×684/1280×684
-(forced client resize to 1920×1032 succeeds but the WM keeps the window at +410+171, so the visible
-capture clips; `PHO_DOCS_WINDOW_SIZE` initial-size override is ignored by this WM); committed live
-evidence is therefore 1100×684/1280×684 in `docs/images/visual-polish/live/`, and
-`scripts/compare-word-screenshots.py` reports `size_mismatch` unless `--allow-resize` (qualitative
-only). Re-capturing all 44×2 states at 1920×1032 requires a fixed-geometry capture host; no
-pixel-perfect/1:1 claim is made.
+Mode/Print Layout/Web Layout (disabled) and zoom controls; the default frame is now an integrated app
+titlebar with drag/double-click/edge-resize zones (macOS Inset/tiling-native policy preserved; only
+OS-specific drag/resize live smoke remains), and 1920×1032 live captures are committed in
+`docs/images/visual-polish/live/` via `scripts/capture-live-window.py` XComposite; Home ribbon uses
+pinned single-ink Fluent SVGs and horizontal scroll instead of Word's overflow dock; native Windows
+picker/printer/cloud Share/Account/Copilot/Mailings/sensitivity are disabled/omitted truthfully. Full
+44×2 recapture and Windows/macOS smoke remain follow-up; no pixel-perfect/1:1 claim is made.
 
 ### 8.2 Reusable Office components and live-verified parity slice (2026-12-22)
 
@@ -366,11 +368,10 @@ pixel-perfect/1:1 claim is made.
   Backstage use the narrower Start/Backstage rails, template-card rows, Recent/Favorites/Shared
   chips, working local file search and an Open table; the ribbon no longer paints a black gap or
   scrollbar strip, and launcher arrows are painter-drawn (no missing glyph).
-- **Live verification (headless-only capture, controlled single launches, process closed after):** app
+- **Live verification (controlled single launches, XComposite exact-size captures, process closed after):** app
   launched with `DISPLAY=:1`, `env -u WAYLAND_DISPLAY`, private state dirs and cached LibreOffice;
-  White and Black live screenshots committed under `docs/images/visual-polish/live/` (1100×684
-  document, 1280×684 Start). Options modal, Find Navigation pane and Replace modal were exercised live
-  and captured during verification; no Microsoft reference image was copied into the repo.
+  exact 1920×1032 White/Black editor/Start and Options/Find/Replace/Font/Paragraph live captures are
+  committed under `docs/images/visual-polish/live/` (see §9); no Microsoft reference image was copied into the repo.
 - **Review follow-up (2026-12-22):** titlebar command search is disabled with a truthful tooltip
   when `document_shortcuts_blocked` (read-only/Outline/Draft/modal) and palette actions are guarded;
   Find/Replace shortcuts and palette entries are unavailable in Focus, entering Focus/compact closes
@@ -385,8 +386,8 @@ pixel-perfect/1:1 claim is made.
   checks positional `UiIcon`/`GLYPHS`/`FLUENT_ICON_FILES`/manifest order (with self-test) and
   missing vi effect/Sensitivity strings are present. Live captures of the final Options, Find and
   Replace views are under `docs/images/visual-polish/live/`; the app was closed after capture.
-- **Still open:** listed in §8.1; live 1920×1032 recapture and OS titlebar/Mica remain blocked/out of
-  scope for this slice.
+- **Still open:** listed in §8.1; full 44×2 live recapture and OS-specific titlebar/Mica smoke remain
+  follow-up/out of this slice.
 
 **Review fixes (2026-12-22):** old preference files lacking `never_change_page_color` now default to
 checked (white paper), matching `UiPreferences::default()`/`theme::stored_state`; caption buttons are
@@ -395,4 +396,79 @@ compact topbar keeps document name and Modified/Saved; disabled Styles gallery c
 fill/text + truthful reason; the ribbon display menu uses the Fluent ChevronDown SVG; Options helper
 text and missing vi rows (Ink/Designer/Start Mail Merge/Drawing) are fixed; `theme::root_env` borrows
 cached `Arc<ThemeDef>`s; `PERF`/`DESIGN-POLISH` text and screenshot claims match the committed P5d
-baseline plus documented recapture blocker.
+baseline plus the §9 live captures and documented follow-up gaps.
+
+## 9. Word live-parity slice: 1920×1032 evidence, integrated titlebar and Word-style Options (2026-12-22)
+
+**Risk class R2** (UI code, viewport/frame policy, capture tooling only; no dependency, pin, workflow, backend
+or asset provenance change; no Microsoft asset copied).
+
+- **Integrated titlebar (single titlebar):** `decide_frame()` now defaults to `TitleBarPref::Integrated`
+  (`PHO_DOCS_TITLEBAR=system` remains an explicit override; platform policy keeps macOS `Frame::Inset`
+  traffic lights and tiling-compositor native frames). The document viewports apply the same frame policy.
+  App caption buttons are shown only for integrated frames and mac inset leading space is reserved. The
+  app titlebar is a drag region (`ViewportCommand::StartDrag`) with double-click maximize/restore; presses on
+  interactive controls are excluded via the previous-pass interactive rects so caption/QAT/search/profile
+  clicks never drag the window. Decoration-less windows get invisible 5 px edge/corner hit zones sending
+  `ViewportCommand::BeginResize`; closing still goes through the existing dirty-document confirmation.
+  Covered for the document titlebar, document Backstage, text-fallback titlebar and root Start window;
+  unit tests cover titlebar drag, double-click, control exclusion, resize edge mapping, BeginResize
+  and blocker-cut strips for scrollbar/status controls. The responsive header ellipsizes the document
+  name, hides/shrinks centered search below 1600 px and reserves right-side/caption room; macOS
+  lights follow `lights_room` side/full-screen. While a craft-ui modal is open, an above-foreground
+  `Order::Tooltip` titlebar overlay keeps drag and caption Close/Minimize/Maximize usable (tested).
+  Disabled controls use `on_disabled_hover_text` + AccessKit descriptions; the capture-state hook is
+  consumed only after a document window exists; `PHO_DOCS_WINDOW_SIZE` is validated per window
+  minimum. OS-specific macOS/Windows live drag/resize remain environment-untested here (blocker note).
+- **1920×1032 live capture:** `scripts/capture-live-window.py` resizes a live X11 client to the requested
+  exact size and reads the full window through XComposite (works even when the WM pins the window partly
+  offscreen; no screenshot editing, no input automation, Pillow only). `PHO_DOCS_WINDOW_SIZE` selects the
+  initial size and `PHO_DOCS_CAPTURE_STATE` (`options|find|replace|font|paragraph|home|new|open|recent|info`)
+  is a review-only startup hook that opens an existing UI state. All live captures below are 1920×1032
+  from the running app, with each process closed after capture; untracked Word references never enter
+  commits or product assets.
+- **Live captures (White/Black unless noted):** `docs/images/visual-polish/live/live-white-editor.png`,
+  `live-white-start.png`, `live-black-editor.png`, `live-black-start.png`, plus White dialog states
+  `live-white-options.png`, `live-white-find.png`, `live-white-replace.png`, `live-white-font.png`,
+  `live-white-paragraph.png`.
+- **Per-group comparison against `ChatGPTReview/word-reference/` (matched / still different):**
+  1. **Options modal:** matched centered modal over dimmed editor, category rail (including disabled
+     Advanced/Add-ins), General sections, Office Background + Office Theme dropdowns, User name/Initials
+     fields, disabled checkboxes, Privacy Settings button, OK/Cancel order and tall responsive body.
+     Still different: category order/content (no Accessibility page), several Word option rows are
+     disabled local placeholders, preferences apply immediately (no staged Cancel rollback), and dialog
+     chrome/typography are craft-ui/Inter rather than Word's exact metrics.
+  2. **Home ribbon:** matched full-width 98 px white strip, Clipboard/Font/Paragraph/Styles/Editing/Voice/
+     Sensitivity/Editor/Add-ins group order at 1920, six Styles gallery cards + more-styles arrow, group
+     launchers, and all groups fitting without clipping. Still different: single-ink Fluent SVGs instead of
+     Word multi-colour icons, Font group puts color/highlight as combos and disables Font size rather than
+     Word's size combo, Styles card widths/group spacing are narrower, no Word overflow menu, and exact
+     group x-positions differ.
+  3. **Titlebar/tab row:** matched centered Search box, neutral AutoSave toggle pill, QAT, document
+     name/status, tab order and spacing, Comments/Editing/Catch up/Share chips, local PHO profile, Help,
+     Window menu, caption buttons and single integrated titlebar. Still different: Word icon/account
+     styling and spacing, and macOS/Windows native drag/resize behaviour is not live-tested here.
+  4. **Start/Backstage:** matched narrow stacked-icon rail, New heading, template-card row, Recent/Favorites/
+     Shared chips, local file search, recent table with Pin/Open, and no duplicate lists. Still different:
+     Word's eight template thumbnails/online template search/date-modified column, bottom Account/Options
+     rail entries, and local sample cards are plain paper previews.
+  5. **Status bar:** matched 22 px bar, left Page/Words/proofing/Text Predictions/Accessibility and right
+     Focus/Read Mode/Print Layout/Web Layout disabled/zoom/100% ordering, with `N words` once callbacks
+     arrive. Still different: no total page count (`Page X` only), initial callbacks can show dashes,
+     proofing/Accessibility/Text Predictions are truthful placeholders, and local Text mode/Language/
+     AutoSave icons remain on the left.
+  6. **Navigation/Replace/Font/Paragraph:** matched 270 px docked Navigation pane with search field,
+     Headings/Pages/Results tabs, hints and Previous/Next; separate 560 px Replace dialog with fields and
+     Replace/Replace All/Find Next/Cancel; separate Font and Paragraph dialogs with footers (Font now fits
+     its 684 px live height) and truthful disabled blockers. Still different: Word's exact text/list
+     rows, Font effects/Advanced/More>>/Go To unavailable locally, and dialog sizing differs from Word.
+  7. **Reusable `office.rs` components:** titlebar/caption/AutoSave/search/account helpers, ribbon surface/
+     group/launcher/tab, Start/Backstage rail/chips/template-card/table/search, modal dialog shell and
+     Options dialog layout, titlebar drag/resize hit helpers and status labels are document-independent.
+     Still local to `crates/ui-egui` (not yet a separately versioned shared crate) and tests cover core
+     interactions rather than every visual pixel.
+- **Evidence:** `./scripts/ui-check.sh` exit 0 with **75 UI tests** and **117 workspace tests** (including
+  integrated titlebar/resize tests and positional icon-order self-test); `python3 scripts/fidelity-check.py`
+  exit 0 (12/12 fixtures, `NEGATIVE PASS`). Live runs used `DISPLAY=:1` with `env -u WAYLAND_DISPLAY`,
+  private state dirs and the cached LibreOffice core; no app process was left running. Full 44×2 live
+  recapture and Windows/macOS smoke remain follow-up.

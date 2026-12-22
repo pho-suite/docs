@@ -4,8 +4,9 @@
 
 **Cập nhật:** 2026-12-22. **Trạng thái:** P5d đã triển khai tinh chỉnh giao diện clean-room
 cho UI local (đã merge `be2cd6d`) cùng slice UI-first **giao diện Office mới** (5 giao diện Office, tùy chọn
-màu trang, tùy chọn hiển thị dải lệnh, icon Fluent MIT, titlebar/ribbon/Backstage/Options mới); xem §8 và
-UI-PLAN §9. Sửa theo review độc lập ở §5, chương trình ngang Word 1:1/giao thức tham chiếu cố định ở §7
+màu trang, tùy chọn hiển thị dải lệnh, icon Fluent MIT, titlebar/ribbon/Backstage/Options mới), đã merge PR #33
+(`d1b9ecc`), và slice Word live-parity (ảnh 1920×1032, titlebar tích hợp, Options kiểu Word, component
+`office.rs` dùng lại); xem §8, §9 và UI-PLAN §9. Sửa theo review độc lập ở §5, chương trình ngang Word 1:1/giao thức tham chiếu cố định ở §7
 và UI-PLAN §8. (token/theme, typography, icon Fluent MIT, ribbon/QAT/tab gọn, canvas trang,
 Start/Backstage, Options, pane/view, dialog và thanh trạng thái; cùng slice giao diện Office mới ở §8); ảnh chụp app thật ở
 [`docs/images/visual-polish/`](images/visual-polish/README.md). Khoảng trống còn lại ghi ở §5
@@ -34,7 +35,7 @@ hash manifest, tập SVG 24 px regular generic cho phép và không font/file l�
 
 | Khu vực | Quy tắc P5d đo được | Bằng chứng triển khai |
 |---|---|---|
-| Lưới bố cục / mật độ | Nhịp 4/8 px; cao chrome: title/QAT 40, tab 39, ribbon 98, status 22, ruler 20, nav 232; control cao 28; lề ngoài trang 28 | `theme::spacing`, `theme::size`; test theme |
+| Lưới bố cục / mật độ | Nhịp 4/8 px; cao chrome: title/QAT 40, tab 39, ribbon 98, status 22, ruler 20, nav 270; control cao 28; lề ngoài trang 28 | `theme::spacing`, `theme::size`; test theme |
 | Phân cấp typography | Inter Regular/SemiBold (craft-ui): caption 11, label 12, body 13, title 14, heading 20, display token 26; tiêu đề strong; phụ muted; mọi chuỗi người dùng qua i18n + catalog vi | `theme::font`, `shell.rs`, test i18n UI |
 | Ribbon | Nhóm kiểu Office gọn: control 1/2 hàng (tối đa 2 hàng; combo + nút icon hoặc tối đa 4 lệnh icon+nhãn xếp dọc), divider 1 px, nhãn nhóm caption 11 ở đáy, padding 4/8; icon có tooltip + tên trợ năng; toggle/underline trạng thái; disabled mờ kèm lý do trung thực; cuộn ngang khi tràn | `render_ribbon`, `render_ribbon_group`, `render_compact_command`, `render_stacked_command`; `editor-*-{light,dark}.png` |
 | QAT / titlebar | Thanh 40 px kiểu mới: dấu app, pill AutoSave On/Off, icon QAT gọn (theo QAT đã lưu), tên tài liệu (14 SemiBold) kèm trạng thái Modified/Saved (vẫn hiện ở chrome gọn Read/Focus/Outline/Draft), hộp Search bo tròn căn giữa, pill hồ sơ PHO local, Help, menu Cửa sổ, và nút caption thêm theo right-to-left đúng thứ tự Close→Maximize→Minimize (Close ngoài cùng phải); dải accent cho Nhiều màu | `shell.rs` `show_document`/`caption_buttons`; test titlebar/compact |
@@ -53,14 +54,15 @@ Các màn baseline P5d có ảnh sáng + tối từ app thật dùng bridge Libr
 (45 màn × 2 theme = 90 PNG) trong [`docs/images/visual-polish/`](images/visual-polish/README.md):
 Start, tab editor (Home/Insert/Layout/References/Review/View), Backstage (Home/New/Open/Recent/
 Info/Info-history/Save/Save As/Print/Export PDF/Options), trang Options (General/Display/Save/
-Language/Keyboard and QAT/Proofing/Customize Ribbon/Trust Center; Advanced/Add-ins vẫn
+Language/Quick Access Toolbar/Proofing/Customize Ribbon/Trust Center; Advanced/Add-ins vẫn
 disabled trung thực), Find/Replace, Command Search, Insert Table/Picture, Word Count,
 Font/Paragraph, Alert, đóng chưa lưu, Recovery draft, pane Điều hướng + Kiểu, ruler, view
 Read/Focus/Outline/Draft, Text mode fallback, mini toolbar vùng chọn và context menu. 90 PNG này
-là baseline P5d có trước slice UI-first giao diện Office mới (§8); chưa commit bộ chụp lại Office
-theme 45×2 nào (blocker geometry WM X11, §8.1).
+là baseline P5d có trước slice UI-first giao diện Office mới (§8); slice Word live-parity đã thêm chín
+ảnh live đúng 1920×1032 dưới `docs/images/visual-polish/live/` (§9), còn recapture đủ Office theme
+45×2 vẫn follow-up.
 
-Kiểm tự động: `./scripts/security-check.sh` (fmt/clippy/66 test UI/i18n/raw-colour/sandbox +
+Kiểm tự động: `./scripts/security-check.sh` (fmt/clippy/75 test UI/i18n/raw-colour/sandbox +
 smoke C++/MSRV/cargo-deny); test UI gồm contrast token, phủ icon/khóa ổn định, roundtrip
 preference (gồm theme lưu) và các test recovery/dialog recovery/lý do disabled hiện có.
 
@@ -71,7 +73,7 @@ curated trong cache (`PHO_DOCS_CORE`, `PHO_DOCS_LO_PROGRAM`, `PHO_DOCS_FONT_CONF
 `PHO_DOCS_STATE_DIR`); baseline P5d ghi preference legacy `theme=light|dark` vào file state riêng
 và từng màn được điều khiển bằng click/phím UI thật qua helper XTest local rồi chụp bằng
 `import -window <client>`. Slice UI-first hiện tại dùng Office theme lưu bền (Options → General /
-`theme=...`) và vẫn chờ chụp headless ở geometry cố định (§8.1). Cửa sổ Start gốc được chụp trước khi unmap; viewport
+`theme=...`) và có thể chụp ở geometry cố định bằng `scripts/capture-live-window.py` (§9). Cửa sổ Start gốc được chụp trước khi unmap; viewport
 tài liệu chụp như cửa sổ client riêng. Không ảnh nào bị chỉnh sửa hay lấy từ bên ngoài.
 
 ## 5. Khoảng trống so với Microsoft Word (trung thực)
@@ -107,7 +109,7 @@ danh mục 89 mục là taxonomy hành vi (không phải 89 ảnh Word khớp), 
 (source có danh sách local lưu bền). Smoke 4 định dạng DOCX/ODT/RTF/TXT cơ bản đã chứng minh, nhưng fidelity/phân trang
 DOCX phức tạp vẫn chưa chứng minh (bộ P0.1 hiện chỉ phủ text/style/list/table/section cơ bản; cấu trúc chưa hỗ trợ vẫn liệt kê rõ).
 Việc thiếu Draw/Mailings/Help/Developer/cloud là quyết định phạm vi đã ghi, không phải tất cả đều lỗi; thiếu References/Review/
-contextual là blocker backend LOK pinned (xem BACKEND-DECISION). Chưa có baseline Word 365 Windows 11 cố định trực tiếp (§7).
+contextual là blocker backend LOK pinned (xem BACKEND-DECISION). Baseline Word 365 Windows 11 cố định đã có untracked (§8.1); PHO đã có ảnh live 1920×1032 cho các trạng thái §9, còn đo cặp đầy đủ vẫn follow-up.
 
 ## 6. Audit chi tiết + flow parity (yêu cầu mở rộng P5d)
 
@@ -147,7 +149,7 @@ code Microsoft, và không gọi PHO Docs là Word.
 | Thứ tự tab/nhóm/lệnh ribbon | Home (Clipboard/Font/Paragraph/Styles/Editing/History/Zoom), Insert (Pages/Tables/Illustrations/Links), Layout, References, Review, View theo thứ tự registry; nhóm icon gọn + placeholder disabled trung thực | `editor-*`; test registry |
 | Tùy chọn hiển thị dải lệnh, QAT/contextual | Menu ChevronDown Fluent với Always/Show tabs only/Auto-hide lưu bền; Show tabs only mở ribbon khi click tab tới khi bấm canvas, Auto-hide theo con trỏ ở vùng trên/ribbon; QAT icon lưu bền; tab contextual disabled tới khi pinned LOK phát selection đối tượng | `editor-*`, options keyboard, test registry |
 | Thứ tự nav File Backstage | Home, New, Open, Recent, Info, Save, Save As, Print, Export PDF, Options; Print preview PDF + panel đường dẫn Save As/Export | `backstage-*`, `backstage-info-history-*` |
-| Trang Options | General (Office Theme 5 lựa chọn, Never change document page color), Display (tóm tắt theme/ruler/zoom), Save, Language, Keyboard and QAT, Proofing, Customize Ribbon, Trust Center; Advanced/Add-ins disabled trung thực | `options-*-*` |
+| Trang Options | General (Office Theme 5 lựa chọn, Never change document page color), Display (tóm tắt theme/ruler/zoom), Save, Language, Quick Access Toolbar, Proofing, Customize Ribbon, Trust Center; Advanced/Add-ins disabled trung thực | `options-*-*` |
 | Mini toolbar/context menu/Paste options | Hiện khi LOK có selection khác rỗng + caret; lệnh icon+nhãn; vùng chặn pointer dùng rect Area thật (gồm nhãn tiếng Việt); Paste options text thuần, rich HTML/RTF blocked R3 | `selection-mini-toolbar-*`, `context-menu-*`; test mini-toolbar p5d |
 | Find/Replace, Command Search | Thanh Ctrl+F/H, panel tìm Ctrl/Alt+Q có icon, lý do disabled và metadata phím tắt | `dialog-find-*`, `dialog-replace-*`, `command-search-*`; test |
 | Font/Paragraph, Word Count, Insert Table/Picture | Dialog craft-ui với control đã kiểm, hàng icon gọn, blocker trung thực; Insert Table 1..20; ảnh local ≤10 MiB | `dialog-*`; test UI/engine |
@@ -156,17 +158,16 @@ code Microsoft, và không gọi PHO Docs là Word.
 | Phím tắt/key tip/Alt | Phím tắt registry (Ctrl+S/Shift+S, Z/Y, F/H, B/I/U, N/P…), key tip Alt F/H/I/L/R/E/V, Escape huỷ key tip | test `commands`/`shell` |
 | Close/unsaved/recovery/SourceChanged | Dialog đóng dirty Save/Discard/Cancel, recovery Restore/Discard/Keep, breaker 2 crash, cảnh báo từ chối SourceChanged | `dialog-unsaved-*`, `dialog-recovery-*`, `dialog-alert-*`; test UI/engine |
 | Đa cửa sổ / menu Window / empty-dirty-error | Một viewport/cửa sổ mỗi tài liệu, menu Window focus, Start recent/pinned, empty/gallery, alert | `start-*`, test; handoff chỉ Linux |
-| Không giả / blocker | Page gaps/multi-page thật, Go To trang thật, contextual selection, dialog máy in OS, opt-in font hệ thống, clipboard rich, caption titlebar, preference reduced-motion | Disabled kèm lý do hoặc ghi DESIGN-POLISH §5/P4/P5c; không fake |
+| Không giả / blocker | Page gaps/multi-page thật, Go To trang thật, contextual selection, dialog máy in OS, opt-in font hệ thống, clipboard rich, preference reduced-motion | Disabled kèm lý do hoặc ghi DESIGN-POLISH §5/P4/P5c; không fake |
 
-Bộ ảnh trong `docs/images/visual-polish/` vẫn là baseline light/dark P5d (90 ảnh) tới khi chụp lại được theme mới ở geometry cố định 1920×1032; xem README và §8.1. Sửa review cũng thêm test fit-page margins, gutter card/
+Bộ ảnh `docs/images/visual-polish/` vẫn là baseline light/dark P5d 90 ảnh; slice Word live-parity thêm chín ảnh live đúng 1920×1032 dưới `live/` (§9), còn recapture đủ Office theme 44×2 là follow-up. Sửa review cũng thêm test fit-page margins, gutter card/
 màn hẹp, canh biên ruler và biên pointer mini-toolbar đo thật (gồm nhãn tiếng Việt).
 
 ## 7. Giao thức môi trường tham chiếu cố định (mục tiêu ngang Word 1:1, clean-room)
 
 Giao thức này chi phối mọi tuyên bố PHO Docs khớp shell/layout/tương tác/chi tiết/flow desktop của Microsoft Word.
 Đây là **giao thức đo lường**; không sao chép asset hay font Word vào sản phẩm. Review độc lập ngày 2026-12-21
-ghi nhận chưa có baseline Word cố định trực tiếp trong workspace Linux này, nên mọi tuyên bố pixel/overlay vẫn chờ
-tới khi có cặp ảnh khớp. Gói ảnh handoff lấy từ `5c38f69` (trước sửa review P5d); nguồn P5d đã merge là `be2cd6d`
+ghi nhận chưa có baseline Word cố định trực tiếp trong workspace Linux này; gói tham chiếu cố định và ảnh live PHO 1920×1032 hiện có (§8.1, §9), nhưng so sánh pixel/overlay đầy đủ theo cặp vẫn chờ. Gói ảnh handoff lấy từ `5c38f69` (trước sửa review P5d); nguồn P5d đã merge là `be2cd6d`
 (90 ảnh chụp lại) và phải là nguồn so sánh.
 
 ### 7.1 Môi trường tham chiếu bắt buộc
@@ -216,7 +217,7 @@ cùng kích thước viewport/cửa sổ và cùng text tài liệu:
 4. Lưu `word-<state>-<theme>.png` cạnh ảnh PHO trong thư mục review-only; kiểm kích thước/hash; không resize trừ khi ghi là qualitative.
 5. Chạy `python3 scripts/compare-word-screenshots.py --pho docs/images/visual-polish --word <word-dir> --out-dir <diffs> --metrics <jsonl>`.
    Để so sánh khớp kích thước, chụp lại PHO ở đúng kích thước client của Word (vd 1920×1080 client). Ảnh PHO hiện có là 1100×684 (tài liệu) / 1280×684 (Start): so trực tiếp với Word 1920×1080 cần truyền rõ `--allow-resize` và chỉ là **qualitative**; thiếu cờ đó script báo `size_mismatch` và exit khác 0 (cặp thiếu hoặc Pillow bị bỏ qua cũng exit khác 0). Báo số đo (chiều cao chrome, spacing, màu, biên icon, metric chữ, diff/overlay) làm bằng chứng; định nghĩa và duyệt tolerance trước khi gọi cặp nào pass.
-6. Không claim pixel identity hay 1:1 hoàn tất từ cặp qualitative, ảnh đa ngôn ngữ hoặc commit cũ. Gói tham chiếu cố định 88 ảnh Word 365 / Windows 11 đã có untracked (§8.1), nhưng chụp lại PHO ở 1920×1032 vẫn bị blocker, nên so sánh vẫn chỉ qualitative.
+6. Không claim pixel identity hay 1:1 hoàn tất từ cặp qualitative, ảnh đa ngôn ngữ hoặc commit cũ. Gói tham chiếu cố định 88 ảnh Word 365 / Windows 11 đã có untracked (§8.1), và PHO đã có ảnh live 1920×1032 cho các trạng thái §9, nhưng so sánh cặp đầy đủ vẫn chỉ qualitative.
 
 ## 8. Slice UI-first giao diện Office mới (2026-12-21)
 
@@ -256,16 +257,20 @@ clean-room A8 ở trên; chưa claim hoàn thành pixel/1:1 khi chưa có bản 
   Editor disabled, tab gọn khi cửa sổ hẹp. Backstage/Options/Dialog/Pane/View/Status dùng chung
   token/radius/typography/icon Fluent. `ThemeDef` craft-ui được cache `LazyLock<Arc<_>>`, mượn mỗi
   frame.
-- **Khoảng trống thực tế:** bo góc cửa sổ OS/Mica và caption OS chưa làm (khung native vẫn của OS;
-  không Mica); chưa dùng biến thể icon nhiều màu (Fluent SVG tint theo ink/state); account/avatar/
-  Copilot, cloud Share/Comments/Catch up, Mail Merge, Macros, Add-ins và từ điển cloud vẫn bỏ/disabled
-  trung thực; Backstage/Options/dialog chỉ tập local; baseline tham chiếu 88 ảnh Word 365/Windows 11
-  đã có untracked (§8.1) nhưng chụp lại PHO đúng 1920×1032 vẫn chờ. Không claim pixel-perfect/1:1 hoàn tất.
-- **Trạng thái bằng chứng:** thay đổi theme/màu trang/icon/ribbon được phủ bởi 66 test UI headless
-  (gồm assert preference cũ thiếu khoá màu trang, thứ tự caption, reveal Show tabs only/xoá khi bấm
-  canvas và cache theme); chụp lại đủ 44 trạng thái White/Black ở 1920×1032 vẫn chờ (blocker geometry
-  WM X11, xem §8.1). Ảnh `docs/images/visual-polish/*-light.png`/`*-dark.png` hiện có là baseline P5d,
-  không phải theme mới; không commit/ghép ảnh tham chiếu vào screenshot.
+- **Khoảng trống thực tế:** bo góc cửa sổ OS/Mica chưa làm; titlebar tích hợp và caption plan đã có cho
+  các frame đã chụp (§9), còn frame native macOS inset/tiling do nền tảng cung cấp; chưa dùng biến thể
+  icon nhiều màu (Fluent SVG tint theo ink/state); account/avatar/Copilot, cloud Share/Comments/Catch up,
+  Mail Merge, Macros, Add-ins và từ điển cloud vẫn bỏ/disabled trung thực; Backstage/Options/dialog chỉ
+  tập local; baseline tham chiếu 88 ảnh Word 365/Windows 11 đã có untracked (§8.1); ảnh live PHO đúng
+  1920×1032 đã commit cho các trạng thái §9, còn recapture đủ 44×2 vẫn follow-up. Không claim
+  pixel-perfect/1:1 hoàn tất.
+- **Trạng thái bằng chứng:** thay đổi theme/màu trang/icon/ribbon/titlebar được phủ bởi 75 test UI
+  headless (gồm assert preference cũ thiếu khoá màu trang, thứ tự caption, reveal Show tabs only/xoá
+  khi bấm canvas, titlebar regions, caption overlay modal và blocker resize); chín ảnh live đúng
+  1920×1032 đã commit cho editor/Start White/Black và Options/Find/Replace/Font/Paragraph White (§9);
+  chụp lại đủ 44 trạng thái White/Black vẫn follow-up. Ảnh `docs/images/visual-polish/*-light.png`/
+  `*-dark.png` hiện có là baseline P5d, không phải theme mới; không commit/ghép ảnh tham chiếu vào
+  screenshot.
 
 ### 8.1 Baseline Word thật đã có (2026-12-22)
 
@@ -280,7 +285,7 @@ ribbon `#292929`, search `#1F1F1F`, status `#141414`, trang **vẫn trắng**, a
 `TAB_BAR=39`, `RIBBON=98`, `STATUS_BAR=22`, màu White/Black đo được và giấy trắng mặc định ở Black (bỏ
 tick *Never change document page color* mới đổi trang tối; mặc định giữ giấy trắng khớp ảnh tham chiếu).
 Ghi rõ các lệch/tương đương mapping MANIFEST: `backstage-open`≈`backstage-recent`, `backstage-save`=editor
-sau lưu, Options nay là dialog modal trên editor gần ảnh Word, Options Keyboard ≈ trang QAT Word,
+sau lưu, Options nay là dialog modal trên editor gần ảnh Word, Options Quick Access Toolbar ≈ trang QAT Word,
 `dialog-font-paragraph` ứng với hai dialog Font và Paragraph riêng (Font khớp dialog trong ảnh; Paragraph là
 flow riêng của Word), Find = Navigation pane dock bên trái, Replace = dialog Find and Replace modal, native
 picture picker/recovery banner/unsaved prompt/mini toolbar có tương đương local.
@@ -293,15 +298,13 @@ cỡ tuyệt đối bị chặn; Paragraph dialog để first-line/right indent,
 spacing disabled kèm hành động local được hỗ trợ; Start/Backstage dùng template card local, file mẫu, chip
 Recent/Favorites, tìm file local và bảng local (không có template online, Shared cloud, file picker hay tài
 khoản); status bar hiển thị `Page X` (không có callback tổng số trang), proofing/Accessibility/Text
-Predictions là placeholder trung thực, có Focus/Read Mode/Print Layout/Web Layout (disabled) và zoom; nút
-caption do app vẽ còn tích hợp frame OS là việc sau; Home ribbon dùng SVG Fluent một màu và cuộn ngang thay
-vì overflow dock kiểu Word; native Windows picker/printer/cloud Share/Account/Copilot/Mailings/sensitivity
-bị disabled/bỏ trung thực. **Blocker recapture PHO 1920×1032:** WM X11 Linux vẫn đặt/giữ cửa sổ document/
-root ở 1100×684/1280×684 (resize client cưỡng bức lên 1920×1032 thành công nhưng WM giữ vị trí +410+171 nên
-ảnh chụp bị cắt; override kích thước khởi tạo `PHO_DOCS_WINDOW_SIZE` bị WM này bỏ qua); bằng chứng live đã
-commit vì vậy là 1100×684/1280×684 trong `docs/images/visual-polish/live/`, và
-`scripts/compare-word-screenshots.py` báo `size_mismatch` trừ khi dùng `--allow-resize` (chỉ qualitative).
-Recapture đủ 44×2 ở 1920×1032 cần host chụp có geometry cố định; không claim pixel-perfect/1:1.
+Predictions là placeholder trung thực, có Focus/Read Mode/Print Layout/Web Layout (disabled) và zoom; frame
+mặc định nay là titlebar tích hợp app với vùng kéo/double-click/resize cạnh (giữ policy Inset macOS/native
+tiling; chỉ còn smoke kéo/resize đặc thù OS), và ảnh live 1920×1032 đã commit trong
+`docs/images/visual-polish/live/` qua `scripts/capture-live-window.py` XComposite; Home ribbon dùng SVG
+Fluent một màu và cuộn ngang thay vì overflow dock kiểu Word; native Windows picker/printer/cloud
+Share/Account/Copilot/Mailings/sensitivity bị disabled/bỏ trung thực. Chụp đủ 44×2 và smoke Windows/macOS
+vẫn follow-up; không claim pixel-perfect/1:1.
 
 ### 8.2 Component Office dùng lại và slice parity đã kiểm live (2026-12-22)
 
@@ -322,10 +325,10 @@ Recapture đủ 44×2 ở 1920×1032 cần host chụp có geometry cố định
   Backstage dùng rail hẹp hơn, hàng template card, chip Recent/Favorites/Shared, tìm file local hoạt động
   và bảng Open; ribbon không còn dải đen/gap hay scrollbar strip, mũi tên launcher vẽ bằng painter (không
   lỗi glyph thiếu).
-- **Kiểm live (chỉ chụp, mở một lần có kiểm soát, đóng process sau):** app chạy với `DISPLAY=:1`,
-  `env -u WAYLAND_DISPLAY`, state dir riêng và LibreOffice cache; ảnh live White/Black đã commit dưới
-  `docs/images/visual-polish/live/` (document 1100×684, Start 1280×684). Options modal, Find Navigation
-  pane và Replace modal đã thao tác/chụp live trong lúc kiểm; không copy ảnh tham chiếu Microsoft vào repo.
+- **Kiểm live (mở có kiểm soát, chụp XComposite đúng kích thước, đóng process sau):** app chạy với `DISPLAY=:1`,
+  `env -u WAYLAND_DISPLAY`, state dir riêng và LibreOffice cache; ảnh live 1920×1032 White/Black editor/Start và
+  Options/Find/Replace/Font/Paragraph đã commit dưới `docs/images/visual-polish/live/` (xem §9); không copy
+  ảnh tham chiếu Microsoft vào repo.
 - **Sửa theo review đợt 2 (2026-12-22):** Search titlebar bị tắt kèm tooltip trung thực khi
   `document_shortcuts_blocked` (read-only/Outline/Draft/modal) và hành động palette được chặn; phím
   Find/Replace và mục palette không khả dụng ở Focus, vào Focus/compact đóng Find pane đang mở, nhánh
@@ -339,7 +342,7 @@ Recapture đủ 44×2 ở 1920×1032 cần host chụp có geometry cố định
   tự `UiIcon`/`GLYPHS`/`FLUENT_ICON_FILES`/manifest (có self-test) và đã có dòng vi hiệu ứng/
   Sensitivity còn thiếu. Ảnh live cuối của Options, Find và Replace nằm ở
   `docs/images/visual-polish/live/`; app đã đóng sau khi chụp.
-- **Còn mở:** liệt kê ở §8.1; recapture 1920×1032 và titlebar/Mica OS vẫn bị chặn/ngoài slice này.
+- **Còn mở:** liệt kê ở §8.1; recapture đủ 44×2 và smoke titlebar/Mica OS vẫn follow-up/ngoài slice này.
 
 **Sửa theo review (2026-12-22):** file preference cũ thiếu `never_change_page_color` nay mặc định
 tick (giấy trắng), khớp `UiPreferences::default()`/`theme::stored_state`; nút caption xếp Close ngoài
@@ -347,4 +350,71 @@ cùng phải; reveal Show tabs only bật khi click tab và xoá khi bấm canva
 liệu + Modified/Saved; thẻ Styles disabled dùng nền/chữ disabled + lý do trung thực; menu hiển thị
 ribbon dùng SVG ChevronDown Fluent; helper text Options và dòng vi còn thiếu (Ink/Designer/Start Mail
 Merge/Drawing) đã thêm; `theme::root_env` mượn `Arc<ThemeDef>` cache; chữ `PERF`/`DESIGN-POLISH` và
-claim ảnh khớp baseline P5d đã commit cùng blocker recapture đã ghi rõ.
+claim ảnh khớp baseline P5d đã commit cùng ảnh live §9 và follow-up recapture đã ghi rõ.
+
+## 9. Slice Word live-parity: bằng chứng 1920×1032, titlebar tích hợp và Options kiểu Word (2026-12-22)
+
+**Hạng rủi ro R2** (chỉ code UI, chính sách viewport/frame và script chụp; không đổi dependency, pin,
+workflow, backend hay nguồn asset; không sao chép asset Microsoft).
+
+- **Titlebar tích hợp (chỉ còn một titlebar):** `decide_frame()` mặc định `TitleBarPref::Integrated`
+  (`PHO_DOCS_TITLEBAR=system` vẫn là override rõ ràng; policy nền tảng giữ `Frame::Inset` cho đèn macOS và
+  frame native cho compositor tiling). Viewport tài liệu áp cùng frame policy. Nút caption app chỉ hiện với
+  frame tích hợp và chừa khoảng dẫn cho đèn macOS. Titlebar app là vùng kéo (`ViewportCommand::StartDrag`),
+  double-click đổi maximize/restore; vùng điều khiển tương tác được loại trừ qua interactive rects lượt
+  trước nên click caption/QAT/search/profile không kéo cửa sổ. Cửa sổ không decoration có vùng chạm ẩn 5 px
+  ở cạnh/góc gửi `ViewportCommand::BeginResize`; đóng cửa sổ vẫn qua xác nhận tài liệu bẩn. Áp cho titlebar
+  tài liệu, Backstage tài liệu, titlebar text fallback và cửa sổ Start gốc; test unit phủ kéo titlebar,
+  double-click, loại trừ control, map cạnh resize, BeginResize và cắt blocker cho scrollbar/status.
+  Header thích ứng ellipsize tên tài liệu, ẩn/thu Search căn giữa dưới 1600 px và chừa chỗ bên phải/
+  caption; đèn macOS theo phía `lights_room`/full-screen. Khi mở modal craft-ui, overlay titlebar
+  `Order::Tooltip` phía trên giữ kéo và caption Close/Minimize/Maximize dùng được (có test). Control
+  disabled dùng `on_disabled_hover_text` + mô tả AccessKit; hook capture state chỉ được lấy sau khi
+  có cửa sổ tài liệu; `PHO_DOCS_WINDOW_SIZE` được validate theo min từng cửa sổ. Kéo/resize live đặc
+  thù macOS/Windows chưa test ở môi trường này (ghi blocker).
+- **Chụp live 1920×1032:** `scripts/capture-live-window.py` resize client X11 sống tới đúng kích thước rồi
+  đọc toàn bộ cửa sổ qua XComposite (hoạt động cả khi WM ghim cửa sổ lệch màn hình; không sửa ảnh, không tự
+  động hóa input, chỉ dùng Pillow). `PHO_DOCS_WINDOW_SIZE` chọn kích thước ban đầu và
+  `PHO_DOCS_CAPTURE_STATE` (`options|find|replace|font|paragraph|home|new|open|recent|info`) là hook khởi
+  động chỉ dành cho review để mở trạng thái UI hiện có. Mọi ảnh live dưới đây đều 1920×1032 từ app thật,
+  đóng process sau mỗi lần chụp; tham chiếu Word untracked không vào commit/asset sản phẩm.
+- **Ảnh live (White/Black trừ khi ghi khác):** `docs/images/visual-polish/live/live-white-editor.png`,
+  `live-white-start.png`, `live-black-editor.png`, `live-black-start.png`, và các trạng thái hộp thoại White
+  `live-white-options.png`, `live-white-find.png`, `live-white-replace.png`, `live-white-font.png`,
+  `live-white-paragraph.png`.
+- **So sánh từng nhóm với `ChatGPTReview/word-reference/` (khớp / còn khác):**
+  1. **Options modal:** khớp modal căn giữa trên editor làm mờ, rail danh mục (gồm Advanced/Add-ins
+     disabled), các mục General, dropdown Office Background + Office Theme, trường User name/Initials,
+     checkbox disabled, nút Privacy Settings, thứ tự OK/Cancel và thân cao thích ứng. Còn khác: thứ tự/nội
+     dung danh mục (chưa có trang Accessibility), nhiều dòng tùy chọn Word là placeholder disabled local,
+     preference áp ngay (không có Cancel hoàn tác), chrome/typography craft-ui/Inter khác metric Word.
+  2. **Home ribbon:** khớp dải trắng 98 px toàn chiều, thứ tự nhóm Clipboard/Font/Paragraph/Styles/Editing/
+     Voice/Sensitivity/Editor/Add-ins ở 1920, sáu thẻ Styles + mũi tên thêm kiểu, launcher nhóm, mọi nhóm
+     vừa không bị cắt. Còn khác: SVG Fluent một màu thay icon nhiều màu Word, nhóm Font đặt color/highlight
+     dạng combo và Font size bị tắt thay vì combo "12", thẻ Styles/hé nhóm hẹp hơn, chưa có overflow menu
+     kiểu Word, vị trí x từng nhóm khác.
+  3. **Titlebar/tab row:** khớp Search căn giữa, pill AutoSave trung tính, QAT, tên/trạng thái tài liệu,
+     thứ tự/khoảng cách tab, chip Comments/Editing/Catch up/Share, hồ sơ PHO local, Help, menu Cửa sổ, nút
+     caption và chỉ một titlebar tích hợp. Còn khác: icon/account và spacing kiểu Word, hành vi kéo/resize
+     native macOS/Windows chưa test live ở đây.
+  4. **Start/Backstage:** khớp rail icon xếp dọc hẹp, tiêu đề New, hàng template card, chip Recent/Favorites/
+     Shared, tìm file local, bảng recent có Pin/Open, không còn danh sách trùng. Còn khác: 8 thumbnail template
+     + tìm template online + cột Date modified của Word, mục Account/Options dưới đáy rail, card mẫu local
+     chỉ là tờ giấy trơn.
+  5. **Status bar:** khớp thanh 22 px, trái Page/Words/proofing/Text Predictions/Accessibility và phải
+     Focus/Read Mode/Print Layout/Web Layout disabled/zoom/100%, hiển thị `N từ` khi callback về. Còn khác:
+     không có tổng số trang (`Page X`), lúc đầu có thể hiện gạch, proofing/Accessibility/Text Predictions là
+     placeholder trung thực, cụm Text mode/Language/AutoSave local vẫn ở bên trái.
+  6. **Navigation/Replace/Font/Paragraph:** khớp Navigation pane dock 270 px với ô tìm, tab Headings/Pages/
+     Results, gợi ý và Previous/Next; hộp thoại Replace riêng 560 px với trường và Replace/Replace All/Find
+     Next/Cancel; Font và Paragraph tách riêng có footer (Font vừa chiều cao live 684 px) và blocker disabled
+     trung thực. Còn khác: dòng chữ/danh sách chính xác của Word, hiệu ứng/Advanced/More>>/Go To chưa có
+     local, kích thước hộp thoại khác Word.
+  7. **Component `office.rs` dùng lại:** helper titlebar/caption/AutoSave/search/account, ribbon surface/
+     group/launcher/tab, Start/Backstage rail/chip/template-card/table/search, dialog shell và bố cục
+     Options modal, helper kéo/resize titlebar và status label đều không phụ thuộc document. Vẫn nằm trong
+     `crates/ui-egui` (chưa tách shared crate có version riêng); test phủ tương tác lõi không phủ từng pixel.
+- **Bằng chứng:** `./scripts/ui-check.sh` pass với **75 test UI** và **117 test workspace** (gồm test
+  titlebar tích hợp/resize và self-test thứ tự icon); `python3 scripts/fidelity-check.py` pass (12/12 fixture,
+  `NEGATIVE PASS`). Live chạy với `DISPLAY=:1`, `env -u WAYLAND_DISPLAY`, state dir riêng và core LibreOffice
+  cache; không để lại process app. Chụp lại đủ 44×2 live và smoke Windows/macOS vẫn là follow-up.

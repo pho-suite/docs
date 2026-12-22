@@ -75,11 +75,11 @@ document editing surface until Back/File returns. The current implementation pre
 | BK-10 | Close | **P4a** existing dirty Save/Discard/Cancel close flow; untitled Save routes to Save As |
 | BK-11 | Account | Out-of-scope local-first: **disabled/omitted** with local-first reason; no sign-in, subscription or cloud account |
 | BK-12 | Feedback | **P4a (disabled)** local-first: no network feedback submission; disabled with reason (opt-in diagnostics later separate decision) |
-| BK-13 | Options | **P4b2/P4c1** Options: General, Display (ruler default), Save (local recovery autosave toggle), Language, Keyboard and QAT, Proofing (truthful no offline dictionary / no network), Customize Ribbon (local show/hide for Insert/Layout/References/Review/View; Home fixed), Trust Center (local security summary); Advanced and Add-ins disabled with truthful reasons |
+| BK-13 | Options | **P4b2/P4c1** Options: General, Display (ruler default), Save (local recovery autosave toggle), Language, Quick Access Toolbar, Proofing (truthful no offline dictionary / no network), Customize Ribbon (local show/hide for Insert/Layout/References/Review/View; Home fixed), Trust Center (local security summary); Advanced and Add-ins disabled with truthful reasons |
 
 **Options subpages (local settings, BK-13):** **P4b2/P4c1 implemented:** General, Display (ruler
-default), Save (local recovery autosave toggle, explicit Save semantics), Language, Keyboard and
-QAT, Proofing (truthful no offline dictionary/network), Customize Ribbon (local tab visibility),
+default), Save (local recovery autosave toggle, explicit Save semantics), Language, Quick Access
+Toolbar, Proofing (truthful no offline dictionary/network), Customize Ribbon (local tab visibility),
 Trust Center (truthful local security info), persisted under `<state>/pho-docs/ui/` (Unix
 0700/0600 bounded files). **P4c2/out-of-scope:** Advanced (disabled: no unverified options),
 Add-ins (out-of-scope disabled with reason). Any unavailable page is disabled with a reason,
@@ -374,7 +374,7 @@ any surfaced placeholder command is disabled with a P4c/out-of-scope reason.
   sample gallery/preview from bundled `sample/p0` regular files only; Inspect Document summary;
   Properties disabled truthfully with blocker (Version History snapshots, AutoSave toggle/status,
   remaining local Options and Read/Focus views arrive in P4c1 below); export-format truthful
-  note; Options first local set (General/Display/Save/Language/Keyboard and QAT); startup applies
+  note; Options first local set (General/Display/Save/Language/Quick Access Toolbar); startup applies
   saved language.
 - **Local persistence (`crates/ui-egui/src/state.rs`):** `<state>/pho-docs/ui/` on Unix 0700,
   files 0600 via atomic temp+rename (other platforms use the per-user state directory ACLs;
@@ -497,7 +497,7 @@ any surfaced placeholder command is disabled with a P4c/out-of-scope reason.
     with truthful blockers (P5/P6 for split views), no fake modes.
   - Backstage/Options: New/Open/Recent/Info/Save/Save As/Print/Export PDF/Options implemented as
     documented; Version History local snapshots implemented; Properties/metadata blocked; Options
-    General/Display/Save/Language/Keyboard+QAT/Proofing/Customize Ribbon/Trust Center implemented,
+    General/Display/Save/Language/Quick Access Toolbar/Proofing/Customize Ribbon/Trust Center implemented,
     Advanced/Add-ins disabled with reasons.
   - Out-of-scope: cloud accounts/sharing/sync, online templates/help/translation/image fetch,
     add-ins, macros/VBA, AI/Copilot remain disabled or omitted with reasons; P0 deferred/no Go.
@@ -536,7 +536,7 @@ any surfaced placeholder command is disabled with a P4c/out-of-scope reason.
   seatbelt and Windows Job Object/AppContainer remain not implemented/tested here (blocker, no
   fake); release-build RSS/frame and 3-OS checks remain P5c.
 - **P5d visual polish (done):** clean-room design system in [DESIGN-POLISH.en.md](DESIGN-POLISH.en.md)
-  and P5d light/dark baseline screenshots in [docs/images/visual-polish](images/visual-polish/README.md) (new Office-theme 1920×1032 recapture pending):
+  and P5d light/dark baseline screenshots in [docs/images/visual-polish](images/visual-polish/README.md) (nine exact 1920×1032 live captures under live/ plus P5d light/dark baseline):
   semantic light/dark tokens + WCAG AA text-contrast unit test, 4/8 spacing/typography scale,
   original code-drawn vector icons for all commands/Backstage/status (UI-first slice later
   replaces them with pinned MIT Fluent SVGs), compact Office-style
@@ -706,14 +706,16 @@ is copied or shipped.
   Add-ins remain disabled/omitted truthfully (v1 decision); backend worker prototype is paused; no
   native picker/rich clipboard/CI workflow change; P0 legal/TDF blockers remain deferred.
 - **Remaining gaps (truthful):** the fixed 88-capture Word 365/Windows 11 reference pack is
-  supplied untracked (§9/§8.1 DESIGN-POLISH) but matching PHO recapture is still pending;
-  OS window rounding/Mica and native caption integration not implemented; Fluent icons are
-  single-ink tinted SVGs (no multi-tone color variants); command search stays a top panel; Backstage/
-  Options/dialogs cover the local subset only. No pixel-perfect/1:1 completion claim.
+  supplied untracked (§9/§8.1 DESIGN-POLISH); nine exact 1920×1032 live PHO captures are committed
+  for editor/Start White/Black and White Options/Find/Replace/Font/Paragraph, while full matched
+  recapture remains follow-up; OS window rounding/Mica and OS-specific titlebar smoke remain out of
+  this slice; Fluent icons are single-ink tinted SVGs (no multi-tone color variants); command search
+  stays a top panel; Backstage/Options/dialogs cover the local subset only. No pixel-perfect/1:1
+  completion claim.
 - **Evidence/tests:** UI unit tests (theme palettes/page recolor/contrast AA+AAA/preferences/ribbon
-  display/reveal/icon coverage) 66 tests; `scripts/ui-check.sh` runs `check-icons.py` + negative
-  self-test; new Office-theme screenshot recapture at 1920×1032 is pending (see DESIGN-POLISH §8.1);
+  display/reveal/icon coverage) 75 tests; `scripts/ui-check.sh` runs `check-icons.py` + negative
+  self-test; live 1920×1032 captures are committed (see DESIGN-POLISH §9); full 44×2 recapture is follow-up;
   existing P5d light/dark screenshots remain the baseline under `docs/images/visual-polish/`.
 
 
-**Update 2026-12-22:** fixed Windows Word reference now provides 88 captures (44 states × White/Black, MANIFEST in untracked `ChatGPTReview/word-reference/`); measured White/Black chrome/ribbon/status colors and 40/39/98/22 px heights were applied to PHO. The live-verified UI slice adds reusable document-independent Office components in `crates/ui-egui/src/office.rs`, modal Options dialog, docked Navigation-pane Find, separate Find and Replace / Font / Paragraph dialogs, full Home ribbon groups/launchers/Styles cards, full status-bar items and Start/Backstage rails/templates/chips/search/table; four live captures are in `docs/images/visual-polish/live/`. `DESIGN-POLISH` §8.1/§8.2 record remaining gaps (immediate Options apply, local subsets/disabled blockers, 1100×684 live size) and the X11 WM 1920×1032 recapture blocker; no pixel/1:1 claim.
+**Update 2026-12-22:** fixed Windows Word reference now provides 88 captures (44 states × White/Black, MANIFEST in untracked `ChatGPTReview/word-reference/`); measured White/Black chrome/ribbon/status colors and 40/39/98/22 px heights were applied to PHO. PR #33 merged the first UI-first slice into `main` (`d1b9ecc`). The Word live-parity slice adds exact 1920×1032 live capture via `scripts/capture-live-window.py` (XComposite), an integrated single titlebar with drag/double-click/edge-resize zones and `PHO_DOCS_WINDOW_SIZE`/`PHO_DOCS_CAPTURE_STATE` review hooks, Word-style Options dropdowns/sections, centered Search, 270 px Navigation pane, full ribbon fit and Start/Backstage cleanup; nine live captures are in `docs/images/visual-polish/live/`. `DESIGN-POLISH` §8.1/§8.2/§9 record matched/remaining gaps per group (single-ink icons, local disabled placeholders, `Page X` no total count, immediate Options apply, 8-template/online gap) and OS-specific smoke/44×2 follow-up; no pixel/1:1 claim.

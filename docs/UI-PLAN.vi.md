@@ -71,10 +71,10 @@ soạn thảo tới khi Back/File quay lại. Code hiện giữ đúng luồng n
 | BK-10 | Close | **P4a** luồng đóng dirty Save/Discard/Cancel hiện có; Save của untitled chuyển Save As |
 | BK-11 | Account | Ngoài phạm vi local-first: **disabled/ẩn** kèm lý do; không đăng nhập/subscription/account cloud |
 | BK-12 | Feedback | **P4a (disabled)** local-first: không gửi feedback qua mạng; disabled kèm lý do (diagnostics opt-in sau là quyết định riêng) |
-| BK-13 | Options | **P4b2/P4c1** Options: General, Display (ruler mặc định), Save (bật/tắt tự lưu khôi phục cục bộ), Language, Keyboard và QAT, Proofing (trung thực: không từ điển ngoại tuyến/không mạng), Customize Ribbon (ẩn/hiện tab local Insert/Layout/References/Review/View; Home cố định), Trust Center (tóm tắt bảo mật local); Advanced và Add-ins disabled kèm lý do trung thực |
+| BK-13 | Options | **P4b2/P4c1** Options: General, Display (ruler mặc định), Save (bật/tắt tự lưu khôi phục cục bộ), Language, Quick Access Toolbar, Proofing (trung thực: không từ điển ngoại tuyến/không mạng), Customize Ribbon (ẩn/hiện tab local Insert/Layout/References/Review/View; Home cố định), Trust Center (tóm tắt bảo mật local); Advanced và Add-ins disabled kèm lý do trung thực |
 
 **Các trang con Options (BK-13):** **P4b2/P4c1 đã làm:** General, Display (ruler mặc định), Save
-(bật/tắt tự lưu khôi phục cục bộ, ngữ nghĩa Lưu tường minh), Language, Keyboard và QAT, Proofing
+(bật/tắt tự lưu khôi phục cục bộ, ngữ nghĩa Lưu tường minh), Language, Quick Access Toolbar, Proofing
 (trung thực: không từ điển ngoại tuyến/không mạng), Customize Ribbon (ẩn/hiện tab local), Trust
 Center (thông tin bảo mật local trung thực), lưu dưới `<state>/pho-docs/ui/` (Unix file 0700/0600
 có giới hạn). **P4c2/ngoài phạm vi:** Advanced (disabled: không có tùy chọn chưa kiểm chứng),
@@ -362,7 +362,7 @@ placeholder nếu hiện đều disabled kèm lý do P4c/ngoài phạm vi.
 - **Start/Backstage:** recent và pinned lưu bền (tối đa 20, Open/Pin/Unpin, Unix 0600); gallery/preview
   mẫu local chỉ từ file thường `sample/p0`; Inspect tài liệu; Properties và Version History
   disabled trung thực kèm blocker (snapshot Version History, toggle/trạng thái AutoSave, Options local còn lại và view Read/Focus ở P4c1 dưới); ghi chú định dạng xuất; bộ Options local đầu tiên
-  (General/Display/Save/Language/Keyboard và QAT) với các trang còn lại disabled kèm lý do; khởi
+  (General/Display/Save/Language/Quick Access Toolbar) với các trang còn lại disabled kèm lý do; khởi
   động áp dụng ngôn ngữ đã lưu.
 - **Lưu local (`crates/ui-egui/src/state.rs`):** `<state>/pho-docs/ui/` trên Unix 0700, file
   0600 qua temp+rename atomic (nền tảng khác dùng ACL thư mục trạng thái người dùng; cứng hoá ACL
@@ -474,7 +474,7 @@ placeholder nếu hiện đều disabled kèm lý do P4c/ngoài phạm vi.
     kèm blocker trung thực (P5/P6 cho view chia đôi), không chế độ giả.
   - Backstage/Options: New/Open/Recent/Info/Save/Save As/Print/Export PDF/Options như đã ghi; Version
     History local đã làm; Properties/metadata blocker; Options General/Display/Save/Language/
-    Keyboard+QAT/Proofing/Customize Ribbon/Trust Center đã làm, Advanced/Add-ins disabled kèm lý do.
+    Quick Access Toolbar/Proofing/Customize Ribbon/Trust Center đã làm, Advanced/Add-ins disabled kèm lý do.
   - Ngoài phạm vi: cloud account/share/sync, template/help/dịch/ảnh online, add-ins, macro/VBA,
     AI/Copilot vẫn disabled/ẩn kèm lý do; P0 deferred/không Go.
 - Nghiệm thu: checklist parity từng tab/pane/dialog/view với ma trận enabled/disabled, test ma trận
@@ -586,7 +586,7 @@ dự án ghi quyết định phạm vi riêng; chỉ tương đương local ho�
 Review độc lập (2026-12-21) xem source `811c2e1` với ảnh handoff từ `5c38f69`. Source P5d đã merge hiện là
 `be2cd6d`; mọi finding dựa trên ảnh của review phải kiểm lại bằng ảnh mới từ `be2cd6d`/commit cuối. Các điểm sửa chính:
 
-- Source có sẵn và đã kiểm: `cargo test --workspace --offline` → 108 pass (61 test UI tại baseline review; hiện 66 test UI); cached-LO `cpp-check.sh`
+- Source có sẵn và đã kiểm: `cargo test --workspace --offline` → 117 pass (61 test UI tại baseline review; hiện 75 test UI); cached-LO `cpp-check.sh`
   → `SANDBOX_TEST=PASS`, `BRIDGE LOK SMOKE PASS` cho 4 định dạng + sửa/lưu/mở lại + PDF + find/replace +
   table/picture/layout/home gaps + đường âm.
 - Danh sách Recent/Pinned của Start đã có trong source (file local riêng tư có giới hạn); ảnh handoff chỉ là
@@ -653,8 +653,8 @@ mới → bộ P0.1 (baseline xong) → spike backend A → canvas nhiều trang
 
 - **Đã làm trong slice:** 5 giao diện Office (Dùng cài đặt hệ thống/Trắng/Xám đậm/Đen/Nhiều màu) lưu bền/áp ngay + repaint; tùy chọn Không bao giờ đổi màu trang tài liệu với biến đổi tile trang tối xác định cho Xám đậm/Đen; Tùy chọn hiển thị dải lệnh (Luôn hiển thị/Chỉ hiển thị thẻ/Tự ẩn) lưu bền; icon Fluent MIT (120 ánh xạ/116 SVG, manifest/commit pin, license/copyright đầy đủ, gate check-icons + self-test, qua craft-ui AppIcons); title/QAT mới (pill AutoSave, QAT, tên/trạng thái, hộp Search bo tròn căn giữa, hồ sơ PHO local, Help, nút caption), thứ tự tab tham chiếu kèm Draw/Design/Mailings/Help với nhóm disabled trung thực, chip Comments/Editing/Catch up/Share (Editing đổi Read/Edit local; cloud disabled trung thực), ribbon card bo góc với Clipboard/Styles card/Voice/Add-ins/Editor placeholder, Backstage/Options/Dialog/Pane/View/Status đồng bộ theme. Giữ i18n vi, AccessKit, bàn phím/tooltip, lý do disabled trung thực, test contrast.
 - **Loại khỏi phạm vi:** cloud/Share/account/OneDrive/SharePoint/Copilot, Mail Merge, Macros/VBA, Add-ins vẫn disabled/bỏ trung thực (quyết định v1); backend worker prototype tạm hoãn; không native picker/rich clipboard/đổi CI; blocker pháp lý/TDF P0 vẫn để sau.
-- **Gap còn lại (trung thực):** gói tham chiếu 88 ảnh Word 365/Windows 11 cố định đã có untracked (§8.1 DESIGN-POLISH) nhưng chưa chụp lại PHO khớp; chưa làm bo góc cửa sổ OS/Mica và caption native; icon Fluent tô một màu theo ink (không dùng biến thể nhiều màu); command search vẫn panel trên cùng; Backstage/Options/dialog chỉ tập local. Không claim pixel-perfect/1:1 hoàn tất.
-- **Bằng chứng/test:** 66 test UI (palette/theme/page recolor/contrast AA+AAA/preferences/ribbon display/reveal/icon coverage); `scripts/ui-check.sh` chạy thêm `check-icons.py` + self-test negative; chụp lại ảnh theme mới 1920×1032 còn chờ (xem DESIGN-POLISH §8.1); ảnh baseline P5d light/dark hiện có dưới `docs/images/visual-polish/` (xem README).
+- **Gap còn lại (trung thực):** gói tham chiếu 88 ảnh Word 365/Windows 11 cố định đã có untracked (§8.1 DESIGN-POLISH); chín ảnh live PHO đúng 1920×1032 đã commit cho editor/Start White/Black và Options/Find/Replace/Font/Paragraph White, còn chụp lại khớp đầy đủ vẫn follow-up; bo góc cửa sổ OS/Mica và smoke titlebar OS đặc thù ngoài slice này; icon Fluent tô một màu theo ink (không dùng biến thể nhiều màu); command search vẫn panel trên cùng; Backstage/Options/dialog chỉ tập local. Không claim pixel-perfect/1:1 hoàn tất.
+- **Bằng chứng/test:** 75 test UI (palette/theme/page recolor/contrast AA+AAA/preferences/ribbon display/reveal/icon coverage); `scripts/ui-check.sh` chạy thêm `check-icons.py` + self-test negative; ảnh live 1920×1032 đã commit (xem DESIGN-POLISH §9); chụp đủ 44×2 vẫn follow-up; ảnh baseline P5d light/dark hiện có dưới `docs/images/visual-polish/` (xem README).
 
 
-**Cập nhật 2026-12-22:** baseline Word Windows thật đã có 88 ảnh (44 trạng thái × White/Black, MANIFEST ở `ChatGPTReview/word-reference/` untracked); đã áp màu White/Black và chiều cao 40/39/98/22 px đo được vào PHO. Slice UI đã kiểm live bổ sung component Office dùng lại trong `crates/ui-egui/src/office.rs`, Options modal, Find Navigation pane dock, dialog Find and Replace/Font/Paragraph riêng, Home ribbon đủ nhóm/launcher/thẻ Styles, đủ mục status bar và Start/Backstage rail/template/chip/tìm kiếm/bảng; bốn ảnh live ở `docs/images/visual-polish/live/`. `DESIGN-POLISH` §8.1/§8.2 ghi gap còn lại (Options áp ngay, tập local/disabled trung thực, kích thước live 1100×684) và blocker X11 WM recapture 1920×1032; không claim pixel/1:1.
+**Cập nhật 2026-12-22:** baseline Word Windows thật đã có 88 ảnh (44 trạng thái × White/Black, MANIFEST ở `ChatGPTReview/word-reference/` untracked); đã áp màu White/Black và chiều cao 40/39/98/22 px đo được vào PHO. PR #33 đã merge slice UI-first đầu tiên vào `main` (`d1b9ecc`). Slice Word live-parity bổ sung chụp live 1920×1032 qua `scripts/capture-live-window.py` (XComposite), titlebar tích hợp một thanh với vùng kéo/double-click/resize cạnh và hook review `PHO_DOCS_WINDOW_SIZE`/`PHO_DOCS_CAPTURE_STATE`, Options kiểu Word (dropdown/khối), Search căn giữa, Navigation pane 270 px, ribbon vừa đủ và dọn Start/Backstage; chín ảnh live ở `docs/images/visual-polish/live/`. `DESIGN-POLISH` §8.1/§8.2/§9 ghi khớp/còn khác từng nhóm (icon một màu, placeholder local disabled, `Page X` chưa có tổng trang, Options áp ngay, thiếu 8 template/online) và follow-up smoke OS/44×2; không claim pixel/1:1.
