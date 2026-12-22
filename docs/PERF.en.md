@@ -99,11 +99,12 @@ P5d originally added semantic light/dark theme tokens in `crates/ui-egui/src/the
 spacing and Inter typography scale, icon mapping, compact ribbon/QAT/status/tabs, the paper card on
 the workspace and Start/Backstage/Options card layouts. It is now extended by the UI-first new Office
 look slice (§8): five Office theme palettes (Use system/White/Dark Gray/Black/Colorful), page-color
-recolor option and Fluent UI System Icons MIT SVGs. No Office-theme screenshot recapture is committed
-yet (existing 90 PNGs are the P5d baseline; blocker in DESIGN-POLISH §8.1). Unit test
+recolor option and Fluent UI System Icons MIT SVGs. The 90 existing PNGs are the P5d baseline; the
+Word live-parity slice added nine exact 1920×1032 live captures (`docs/images/visual-polish/live/`,
+§9), while full 44×2 Office-theme recapture remains follow-up. Unit test
 `theme::tests::semantic_tokens_meet_wcag_aa_and_primary_aaa_contrast_for_every_theme` verifies AA
 ≥ 4.5 and primary-text AAA ≥ 7 contrast for every theme (plus page-recolor/apply tests); raw-colour
-guard remains only in `theme.rs`. 69 UI unit tests pass headless (0.53 s on the same host as the P5a
+guard remains only in `theme.rs`. 75 UI unit tests pass headless (0.53 s on the same host as the P5a
 baseline). Visual evidence: committed `docs/images/visual-polish/` is the P5d light/dark 90-screen
 baseline plus nine exact 1920×1032 live captures in `docs/images/visual-polish/live/` (White/Black
 editor/Start and White Options/Find/Replace/Font/Paragraph via `scripts/capture-live-window.py`);
@@ -128,5 +129,5 @@ is claimed and release/3-OS visual/perf re-measure remains P5c.
 
 ## 8. UI-first new Office look baseline (2026-12-21; live-parity update 2026-12-22)
 
-- UI unit tests: **69 passed** (adds integrated titlebar drag/double-click/resize-edge tests) (adds Office theme palettes/page recolor/AA+AAA contrast, theme preference/apply, ribbon display modes/reveal, caption order, old preference-file default, Fluent icon coverage); `scripts/ui-check.sh` passes with `check-icons.py` (120 mappings / 116 SVGs, pinned commit + MIT license + hashes) and its negative self-test.
+- UI unit tests: **75 passed** (adds integrated titlebar drag/double-click/resize-edge/blocker tests, responsive titlebar regions, modal overlay captions, size validation) (adds Office theme palettes/page recolor/AA+AAA contrast, theme preference/apply, ribbon display modes/reveal, caption order, old preference-file default, Fluent icon coverage); `scripts/ui-check.sh` passes with `check-icons.py` (120 mappings / 116 SVGs, pinned commit + MIT license + hashes) and its negative self-test.
 - Fluent icon asset footprint: ~540 KB for 116 SVG files + manifest/license/notice; no new dependency; SVG rendering uses the existing pinned craft-ui/craft-svg stack. No new startup/tile performance measurement is claimed here; P5d baseline plus nine exact 1920×1032 live UI-first captures (`docs/images/visual-polish/live/`, via `scripts/capture-live-window.py` XComposite) are committed; full 44×2 recapture remains follow-up. App smoke/recapture status is recorded in DESIGN-POLISH §8/§9/README.

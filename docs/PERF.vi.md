@@ -92,10 +92,14 @@ P5d ban đầu thêm token theme sáng/tối ngữ nghĩa trong `crates/ui-egui/
 cách 4/8 và typography Inter, ánh xạ icon, ribbon/QAT/status/tab gọn, card giấy trên workspace và
 bố cục card Start/Backstage/Options. Nay được mở rộng bởi slice UI-first giao diện Office mới (§8):
 5 palette Office (Use system/White/Dark Gray/Black/Colorful), tùy chọn màu trang và SVG Fluent UI System
-Icons MIT. Chưa commit ảnh chụp lại theme Office (90 PNG hiện có là baseline P5d; blocker ở DESIGN-POLISH §8.1).
+Icons MIT. 90 PNG hiện có là baseline P5d; slice Word live-parity đã thêm chín ảnh live đúng 1920×1032
+(`docs/images/visual-polish/live/`, §9), còn recapture đủ Office-theme 44×2 vẫn follow-up.
 Test unit `semantic_tokens_meet_wcag_aa_and_primary_aaa_contrast_for_every_theme`
 kiểm AA ≥ 4.5 và chữ primary AAA ≥ 7 cho mọi theme (cùng test page-recolor/apply); raw-colour guard
-chỉ ở `theme.rs`. 69 test UI pass headless (0.53 s cùng máy baseline P5a). Bằng chứng thị giác: `docs/images/visual-polish/` đã commit chỉ là baseline light/dark P5d 90 ảnh (không phải theme Office mới); chưa commit bộ White/Black Office-theme 45×2 hay ảnh Xám đậm/Nhiều màu nào (blocker geometry WM X11, `DESIGN-POLISH` §8.1). Không tuyên bố ngân sách timing/frame/RSS mới; đo lại release/3 OS vẫn thuộc P5c.
+chỉ ở `theme.rs`. 75 test UI pass headless (0.53 s cùng máy baseline P5a). Bằng chứng thị giác:
+`docs/images/visual-polish/` là baseline light/dark P5d 90 ảnh cộng chín ảnh live 1920×1032
+(editor/Start White/Black, Options/Find/Replace/Font/Paragraph White); chưa commit bộ 45×2 mới hay
+Xám đậm/Nhiều màu. Không tuyên bố ngân sách timing/frame/RSS mới; đo lại release/3 OS vẫn thuộc P5c.
 
 ## 7. Baseline bộ dữ liệu fidelity P0.1 (2026-12-21)
 
@@ -115,5 +119,5 @@ chỉ ở `theme.rs`. 69 test UI pass headless (0.53 s cùng máy baseline P5a).
 
 ## 8. Baseline UI-first giao diện Office mới (2026-12-21)
 
-- Test UI: **69 pass** (thêm palette Office/page recolor/contrast AA+AAA, preference/apply theme, chế độ hiển thị/reveal ribbon, thứ tự caption, mặc định file preference cũ, phủ icon Fluent); `scripts/ui-check.sh` pass cùng `check-icons.py` (120 ánh xạ / 116 SVG, commit pin + MIT license + hash) và self-test negative.
+- Test UI: **75 pass** (thêm palette Office/page recolor/contrast AA+AAA, preference/apply theme, chế độ hiển thị/reveal ribbon, thứ tự caption, mặc định file preference cũ, phủ icon Fluent, titlebar regions/overlay caption/resize blockers/kích thước cửa sổ); `scripts/ui-check.sh` pass cùng `check-icons.py` (120 ánh xạ / 116 SVG, commit pin + MIT license + hash) và self-test negative.
 - Dung lượng icon Fluent: ~540 KB cho 116 SVG + manifest/license/notice; không thêm dependency; render SVG dùng stack craft-ui/craft-svg đã pin. Không claim đo hiệu năng startup/tile mới ở đây; đã commit baseline P5d cùng chín ảnh live UI-first đúng 1920×1032 (`docs/images/visual-polish/live/`, qua `scripts/capture-live-window.py` XComposite); recapture đủ 44×2 vẫn follow-up. Trạng thái app smoke/recapture ghi ở DESIGN-POLISH §8/§9/README.
