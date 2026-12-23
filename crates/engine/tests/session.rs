@@ -111,6 +111,7 @@ fn open_save_save_as_export_pdf_and_tile_relay() {
     assert_eq!(fs::read(&pdf).unwrap_or_default(), b"%PDF-1.4\nfake\n");
 
     let Err(EngineError::OverwriteRequired(copy)) = session.save_as(&destination) else { panic!("must confirm document replacement") };
+    assert!(matches!(session.save_as_checked(&new_doc, Some(&copy)), Err(EngineError::SourceChanged)));
     assert!(matches!(session.save_as_checked(&dir.path().join("other.odt"), Some(&copy)), Err(EngineError::SourceChanged)));
     session.save_as_checked(&destination, Some(&copy)).unwrap_or_else(|error| panic!("confirmed save: {error}"));
     let session_dir = session.session_dir().to_path_buf();

@@ -165,6 +165,10 @@ impl Workspace {
             let menu = self.window_menu();
             let mut action = None;
             if let Some(document) = self.windows.get_mut(id) {
+                if std::mem::take(&mut document.activate_once) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
                 let title = document.window_title();
                 if document.last_title.as_deref() != Some(title.as_str()) {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
@@ -175,10 +179,18 @@ impl Workspace {
             if let Some(action) = action {
                 self.apply_doc_action(&ctx, id, action);
             }
-            self.show_documents(&ctx);
         } else {
             self.show_root(ui);
-            self.show_documents(&ctx);
+        }
+        self.show_documents(&ctx);
+        if let Some(notice) = self.root_dialog.clone() {
+            let output = Alert::new(notice.title, notice.body).show(ui);
+            if output.closed.is_some() {
+                self.root_dialog = None;
+            }
+        }
+        if self.root_dialog.is_some() {
+            office::modal_titlebar_overlay(ui.ctx(), None, "root");
         }
     }
 
@@ -728,15 +740,6 @@ impl Workspace {
                     }
                 }
             }
-        }
-        if let Some(notice) = self.root_dialog.clone() {
-            let output = Alert::new(notice.title, notice.body).show(ui);
-            if output.closed.is_some() {
-                self.root_dialog = None;
-            }
-        }
-        if self.root_dialog.is_some() {
-            office::modal_titlebar_overlay(ui.ctx(), None, "root");
         }
     }
 
@@ -4301,19 +4304,27 @@ fn render_combo_control(document: &DocumentWindow, ui: &mut Ui, id: CommandId, a
                         swatch,
                     );
                     let salt = if is_color { "pho-docs-text-color" } else { "pho-docs-highlight" };
-                    egui::ComboBox::from_id_salt((salt, &document.session_id)).width(18.0).selected_text("").show_ui(ui, |ui| {
-                        for &(label, value) in values {
-                            if ui.selectable_label(current == label, i18n::t(label)).clicked() {
-                                *action =
-                                    Some(if is_color { ToolbarAction::FontColor(label, value) } else { ToolbarAction::Highlight(label, value) });
+                    egui::ComboBox::from_id_salt((salt, &document.session_id))
+                        .width(18.0)
+                        .selected_text("")
+                        .show_ui(ui, |ui| {
+                            for &(label, value) in values {
+                                if ui.selectable_label(current == label, i18n::t(label)).clicked() {
+                                    *action =
+                                        Some(if is_color { ToolbarAction::FontColor(label, value) } else { ToolbarAction::Highlight(label, value) });
+                                }
                             }
-                        }
-                    });
-                });
+                        })
+                        .response
+                })
+                .inner
             });
             let field = if is_color { i18n::t("Font color") } else { i18n::t("Highlight color") };
-            let accessible = format!("{field}: {}", i18n::t(current));
-            response.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, accessible.clone()));
+            response.inner.widget_info(|| {
+                let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, field);
+                info.current_text_value = Some(i18n::t(current).to_owned());
+                info
+            });
             let _ = office::tip(response.response, enabled, &tooltip);
         }
         CommandId::ParagraphStyle => {
@@ -4520,7 +4531,7 @@ fn font_size_text(size: crate::document::FontSizeState) -> String {
 }
 
 fn font_size_accessible(size: crate::document::FontSizeState) -> String {
-    let state = match size {
+    match size {
         crate::document::FontSizeState::Points(value) => {
             let value = font_size_text(crate::document::FontSizeState::Points(value));
             format!("{value} pt")
@@ -4528,8 +4539,7 @@ fn font_size_accessible(size: crate::document::FontSizeState) -> String {
         crate::document::FontSizeState::Default => i18n::t("Default").to_owned(),
         crate::document::FontSizeState::Mixed => i18n::t("Mixed").to_owned(),
         crate::document::FontSizeState::Unavailable => i18n::t("Unavailable").to_owned(),
-    };
-    format!("{}: {state}", i18n::t("Font size"))
+    }
 }
 
 fn text_mode_menu_label(in_text_mode: bool) -> &'static str {
@@ -4545,10 +4555,14 @@ fn render_font_size_combo(document: &DocumentWindow, ui: &mut Ui) {
         egui::ComboBox::from_id_salt(("pho-docs-font-size", &document.session_id))
             .width(58.0)
             .selected_text(RichText::new(font_size_text(font_size)).size(theme::font::LABEL))
-            .show_ui(ui, |_ui| {});
+            .show_ui(ui, |_ui| {})
+            .response
     });
-    let label = font_size_accessible(font_size);
-    shown.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, label.clone()));
+    shown.inner.widget_info(|| {
+        let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, i18n::t("Font size"));
+        info.current_text_value = Some(font_size_accessible(font_size));
+        info
+    });
     let _ = office::tip(shown.response, enabled, &tooltip);
 }
 

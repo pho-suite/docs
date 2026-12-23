@@ -117,7 +117,9 @@ pub(crate) fn auto_save_pill(ui: &mut Ui, tokens: theme::Tokens, enabled: bool) 
     let accessible = if enabled { crate::i18n::t("AutoSave On") } else { crate::i18n::t("AutoSave Off") };
     let font = egui::FontId::proportional(theme::font::TITLE);
     let label_width = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), tokens.text_primary).size().x;
-    let pill_width = 46.0;
+    let state_font = egui::FontId::proportional(theme::font::CAPTION);
+    let state_width = ui.painter().layout_no_wrap(state.to_owned(), state_font.clone(), tokens.text_primary).size().x;
+    let pill_width = (state_width + 29.0).max(46.0);
     let gap = 8.0;
     let height = 24.0;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(label_width + gap + pill_width, height), egui::Sense::click());
@@ -132,9 +134,8 @@ pub(crate) fn auto_save_pill(ui: &mut Ui, tokens: theme::Tokens, enabled: bool) 
     );
     let knob_x = if enabled { pill.right() - 11.5 } else { pill.left() + 11.5 };
     ui.painter().circle_filled(egui::pos2(knob_x, pill.center().y), 7.5, if enabled { tokens.accent } else { tokens.text_secondary });
-    let text_pos = if enabled { egui::pos2(pill.left() + 15.0, pill.center().y) } else { egui::pos2(pill.right() - 8.0, pill.center().y) };
-    let align = if enabled { egui::Align2::LEFT_CENTER } else { egui::Align2::RIGHT_CENTER };
-    ui.painter().text(text_pos, align, state, egui::FontId::proportional(theme::font::CAPTION), tokens.text_primary);
+    let text_x = pill.center().x + if enabled { -9.5 } else { 9.5 };
+    ui.painter().text(egui::pos2(text_x, pill.center().y), egui::Align2::CENTER_CENTER, state, state_font, tokens.text_primary);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, accessible.to_owned()));
     let clicked = response.clicked();
     response.on_hover_text(format!("{accessible} — {}", crate::i18n::t("Local recovery-draft autosave (no cloud AutoSave)")));

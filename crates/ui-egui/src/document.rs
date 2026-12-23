@@ -339,19 +339,11 @@ impl FormatState {
                 // selection/default callbacks may also report `?` or `Default`.
                 self.font_size = Self::parse_font_size(value);
             }
-            "FontColor" => {
-                if let Ok(color) = value.parse::<i64>()
-                    && let Some((label, _)) = TEXT_COLORS.iter().find(|(_, palette)| *palette == color)
-                {
-                    self.text_color = label;
-                }
-            }
-            "CharBackColor" => {
-                if let Ok(color) = value.parse::<i64>()
-                    && let Some((label, _)) = HIGHLIGHTS.iter().find(|(_, palette)| *palette == color)
-                {
-                    self.highlight = label;
-                }
+            "FontColor" | "CharBackColor" => {
+                let (selected, colors) =
+                    if key == "FontColor" { (&mut self.text_color, &TEXT_COLORS[..]) } else { (&mut self.highlight, &HIGHLIGHTS[..]) };
+                let color = value.parse::<i64>().ok();
+                *selected = colors.iter().find(|(_, rgb)| Some(*rgb) == color).map_or("Unavailable", |(label, _)| *label);
             }
             "LeftPara" if parse_true(value) => self.alignment = Alignment::Left,
             "CenterPara" if parse_true(value) => self.alignment = Alignment::Center,
@@ -2206,6 +2198,10 @@ mod tests {
         assert_eq!(format.text_color, "Red");
         let _ = format.apply_state_payload(".uno:CharBackColor=16776960");
         assert_eq!(format.highlight, "Yellow");
+        let _ = format.apply_state_payload(".uno:FontColor=123456");
+        let _ = format.apply_state_payload(".uno:CharBackColor=?");
+        assert_eq!(format.text_color, "Unavailable");
+        assert_eq!(format.highlight, "Unavailable");
         let _ = format.apply_state_payload(".uno:CharBackColor=-1");
         assert_eq!(format.highlight, "None");
         let _ = format.apply_state_payload(".uno:SpacePara15=true");

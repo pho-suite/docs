@@ -736,6 +736,9 @@ impl Session {
     pub fn save_as_checked(&mut self, path: &Path, confirmed: Option<&Overwrite>) -> Result<PathBuf, EngineError> {
         let destination = validate_user_path(path, &self.config.state_root)?;
         if destination == self.destination {
+            if confirmed.is_some() {
+                return Err(EngineError::SourceChanged);
+            }
             return self.save();
         }
         let ext = allowed_open_extension(&destination)?;
