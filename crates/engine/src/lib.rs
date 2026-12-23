@@ -16,5 +16,6 @@ pub use fs_safe::{Baseline, FileIdentity, baseline_for_path, open_nofollow, veri
 pub use handoff::{HandoffError, HandoffEvent, HandoffServer, send_handoff, socket_path};
 pub use recovery::{CrashBreaker, RecoveryError, RecoveryLimits, RecoveryStore};
 pub use session::{
-    BridgeReply, DocumentInfo, EngineConfig, EngineError, Session, TileData, create_blank_document, create_template_document, resolve_state_root,
+    BridgeReply, DocumentInfo, EngineConfig, EngineError, Overwrite, Session, TileData, create_blank_document, create_template_document,
+    resolve_state_root,
 };

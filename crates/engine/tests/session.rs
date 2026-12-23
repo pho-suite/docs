@@ -101,9 +101,19 @@ fn open_save_save_as_export_pdf_and_tile_relay() {
 
     // existing PDF overwrite requires its own fresh baseline and succeeds when unchanged
     fs::write(&pdf, b"%PDF-old").unwrap_or_else(|e| panic!("write old pdf: {e}"));
-    session.execute(Command::ExportPdf(pdf.clone())).unwrap_or_else(|error| panic!("pdf overwrite: {error}"));
+    let Err(EngineError::OverwriteRequired(previous)) = session.export_pdf(&pdf) else { panic!("must confirm PDF replacement") };
+    assert_eq!(fs::read(&pdf).unwrap_or_default(), b"%PDF-old");
+    fs::write(&pdf, b"%PDF-new").unwrap_or_else(|e| panic!("external edit: {e}"));
+    assert!(matches!(session.export_pdf_checked(&pdf, Some(&previous)), Err(EngineError::SourceChanged)));
+    assert_eq!(fs::read(&pdf).unwrap_or_default(), b"%PDF-new");
+    let Err(EngineError::OverwriteRequired(current)) = session.export_pdf(&pdf) else { panic!("must confirm new PDF") };
+    session.export_pdf_checked(&pdf, Some(&current)).unwrap_or_else(|error| panic!("pdf overwrite: {error}"));
     assert_eq!(fs::read(&pdf).unwrap_or_default(), b"%PDF-1.4\nfake\n");
 
+    let Err(EngineError::OverwriteRequired(copy)) = session.save_as(&destination) else { panic!("must confirm document replacement") };
+    assert!(matches!(session.save_as_checked(&new_doc, Some(&copy)), Err(EngineError::SourceChanged)));
+    assert!(matches!(session.save_as_checked(&dir.path().join("other.odt"), Some(&copy)), Err(EngineError::SourceChanged)));
+    session.save_as_checked(&destination, Some(&copy)).unwrap_or_else(|error| panic!("confirmed save: {error}"));
     let session_dir = session.session_dir().to_path_buf();
     session.execute(Command::Close).unwrap_or_else(|error| panic!("close: {error}"));
     assert!(!session_dir.exists());
@@ -135,6 +145,7 @@ fn source_changed_blocks_overwrite_and_recovery_draft_survives() {
 
     // destination changes behind our back: save must refuse and leave destination/draft untouched
     fs::write(&destination, b"changed-externally").unwrap_or_else(|e| panic!("external edit: {e}"));
+    assert!(matches!(session.save_as(&destination), Err(EngineError::SourceChanged)));
     let error = session.save().err().unwrap_or_else(|| panic!("save must fail"));
     assert!(matches!(error, EngineError::SourceChanged), "{error}");
     assert_eq!(fs::read(&destination).unwrap_or_default(), b"changed-externally");

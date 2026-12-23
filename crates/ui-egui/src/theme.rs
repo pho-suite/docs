@@ -99,6 +99,12 @@ pub(crate) fn active_theme(ctx: &egui::Context) -> ThemeChoice {
     stored_state(ctx).choice
 }
 
+/// RGB swatch for a text/highlight palette value (raw colour construction stays in theme.rs).
+pub(crate) fn palette_color(value: i64) -> egui::Color32 {
+    let value = value.max(0) as u32;
+    egui::Color32::from_rgb(((value >> 16) & 0xff) as u8, ((value >> 8) & 0xff) as u8, (value & 0xff) as u8)
+}
+
 /// Semantic colours used by the shell.
 #[derive(Clone, Copy)]
 pub(crate) struct Tokens {
@@ -125,8 +131,6 @@ pub(crate) struct Tokens {
     pub accent_border: Color32,
     pub accent_text: Color32,
     pub on_accent: Color32,
-    pub success: Color32,
-    pub on_success: Color32,
     pub shadow: Color32,
     pub page_recolor: bool,
 }
@@ -165,8 +169,6 @@ const WHITE: Tokens = Tokens {
     accent_border: rgb(0xB5D5F0),
     accent_text: rgb(0x185ABD),
     on_accent: rgb(0xFFFFFF),
-    success: rgb(0x107C41),
-    on_success: rgb(0xFFFFFF),
     shadow: rgb(0x000000),
     page_recolor: false,
 };
@@ -196,8 +198,6 @@ const DARK_GRAY: Tokens = Tokens {
     accent_border: rgb(0x2B6A9E),
     accent_text: rgb(0x6CC4FF),
     on_accent: rgb(0xFFFFFF),
-    success: rgb(0x2E7D32),
-    on_success: rgb(0xFFFFFF),
     shadow: rgb(0x000000),
     page_recolor: true,
 };
@@ -227,8 +227,6 @@ const BLACK: Tokens = Tokens {
     accent_border: rgb(0x2B5F8A),
     accent_text: rgb(0x8AB4F8),
     on_accent: rgb(0xFFFFFF),
-    success: rgb(0x2E7D32),
-    on_success: rgb(0xFFFFFF),
     shadow: rgb(0x000000),
     page_recolor: true,
 };
@@ -265,7 +263,42 @@ impl Tokens {
 
 pub(crate) fn tokens(ui: &Ui) -> Tokens {
     let state = stored_state(ui.ctx());
-    Tokens::from_theme(state.choice, state.never_change_page_color, ui.visuals().dark_mode)
+    if ui.ctx().data(|data| data.get_temp::<bool>(dialog_theme_id()).unwrap_or(false)) {
+        dialog_tokens()
+    } else {
+        Tokens::from_theme(state.choice, state.never_change_page_color, ui.visuals().dark_mode)
+    }
+}
+
+fn dialog_theme_id() -> egui::Id {
+    egui::Id::unique("pho-docs-word-dialog-theme")
+}
+
+pub(crate) fn begin_dialog_theme(ctx: &egui::Context) -> Option<bool> {
+    let id = dialog_theme_id();
+    let previous = ctx.data(|data| data.get_temp::<bool>(id));
+    ctx.data_mut(|data| data.insert_temp(id, true));
+    previous
+}
+
+pub(crate) fn end_dialog_theme(ctx: &egui::Context, previous: Option<bool>) {
+    let id = dialog_theme_id();
+    ctx.data_mut(|data| {
+        if let Some(previous) = previous {
+            data.insert_temp(id, previous);
+        } else {
+            data.remove::<bool>(id);
+        }
+    });
+}
+
+pub(crate) fn dialog_tokens() -> Tokens {
+    Tokens::from_theme(ThemeChoice::White, true, false)
+}
+
+/// Craft-ui theme used by native-style modal surfaces regardless of the editor's dark mode.
+pub(crate) fn dialog_theme() -> Arc<ThemeDef> {
+    Arc::clone(built_def(ThemeChoice::White))
 }
 
 /// Tint that leaves bridge-rendered tile pixels unmodified (page recolor transforms tiles explicitly).
@@ -472,6 +505,23 @@ mod tests {
     }
 
     #[test]
+    fn modal_scope_uses_white_tokens_inside_dark_shell_and_restores_afterward() {
+        let ctx = egui::Context::default();
+        apply_preference(&ctx, Some("black"), true);
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0))), ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| {
+            let before = tokens(ui);
+            assert_eq!(before.text_primary, BLACK.text_primary);
+            let previous = begin_dialog_theme(ui.ctx());
+            assert_eq!(tokens(ui).text_primary, WHITE.text_primary);
+            assert_eq!(tokens(ui).frame, WHITE.frame);
+            end_dialog_theme(ui.ctx(), previous);
+            assert_eq!(tokens(ui).text_primary, before.text_primary);
+        });
+        output.textures_delta.clear();
+    }
+
+    #[test]
     fn semantic_tokens_meet_wcag_aa_and_primary_aaa_contrast_for_every_theme() {
         for choice in [ThemeChoice::White, ThemeChoice::DarkGray, ThemeChoice::Black, ThemeChoice::Colorful] {
             let dark = matches!(choice, ThemeChoice::DarkGray | ThemeChoice::Black);
@@ -497,7 +547,6 @@ mod tests {
                     ("accent_text/frame", t.accent_text, t.frame),
                     ("accent_text/ribbon", t.accent_text, t.ribbon),
                     ("on_accent/accent", t.on_accent, t.accent),
-                    ("on_success/success", t.on_success, t.success),
                     ("page ink/page", if t.page_recolor { t.accent_text } else { t.accent }, t.page),
                 ] {
                     let ratio = contrast(fg, bg);

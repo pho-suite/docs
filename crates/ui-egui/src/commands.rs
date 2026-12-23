@@ -101,6 +101,10 @@ pub(crate) enum CommandId {
     HelpSupport,
     Borders,
     Shading,
+    ChangeCase,
+    TextEffects,
+    MultilevelList,
+    Sort,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -288,6 +292,10 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
     CommandSpec { id: CommandId::HelpSupport, label: "Help", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: false },
     CommandSpec { id: CommandId::Borders, label: "Borders", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
     CommandSpec { id: CommandId::Shading, label: "Shading", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+    CommandSpec { id: CommandId::ChangeCase, label: "Change Case", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+    CommandSpec { id: CommandId::TextEffects, label: "Text Effects", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+    CommandSpec { id: CommandId::MultilevelList, label: "Multilevel List", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
+    CommandSpec { id: CommandId::Sort, label: "Sort", shortcuts: NO_SHORTCUTS, implemented: false, requires_core: true },
 ];
 
 pub(crate) fn command_key(id: CommandId) -> String {
@@ -450,6 +458,16 @@ pub(crate) fn command_availability(id: CommandId, state: CommandState) -> Availa
             CommandId::Borders | CommandId::Shading => {
                 i18n::t("Borders and shading are disabled: pinned LibreOfficeKit exposes no working non-interactive command (P4c1 probe).")
             }
+            CommandId::ChangeCase => {
+                i18n::t("Change Case is disabled: pinned LibreOfficeKit exposes no working non-interactive command in this prototype.")
+            }
+            CommandId::TextEffects => {
+                i18n::t("Text Effects are disabled: pinned LibreOfficeKit exposes no working non-interactive command in this prototype.")
+            }
+            CommandId::MultilevelList => {
+                i18n::t("Multilevel List is disabled: pinned LibreOfficeKit exposes no working non-interactive command in this prototype.")
+            }
+            CommandId::Sort => i18n::t("Sort is disabled: pinned LibreOfficeKit exposes no working non-interactive command in this prototype."),
             _ => i18n::t("This command is not implemented yet (planned for P4c3 or later)."),
         };
         return Availability::Disabled(reason);
@@ -538,14 +556,17 @@ pub(crate) const RIBBON_GROUPS: &[RibbonGroup] = &[
             CommandId::FontSize,
             CommandId::GrowFont,
             CommandId::ShrinkFont,
+            CommandId::ChangeCase,
             CommandId::Bold,
             CommandId::Italic,
             CommandId::Underline,
             CommandId::Strikeout,
             CommandId::SubScript,
             CommandId::SuperScript,
+            CommandId::TextEffects,
             CommandId::Highlight,
             CommandId::FontColor,
+            CommandId::ClearFormatting,
             CommandId::FontDialog,
         ],
     },
@@ -559,16 +580,12 @@ pub(crate) const RIBBON_GROUPS: &[RibbonGroup] = &[
             CommandId::AlignJustify,
             CommandId::Bullet,
             CommandId::Numbering,
+            CommandId::MultilevelList,
             CommandId::IndentDecrease,
             CommandId::IndentIncrease,
-            CommandId::HangingIndent,
-            CommandId::FirstLineIndent,
-            CommandId::RightIndent,
             CommandId::LineSpacing,
-            CommandId::ParagraphSpacingIncrease,
-            CommandId::ParagraphSpacingDecrease,
+            CommandId::Sort,
             CommandId::FormattingMarks,
-            CommandId::ClearFormatting,
             CommandId::ParagraphDialog,
             CommandId::Borders,
             CommandId::Shading,

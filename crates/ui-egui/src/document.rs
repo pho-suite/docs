@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use egui::{Color32, ColorImage, TextureHandle, TextureId, TextureOptions};
-use pho_docs_engine::{BridgeReply, Command, CommandResult, EngineConfig, EngineError, Session, TileData};
+use pho_docs_engine::{BridgeReply, Command, CommandResult, EngineConfig, EngineError, Overwrite, Session, TileData};
 use pho_docs_protocol::{
     BridgeEvent, BridgeRequest, BridgeResponse, ExtTextInputKind, KeyEventKind, MAX_EXT_TEXT_BYTES, MAX_SELECTION_BYTES, MouseEventKind,
 };
@@ -230,7 +230,19 @@ fn parse_json_number(payload: &str, key: &str) -> Option<f32> {
 }
 
 /// Two-way ribbon state derived from LOK state callbacks and optimistic UI updates.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum FontSizeState {
+    /// No trustworthy size state callback has been received, or the callback was invalid.
+    Unavailable,
+    /// A mixed/ambiguous selection size callback.
+    Mixed,
+    /// LOK explicitly reported its document/default size.
+    Default,
+    /// Font size in points, including fractional values.
+    Points(f32),
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FormatState {
     pub(crate) bold: bool,
     pub(crate) italic: bool,
@@ -240,6 +252,8 @@ pub(crate) struct FormatState {
     pub(crate) superscript: bool,
     pub(crate) control_codes: bool,
     pub(crate) font_name: &'static str,
+    /// Actual/default/mixed font-size callback state; `Unavailable` is never displayed as Default.
+    pub(crate) font_size: FontSizeState,
     pub(crate) alignment: Alignment,
     pub(crate) bullet: bool,
     pub(crate) numbering: bool,
@@ -260,6 +274,7 @@ impl Default for FormatState {
             superscript: false,
             control_codes: false,
             font_name: "Noto Sans",
+            font_size: FontSizeState::Unavailable,
             alignment: Alignment::Left,
             bullet: false,
             numbering: false,
@@ -272,6 +287,25 @@ impl Default for FormatState {
 }
 
 impl FormatState {
+    fn parse_font_size(value: &str) -> FontSizeState {
+        let value = value.trim();
+        if value.is_empty() {
+            return FontSizeState::Unavailable;
+        }
+        if value.eq_ignore_ascii_case("default") || value.eq_ignore_ascii_case("unset") {
+            return FontSizeState::Default;
+        }
+        if value == "?" || value.eq_ignore_ascii_case("mixed") || value.eq_ignore_ascii_case("ambiguous") {
+            return FontSizeState::Mixed;
+        }
+        let lowered = value.to_ascii_lowercase();
+        let number = if lowered.ends_with("pt") { value.get(..value.len().saturating_sub(2)).unwrap_or_default().trim() } else { value };
+        match number.parse::<f32>() {
+            Ok(size) if size.is_finite() && size > 0.0 => FontSizeState::Points(size),
+            _ => FontSizeState::Unavailable,
+        }
+    }
+
     /// Applies a `.uno:Key=value` LOK state callback payload.
     pub(crate) fn apply_state_payload<'a>(&mut self, payload: &'a str) -> Option<(&'a str, &'a str)> {
         let rest = payload.strip_prefix(".uno:")?;
@@ -300,19 +334,16 @@ impl FormatState {
                     self.font_name = font;
                 }
             }
-            "FontColor" => {
-                if let Ok(color) = value.parse::<i64>()
-                    && let Some((label, _)) = TEXT_COLORS.iter().find(|(_, palette)| *palette == color)
-                {
-                    self.text_color = label;
-                }
+            "FontHeight" | "CharHeight" => {
+                // Pinned LOK state callbacks emit values such as `.uno:FontHeight=12 pt`;
+                // selection/default callbacks may also report `?` or `Default`.
+                self.font_size = Self::parse_font_size(value);
             }
-            "CharBackColor" => {
-                if let Ok(color) = value.parse::<i64>()
-                    && let Some((label, _)) = HIGHLIGHTS.iter().find(|(_, palette)| *palette == color)
-                {
-                    self.highlight = label;
-                }
+            "FontColor" | "CharBackColor" => {
+                let (selected, colors) =
+                    if key == "FontColor" { (&mut self.text_color, &TEXT_COLORS[..]) } else { (&mut self.highlight, &HIGHLIGHTS[..]) };
+                let color = value.parse::<i64>().ok();
+                *selected = colors.iter().find(|(_, rgb)| Some(*rgb) == color).map_or("Unavailable", |(label, _)| *label);
             }
             "LeftPara" if parse_true(value) => self.alignment = Alignment::Left,
             "CenterPara" if parse_true(value) => self.alignment = Alignment::Center,
@@ -567,6 +598,7 @@ pub(crate) enum PathPanelKind {
 /// Editable absolute path for Save As / Export PDF.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PathPanel {
+    pub(crate) overwrite: Option<Box<Overwrite>>,
     pub(crate) kind: PathPanelKind,
     pub(crate) text: String,
 }
@@ -1605,13 +1637,15 @@ impl DocumentWindow {
             BackstagePage::SaveAs => {
                 let already = matches!(&self.action_panel, Some(panel) if panel.kind == PathPanelKind::SaveAs);
                 if !already {
-                    self.action_panel = Some(PathPanel { kind: PathPanelKind::SaveAs, text: self.suggested_path(PathPanelKind::SaveAs) });
+                    self.action_panel =
+                        Some(PathPanel { overwrite: None, kind: PathPanelKind::SaveAs, text: self.suggested_path(PathPanelKind::SaveAs) });
                 }
             }
             BackstagePage::ExportPdf => {
                 let already = matches!(&self.action_panel, Some(panel) if panel.kind == PathPanelKind::ExportPdf);
                 if !already {
-                    self.action_panel = Some(PathPanel { kind: PathPanelKind::ExportPdf, text: self.suggested_path(PathPanelKind::ExportPdf) });
+                    self.action_panel =
+                        Some(PathPanel { overwrite: None, kind: PathPanelKind::ExportPdf, text: self.suggested_path(PathPanelKind::ExportPdf) });
                 }
             }
             _ => self.action_panel = None,
@@ -1637,22 +1671,18 @@ impl DocumentWindow {
         }
     }
 
-    pub(crate) fn save_as(&mut self, path: &Path) -> Result<PathBuf, EngineError> {
-        match self.session.execute(Command::SaveAs(path.to_path_buf()))? {
-            CommandResult::Saved(saved) => {
-                self.path = saved.clone();
-                self.name = saved.file_name().and_then(|name| name.to_str()).unwrap_or("Untitled").to_owned();
-                if self.untitled_seed.as_deref() != Some(saved.as_path())
-                    && let Some(seed) = self.untitled_seed.take()
-                {
-                    let _ = std::fs::remove_file(seed);
-                }
-                self.after_save(&saved);
-                self.record_version_snapshot(&saved);
-                Ok(saved)
-            }
-            other => Err(EngineError::InvalidReply(format!("unexpected save-as result: {other:?}"))),
+    pub(crate) fn save_as(&mut self, path: &Path, confirmed: Option<&Overwrite>) -> Result<PathBuf, EngineError> {
+        let saved = self.session.save_as_checked(path, confirmed)?;
+        self.path = saved.clone();
+        self.name = saved.file_name().and_then(|name| name.to_str()).unwrap_or("Untitled").to_owned();
+        if self.untitled_seed.as_deref() != Some(saved.as_path())
+            && let Some(seed) = self.untitled_seed.take()
+        {
+            let _ = std::fs::remove_file(seed);
         }
+        self.after_save(&saved);
+        self.record_version_snapshot(&saved);
+        Ok(saved)
     }
 
     fn after_save(&mut self, _path: &Path) {
@@ -1680,15 +1710,11 @@ impl DocumentWindow {
         }
     }
 
-    pub(crate) fn export_pdf(&mut self, path: &Path) -> Result<PathBuf, EngineError> {
-        match self.session.execute(Command::ExportPdf(path.to_path_buf()))? {
-            CommandResult::Exported(saved) => {
-                self.action_panel = None;
-                self.status = Some(i18n::t("Exported PDF").to_owned());
-                Ok(saved)
-            }
-            other => Err(EngineError::InvalidReply(format!("unexpected PDF result: {other:?}"))),
-        }
+    pub(crate) fn export_pdf(&mut self, path: &Path, confirmed: Option<&Overwrite>) -> Result<PathBuf, EngineError> {
+        let saved = self.session.export_pdf_checked(path, confirmed)?;
+        self.action_panel = None;
+        self.status = Some(i18n::t("Exported PDF").to_owned());
+        Ok(saved)
     }
 
     /// Writes a recovery draft if the document is dirty; called by the autosave timer.
@@ -1883,8 +1909,10 @@ impl DocumentWindow {
     /// Exports a real PDF print preview into the per-user state area; OS printer dispatch is not
     /// wired in this prototype.
     pub(crate) fn generate_print_preview(&mut self, path: &Path) -> Result<PathBuf, EngineError> {
-        let exported = self.export_pdf(path)?;
-        self.print_preview = Some(exported.clone());
+        let exported = self.export_pdf(path, None)?;
+        if let Some(previous) = self.print_preview.replace(exported.clone()) {
+            let _ = std::fs::remove_file(previous);
+        }
         self.status = Some(i18n::t("Print preview PDF generated").to_owned());
         Ok(exported)
     }
@@ -2128,6 +2156,34 @@ mod tests {
     }
 
     #[test]
+    fn font_size_callback_fixture_parses_point_units_and_clears_mixed_or_invalid() {
+        let mut format = FormatState::default();
+        assert_eq!(format.font_size, FontSizeState::Unavailable, "no callback is not Default");
+        assert_eq!(format.apply_state_payload(".uno:FontHeight=12 pt"), Some(("FontHeight", "12 pt")));
+        assert_eq!(format.font_size, FontSizeState::Points(12.0));
+        let _ = format.apply_state_payload(".uno:FontHeight=10.5 pt");
+        assert_eq!(format.font_size, FontSizeState::Points(10.5));
+        let _ = format.apply_state_payload(".uno:CharHeight=11.25");
+        assert_eq!(format.font_size, FontSizeState::Points(11.25));
+        let _ = format.apply_state_payload(".uno:FontHeight=Default");
+        assert_eq!(format.font_size, FontSizeState::Default);
+        let _ = format.apply_state_payload(".uno:FontHeight=");
+        assert_eq!(format.font_size, FontSizeState::Unavailable, "empty callback is not an explicit default");
+        let _ = format.apply_state_payload(".uno:FontHeight=?");
+        assert_eq!(format.font_size, FontSizeState::Mixed);
+        let _ = format.apply_state_payload(".uno:FontHeight=not-a-size");
+        assert_eq!(format.font_size, FontSizeState::Unavailable, "invalid callbacks clear the previous size");
+        let _ = format.apply_state_payload(".uno:FontHeight=3 pt");
+        assert_eq!(format.font_size, FontSizeState::Points(3.0));
+        let _ = format.apply_state_payload(".uno:FontHeight=600 pt");
+        assert_eq!(format.font_size, FontSizeState::Points(600.0));
+        for invalid in ["not-a-size", "NaN", "inf", "-1", "0"] {
+            assert_eq!(FormatState::parse_font_size(invalid), FontSizeState::Unavailable, "invalid size {invalid}");
+        }
+        assert_eq!(format.font_size, FontSizeState::Points(600.0));
+    }
+
+    #[test]
     fn format_state_and_word_count_payload_parsing() {
         let mut format = FormatState::default();
         assert_eq!(format.apply_state_payload(".uno:Bold=true"), Some(("Bold", "true")));
@@ -2142,6 +2198,10 @@ mod tests {
         assert_eq!(format.text_color, "Red");
         let _ = format.apply_state_payload(".uno:CharBackColor=16776960");
         assert_eq!(format.highlight, "Yellow");
+        let _ = format.apply_state_payload(".uno:FontColor=123456");
+        let _ = format.apply_state_payload(".uno:CharBackColor=?");
+        assert_eq!(format.text_color, "Unavailable");
+        assert_eq!(format.highlight, "Unavailable");
         let _ = format.apply_state_payload(".uno:CharBackColor=-1");
         assert_eq!(format.highlight, "None");
         let _ = format.apply_state_payload(".uno:SpacePara15=true");

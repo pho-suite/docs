@@ -35,6 +35,8 @@ use crate::versions;
 /// The root window is the Home/Backstage launcher; each document gets its own viewport.
 pub(crate) struct Workspace {
     windows: WindowList<DocumentWindow>,
+    /// Document hosted in the root Start/editor viewport (single-window Start flow).
+    root_document: Option<WindowId>,
     next_session: u64,
     next_untitled: u64,
     config_override: Option<EngineConfig>,
@@ -74,6 +76,7 @@ impl Workspace {
         };
         Self {
             windows: WindowList::new(),
+            root_document: None,
             next_session: 0,
             next_untitled: 1,
             config_override,
@@ -125,9 +128,12 @@ impl Workspace {
                 });
             }
             for path in event.paths {
-                match self.open_path(&path) {
+                let opened = if self.root_document.is_none() { self.open_path_from_root(&path) } else { self.open_path(&path) };
+                match opened {
                     Ok(id) => {
-                        self.windows.focus(id);
+                        if self.root_document != Some(id) {
+                            self.windows.focus(id);
+                        }
                         self.root_status = Some(i18n::t("Opened a document from another launch").to_owned());
                     }
                     Err(error) => self.root_dialog = Some(open_error_notice(error)),
@@ -148,8 +154,44 @@ impl Workspace {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
         }
         let ctx = ui.ctx().clone();
-        self.show_root(ui);
+        if self.capture_state.is_some() && !self.windows.is_empty() {
+            let state = self.capture_state.take().unwrap_or_default();
+            let target = self.root_document.or_else(|| self.windows.active()).or_else(|| self.windows.ids().next());
+            if let Some(document) = target.and_then(|id| self.windows.get_mut(id)) {
+                apply_capture_state(document, &state);
+            }
+        }
+        if let Some(id) = self.root_document {
+            let menu = self.window_menu();
+            let mut action = None;
+            if let Some(document) = self.windows.get_mut(id) {
+                if std::mem::take(&mut document.activate_once) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
+                let title = document.window_title();
+                if document.last_title.as_deref() != Some(title.as_str()) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+                    document.last_title = Some(title);
+                }
+                action = show_document(document, ui, &menu);
+            }
+            if let Some(action) = action {
+                self.apply_doc_action(&ctx, id, action);
+            }
+        } else {
+            self.show_root(ui);
+        }
         self.show_documents(&ctx);
+        if let Some(notice) = self.root_dialog.clone() {
+            let output = Alert::new(notice.title, notice.body).show(ui);
+            if output.closed.is_some() {
+                self.root_dialog = None;
+            }
+        }
+        if self.root_dialog.is_some() {
+            office::modal_titlebar_overlay(ui.ctx(), None, "root");
+        }
     }
 
     fn startup(&mut self) {
@@ -158,15 +200,22 @@ impl Workspace {
         }
         self.started = true;
         let paths = std::mem::take(&mut self.initial_paths);
+        let paths_empty = paths.is_empty();
         let mut first_error: Option<Notice> = None;
         let mut failures = 0_usize;
         for path in paths {
-            if let Err(error) = self.open_path(&path) {
+            let opened = if self.root_document.is_none() { self.open_path_from_root(&path) } else { self.open_path(&path) };
+            if let Err(error) = opened {
                 failures += 1;
                 if first_error.is_none() {
                     first_error = Some(open_error_notice(error));
                 }
             }
+        }
+        if paths_empty && self.capture_state.as_deref() == Some("start-blank") {
+            // Review-only capture hook: start from the Start window and open Blank in the root viewport.
+            let _ = self.open_template_from_root(None);
+            self.capture_state = None;
         }
         if let Some(mut notice) = first_error {
             if failures > 1 {
@@ -207,15 +256,29 @@ impl Workspace {
     }
 
     fn open_path(&mut self, path: &Path) -> Result<WindowId, EngineError> {
+        self.open_path_with(path, false)
+    }
+
+    fn open_path_with(&mut self, path: &Path, root_hosted: bool) -> Result<WindowId, EngineError> {
         let absolute = absolute_path(path)?;
         let config = self.config_for_open()?;
         let session_id = self.next_session_id();
         let mut document = DocumentWindow::open(config, session_id, &absolute, Arc::clone(&self.prefs), self.file_root.clone())?;
         document.apply_default_preferences();
+        if root_hosted {
+            document.viewport_id = egui::ViewportId::ROOT;
+        }
         let recent_status = self.remember_recent(&absolute);
         let id = self.windows.open(document);
+        if root_hosted {
+            self.root_document = Some(id);
+        }
         self.root_status = recent_status.err();
         Ok(id)
+    }
+
+    fn open_path_from_root(&mut self, path: &Path) -> Result<WindowId, EngineError> {
+        self.open_path_with(path, true)
     }
 
     fn remember_recent(&mut self, path: &Path) -> Result<(), String> {
@@ -247,6 +310,14 @@ impl Workspace {
     }
 
     fn open_template(&mut self, template: Option<&'static str>) -> Result<WindowId, EngineError> {
+        self.open_template_with(template, false)
+    }
+
+    fn open_template_from_root(&mut self, template: Option<&'static str>) -> Result<WindowId, EngineError> {
+        self.open_template_with(template, true)
+    }
+
+    fn open_template_with(&mut self, template: Option<&'static str>, root_hosted: bool) -> Result<WindowId, EngineError> {
         let config = self.config_for_open()?;
         let state = pho_docs_engine::resolve_state_root(&config.state_root)?;
         loop {
@@ -263,7 +334,13 @@ impl Workspace {
                     match DocumentWindow::open_seed(config.clone(), session_id, &seed, serial, Arc::clone(&self.prefs), self.file_root.clone()) {
                         Ok(mut document) => {
                             document.apply_default_preferences();
+                            if root_hosted {
+                                document.viewport_id = egui::ViewportId::ROOT;
+                            }
                             let id = self.windows.open(document);
+                            if root_hosted {
+                                self.root_document = Some(id);
+                            }
                             self.root_status = Some(match template.and_then(template_label) {
                                 Some(name) => i18n::tf("New document: {name}", &[("name", i18n::t(name))]),
                                 None => i18n::t("New blank document").to_owned(),
@@ -291,7 +368,7 @@ impl Workspace {
             });
             return;
         }
-        match self.open_path(Path::new(&trimmed)) {
+        match self.open_path_from_root(Path::new(&trimmed)) {
             Ok(_) => self.path_input.clear(),
             Err(error) => self.root_dialog = Some(open_error_notice(error)),
         }
@@ -305,7 +382,7 @@ impl Workspace {
             });
             return;
         };
-        if let Err(error) = self.open_path(&path) {
+        if let Err(error) = self.open_path_from_root(&path) {
             self.root_dialog = Some(open_error_notice(error));
         }
     }
@@ -622,15 +699,10 @@ impl Workspace {
             self.toggle_pinned(&path);
         }
         if let Some(path) = open_path {
-            match self.open_path(&path) {
-                Ok(id) => {
-                    self.windows.focus(id);
-                    if let Some(document) = self.windows.get(id) {
-                        ui.ctx().send_viewport_cmd_to(document.viewport_id, egui::ViewportCommand::Focus);
-                    }
-                }
-                Err(error) => self.root_dialog = Some(open_error_notice(error)),
+            if let Err(error) = self.open_path_from_root(&path) {
+                self.root_dialog = Some(open_error_notice(error));
             }
+            ui.ctx().request_repaint();
         }
         if let Some(page) = new_page {
             self.backstage_page = page;
@@ -648,7 +720,7 @@ impl Workspace {
             self.open_sample();
         }
         if let Some(template) = open_template {
-            if let Err(error) = self.open_template((template != "blank").then_some(template)) {
+            if let Err(error) = self.open_template_from_root((template != "blank").then_some(template)) {
                 self.root_dialog = Some(open_error_notice(error));
             }
             ui.ctx().request_repaint();
@@ -669,28 +741,14 @@ impl Workspace {
                 }
             }
         }
-        if let Some(notice) = self.root_dialog.clone() {
-            let output = Alert::new(notice.title, notice.body).show(ui);
-            if output.closed.is_some() {
-                self.root_dialog = None;
-            }
-        }
-        if self.root_dialog.is_some() {
-            office::modal_titlebar_overlay(ui.ctx(), None, "root");
-        }
     }
 
     fn show_documents(&mut self, ctx: &egui::Context) {
         let menu = self.window_menu();
         let mut actions: Vec<(WindowId, DocAction)> = Vec::new();
-        let pending_capture = if self.capture_state.is_some() && !self.windows.is_empty() { self.capture_state.take() } else { None };
-        let mut first_window = true;
         for (id, document) in self.windows.iter_mut() {
-            if first_window {
-                first_window = false;
-                if let Some(state) = &pending_capture {
-                    apply_capture_state(document, state);
-                }
+            if self.root_document == Some(id) {
+                continue;
             }
             let title = document.window_title();
             if document.last_title.as_deref() != Some(title.as_str()) {
@@ -762,10 +820,19 @@ impl Workspace {
     }
 
     fn close_window(&mut self, ctx: &egui::Context, id: WindowId) {
+        let root_hosted = self.root_document == Some(id);
         let Some(closed) = self.windows.close(id) else { return };
         let mut document = closed.data;
-        ctx.send_viewport_cmd_to(document.viewport_id, egui::ViewportCommand::Close);
+        if !root_hosted {
+            ctx.send_viewport_cmd_to(document.viewport_id, egui::ViewportCommand::Close);
+        }
         document.close();
+        if root_hosted {
+            self.root_document = None;
+            self.exit_requested = false;
+            self.exit_focus_sent = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title("PHO Docs".to_owned()));
+        }
         if let Some(next) = closed.focus
             && let Some(next_viewport) = self.windows.get(next).map(|document| document.viewport_id)
         {
@@ -1749,16 +1816,17 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                         toolbar = Some(ToolbarAction::ToggleFocusMode);
                     }
                     ui.separator();
-                    let more = ui.menu_button(RichText::new("⋯").size(theme::font::LABEL).color(tokens.text_secondary), |ui| {
+                    let (more, _) = egui::containers::menu::MenuButton::from_button(
+                        egui::Button::new("").min_size(egui::vec2(20.0, 20.0)).frame(false),
+                    )
+                    .ui(ui, |ui| {
                         let state_response = ui.label(RichText::new(state_label).size(theme::font::CAPTION).color(if document.is_dirty() {
                             tokens.accent_text
                         } else {
                             tokens.text_secondary
                         }));
                         state_response.on_hover_text(state_detail);
-                        ui.separator();
-                        let fallback_label = if document.text_fallback { i18n::t("Leave text mode") } else { i18n::t("Text mode") };
-                        if ui.button(fallback_label).clicked() {
+                        if ui.button(text_mode_menu_label(document.text_fallback)).clicked() {
                             if document.text_fallback {
                                 document.leave_text_fallback();
                             } else if let Err(error) = document.load_text_fallback() {
@@ -1777,8 +1845,11 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                             autosave_toggle = true;
                         }
                     });
-                    more.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::t("Local status and controls")));
-                    more.response.on_hover_text(i18n::t("Local status and controls"));
+                    let mut icon_ui = ui.new_child(egui::UiBuilder::new().max_rect(more.rect));
+                    icon_ui.set_clip_rect(more.rect.intersect(ui.clip_rect()));
+                    let _ = Icon::new(icons::spec(UiIcon::More)).show(&mut icon_ui);
+                    more.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::t("Local status and controls")));
+                    more.on_hover_text(i18n::t("Local status and controls"));
                 });
             });
         });
@@ -2376,7 +2447,8 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
                 );
                 ui.add_space(theme::spacing::MD);
                 if icon_text_button(ui, i18n::t("Generate PDF preview"), UiIcon::PrintPreview, Variant::PRIMARY) {
-                    let preview = document.state_area_root().join(format!("print-preview-{}.pdf", document.session_id));
+                    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_nanos());
+                    let preview = document.state_area_root().join(format!("print-preview-{}-{nanos}.pdf", document.session_id));
                     if let Err(error) = document.generate_print_preview(&preview) {
                         document.handle_error(error);
                     }
@@ -3022,23 +3094,33 @@ fn render_backstage_path(document: &mut DocumentWindow, page: BackstagePage, ui:
     if let Some(mut panel) = panel {
         let mut submit = false;
         let mut cancel = false;
-        ui.label(RichText::new(i18n::t("Absolute destination path")).color(tokens.text_secondary));
-        ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut panel.text).desired_width(520.0).hint_text(hint));
-            if button(ui, submit_label, Variant::PRIMARY) {
-                submit = true;
-            }
-            if button(ui, i18n::t("Cancel"), Variant::GHOST) {
-                cancel = true;
-            }
-        });
+        if panel.overwrite.is_some() {
+            ui.label(i18n::t("This file already exists. Replace it?"));
+            ui.label(panel.text.trim());
+            ui.horizontal(|ui| {
+                cancel = button(ui, i18n::t("Cancel"), Variant::GHOST);
+                submit = button(ui, i18n::t("Replace file"), Variant::PRIMARY);
+            });
+        } else {
+            ui.label(RichText::new(i18n::t("Absolute destination path")).color(tokens.text_secondary));
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut panel.text).desired_width(520.0).hint_text(hint));
+                submit = button(ui, submit_label, Variant::PRIMARY);
+                cancel = button(ui, i18n::t("Cancel"), Variant::GHOST);
+            });
+        }
         if cancel {
             document.leave_backstage();
         } else if submit {
             let path = PathBuf::from(panel.text.trim());
-            let result = if is_save_as { document.save_as(&path).map(|_| ()) } else { document.export_pdf(&path).map(|_| ()) };
+            let confirmed = panel.overwrite.take();
+            let result = if is_save_as { document.save_as(&path, confirmed.as_deref()) } else { document.export_pdf(&path, confirmed.as_deref()) };
             match result {
-                Ok(()) => document.leave_backstage(),
+                Ok(_) => document.leave_backstage(),
+                Err(EngineError::OverwriteRequired(overwrite)) => {
+                    panel.overwrite = Some(overwrite);
+                    document.action_panel = Some(panel);
+                }
                 Err(error) => {
                     document.action_panel = Some(panel);
                     document.handle_error(error);
@@ -3192,8 +3274,9 @@ fn show_font_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAct
     if !document.font_dialog {
         return None;
     }
-    let tokens = theme::tokens(ui);
+    let tokens = theme::dialog_tokens();
     let font_name = document.format.font_name;
+    let font_size = document.format.font_size;
     let bold = document.format.bold;
     let italic = document.format.italic;
     let underline = document.format.underline;
@@ -3263,9 +3346,16 @@ fn show_font_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAct
                 ui.set_width(120.0);
                 ui.label(RichText::new(i18n::t("Size:")).strong().color(tokens.text_primary));
                 ui.add_space(theme::spacing::XS);
+                let size_value = match font_size {
+                    crate::document::FontSizeState::Points(value) => format!("{} pt", font_size_text(crate::document::FontSizeState::Points(value))),
+                    crate::document::FontSizeState::Default => i18n::t("Default").to_owned(),
+                    crate::document::FontSizeState::Mixed => i18n::t("Mixed").to_owned(),
+                    crate::document::FontSizeState::Unavailable => "—".to_owned(),
+                };
+                let disabled_size = format!("{size_value} ({})", i18n::t("Grow/Shrink only"));
                 let size_blocked = ui.add_enabled(
                     false,
-                    egui::Button::new(RichText::new(i18n::t("12 pt (Grow/Shrink only)")).size(theme::font::LABEL).color(tokens.text_secondary))
+                    egui::Button::new(RichText::new(disabled_size).size(theme::font::LABEL).color(tokens.text_secondary))
                         .min_size(egui::vec2(110.0, 24.0)),
                 );
                 let _ = office::disabled_tip(
@@ -3386,7 +3476,7 @@ fn show_paragraph_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<D
     if !document.paragraph_dialog {
         return None;
     }
-    let tokens = theme::tokens(ui);
+    let tokens = theme::dialog_tokens();
     let alignment = document.format.alignment;
     let line_spacing = document.format.line_spacing;
     let mut open = true;
@@ -3592,9 +3682,9 @@ fn show_options_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<Doc
     let mut error = document.options_error.clone();
     let mut open = true;
     let selected = OptionsPage::ALL.iter().position(|entry| *entry == page).unwrap_or(0);
-    let nav: Vec<(&'static str, bool, &'static str)> = OptionsPage::ALL
+    let nav: Vec<(&'static str, bool, &'static str, UiIcon)> = OptionsPage::ALL
         .iter()
-        .map(|entry| (entry.label(), entry.disabled_reason().is_none(), entry.disabled_reason().unwrap_or(entry.label())))
+        .map(|entry| (entry.label(), entry.disabled_reason().is_none(), entry.disabled_reason().unwrap_or(entry.label()), options_icon(*entry)))
         .collect();
     let mut pending_page = selected;
     let draft = document.options_draft.clone().unwrap_or_else(|| prefs.lock().unwrap_or_else(|poison| poison.into_inner()).clone());
@@ -3651,7 +3741,7 @@ fn show_replace_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<Doc
     if !document.replace_dialog {
         return None;
     }
-    let tokens = theme::tokens(ui);
+    let tokens = theme::dialog_tokens();
     let mut open = true;
     let mut close = false;
     let mut action: Option<FindAction> = None;
@@ -3668,12 +3758,11 @@ fn show_replace_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<Doc
                 [egui::pos2(rect.left() + 4.0, rect.bottom() - 1.0), egui::pos2(rect.right() - 4.0, rect.bottom() - 1.0)],
                 egui::Stroke::new(2.0, tokens.accent),
             );
-            let goto = ui.add_enabled(
-                false,
-                egui::Button::new(RichText::new(i18n::t("Go To")).size(theme::font::LABEL).color(tokens.text_secondary)).frame(false),
-            );
+            let goto = ui.add_enabled_ui(false, |ui| {
+                Button::new(i18n::t("Go To")).icon(icons::spec(UiIcon::GoToPage)).variant(Variant::GHOST).size(ControlSize::Sm).show(ui)
+            });
             let _ = office::disabled_tip(
-                goto,
+                goto.response,
                 i18n::t("Go To is unavailable: pinned LibreOfficeKit's GoToPage command had no non-interactive document effect."),
             );
         });
@@ -3702,25 +3791,32 @@ fn show_replace_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<Doc
         }
         ui.add_space(theme::spacing::MD);
         ui.horizontal(|ui| {
-            let more = ui.add_enabled(
-                false,
-                egui::Button::new(RichText::new(i18n::t("More >>")).size(theme::font::LABEL).color(tokens.text_secondary)).frame(false),
-            );
+            let more = ui.add_enabled_ui(false, |ui| {
+                Button::new(i18n::t("More >>")).icon(icons::spec(UiIcon::More)).variant(Variant::GHOST).size(ControlSize::Sm).show(ui)
+            });
             let _ = office::disabled_tip(
-                more,
+                more.response,
                 i18n::t("Advanced search options (match case, whole words, wildcards) are not available in this prototype."),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if Button::new(i18n::t("Cancel")).variant(Variant::GHOST).size(ControlSize::Sm).show(ui).clicked() {
+                if Button::new(i18n::t("Cancel")).icon(icons::spec(UiIcon::Close)).variant(Variant::GHOST).size(ControlSize::Sm).show(ui).clicked() {
                     close = true;
                 }
-                if Button::new(i18n::t("Find Next")).variant(Variant::GHOST).size(ControlSize::Sm).show(ui).clicked() {
+                if Button::new(i18n::t("Find Next")).icon(icons::spec(UiIcon::Find)).variant(Variant::GHOST).size(ControlSize::Sm).show(ui).clicked()
+                {
                     action = Some(FindAction::Next);
                 }
-                if Button::new(i18n::t("Replace All")).variant(Variant::GHOST).size(ControlSize::Sm).show(ui).clicked() {
+                if Button::new(i18n::t("Replace All"))
+                    .icon(icons::spec(UiIcon::Replace))
+                    .variant(Variant::GHOST)
+                    .size(ControlSize::Sm)
+                    .show(ui)
+                    .clicked()
+                {
                     action = Some(FindAction::ReplaceAll);
                 }
-                if Button::new(i18n::t("Replace")).variant(Variant::GHOST).size(ControlSize::Sm).show(ui).clicked() {
+                if Button::new(i18n::t("Replace")).icon(icons::spec(UiIcon::Replace)).variant(Variant::GHOST).size(ControlSize::Sm).show(ui).clicked()
+                {
                     action = Some(FindAction::Replace);
                 }
             });
@@ -4156,7 +4252,7 @@ fn is_combo_command(id: CommandId) -> bool {
 
 fn combo_width(id: CommandId) -> f32 {
     match id {
-        CommandId::FontFamily => 102.0,
+        CommandId::FontFamily => 100.0,
         CommandId::ParagraphStyle => 96.0,
         CommandId::FontColor | CommandId::Highlight => 70.0,
         CommandId::LineSpacing => 86.0,
@@ -4187,33 +4283,47 @@ fn render_combo_control(document: &DocumentWindow, ui: &mut Ui, id: CommandId, a
             });
             let _ = office::tip(response.response, enabled, &tooltip);
         }
-        CommandId::FontColor => {
+        CommandId::FontColor | CommandId::Highlight => {
+            let is_color = id == CommandId::FontColor;
+            let (current, values, icon) = if is_color {
+                (document.format.text_color, &TEXT_COLORS[..], UiIcon::FontColor)
+            } else {
+                (document.format.highlight, &HIGHLIGHTS[..], UiIcon::Highlight)
+            };
+            let current_value = values.iter().find(|(label, _)| *label == current).map(|(_, value)| *value).unwrap_or(-1);
+            let tokens = theme::tokens(ui);
             let response = ui.add_enabled_ui(enabled, |ui| {
-                egui::ComboBox::from_id_salt(("pho-docs-text-color", &document.session_id))
-                    .width(width)
-                    .selected_text(selected(i18n::t(document.format.text_color)))
-                    .show_ui(ui, |ui| {
-                        for (label, value) in TEXT_COLORS {
-                            if ui.selectable_label(document.format.text_color == label, i18n::t(label)).clicked() {
-                                *action = Some(ToolbarAction::FontColor(label, value));
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    let icon_response = Icon::new(icons::spec(icon)).show(ui);
+                    let rect = icon_response.rect;
+                    let swatch = if current_value < 0 { tokens.sunken } else { theme::palette_color(current_value) };
+                    ui.painter().rect_filled(
+                        egui::Rect::from_min_size(egui::pos2(rect.left() + 2.0, rect.bottom() - 3.5), egui::vec2((rect.width() - 4.0).max(2.0), 2.5)),
+                        1.0,
+                        swatch,
+                    );
+                    let salt = if is_color { "pho-docs-text-color" } else { "pho-docs-highlight" };
+                    egui::ComboBox::from_id_salt((salt, &document.session_id))
+                        .width(18.0)
+                        .selected_text("")
+                        .show_ui(ui, |ui| {
+                            for &(label, value) in values {
+                                if ui.selectable_label(current == label, i18n::t(label)).clicked() {
+                                    *action =
+                                        Some(if is_color { ToolbarAction::FontColor(label, value) } else { ToolbarAction::Highlight(label, value) });
+                                }
                             }
-                        }
-                    });
+                        })
+                        .response
+                })
+                .inner
             });
-            let _ = office::tip(response.response, enabled, &tooltip);
-        }
-        CommandId::Highlight => {
-            let response = ui.add_enabled_ui(enabled, |ui| {
-                egui::ComboBox::from_id_salt(("pho-docs-highlight", &document.session_id))
-                    .width(width)
-                    .selected_text(selected(i18n::t(document.format.highlight)))
-                    .show_ui(ui, |ui| {
-                        for (label, value) in HIGHLIGHTS {
-                            if ui.selectable_label(document.format.highlight == label, i18n::t(label)).clicked() {
-                                *action = Some(ToolbarAction::Highlight(label, value));
-                            }
-                        }
-                    });
+            let field = if is_color { i18n::t("Font color") } else { i18n::t("Highlight color") };
+            response.inner.widget_info(|| {
+                let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, field);
+                info.current_text_value = Some(i18n::t(current).to_owned());
+                info
             });
             let _ = office::tip(response.response, enabled, &tooltip);
         }
@@ -4263,7 +4373,7 @@ fn render_compact_command(document: &DocumentWindow, ui: &mut Ui, id: CommandId,
     let active = command_active(document, id);
     let label = i18n::t(command_spec(id).label);
     let icon = icons::for_command_active(id, active);
-    let shown = ui.add_enabled_ui(enabled, |ui| IconButton::new(icons::spec(icon)).label(label).size(ControlSize::Sm).selected(active).show(ui));
+    let shown = ui.add_enabled_ui(enabled, |ui| IconButton::new(icons::spec(icon)).label(label).size(ControlSize::Md).selected(active).show(ui));
     let _ = office::tip(shown.response, enabled, &tooltip);
     if shown.inner.clicked()
         && enabled
@@ -4297,7 +4407,7 @@ fn render_stacked_command(document: &DocumentWindow, ui: &mut Ui, id: CommandId,
 fn render_disabled_placeholder(ui: &mut Ui, label: &'static str, icon: UiIcon, tooltip: &str) {
     let tokens = theme::tokens(ui);
     let shown = ui.add_enabled_ui(false, |ui| {
-        Button::new(i18n::t(label)).icon(icons::spec(icon)).variant(Variant::GHOST).size(ControlSize::Sm).arrangement(Arrangement::Stacked).show(ui)
+        Button::new(i18n::t(label)).icon(icons::spec(icon)).variant(Variant::GHOST).size(ControlSize::Md).arrangement(Arrangement::Stacked).show(ui)
     });
     let _ = office::disabled_tip(shown.response, tooltip);
     let _ = tokens;
@@ -4312,7 +4422,7 @@ fn render_horizontal_command(document: &DocumentWindow, ui: &mut Ui, id: Command
     let label = i18n::t(command_spec(id).label);
     let icon = icons::for_command_active(id, active);
     let variant = if active { Variant::PRIMARY } else { Variant::GHOST };
-    let shown = ui.add_enabled_ui(enabled, |ui| Button::new(label).icon(icons::spec(icon)).variant(variant).size(ControlSize::Sm).show(ui));
+    let shown = ui.add_enabled_ui(enabled, |ui| Button::new(label).icon(icons::spec(icon)).variant(variant).size(ControlSize::Md).show(ui));
     let _ = office::tip(shown.response, enabled, &tooltip);
     if shown.inner.clicked()
         && enabled
@@ -4328,12 +4438,12 @@ fn render_style_gallery(document: &DocumentWindow, ui: &mut Ui, action: &mut Opt
     let style_enabled = matches!(command_availability(CommandId::ParagraphStyle, state), Availability::Enabled);
     let no_spacing_reason = i18n::t("The No Spacing paragraph style is not available in the pinned LibreOfficeKit style set.");
     let entries: [(&'static str, Option<ParagraphStyle>, f32, f32); 6] = [
-        ("Normal", Some(ParagraphStyle::Normal), theme::font::LABEL, 92.0),
-        ("No Spacing", None, theme::font::LABEL, 82.0),
-        ("Heading 1", Some(ParagraphStyle::Heading1), theme::font::TITLE, 90.0),
-        ("Heading 2", Some(ParagraphStyle::Heading2), theme::font::TITLE, 90.0),
-        ("Title", Some(ParagraphStyle::Title), theme::font::HEADING, 76.0),
-        ("Subtitle", Some(ParagraphStyle::Subtitle), theme::font::TITLE, 82.0),
+        ("Normal", Some(ParagraphStyle::Normal), theme::font::LABEL, 88.0),
+        ("No Spacing", None, theme::font::LABEL, 78.0),
+        ("Heading 1", Some(ParagraphStyle::Heading1), theme::font::TITLE, 86.0),
+        ("Heading 2", Some(ParagraphStyle::Heading2), theme::font::TITLE, 86.0),
+        ("Title", Some(ParagraphStyle::Title), theme::font::HEADING, 72.0),
+        ("Subtitle", Some(ParagraphStyle::Subtitle), theme::font::TITLE, 78.0),
     ];
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
@@ -4409,22 +4519,56 @@ fn render_clipboard_group(document: &DocumentWindow, ui: &mut Ui, group: &crate:
     });
 }
 
+fn font_size_text(size: crate::document::FontSizeState) -> String {
+    match size {
+        crate::document::FontSizeState::Points(size) => {
+            let value = format!("{size:.2}");
+            value.trim_end_matches('0').trim_end_matches('.').to_owned()
+        }
+        crate::document::FontSizeState::Default => i18n::t("Default").to_owned(),
+        crate::document::FontSizeState::Mixed | crate::document::FontSizeState::Unavailable => "—".to_owned(),
+    }
+}
+
+fn font_size_accessible(size: crate::document::FontSizeState) -> String {
+    match size {
+        crate::document::FontSizeState::Points(value) => {
+            let value = font_size_text(crate::document::FontSizeState::Points(value));
+            format!("{value} pt")
+        }
+        crate::document::FontSizeState::Default => i18n::t("Default").to_owned(),
+        crate::document::FontSizeState::Mixed => i18n::t("Mixed").to_owned(),
+        crate::document::FontSizeState::Unavailable => i18n::t("Unavailable").to_owned(),
+    }
+}
+
+fn text_mode_menu_label(in_text_mode: bool) -> &'static str {
+    if in_text_mode { i18n::t("Leave text mode") } else { i18n::t("Enter text mode") }
+}
+
 fn render_font_size_combo(document: &DocumentWindow, ui: &mut Ui) {
     let state = CommandState::for_document(document);
     let enabled = matches!(command_availability(CommandId::FontSize, state), Availability::Enabled);
     let tooltip = command_tooltip(CommandId::FontSize, state);
+    let font_size = document.format.font_size;
     let shown = ui.add_enabled_ui(enabled, |ui| {
         egui::ComboBox::from_id_salt(("pho-docs-font-size", &document.session_id))
-            .width(46.0)
-            .selected_text(RichText::new("—").size(theme::font::LABEL))
-            .show_ui(ui, |_ui| {});
+            .width(58.0)
+            .selected_text(RichText::new(font_size_text(font_size)).size(theme::font::LABEL))
+            .show_ui(ui, |_ui| {})
+            .response
     });
-    shown.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, i18n::t("Font size")));
+    shown.inner.widget_info(|| {
+        let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, i18n::t("Font size"));
+        info.current_text_value = Some(font_size_accessible(font_size));
+        info
+    });
     let _ = office::tip(shown.response, enabled, &tooltip);
 }
 
 fn font_group_rows(commands: &[CommandId]) -> (Vec<CommandId>, Vec<CommandId>) {
-    let row1_ids = [CommandId::FontFamily, CommandId::FontSize, CommandId::GrowFont, CommandId::ShrinkFont];
+    let row1_ids =
+        [CommandId::FontFamily, CommandId::FontSize, CommandId::GrowFont, CommandId::ShrinkFont, CommandId::ChangeCase, CommandId::ClearFormatting];
     let mut row1 = Vec::new();
     let mut row2 = Vec::new();
     for id in commands.iter().copied().filter(|id| *id != CommandId::FontDialog) {
@@ -4581,9 +4725,9 @@ fn render_home_extra_groups(ui: &mut Ui) {
         ("Add-ins", "Add-ins", UiIcon::AddIns, "Add-ins are disabled in this local-first v1 prototype."),
     ];
     for (group, label, icon, reason) in definitions {
-        ui.add_space(2.0);
+        ui.add_space(1.0);
         ui.separator();
-        ui.add_space(2.0);
+        ui.add_space(1.0);
         office::ribbon_group(ui, tokens, i18n::t(group), |ui| {
             render_disabled_placeholder(ui, label, icon, i18n::t(reason));
         });
@@ -4616,9 +4760,9 @@ fn render_ribbon(
                                 ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
                                 for (index, group) in ribbon_groups(tab).enumerate() {
                                     if index > 0 {
-                                        ui.add_space(2.0);
+                                        ui.add_space(1.0);
                                         ui.separator();
-                                        ui.add_space(2.0);
+                                        ui.add_space(1.0);
                                     }
                                     render_ribbon_group(document, ui, group, action);
                                 }
@@ -5196,13 +5340,13 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction
         response.context_menu(|ui| {
             ui.label(RichText::new(i18n::t("Clipboard")).size(theme::font::CAPTION).strong().color(theme::tokens(ui).text_secondary));
             if !read_only {
-                if button(ui, i18n::t("Cut"), Variant::GHOST) {
+                if icon_text_button(ui, i18n::t("Cut"), UiIcon::Cut, Variant::GHOST) {
                     menu_action = Some(ToolbarAction::Cut);
                 }
-                if button(ui, i18n::t("Copy"), Variant::GHOST) {
+                if icon_text_button(ui, i18n::t("Copy"), UiIcon::Copy, Variant::GHOST) {
                     menu_action = Some(ToolbarAction::Copy);
                 }
-                if button(ui, i18n::t("Paste"), Variant::GHOST) {
+                if icon_text_button(ui, i18n::t("Paste"), UiIcon::Paste, Variant::GHOST) {
                     menu_action = Some(ToolbarAction::Paste);
                 }
                 ui.menu_button(i18n::t("Paste options"), |ui| {
@@ -5218,7 +5362,7 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction
             } else if button(ui, i18n::t("Copy"), Variant::GHOST) {
                 menu_action = Some(ToolbarAction::Copy);
             }
-            if button(ui, i18n::t("Select All"), Variant::GHOST) {
+            if icon_text_button(ui, i18n::t("Select All"), UiIcon::SelectAll, Variant::GHOST) {
                 menu_action = Some(ToolbarAction::SelectAll);
             }
         });
@@ -5533,8 +5677,57 @@ fn show_unsaved_dialog(document: &DocumentWindow, ui: &mut Ui) -> CloseReply {
     }
 }
 
+fn button_icon(label: &str) -> Option<UiIcon> {
+    let is = |key: &'static str| label == i18n::t(key);
+    if is("Close") || is("Cancel") || is("Remove") {
+        Some(UiIcon::Close)
+    } else if is("OK") || is("Insert") || is("Keep draft") {
+        Some(UiIcon::Check)
+    } else if is("Save") {
+        Some(UiIcon::Save)
+    } else if is("Save As") {
+        Some(UiIcon::SaveAs)
+    } else if is("Open") || is("Open sample") {
+        Some(UiIcon::Open)
+    } else if is("Cut") {
+        Some(UiIcon::Cut)
+    } else if is("Copy") {
+        Some(UiIcon::Copy)
+    } else if is("Paste") || is("Keep Text Only") || is("Keep Source Formatting") {
+        Some(UiIcon::Paste)
+    } else if is("Select All") {
+        Some(UiIcon::SelectAll)
+    } else if is("Refresh") || is("Reset Quick Access Toolbar") || is("Restore as copy") {
+        Some(UiIcon::Refresh)
+    } else if is("Add") {
+        Some(UiIcon::NewBlank)
+    } else if is("Create snapshot of saved file") {
+        Some(UiIcon::SaveAs)
+    } else if is("Previous") {
+        Some(UiIcon::Back)
+    } else if is("Next") {
+        Some(UiIcon::Next)
+    } else if is("Find Next") {
+        Some(UiIcon::Find)
+    } else if is("Replace") || is("Replace All") {
+        Some(UiIcon::Replace)
+    } else if is("Restore") {
+        Some(UiIcon::Refresh)
+    } else if is("Discard") {
+        Some(UiIcon::DiscardDraft)
+    } else if is("Leave text mode") || is("Text mode") {
+        Some(UiIcon::DraftView)
+    } else {
+        None
+    }
+}
+
 fn button(ui: &mut Ui, label: &str, variant: Variant) -> bool {
-    Button::new(label.to_owned()).variant(variant).size(ControlSize::Sm).show(ui).clicked()
+    let mut control = Button::new(label.to_owned()).variant(variant).size(ControlSize::Sm);
+    if let Some(icon) = button_icon(label) {
+        control = control.icon(icons::spec(icon));
+    }
+    control.show(ui).clicked()
 }
 
 fn icon_text_button(ui: &mut Ui, label: &str, icon: UiIcon, variant: Variant) -> bool {
@@ -6312,11 +6505,11 @@ mod tests {
             let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
             document.insert_text("hello").unwrap_or_else(|error| panic!("edit: {error}"));
             assert!(document.is_dirty());
-            assert!(matches!(document.save_as(&second_seed), Err(EngineError::UnsafePath(_))), "cannot overwrite another window's seed");
-            assert!(matches!(document.save_as(&seed), Err(EngineError::UnsafePath(_))), "cannot Save As onto the seed itself");
+            assert!(matches!(document.save_as(&second_seed, None), Err(EngineError::UnsafePath(_))), "cannot overwrite another window's seed");
+            assert!(matches!(document.save_as(&seed, None), Err(EngineError::UnsafePath(_))), "cannot Save As onto the seed itself");
             assert_eq!(fs::read(&second_seed).unwrap_or_default(), second_before);
             assert!(seed.exists() && second_seed.exists());
-            document.save_as(&destination).unwrap_or_else(|error| panic!("save as: {error}"));
+            document.save_as(&destination, None).unwrap_or_else(|error| panic!("save as: {error}"));
             assert!(!document.is_untitled());
             assert_eq!(document.name, "saved-new.odt");
             assert_eq!(document.destination_display(), destination.to_string_lossy());
@@ -7367,13 +7560,34 @@ mod tests {
     }
 
     #[test]
+    fn text_mode_menu_action_uses_enter_or_leave_label_without_duplicate_wording() {
+        assert_eq!(text_mode_menu_label(false), "Enter text mode");
+        assert_eq!(text_mode_menu_label(true), "Leave text mode");
+        assert_ne!(text_mode_menu_label(false), i18n::t("Text mode"));
+    }
+
+    #[test]
+    fn font_size_combo_text_preserves_points_and_never_calls_unknown_default() {
+        assert_eq!(font_size_text(crate::document::FontSizeState::Points(10.5)), "10.5");
+        assert_eq!(font_size_text(crate::document::FontSizeState::Points(12.0)), "12");
+        assert_eq!(font_size_text(crate::document::FontSizeState::Default), i18n::t("Default"));
+        assert_eq!(font_size_text(crate::document::FontSizeState::Mixed), "—");
+        assert_eq!(font_size_text(crate::document::FontSizeState::Unavailable), "—");
+        assert!(font_size_accessible(crate::document::FontSizeState::Unavailable).contains(i18n::t("Unavailable")));
+    }
+
+    #[test]
     fn font_group_rows_follow_registry_and_active_toggles_cover_bullets() {
         let group = crate::commands::ribbon_groups(RibbonTab::Home).find(|group| group.label == "Font").unwrap_or_else(|| panic!("Font group"));
         let (row1, row2) = font_group_rows(group.commands);
-        let rendered: Vec<CommandId> = row1.into_iter().chain(row2).collect();
-        let expected: Vec<CommandId> = group.commands.iter().copied().filter(|id| *id != CommandId::FontDialog).collect();
-        assert_eq!(rendered, expected, "Font group must render every registry command except the launcher");
-        assert!(rendered.contains(&CommandId::FontFamily) && rendered.contains(&CommandId::FontSize));
+        let rendered: Vec<CommandId> = row1.iter().copied().chain(row2.iter().copied()).collect();
+        let mut expected: Vec<CommandId> = group.commands.iter().copied().filter(|id| *id != CommandId::FontDialog).collect();
+        let mut actual = rendered.clone();
+        expected.sort_by_key(|id| format!("{id:?}"));
+        actual.sort_by_key(|id| format!("{id:?}"));
+        assert_eq!(actual, expected, "Font group must render each registry command exactly once, except the launcher");
+        assert!(row1.contains(&CommandId::FontFamily) && row1.contains(&CommandId::FontSize));
+        assert!(row1.contains(&CommandId::ChangeCase) && row1.contains(&CommandId::ClearFormatting));
         assert!(rendered.windows(2).any(|pair| pair == [CommandId::Highlight, CommandId::FontColor]));
 
         let dir = TestDir::new("active-toggle");
@@ -7390,5 +7604,33 @@ mod tests {
         assert!(!command_active(document, CommandId::Numbering), "Numbering is add-only in pinned LOK, not a toggle");
         assert_eq!(icons::for_command_active(CommandId::Bullet, true), UiIcon::Bullet);
         assert_eq!(icons::for_command_active(CommandId::Numbering, true), UiIcon::Numbering);
+    }
+
+    #[test]
+    fn start_open_uses_root_viewport_without_extra_window() {
+        let dir = TestDir::new("single-window-start");
+        let mut workspace = Workspace::new(None, Some(dir.config()));
+        let ctx = egui::Context::default();
+        let id = workspace.open_template_from_root(None).unwrap_or_else(|error| panic!("blank: {error}"));
+        assert_eq!(workspace.root_document, Some(id));
+        assert_eq!(workspace.windows.len(), 1, "Start Blank must not open an extra window");
+        let document = workspace.windows.get(id).unwrap_or_else(|| panic!("root document"));
+        assert_eq!(document.viewport_id, egui::ViewportId::ROOT);
+        assert!(document.untitled_seed.is_some());
+        workspace.close_window(&ctx, id);
+        assert_eq!(workspace.root_document, None);
+        assert_eq!(workspace.windows.len(), 0, "closing root document returns to Start");
+
+        let path = dir.user_doc("root-open.odt", source_bytes());
+        let id = workspace.open_path_from_root(&path).unwrap_or_else(|error| panic!("open root: {error}"));
+        assert_eq!(workspace.root_document, Some(id));
+        assert_eq!(workspace.windows.len(), 1);
+        assert_eq!(workspace.windows.get(id).unwrap_or_else(|| panic!("document")).viewport_id, egui::ViewportId::ROOT);
+
+        // Startup with a CLI/initial path hosts the first document in the root viewport too.
+        let mut startup = Workspace::new_with_paths(vec![path.clone()], Some(dir.config()));
+        startup.startup();
+        assert_eq!(startup.root_document.map(|id| startup.windows.get(id).map(|doc| doc.viewport_id)), Some(Some(egui::ViewportId::ROOT)));
+        assert_eq!(startup.windows.len(), 1);
     }
 }
