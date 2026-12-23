@@ -402,7 +402,6 @@
 	Designer	Trình thiết kế
 	Start Mail Merge	Bắt đầu trộn thư
 	Drawing	Vẽ
-	12 pt (Grow/Shrink only)	12 pt (chỉ Tăng/Giảm cỡ chữ)
 	Absolute font sizes are unavailable with pinned LibreOfficeKit; use Grow Font and Shrink Font.	Cỡ chữ tuyệt đối không khả dụng với LibreOfficeKit được ghim; dùng Tăng cỡ chữ và Giảm cỡ chữ.
 	Absolute left/right and first-line indent fields are unavailable with pinned LibreOfficeKit; use the supported indent actions:	Không có trường thụt lề trái/phải và thụt dòng đầu tuyệt đối với LibreOfficeKit được ghim; dùng các lệnh thụt lề được hỗ trợ:
 	Accessibility checker is unavailable in this prototype.	Trình kiểm tra trợ năng không khả dụng trong bản thử nghiệm này.
@@ -557,3 +556,4 @@
 	Font color	Màu chữ
 	Mixed	Hỗn hợp
 	Enter text mode	Vào chế độ văn bản
+	Grow/Shrink only	Chỉ Tăng/Giảm cỡ

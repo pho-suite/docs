@@ -263,7 +263,42 @@ impl Tokens {
 
 pub(crate) fn tokens(ui: &Ui) -> Tokens {
     let state = stored_state(ui.ctx());
-    Tokens::from_theme(state.choice, state.never_change_page_color, ui.visuals().dark_mode)
+    if ui.ctx().data(|data| data.get_temp::<bool>(dialog_theme_id()).unwrap_or(false)) {
+        dialog_tokens()
+    } else {
+        Tokens::from_theme(state.choice, state.never_change_page_color, ui.visuals().dark_mode)
+    }
+}
+
+fn dialog_theme_id() -> egui::Id {
+    egui::Id::unique("pho-docs-word-dialog-theme")
+}
+
+pub(crate) fn begin_dialog_theme(ctx: &egui::Context) -> Option<bool> {
+    let id = dialog_theme_id();
+    let previous = ctx.data(|data| data.get_temp::<bool>(id));
+    ctx.data_mut(|data| data.insert_temp(id, true));
+    previous
+}
+
+pub(crate) fn end_dialog_theme(ctx: &egui::Context, previous: Option<bool>) {
+    let id = dialog_theme_id();
+    ctx.data_mut(|data| {
+        if let Some(previous) = previous {
+            data.insert_temp(id, previous);
+        } else {
+            data.remove::<bool>(id);
+        }
+    });
+}
+
+pub(crate) fn dialog_tokens() -> Tokens {
+    Tokens::from_theme(ThemeChoice::White, true, false)
+}
+
+/// Craft-ui theme used by native-style modal surfaces regardless of the editor's dark mode.
+pub(crate) fn dialog_theme() -> Arc<ThemeDef> {
+    Arc::clone(built_def(ThemeChoice::White))
 }
 
 /// Tint that leaves bridge-rendered tile pixels unmodified (page recolor transforms tiles explicitly).
@@ -467,6 +502,23 @@ mod tests {
         let (la, lb) = (luminance(a), luminance(b));
         let (high, low) = if la > lb { (la, lb) } else { (lb, la) };
         (high + 0.05) / (low + 0.05)
+    }
+
+    #[test]
+    fn modal_scope_uses_white_tokens_inside_dark_shell_and_restores_afterward() {
+        let ctx = egui::Context::default();
+        apply_preference(&ctx, Some("black"), true);
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0))), ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| {
+            let before = tokens(ui);
+            assert_eq!(before.text_primary, BLACK.text_primary);
+            let previous = begin_dialog_theme(ui.ctx());
+            assert_eq!(tokens(ui).text_primary, WHITE.text_primary);
+            assert_eq!(tokens(ui).frame, WHITE.frame);
+            end_dialog_theme(ui.ctx(), previous);
+            assert_eq!(tokens(ui).text_primary, before.text_primary);
+        });
+        output.textures_delta.clear();
     }
 
     #[test]

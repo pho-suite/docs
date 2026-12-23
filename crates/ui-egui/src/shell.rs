@@ -3260,8 +3260,9 @@ fn show_font_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAct
     if !document.font_dialog {
         return None;
     }
-    let tokens = theme::tokens(ui);
+    let tokens = theme::dialog_tokens();
     let font_name = document.format.font_name;
+    let font_size = document.format.font_size;
     let bold = document.format.bold;
     let italic = document.format.italic;
     let underline = document.format.underline;
@@ -3331,9 +3332,16 @@ fn show_font_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAct
                 ui.set_width(120.0);
                 ui.label(RichText::new(i18n::t("Size:")).strong().color(tokens.text_primary));
                 ui.add_space(theme::spacing::XS);
+                let size_value = match font_size {
+                    crate::document::FontSizeState::Points(value) => format!("{} pt", font_size_text(crate::document::FontSizeState::Points(value))),
+                    crate::document::FontSizeState::Default => i18n::t("Default").to_owned(),
+                    crate::document::FontSizeState::Mixed => i18n::t("Mixed").to_owned(),
+                    crate::document::FontSizeState::Unavailable => "—".to_owned(),
+                };
+                let disabled_size = format!("{size_value} ({})", i18n::t("Grow/Shrink only"));
                 let size_blocked = ui.add_enabled(
                     false,
-                    egui::Button::new(RichText::new(i18n::t("12 pt (Grow/Shrink only)")).size(theme::font::LABEL).color(tokens.text_secondary))
+                    egui::Button::new(RichText::new(disabled_size).size(theme::font::LABEL).color(tokens.text_secondary))
                         .min_size(egui::vec2(110.0, 24.0)),
                 );
                 let _ = office::disabled_tip(
@@ -3454,7 +3462,7 @@ fn show_paragraph_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<D
     if !document.paragraph_dialog {
         return None;
     }
-    let tokens = theme::tokens(ui);
+    let tokens = theme::dialog_tokens();
     let alignment = document.format.alignment;
     let line_spacing = document.format.line_spacing;
     let mut open = true;
@@ -3719,7 +3727,7 @@ fn show_replace_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<Doc
     if !document.replace_dialog {
         return None;
     }
-    let tokens = theme::tokens(ui);
+    let tokens = theme::dialog_tokens();
     let mut open = true;
     let mut close = false;
     let mut action: Option<FindAction> = None;

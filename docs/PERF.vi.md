@@ -96,7 +96,7 @@ Icons MIT. 90 PNG hiện có là baseline P5d; slice Word live-parity đã thêm
 (`docs/images/visual-polish/live/`, §9), còn recapture đủ Office-theme 44×2 vẫn follow-up.
 Test unit `semantic_tokens_meet_wcag_aa_and_primary_aaa_contrast_for_every_theme`
 kiểm AA ≥ 4.5 và chữ primary AAA ≥ 7 cho mọi theme (cùng test page-recolor/apply); raw-colour guard
-chỉ ở `theme.rs`. 84 test UI pass headless (0.53 s cùng máy baseline P5a). Bằng chứng thị giác:
+chỉ ở `theme.rs`. 85 test UI pass headless (0.53 s cùng máy baseline P5a). Bằng chứng thị giác:
 `docs/images/visual-polish/` là baseline light/dark P5d 90 ảnh cộng chín ảnh live 1920×1032
 (editor/Start White/Black, Options/Find/Replace/Font/Paragraph White); chưa commit bộ 45×2 mới hay
 Xám đậm/Nhiều màu. Không tuyên bố ngân sách timing/frame/RSS mới; đo lại release/3 OS vẫn thuộc P5c.
@@ -119,5 +119,5 @@ Xám đậm/Nhiều màu. Không tuyên bố ngân sách timing/frame/RSS mới;
 
 ## 8. Baseline UI-first giao diện Office mới (2026-12-21)
 
-- Test UI: **84 pass** (thêm palette Office/page recolor/contrast AA+AAA, preference/apply theme, chế độ hiển thị/reveal ribbon, thứ tự caption, mặc định file preference cũ, phủ icon Fluent, titlebar regions/overlay caption/resize blockers/kích thước cửa sổ); `scripts/ui-check.sh` pass cùng `check-icons.py` (136 ánh xạ / 132 SVG, commit pin + MIT license + hash) và self-test negative.
+- Test UI: **85 pass** (thêm palette Office/page recolor/contrast AA+AAA, preference/apply theme, chế độ hiển thị/reveal ribbon, thứ tự caption, mặc định file preference cũ, phủ icon Fluent, titlebar regions/overlay caption/resize blockers/kích thước cửa sổ); `scripts/ui-check.sh` pass cùng `check-icons.py` (136 ánh xạ / 132 SVG, commit pin + MIT license + hash) và self-test negative.
 - Dung lượng icon Fluent: ~211 KB cho 132 SVG + manifest/license/notice; không thêm dependency; render SVG dùng stack craft-ui/craft-svg đã pin. Không claim đo hiệu năng startup/tile mới ở đây; đã commit baseline P5d cùng chín ảnh live UI-first đúng 1920×1032 (`docs/images/visual-polish/live/`, qua `scripts/capture-live-window.py` XComposite); recapture đủ 44×2 vẫn follow-up. Trạng thái app smoke/recapture ghi ở DESIGN-POLISH §8/§9/README.

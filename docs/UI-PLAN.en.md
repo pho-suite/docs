@@ -713,7 +713,7 @@ is copied or shipped.
   cover the local subset only. §10 of DESIGN-POLISH records the Word parity slice 2 (staged Options,
   eight local templates, Date modified, status cleanup, Font group); no pixel-perfect/1:1 claim.
 - **Evidence/tests:** UI unit tests (theme palettes/page recolor/contrast AA+AAA/preferences/ribbon
-  display/reveal/icon coverage) 84 tests; `scripts/ui-check.sh` runs `check-icons.py` + negative
+  display/reveal/icon coverage) 85 tests; `scripts/ui-check.sh` runs `check-icons.py` + negative
   self-test; live 1920×1032 captures are committed (see DESIGN-POLISH §9); full 44×2 recapture is follow-up;
   existing P5d light/dark screenshots remain the baseline under `docs/images/visual-polish/`.
 

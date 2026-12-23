@@ -10,6 +10,7 @@ use pho_ui::buttons::{Arrangement, Button};
 use pho_ui::contract::{Bind, Pad, Props as _, Show as _, ShowContainer as _};
 use pho_ui::dialog::Dialog;
 use pho_ui::display::Icon;
+use pho_ui::runtime::env::ThemeScope;
 use pho_ui::shell::{Caption, CaptionButton, CaptionEnd, CaptionPlan, Captions};
 use pho_ui::style::Variant;
 use pho_window::policy::Frame;
@@ -266,12 +267,22 @@ pub(crate) fn rail_item(ui: &mut Ui, tokens: theme::Tokens, label: &'static str,
 /// Modal Office dialog frame (craft-ui focus trap + Escape/close handling), with a body width.
 pub(crate) fn dialog_shell<R>(ui: &mut Ui, title: &'static str, open: &mut bool, width: f32, mut body: impl FnMut(&mut Ui) -> R) -> Option<R> {
     let mut result = None;
-    Dialog::new(title).pad(Pad::Control).opened(Bind::bound(open)).show(ui, |ui, _cx| {
-        ui.set_min_width(width);
-        ui.set_max_width(width);
-        result = Some(body(ui));
-        let _ = ui.allocate_space(egui::vec2(1.0, theme::spacing::SM));
+    let previous = theme::begin_dialog_theme(ui.ctx());
+    pho_ui::layout_components::Stack::new().theme(ThemeScope::new().theme(theme::dialog_theme())).show(ui, |ui, _cx| {
+        let mut ambient_style = ui.style().as_ref().clone();
+        ambient_style.visuals = egui::Visuals::light();
+        ui.set_style(ambient_style);
+        Dialog::new(title).pad(Pad::Control).opened(Bind::bound(open)).show(ui, |ui, _cx| {
+            let mut style = ui.style().as_ref().clone();
+            style.visuals = egui::Visuals::light();
+            ui.set_style(style);
+            ui.set_min_width(width);
+            ui.set_max_width(width);
+            result = Some(body(ui));
+            let _ = ui.allocate_space(egui::vec2(1.0, theme::spacing::SM));
+        });
     });
+    theme::end_dialog_theme(ui.ctx(), previous);
     result
 }
 
@@ -293,7 +304,7 @@ pub(crate) fn options_dialog(
     on_nav: &mut dyn FnMut(usize) -> usize,
     mut body: impl FnMut(&mut Ui),
 ) -> OptionsDialogOutcome {
-    let tokens = theme::tokens(ui);
+    let tokens = theme::dialog_tokens();
     let mut accepted = false;
     let mut chosen_nav: Option<usize> = None;
     let mut cancel_pressed = false;
