@@ -361,7 +361,7 @@ hiệu/code Microsoft; không fake tính năng active; sản phẩm gọi là PH
   file mã hoá/macro).
 - **Kết quả thật 2026-12-21:** negative PASS; **12/12 entry pass**; 16 trang golden (sections 3 trang
   mỗi định dạng: portrait rồi landscape); baseline vs golden mean abs diff 0.0 / khác 0.0%; mở lại giữ
-  marker/số trang/kích thước trang; workspace test 125 (85 test UI).
+  marker/số trang/kích thước trang; workspace test 127 tổng cộng (85 test UI).
 - **Gate/phạm vi:** không thêm dependency, không đổi pin/workflow/CI (nối fidelity harness vào CI là R3
   để sau); vẫn bắt buộc và đã chạy `./scripts/security-check.sh`; blocker pháp lý/TDF P0 vẫn để sau,
   không claim P0 Go. **Chủ dự án quyết định 2026-12-21: Phương án A** — spike LOK/UNO 2–3 ngày ưu tiên Linux ở branch

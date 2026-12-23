@@ -7556,9 +7556,11 @@ mod tests {
         let group = crate::commands::ribbon_groups(RibbonTab::Home).find(|group| group.label == "Font").unwrap_or_else(|| panic!("Font group"));
         let (row1, row2) = font_group_rows(group.commands);
         let rendered: Vec<CommandId> = row1.iter().copied().chain(row2.iter().copied()).collect();
-        let expected: Vec<CommandId> = group.commands.iter().copied().filter(|id| *id != CommandId::FontDialog).collect();
-        assert_eq!(rendered.len(), expected.len(), "Font group must render every registry command except the launcher");
-        assert!(rendered.iter().all(|id| expected.contains(id)), "Font group must render only registry commands");
+        let mut expected: Vec<CommandId> = group.commands.iter().copied().filter(|id| *id != CommandId::FontDialog).collect();
+        let mut actual = rendered.clone();
+        expected.sort_by_key(|id| format!("{id:?}"));
+        actual.sort_by_key(|id| format!("{id:?}"));
+        assert_eq!(actual, expected, "Font group must render each registry command exactly once, except the launcher");
         assert!(row1.contains(&CommandId::FontFamily) && row1.contains(&CommandId::FontSize));
         assert!(row1.contains(&CommandId::ChangeCase) && row1.contains(&CommandId::ClearFormatting));
         assert!(rendered.windows(2).any(|pair| pair == [CommandId::Highlight, CommandId::FontColor]));

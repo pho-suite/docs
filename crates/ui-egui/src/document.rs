@@ -301,7 +301,7 @@ impl FormatState {
         let lowered = value.to_ascii_lowercase();
         let number = if lowered.ends_with("pt") { value.get(..value.len().saturating_sub(2)).unwrap_or_default().trim() } else { value };
         match number.parse::<f32>() {
-            Ok(size) if size.is_finite() && (4.0..=400.0).contains(&size) => FontSizeState::Points(size),
+            Ok(size) if size.is_finite() && size > 0.0 => FontSizeState::Points(size),
             _ => FontSizeState::Unavailable,
         }
     }
@@ -2184,8 +2184,14 @@ mod tests {
         assert_eq!(format.font_size, FontSizeState::Mixed);
         let _ = format.apply_state_payload(".uno:FontHeight=not-a-size");
         assert_eq!(format.font_size, FontSizeState::Unavailable, "invalid callbacks clear the previous size");
-        let _ = format.apply_state_payload(".uno:FontHeight=401 pt");
-        assert_eq!(format.font_size, FontSizeState::Unavailable, "out-of-range callbacks clear the previous size");
+        let _ = format.apply_state_payload(".uno:FontHeight=3 pt");
+        assert_eq!(format.font_size, FontSizeState::Points(3.0));
+        let _ = format.apply_state_payload(".uno:FontHeight=600 pt");
+        assert_eq!(format.font_size, FontSizeState::Points(600.0));
+        for invalid in ["not-a-size", "NaN", "inf", "-1", "0"] {
+            assert_eq!(FormatState::parse_font_size(invalid), FontSizeState::Unavailable, "invalid size {invalid}");
+        }
+        assert_eq!(format.font_size, FontSizeState::Points(600.0));
     }
 
     #[test]

@@ -378,7 +378,7 @@ is copied; no fake active feature; product is called PHO Docs.
   equations/charts/shapes, floating images, long pagination/hyphenation, encrypted/macro files).
 - **Verified result 2026-12-21:** negative PASS; **12/12 entries pass**; 16 golden pages (sections
   3 pages each: portrait then landscape); baseline vs golden mean abs diff 0.0 / differing 0.0%;
-  reopen retains marker/page count/page dimensions; workspace tests 125 (85 UI tests).
+  reopen retains marker/page count/page dimensions; workspace tests 127 total (85 UI tests).
 - **Gates/scope:** no new dependency, no pin/workflow/CI change (wiring fidelity harness into CI is
   R3 deferred); `./scripts/security-check.sh` still required and run; P0 legal/TDF blockers remain
   deferred with P0 Go not claimed. **Owner decided 2026-12-21: Option A** — bounded 2–3 day Linux-first
