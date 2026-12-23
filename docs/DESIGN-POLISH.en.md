@@ -62,7 +62,7 @@ fallback, selection mini toolbar and context menu. These 90 PNGs predate the UI-
 look slice (§8); the Word live-parity slice added nine exact 1920×1032 live captures under
 `docs/images/visual-polish/live/` (§9), while a full 44×2 Office-theme recapture remains follow-up.
 
-Automated checks: `./scripts/security-check.sh` (fmt/clippy/83 UI tests/i18n/raw-colour/C++
+Automated checks: `./scripts/security-check.sh` (fmt/clippy/84 UI tests/i18n/raw-colour/C++
 sandbox + smoke/MSRV/cargo-deny); UI tests include the token contrast test, icon coverage/stable
 key test, preferences roundtrip (including persisted theme) and the existing recovery/recovery
 dialog/disabled-reason tests.
@@ -469,7 +469,7 @@ or asset provenance change; no Microsoft asset copied).
      Options dialog layout, titlebar drag/resize hit helpers and status labels are document-independent.
      Still local to `crates/ui-egui` (not yet a separately versioned shared crate) and tests cover core
      interactions rather than every visual pixel.
-- **Evidence:** `./scripts/ui-check.sh` exit 0 with **83 UI tests** and **125 workspace tests** (including
+- **Evidence:** `./scripts/ui-check.sh` exit 0 with **84 UI tests** and **126 workspace tests** (including
   integrated titlebar/resize tests and positional icon-order self-test); `python3 scripts/fidelity-check.py`
   exit 0 (12/12 fixtures, `NEGATIVE PASS`). Live runs used `DISPLAY=:1` with `env -u WAYLAND_DISPLAY`,
   private state dirs and the cached LibreOffice core; no app process was left running. Full 44×2 live
@@ -545,7 +545,7 @@ seeds; no dependency, pin, workflow, backend or Microsoft asset change).
   date-aware `table_row`, caption/inset/resize helpers and modal titlebar overlay are
   document-independent; staged preference/commit helpers stay in `shell.rs` beside DocumentWindow
   state. Still inside `crates/ui-egui` for later Sheets/Presentations reuse.
-- **Evidence (2026-12-23):** `./scripts/ui-check.sh` (**83 UI tests / 125 workspace tests**, i18n
+- **Evidence (2026-12-23):** `./scripts/ui-check.sh` (**84 UI tests / 126 workspace tests**, i18n
   vi, icon/font gates) and `python3 scripts/fidelity-check.py` (12/12 fixtures, `NEGATIVE PASS`)
   pass. Controlled single-launch live captures at exact 1920×1032 refreshed
   `docs/images/visual-polish/live/live-white-start.png`, `live-white-editor.png` and
@@ -575,4 +575,4 @@ seeds; no dependency, pin, workflow, backend or Microsoft asset change).
   4. **Start/Backstage/Options/dialogs/Find/Replace/Font/Paragraph:** matched Start→document in one root viewport, eight original local template cards with Blank selection tracking, Recent/Favorites/Shared chips, search field, recent table with Date modified, Account/Options bottom rail, local-only Backstage info/save/print/export, staged Options with Word category order and OK/Cancel icon buttons, Find/Replace dialog icons/buttons, Font/Paragraph basic dialogs with close icons and truthful blockers; remaining: Word exact thumbnail artwork/online templates, Microsoft account/sign-in, fuller Options pages/rows and exact dialog sizing, and a few residual text-only secondary links/status labels.
   5. **Dark theme:** token-driven neutral AutoSave switch and monochrome icon tinting apply to all themes; Black editor, Font and Paragraph live captures are refreshed. The dark PHO Font/Paragraph dialogs have readable contrast but differ from the Word dark reference: Word shows a light modal over the dark app, while PHO uses a dark modal surface; the PHO Font dialog also differs in size/placement and Word's full font list/size controls. The fixed reference pack has a Font dialog image but no standalone Paragraph dialog image, so Paragraph has no direct paired metric here.
   6. **Reusable `office.rs`:** `auto_save_pill`, dialog/card/table/template/caption helpers remain document-independent; remaining: still local to `crates/ui-egui` rather than a versioned shared crate.
-- **Evidence (2026-12-23):** `./scripts/ui-check.sh` (**83 UI tests / 125 workspace tests**, icon/font/i18n gates) and `python3 scripts/fidelity-check.py` (12/12 fixtures, `NEGATIVE PASS`) pass. Controlled single-launch captures at 1920×1032 and 1100×800 (`live-white-blank-autosave-off.png` verifies Start→Blank in one root viewport and AutoSave Off; `live-white-editor.png`, `live-white-editor-1100.png`, `live-black-editor.png` verify the narrow/wide and dark Home ribbon; `live-black-font.png`, `live-black-paragraph.png` verify dark Font/Paragraph modal surfaces). In the Font dialog the cached-LO sample open did not send a FontHeight/CharHeight state callback; a callback-shaped unit fixture `.uno:FontHeight=12 pt` is parsed, fractional `10.5 pt` preserved and mixed/default/invalid callbacks reset safely. Same-size Word comparisons: White editor mean abs diff 4.078/255, differing 11.3666%; dark Font dialog 56.059/255, 74.0908% (Word reference uses a light modal over dark UI; PHO uses dark modal and differs in size/placement/list). No standalone Word Paragraph dialog capture is present for a paired metric. Measurements only; diff/overlay not committed. No input automation; full 44×2/OS smoke remains follow-up and no pixel-perfect/1:1 claim is made.
+- **Evidence (2026-12-23):** `./scripts/ui-check.sh` (**84 UI tests / 126 workspace tests**, icon/font/i18n gates) and `python3 scripts/fidelity-check.py` (12/12 fixtures, `NEGATIVE PASS`) pass. Controlled single-launch captures at 1920×1032 and 1100×800 (`live-white-blank-autosave-off.png` verifies Start→Blank in one root viewport and AutoSave Off; `live-white-editor.png`, `live-white-editor-1100.png`, `live-black-editor.png` verify the narrow/wide and dark Home ribbon; `live-black-font.png`, `live-black-paragraph.png` verify dark Font/Paragraph modal surfaces). In the Font dialog the cached-LO sample open did not send a FontHeight/CharHeight state callback; a callback-shaped unit fixture `.uno:FontHeight=12 pt` is parsed, fractional `10.5 pt` preserved and mixed/default/invalid callbacks reset safely. Same-size Word comparisons: White editor mean abs diff 4.078/255, differing 11.3666%; dark Font dialog 56.059/255, 74.0908% (Word reference uses a light modal over dark UI; PHO uses dark modal and differs in size/placement/list). No standalone Word Paragraph dialog capture is present for a paired metric. Measurements only; diff/overlay not committed. No input automation; full 44×2/OS smoke remains follow-up and no pixel-perfect/1:1 claim is made.

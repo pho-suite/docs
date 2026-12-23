@@ -62,7 +62,7 @@ là baseline P5d có trước slice UI-first giao diện Office mới (§8); sli
 ảnh live đúng 1920×1032 dưới `docs/images/visual-polish/live/` (§9), còn recapture đủ Office theme
 45×2 vẫn follow-up.
 
-Kiểm tự động: `./scripts/security-check.sh` (fmt/clippy/83 test UI/i18n/raw-colour/sandbox +
+Kiểm tự động: `./scripts/security-check.sh` (fmt/clippy/84 test UI/i18n/raw-colour/sandbox +
 smoke C++/MSRV/cargo-deny); test UI gồm contrast token, phủ icon/khóa ổn định, roundtrip
 preference (gồm theme lưu) và các test recovery/dialog recovery/lý do disabled hiện có.
 
@@ -263,7 +263,7 @@ clean-room A8 ở trên; chưa claim hoàn thành pixel/1:1 khi chưa có bản 
   tập local; baseline tham chiếu 88 ảnh Word 365/Windows 11 đã có untracked (§8.1); ảnh live PHO đúng
   1920×1032 đã commit cho các trạng thái §9, còn recapture đủ 44×2 vẫn follow-up. Không claim
   pixel-perfect/1:1 hoàn tất.
-- **Trạng thái bằng chứng:** thay đổi theme/màu trang/icon/ribbon/titlebar được phủ bởi 83 test UI
+- **Trạng thái bằng chứng:** thay đổi theme/màu trang/icon/ribbon/titlebar được phủ bởi 84 test UI
   headless (gồm assert preference cũ thiếu khoá màu trang, thứ tự caption, reveal Show tabs only/xoá
   khi bấm canvas, titlebar regions, caption overlay modal và blocker resize); chín ảnh live đúng
   1920×1032 đã commit cho editor/Start White/Black và Options/Find/Replace/Font/Paragraph White (§9);
@@ -413,7 +413,7 @@ workflow, backend hay nguồn asset; không sao chép asset Microsoft).
      group/launcher/tab, Start/Backstage rail/chip/template-card/table/search, dialog shell và bố cục
      Options modal, helper kéo/resize titlebar và status label đều không phụ thuộc document. Vẫn nằm trong
      `crates/ui-egui` (chưa tách shared crate có version riêng); test phủ tương tác lõi không phủ từng pixel.
-- **Bằng chứng:** `./scripts/ui-check.sh` pass với **83 test UI** và **125 test workspace** (gồm test
+- **Bằng chứng:** `./scripts/ui-check.sh` pass với **84 test UI** và **126 test workspace** (gồm test
   titlebar tích hợp/resize và self-test thứ tự icon); `python3 scripts/fidelity-check.py` pass (12/12 fixture,
   `NEGATIVE PASS`). Live chạy với `DISPLAY=:1`, `env -u WAYLAND_DISPLAY`, state dir riêng và core LibreOffice
   cache; không để lại process app. Chụp lại đủ 44×2 live và smoke Windows/macOS vẫn là follow-up.
@@ -483,7 +483,7 @@ workflow, backend hay nguồn asset; không sao chép asset Microsoft).
   `table_row` có ngày, caption/inset/resize và overlay titlebar modal độc lập document; helper
   stage/commit preference nằm ở `shell.rs` cạnh state DocumentWindow. Vẫn trong `crates/ui-egui`
   cho Sheets/Presentations sau này.
-- **Bằng chứng (2026-12-23):** `./scripts/ui-check.sh` (**83 test UI / 125 test workspace**, i18n
+- **Bằng chứng (2026-12-23):** `./scripts/ui-check.sh` (**84 test UI / 126 test workspace**, i18n
   vi, gate icon/font) và `python3 scripts/fidelity-check.py` (12/12 fixture, `NEGATIVE PASS`)
   pass. Chụp live có kiểm soát một launch ở 1920×1032 và 1100×800 (`live-white-blank-autosave-off.png`
   kiểm Start→Blank cùng root viewport và AutoSave Off; `live-white-editor.png`,
@@ -519,4 +519,4 @@ workflow, backend hay nguồn asset; không sao chép asset Microsoft).
   4. **Start/Backstage/Options/dialog/Find/Replace/Font/Paragraph:** khớp Start→tài liệu cùng root viewport, tám card template local gốc có track chọn Blank, chip Recent/Favorites/Shared, ô tìm, bảng recent có Date modified, rail đáy Account/Options, Backstage info/save/print/export chỉ local, Options staged theo thứ tự Word với nút OK/Cancel có icon, dialog Find/Replace icon/nút, dialog Font/Paragraph cơ bản có nút đóng icon và blocker trung thực; còn khác: thumbnail template/online template chính xác của Word, account/sign-in Microsoft, thêm trang/dòng Options và kích thước dialog chính xác, vài link/status phụ vẫn chữ không icon.
   5. **Dark theme:** token-driven switch AutoSave trung tính và tint icon đơn sắc áp cho mọi theme; còn lại: live evidence làm mới của slice này là White (ảnh black cũ trước thay đổi AutoSave/icon; recapture dark vẫn follow-up).
   6. **`office.rs` dùng lại:** `auto_save_pill`, dialog/card/table/template/caption vẫn độc lập document; còn local trong `crates/ui-egui` (chưa tách shared crate có version).
-- **Bằng chứng (2026-12-23):** `./scripts/ui-check.sh` (83 test UI / 125 test workspace, gate icon/font/i18n) và `python3 scripts/fidelity-check.py` (12/12 fixture, `NEGATIVE PASS`) pass. Chụp live có kiểm soát một launch tại 1920×1032 và 1100×800 (`live-white-blank-autosave-off.png` kiểm Start→Blank cùng một root viewport và AutoSave Off; `live-white-editor.png`, `live-white-editor-1100.png` kiểm mọi nhóm Home + switch On + responsive hẹp; chỉ đóng process của mình). So sánh Word cùng kích thước cho editor mới: mean abs diff 4.078/255, khác 11.3666% (chỉ đo; không commit diff/overlay). Không dùng input automation; đủ 44×2/smoke OS vẫn follow-up và không claim pixel-perfect/1:1.
+- **Bằng chứng (2026-12-23):** `./scripts/ui-check.sh` (84 test UI / 126 test workspace, gate icon/font/i18n) và `python3 scripts/fidelity-check.py` (12/12 fixture, `NEGATIVE PASS`) pass. Chụp live có kiểm soát một launch tại 1920×1032 và 1100×800 (`live-white-blank-autosave-off.png` kiểm Start→Blank cùng một root viewport và AutoSave Off; `live-white-editor.png`, `live-white-editor-1100.png` kiểm mọi nhóm Home + switch On + responsive hẹp; chỉ đóng process của mình). So sánh Word cùng kích thước cho editor mới: mean abs diff 4.078/255, khác 11.3666% (chỉ đo; không commit diff/overlay). Không dùng input automation; đủ 44×2/smoke OS vẫn follow-up và không claim pixel-perfect/1:1.

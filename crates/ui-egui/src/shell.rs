@@ -1823,14 +1823,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                             tokens.text_secondary
                         }));
                         state_response.on_hover_text(state_detail);
-                        if ui
-                            .button(format!(
-                                "{}: {}",
-                                i18n::t("Text mode"),
-                                if document.text_fallback { i18n::t("Leave text mode") } else { i18n::t("Text mode") }
-                            ))
-                            .clicked()
-                        {
+                        if ui.button(text_mode_menu_label(document.text_fallback)).clicked() {
                             if document.text_fallback {
                                 document.leave_text_fallback();
                             } else if let Err(error) = document.load_text_fallback() {
@@ -4518,6 +4511,10 @@ fn font_size_accessible(size: crate::document::FontSizeState) -> String {
         crate::document::FontSizeState::Unavailable => i18n::t("Unavailable").to_owned(),
     };
     format!("{}: {state}", i18n::t("Font size"))
+}
+
+fn text_mode_menu_label(in_text_mode: bool) -> &'static str {
+    if in_text_mode { i18n::t("Leave text mode") } else { i18n::t("Enter text mode") }
 }
 
 fn render_font_size_combo(document: &DocumentWindow, ui: &mut Ui) {
@@ -7527,6 +7524,13 @@ mod tests {
         let state = dir.path().join("state");
         assert!(pho_docs_engine::create_template_document(&state, 99, "not-a-template").is_err());
         assert_eq!(modified_label(&dir.user_doc("dated.odt", b"x")), "just now");
+    }
+
+    #[test]
+    fn text_mode_menu_action_uses_enter_or_leave_label_without_duplicate_wording() {
+        assert_eq!(text_mode_menu_label(false), "Enter text mode");
+        assert_eq!(text_mode_menu_label(true), "Leave text mode");
+        assert_ne!(text_mode_menu_label(false), i18n::t("Text mode"));
     }
 
     #[test]

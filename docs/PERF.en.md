@@ -104,7 +104,7 @@ Word live-parity slice added nine exact 1920×1032 live captures (`docs/images/v
 §9), while full 44×2 Office-theme recapture remains follow-up. Unit test
 `theme::tests::semantic_tokens_meet_wcag_aa_and_primary_aaa_contrast_for_every_theme` verifies AA
 ≥ 4.5 and primary-text AAA ≥ 7 contrast for every theme (plus page-recolor/apply tests); raw-colour
-guard remains only in `theme.rs`. 83 UI unit tests pass headless (0.53 s on the same host as the P5a
+guard remains only in `theme.rs`. 84 UI unit tests pass headless (0.53 s on the same host as the P5a
 baseline). Visual evidence: committed `docs/images/visual-polish/` is the P5d light/dark 90-screen
 baseline plus nine exact 1920×1032 live captures in `docs/images/visual-polish/live/` (White/Black
 editor/Start and White Options/Find/Replace/Font/Paragraph via `scripts/capture-live-window.py`);
@@ -129,5 +129,5 @@ is claimed and release/3-OS visual/perf re-measure remains P5c.
 
 ## 8. UI-first new Office look baseline (2026-12-21; live-parity update 2026-12-22)
 
-- UI unit tests: **83 passed** (adds integrated titlebar drag/double-click/resize-edge/blocker tests, responsive titlebar regions, modal overlay captions, size validation) (adds Office theme palettes/page recolor/AA+AAA contrast, theme preference/apply, ribbon display modes/reveal, caption order, old preference-file default, Fluent icon coverage); `scripts/ui-check.sh` passes with `check-icons.py` (136 mappings / 132 SVGs, pinned commit + MIT license + hashes) and its negative self-test.
+- UI unit tests: **84 passed** (adds integrated titlebar drag/double-click/resize-edge/blocker tests, responsive titlebar regions, modal overlay captions, size validation) (adds Office theme palettes/page recolor/AA+AAA contrast, theme preference/apply, ribbon display modes/reveal, caption order, old preference-file default, Fluent icon coverage); `scripts/ui-check.sh` passes with `check-icons.py` (136 mappings / 132 SVGs, pinned commit + MIT license + hashes) and its negative self-test.
 - Fluent icon asset footprint: ~211 KB for 132 SVG files + manifest/license/notice; no new dependency; SVG rendering uses the existing pinned craft-ui/craft-svg stack. No new startup/tile performance measurement is claimed here; P5d baseline plus nine exact 1920×1032 live UI-first captures (`docs/images/visual-polish/live/`, via `scripts/capture-live-window.py` XComposite) are committed; full 44×2 recapture remains follow-up. App smoke/recapture status is recorded in DESIGN-POLISH §8/§9/README.
