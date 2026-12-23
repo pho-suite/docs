@@ -9,14 +9,16 @@
 >
 > **Live UI-first captures (2026-12-22, refreshed 2026-12-23):** [`live/`](live/) contains exact
 > **1920×1032** captures from the running app via `scripts/capture-live-window.py` (XComposite, no
-> input automation): `live-white-editor.png`, `live-white-start.png`, `live-black-editor.png`,
-> `live-black-start.png`, `live-white-options.png`, `live-white-find.png`,
-> `live-white-replace.png`, `live-white-font.png`, `live-white-paragraph.png`. White editor/Start/
-> Options were refreshed for the Word parity slice 2 (monochrome regular/filled icons, original
-> PHO Docs brand logo, Font group, staged Options, eight local template cards, Date modified
-> column, status cleanup). They are live
-> verification evidence, not a full 44×2 fixed-geometry comparison set, and contain no Microsoft
-> reference assets.
+> input automation): `live-white-editor.png`, `live-white-editor-1100.png`, `live-white-start.png`,
+> `live-black-editor.png`, `live-black-start.png`, `live-white-options.png`, `live-white-find.png`,
+> `live-white-replace.png`, `live-white-font.png`, `live-white-paragraph.png`, `live-black-font.png`,
+> `live-black-paragraph.png`, and `live-white-blank-autosave-off.png`. The editor/Start/dialog captures
+> were refreshed for Word parity slices 2–3 (monochrome regular/filled icons, PHO Docs brand logo,
+> single-window Start/editor, AutoSave switch, Font group, staged Options, local template cards, Date
+> modified and status cleanup). Word's dark Font reference uses a light modal over dark UI, whereas
+> PHO uses a dark modal; the cached-LO sample open sent no FontHeight/CharHeight callback, so size
+> shows unavailable (`—`) rather than fabricated Default. See DESIGN-POLISH §11 for paired metrics/
+> remaining gaps. Evidence is not a full 44×2 comparison set and contains no Microsoft reference assets.
 
 
 Original screenshots of the running PHO Docs desktop app for P5d visual polish. Every screen is captured in **light and dark** themes: `<screen>-light.png` and `<screen>-dark.png` (45 screens × 2 = 90 PNG files).

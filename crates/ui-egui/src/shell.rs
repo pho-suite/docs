@@ -4496,21 +4496,43 @@ fn render_clipboard_group(document: &DocumentWindow, ui: &mut Ui, group: &crate:
     });
 }
 
+fn font_size_text(size: crate::document::FontSizeState) -> String {
+    match size {
+        crate::document::FontSizeState::Points(size) => {
+            let value = format!("{size:.2}");
+            value.trim_end_matches('0').trim_end_matches('.').to_owned()
+        }
+        crate::document::FontSizeState::Default => i18n::t("Default").to_owned(),
+        crate::document::FontSizeState::Mixed | crate::document::FontSizeState::Unavailable => "—".to_owned(),
+    }
+}
+
+fn font_size_accessible(size: crate::document::FontSizeState) -> String {
+    let state = match size {
+        crate::document::FontSizeState::Points(value) => {
+            let value = font_size_text(crate::document::FontSizeState::Points(value));
+            format!("{value} pt")
+        }
+        crate::document::FontSizeState::Default => i18n::t("Default").to_owned(),
+        crate::document::FontSizeState::Mixed => i18n::t("Mixed").to_owned(),
+        crate::document::FontSizeState::Unavailable => i18n::t("Unavailable").to_owned(),
+    };
+    format!("{}: {state}", i18n::t("Font size"))
+}
+
 fn render_font_size_combo(document: &DocumentWindow, ui: &mut Ui) {
     let state = CommandState::for_document(document);
     let enabled = matches!(command_availability(CommandId::FontSize, state), Availability::Enabled);
     let tooltip = command_tooltip(CommandId::FontSize, state);
+    let font_size = document.format.font_size;
     let shown = ui.add_enabled_ui(enabled, |ui| {
-        let size_text = match document.format.font_size {
-            Some(size) => format!("{size:.0}"),
-            None => i18n::t("Default").to_owned(),
-        };
         egui::ComboBox::from_id_salt(("pho-docs-font-size", &document.session_id))
             .width(58.0)
-            .selected_text(RichText::new(size_text).size(theme::font::LABEL))
+            .selected_text(RichText::new(font_size_text(font_size)).size(theme::font::LABEL))
             .show_ui(ui, |_ui| {});
     });
-    shown.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, i18n::t("Font size")));
+    let label = font_size_accessible(font_size);
+    shown.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, label.clone()));
     let _ = office::tip(shown.response, enabled, &tooltip);
 }
 
@@ -7505,6 +7527,16 @@ mod tests {
         let state = dir.path().join("state");
         assert!(pho_docs_engine::create_template_document(&state, 99, "not-a-template").is_err());
         assert_eq!(modified_label(&dir.user_doc("dated.odt", b"x")), "just now");
+    }
+
+    #[test]
+    fn font_size_combo_text_preserves_points_and_never_calls_unknown_default() {
+        assert_eq!(font_size_text(crate::document::FontSizeState::Points(10.5)), "10.5");
+        assert_eq!(font_size_text(crate::document::FontSizeState::Points(12.0)), "12");
+        assert_eq!(font_size_text(crate::document::FontSizeState::Default), i18n::t("Default"));
+        assert_eq!(font_size_text(crate::document::FontSizeState::Mixed), "—");
+        assert_eq!(font_size_text(crate::document::FontSizeState::Unavailable), "—");
+        assert!(font_size_accessible(crate::document::FontSizeState::Unavailable).contains(i18n::t("Unavailable")));
     }
 
     #[test]

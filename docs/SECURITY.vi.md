@@ -258,7 +258,7 @@ trung thực; contrast WCAG AA được test unit ở cả hai mode; ảnh trong
 giao diện (chỉ file preference hiện có), không đổi byte tài liệu/source/session hay recovery;
 giá trị sai quay về System; không giả tính năng (page gaps/lề/Go To/lệnh disabled vẫn disabled);
 (4) test phủ roundtrip theme lưu bền, dòng vi i18n, raw-colour guard, test contrast theme
-sáng/tối, map icon exhaustive/khóa memo ổn định, 81 test UI, bộ ảnh baseline P5d sáng/tối cùng ảnh live đúng 1920×1032 (chụp đủ 44×2 còn chờ), và smoke
+sáng/tối, map icon exhaustive/khóa memo ổn định, 83 test UI, bộ ảnh baseline P5d sáng/tối cùng ảnh live đúng 1920×1032 (chụp đủ 44×2 còn chờ), và smoke
 cached-LO + `./scripts/security-check.sh` vẫn xanh.
 
 **Threat check R2 P0.1 (2026-12-21, script/fixture/docs; không đổi runtime sản phẩm/dependency/workflow):**

@@ -230,6 +230,18 @@ fn parse_json_number(payload: &str, key: &str) -> Option<f32> {
 }
 
 /// Two-way ribbon state derived from LOK state callbacks and optimistic UI updates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum FontSizeState {
+    /// No trustworthy size state callback has been received, or the callback was invalid.
+    Unavailable,
+    /// A mixed/ambiguous selection size callback.
+    Mixed,
+    /// LOK explicitly reported its document/default size.
+    Default,
+    /// Font size in points, including fractional values.
+    Points(f32),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FormatState {
     pub(crate) bold: bool,
@@ -240,8 +252,8 @@ pub(crate) struct FormatState {
     pub(crate) superscript: bool,
     pub(crate) control_codes: bool,
     pub(crate) font_name: &'static str,
-    /// Optional default/paragraph char height reported by LOK (`CharHeight` callback).
-    pub(crate) font_size: Option<f32>,
+    /// Actual/default/mixed font-size callback state; `Unavailable` is never displayed as Default.
+    pub(crate) font_size: FontSizeState,
     pub(crate) alignment: Alignment,
     pub(crate) bullet: bool,
     pub(crate) numbering: bool,
@@ -262,7 +274,7 @@ impl Default for FormatState {
             superscript: false,
             control_codes: false,
             font_name: "Noto Sans",
-            font_size: None,
+            font_size: FontSizeState::Unavailable,
             alignment: Alignment::Left,
             bullet: false,
             numbering: false,
@@ -275,6 +287,25 @@ impl Default for FormatState {
 }
 
 impl FormatState {
+    fn parse_font_size(value: &str) -> FontSizeState {
+        let value = value.trim();
+        if value.is_empty() {
+            return FontSizeState::Unavailable;
+        }
+        if value.eq_ignore_ascii_case("default") || value.eq_ignore_ascii_case("unset") {
+            return FontSizeState::Default;
+        }
+        if value == "?" || value.eq_ignore_ascii_case("mixed") || value.eq_ignore_ascii_case("ambiguous") {
+            return FontSizeState::Mixed;
+        }
+        let lowered = value.to_ascii_lowercase();
+        let number = if lowered.ends_with("pt") { value.get(..value.len().saturating_sub(2)).unwrap_or_default().trim() } else { value };
+        match number.parse::<f32>() {
+            Ok(size) if size.is_finite() && (4.0..=400.0).contains(&size) => FontSizeState::Points(size),
+            _ => FontSizeState::Unavailable,
+        }
+    }
+
     /// Applies a `.uno:Key=value` LOK state callback payload.
     pub(crate) fn apply_state_payload<'a>(&mut self, payload: &'a str) -> Option<(&'a str, &'a str)> {
         let rest = payload.strip_prefix(".uno:")?;
@@ -303,12 +334,10 @@ impl FormatState {
                     self.font_name = font;
                 }
             }
-            "CharHeight" => {
-                if let Ok(size) = value.trim().parse::<f32>()
-                    && (4.0..=400.0).contains(&size)
-                {
-                    self.font_size = Some(size);
-                }
+            "FontHeight" | "CharHeight" => {
+                // Pinned LOK state callbacks emit values such as `.uno:FontHeight=12 pt`;
+                // selection/default callbacks may also report `?` or `Default`.
+                self.font_size = Self::parse_font_size(value);
             }
             "FontColor" => {
                 if let Ok(color) = value.parse::<i64>()
@@ -2135,6 +2164,28 @@ mod tests {
         assert!(!selection_payload_active(""));
         assert!(!selection_payload_active("  \n "));
         assert!(selection_payload_active("100, 200, 300, 40"));
+    }
+
+    #[test]
+    fn font_size_callback_fixture_parses_point_units_and_clears_mixed_or_invalid() {
+        let mut format = FormatState::default();
+        assert_eq!(format.font_size, FontSizeState::Unavailable, "no callback is not Default");
+        assert_eq!(format.apply_state_payload(".uno:FontHeight=12 pt"), Some(("FontHeight", "12 pt")));
+        assert_eq!(format.font_size, FontSizeState::Points(12.0));
+        let _ = format.apply_state_payload(".uno:FontHeight=10.5 pt");
+        assert_eq!(format.font_size, FontSizeState::Points(10.5));
+        let _ = format.apply_state_payload(".uno:CharHeight=11.25");
+        assert_eq!(format.font_size, FontSizeState::Points(11.25));
+        let _ = format.apply_state_payload(".uno:FontHeight=Default");
+        assert_eq!(format.font_size, FontSizeState::Default);
+        let _ = format.apply_state_payload(".uno:FontHeight=");
+        assert_eq!(format.font_size, FontSizeState::Unavailable, "empty callback is not an explicit default");
+        let _ = format.apply_state_payload(".uno:FontHeight=?");
+        assert_eq!(format.font_size, FontSizeState::Mixed);
+        let _ = format.apply_state_payload(".uno:FontHeight=not-a-size");
+        assert_eq!(format.font_size, FontSizeState::Unavailable, "invalid callbacks clear the previous size");
+        let _ = format.apply_state_payload(".uno:FontHeight=401 pt");
+        assert_eq!(format.font_size, FontSizeState::Unavailable, "out-of-range callbacks clear the previous size");
     }
 
     #[test]
