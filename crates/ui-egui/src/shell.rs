@@ -2444,7 +2444,8 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
                 );
                 ui.add_space(theme::spacing::MD);
                 if icon_text_button(ui, i18n::t("Generate PDF preview"), UiIcon::PrintPreview, Variant::PRIMARY) {
-                    let preview = document.state_area_root().join(format!("print-preview-{}.pdf", document.session_id));
+                    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_nanos());
+                    let preview = document.state_area_root().join(format!("print-preview-{}-{nanos}.pdf", document.session_id));
                     if let Err(error) = document.generate_print_preview(&preview) {
                         document.handle_error(error);
                     }
@@ -3090,23 +3091,33 @@ fn render_backstage_path(document: &mut DocumentWindow, page: BackstagePage, ui:
     if let Some(mut panel) = panel {
         let mut submit = false;
         let mut cancel = false;
-        ui.label(RichText::new(i18n::t("Absolute destination path")).color(tokens.text_secondary));
-        ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut panel.text).desired_width(520.0).hint_text(hint));
-            if button(ui, submit_label, Variant::PRIMARY) {
-                submit = true;
-            }
-            if button(ui, i18n::t("Cancel"), Variant::GHOST) {
-                cancel = true;
-            }
-        });
+        if panel.overwrite.is_some() {
+            ui.label(i18n::t("This file already exists. Replace it?"));
+            ui.label(panel.text.trim());
+            ui.horizontal(|ui| {
+                cancel = button(ui, i18n::t("Cancel"), Variant::GHOST);
+                submit = button(ui, i18n::t("Replace file"), Variant::PRIMARY);
+            });
+        } else {
+            ui.label(RichText::new(i18n::t("Absolute destination path")).color(tokens.text_secondary));
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut panel.text).desired_width(520.0).hint_text(hint));
+                submit = button(ui, submit_label, Variant::PRIMARY);
+                cancel = button(ui, i18n::t("Cancel"), Variant::GHOST);
+            });
+        }
         if cancel {
             document.leave_backstage();
         } else if submit {
             let path = PathBuf::from(panel.text.trim());
-            let result = if is_save_as { document.save_as(&path).map(|_| ()) } else { document.export_pdf(&path).map(|_| ()) };
+            let confirmed = panel.overwrite.take();
+            let result = if is_save_as { document.save_as(&path, confirmed.as_deref()) } else { document.export_pdf(&path, confirmed.as_deref()) };
             match result {
-                Ok(()) => document.leave_backstage(),
+                Ok(_) => document.leave_backstage(),
+                Err(EngineError::OverwriteRequired(overwrite)) => {
+                    panel.overwrite = Some(overwrite);
+                    document.action_panel = Some(panel);
+                }
                 Err(error) => {
                     document.action_panel = Some(panel);
                     document.handle_error(error);
@@ -6480,11 +6491,11 @@ mod tests {
             let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
             document.insert_text("hello").unwrap_or_else(|error| panic!("edit: {error}"));
             assert!(document.is_dirty());
-            assert!(matches!(document.save_as(&second_seed), Err(EngineError::UnsafePath(_))), "cannot overwrite another window's seed");
-            assert!(matches!(document.save_as(&seed), Err(EngineError::UnsafePath(_))), "cannot Save As onto the seed itself");
+            assert!(matches!(document.save_as(&second_seed, None), Err(EngineError::UnsafePath(_))), "cannot overwrite another window's seed");
+            assert!(matches!(document.save_as(&seed, None), Err(EngineError::UnsafePath(_))), "cannot Save As onto the seed itself");
             assert_eq!(fs::read(&second_seed).unwrap_or_default(), second_before);
             assert!(seed.exists() && second_seed.exists());
-            document.save_as(&destination).unwrap_or_else(|error| panic!("save as: {error}"));
+            document.save_as(&destination, None).unwrap_or_else(|error| panic!("save as: {error}"));
             assert!(!document.is_untitled());
             assert_eq!(document.name, "saved-new.odt");
             assert_eq!(document.destination_display(), destination.to_string_lossy());

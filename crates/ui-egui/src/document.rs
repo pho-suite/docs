@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use egui::{Color32, ColorImage, TextureHandle, TextureId, TextureOptions};
-use pho_docs_engine::{BridgeReply, Command, CommandResult, EngineConfig, EngineError, Session, TileData};
+use pho_docs_engine::{BridgeReply, Command, CommandResult, EngineConfig, EngineError, Overwrite, Session, TileData};
 use pho_docs_protocol::{
     BridgeEvent, BridgeRequest, BridgeResponse, ExtTextInputKind, KeyEventKind, MAX_EXT_TEXT_BYTES, MAX_SELECTION_BYTES, MouseEventKind,
 };
@@ -606,6 +606,7 @@ pub(crate) enum PathPanelKind {
 /// Editable absolute path for Save As / Export PDF.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PathPanel {
+    pub(crate) overwrite: Option<Box<Overwrite>>,
     pub(crate) kind: PathPanelKind,
     pub(crate) text: String,
 }
@@ -1644,13 +1645,15 @@ impl DocumentWindow {
             BackstagePage::SaveAs => {
                 let already = matches!(&self.action_panel, Some(panel) if panel.kind == PathPanelKind::SaveAs);
                 if !already {
-                    self.action_panel = Some(PathPanel { kind: PathPanelKind::SaveAs, text: self.suggested_path(PathPanelKind::SaveAs) });
+                    self.action_panel =
+                        Some(PathPanel { overwrite: None, kind: PathPanelKind::SaveAs, text: self.suggested_path(PathPanelKind::SaveAs) });
                 }
             }
             BackstagePage::ExportPdf => {
                 let already = matches!(&self.action_panel, Some(panel) if panel.kind == PathPanelKind::ExportPdf);
                 if !already {
-                    self.action_panel = Some(PathPanel { kind: PathPanelKind::ExportPdf, text: self.suggested_path(PathPanelKind::ExportPdf) });
+                    self.action_panel =
+                        Some(PathPanel { overwrite: None, kind: PathPanelKind::ExportPdf, text: self.suggested_path(PathPanelKind::ExportPdf) });
                 }
             }
             _ => self.action_panel = None,
@@ -1676,22 +1679,18 @@ impl DocumentWindow {
         }
     }
 
-    pub(crate) fn save_as(&mut self, path: &Path) -> Result<PathBuf, EngineError> {
-        match self.session.execute(Command::SaveAs(path.to_path_buf()))? {
-            CommandResult::Saved(saved) => {
-                self.path = saved.clone();
-                self.name = saved.file_name().and_then(|name| name.to_str()).unwrap_or("Untitled").to_owned();
-                if self.untitled_seed.as_deref() != Some(saved.as_path())
-                    && let Some(seed) = self.untitled_seed.take()
-                {
-                    let _ = std::fs::remove_file(seed);
-                }
-                self.after_save(&saved);
-                self.record_version_snapshot(&saved);
-                Ok(saved)
-            }
-            other => Err(EngineError::InvalidReply(format!("unexpected save-as result: {other:?}"))),
+    pub(crate) fn save_as(&mut self, path: &Path, confirmed: Option<&Overwrite>) -> Result<PathBuf, EngineError> {
+        let saved = self.session.save_as_checked(path, confirmed)?;
+        self.path = saved.clone();
+        self.name = saved.file_name().and_then(|name| name.to_str()).unwrap_or("Untitled").to_owned();
+        if self.untitled_seed.as_deref() != Some(saved.as_path())
+            && let Some(seed) = self.untitled_seed.take()
+        {
+            let _ = std::fs::remove_file(seed);
         }
+        self.after_save(&saved);
+        self.record_version_snapshot(&saved);
+        Ok(saved)
     }
 
     fn after_save(&mut self, _path: &Path) {
@@ -1719,15 +1718,11 @@ impl DocumentWindow {
         }
     }
 
-    pub(crate) fn export_pdf(&mut self, path: &Path) -> Result<PathBuf, EngineError> {
-        match self.session.execute(Command::ExportPdf(path.to_path_buf()))? {
-            CommandResult::Exported(saved) => {
-                self.action_panel = None;
-                self.status = Some(i18n::t("Exported PDF").to_owned());
-                Ok(saved)
-            }
-            other => Err(EngineError::InvalidReply(format!("unexpected PDF result: {other:?}"))),
-        }
+    pub(crate) fn export_pdf(&mut self, path: &Path, confirmed: Option<&Overwrite>) -> Result<PathBuf, EngineError> {
+        let saved = self.session.export_pdf_checked(path, confirmed)?;
+        self.action_panel = None;
+        self.status = Some(i18n::t("Exported PDF").to_owned());
+        Ok(saved)
     }
 
     /// Writes a recovery draft if the document is dirty; called by the autosave timer.
@@ -1922,8 +1917,10 @@ impl DocumentWindow {
     /// Exports a real PDF print preview into the per-user state area; OS printer dispatch is not
     /// wired in this prototype.
     pub(crate) fn generate_print_preview(&mut self, path: &Path) -> Result<PathBuf, EngineError> {
-        let exported = self.export_pdf(path)?;
-        self.print_preview = Some(exported.clone());
+        let exported = self.export_pdf(path, None)?;
+        if let Some(previous) = self.print_preview.replace(exported.clone()) {
+            let _ = std::fs::remove_file(previous);
+        }
         self.status = Some(i18n::t("Print preview PDF generated").to_owned());
         Ok(exported)
     }

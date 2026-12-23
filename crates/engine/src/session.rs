@@ -157,6 +157,12 @@ pub struct BridgeReply {
     pub events: Vec<BridgeEvent>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Overwrite {
+    path: PathBuf,
+    baseline: Baseline,
+}
+
 #[derive(Debug)]
 pub enum EngineError {
     Config(String),
@@ -168,6 +174,7 @@ pub enum EngineError {
     InvalidDocument(String),
     TooLarge(u64),
     SourceChanged,
+    OverwriteRequired(Box<Overwrite>),
     InvalidReply(String),
     Recovery(RecoveryError),
 }
@@ -183,6 +190,7 @@ impl std::fmt::Display for EngineError {
             Self::UnsafePath(message) => write!(f, "unsafe document path: {message}"),
             Self::InvalidDocument(message) => write!(f, "invalid document: {message}"),
             Self::TooLarge(size) => write!(f, "document exceeds size cap ({size} bytes)"),
+            Self::OverwriteRequired(_) => write!(f, "destination exists; confirm replacement"),
             Self::SourceChanged => write!(f, "source file changed; overwrite refused"),
             Self::InvalidReply(message) => write!(f, "invalid bridge reply: {message}"),
             Self::Recovery(error) => write!(f, "recovery error: {error}"),
@@ -707,32 +715,35 @@ impl Session {
     }
 
     pub fn save_as(&mut self, path: &Path) -> Result<PathBuf, EngineError> {
+        self.save_as_checked(path, None)
+    }
+
+    fn check_overwrite(&self, path: &Path, confirmed: Option<&Overwrite>) -> Result<(), EngineError> {
+        if let Some(confirmed) = confirmed {
+            return if path == confirmed.path { Ok(()) } else { Err(EngineError::SourceChanged) };
+        }
+        match fs::symlink_metadata(path) {
+            Ok(metadata) if !metadata.is_file() => Err(EngineError::UnsafePath("destination is not a regular file".into())),
+            Ok(_) => Err(EngineError::OverwriteRequired(Box::new(Overwrite {
+                path: path.to_owned(),
+                baseline: baseline_for_path(path, self.config.max_document_bytes)?,
+            }))),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    pub fn save_as_checked(&mut self, path: &Path, confirmed: Option<&Overwrite>) -> Result<PathBuf, EngineError> {
         let destination = validate_user_path(path, &self.config.state_root)?;
-        let ext = extension_of(&destination)?;
-        let format = match ext.as_str() {
-            "odt" => "odt",
-            "docx" => "docx",
-            "rtf" => "rtf",
-            "txt" => "txt",
-            _ => return Err(EngineError::InvalidDocument("unsupported save-as extension".into())),
-        };
+        if destination == self.destination {
+            return self.save();
+        }
+        let ext = allowed_open_extension(&destination)?;
+        let format = ext.as_str();
+        self.check_overwrite(&destination, confirmed)?;
         let bytes = self.bridge_export(format)?;
         Self::validate_export_bytes(format, &bytes)?;
-        let existing = fs::symlink_metadata(&destination);
-        let baseline = match existing {
-            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
-                return Err(EngineError::UnsafePath("destination is not a regular file".into()));
-            }
-            Ok(_) => Some(baseline_for_path(&destination, self.config.max_document_bytes)?),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => return Err(EngineError::Io(error)),
-        };
-        if let Some(previous) = &baseline
-            && !verify_baseline(&destination, previous, self.config.max_document_bytes)?
-        {
-            return Err(EngineError::SourceChanged);
-        }
-        self.write_destination(&destination, &bytes, baseline.as_ref())?;
+        self.write_destination(&destination, &bytes, confirmed.map(|c| &c.baseline))?;
         if let Err(error) = self.store_session_source(format, &bytes) {
             eprintln!("pho-docs: destination saved, session copy refresh failed: {error}");
         }
@@ -748,26 +759,17 @@ impl Session {
     }
 
     pub fn export_pdf(&mut self, path: &Path) -> Result<PathBuf, EngineError> {
+        self.export_pdf_checked(path, None)
+    }
+
+    pub fn export_pdf_checked(&mut self, path: &Path, confirmed: Option<&Overwrite>) -> Result<PathBuf, EngineError> {
         let destination = validate_user_path(path, &self.config.state_root)?;
         if extension_of(&destination)? != "pdf" {
             return Err(EngineError::InvalidDocument("export destination must end in .pdf".into()));
         }
+        self.check_overwrite(&destination, confirmed)?;
         let bytes = self.bridge_export("pdf")?;
-        let existing = fs::symlink_metadata(&destination);
-        let baseline = match existing {
-            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
-                return Err(EngineError::UnsafePath("export destination is not a regular file".into()));
-            }
-            Ok(_) => Some(baseline_for_path(&destination, self.config.max_document_bytes.max(bytes.len() as u64))?),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => return Err(EngineError::Io(error)),
-        };
-        if let Some(previous) = &baseline
-            && !verify_baseline(&destination, previous, self.config.max_document_bytes.max(bytes.len() as u64))?
-        {
-            return Err(EngineError::SourceChanged);
-        }
-        self.write_destination(&destination, &bytes, baseline.as_ref())?;
+        self.write_destination(&destination, &bytes, confirmed.map(|c| &c.baseline))?;
         Ok(destination)
     }
 
