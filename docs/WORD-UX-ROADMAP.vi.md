@@ -1,0 +1,38 @@
+# PHO Docs: lộ trình UI/UX theo Word
+
+[English](WORD-UX-ROADMAP.en.md) · [Thiết kế và ảnh chụp trước đây](DESIGN-POLISH.vi.md) · [Kế hoạch tính năng và phát hành](BUILD-PLAN.vi.md)
+
+**26/12/2026 · Mốc đối chiếu: `fcda7f59` (PR #36).** Hoàn thiện giao diện soạn thảo hiện có trước khi sửa tính năng. Lộ trình này không bật lệnh mới, thay đổi engine hay khẳng định đã đạt độ tương đồng. Hai vấn đề Save/recovery vẫn mở, xử lý riêng sau. Lấy **ribbon cổ điển của Word desktop trên Windows** làm chuẩn tương tác, không trộn bố cục web với desktop. Giữ tên, logo PHO Docs, hình vẽ gốc, bộ icon đơn sắc đúng giấy phép, font ứng dụng và nguyên tắc local-first.
+
+## Hiện trạng đã đối chiếu
+
+- [Ảnh live đang lưu trong Git](images/visual-polish/live/) là kết quả cũ, **không phải ảnh vừa chụp trên checkout này**. Ở [editor 1100×800](images/visual-polish/live/live-white-editor-1100.png), titlebar mất điểm vào tìm lệnh, một thẻ Styles bị cắt ở cạnh phải ribbon. Trên [editor rộng](images/visual-polish/live/live-white-editor.png) có ô Search; nhóm Editing nằm sau Styles. Đây không phải thiếu tính năng tìm trong văn bản.
+- Trong mã, `titlebar_regions` chỉ hiện ô tìm lệnh từ 1600 điểm logic; `render_ribbon` dùng dải cuộn ngang luôn ẩn scrollbar. Ở cửa sổ hẹp, người dùng cần nhìn thấy lối vào cả khi không dùng con lăn; bố cục không được phụ thuộc nhãn tiếng Anh ngắn.
+- [Dialog Font trên nền Black](images/visual-polish/live/live-black-font.png) đã có bề mặt sáng trên nền tối. Kết quả cũ ghi nhận khác biệt ở Font/Options nhiều hơn editor rộng. Chênh lệch ảnh chỉ có ý nghĩa trong điều kiện đã chụp, không phải điểm chất lượng hay bằng chứng trợ năng. Tooltip che một phần ảnh Font cũ; không chỉnh giao diện chỉ để khớp hiện tượng đó.
+- Bộ ảnh Word cố định mô tả trong [báo cáo thiết kế](DESIGN-POLISH.vi.md) không nằm trong Git. Không chép ảnh vào app, PR, test hoặc repo. Muốn so ảnh chính xác phải có cùng bộ ảnh riêng và kích thước tương ứng. Nếu chưa có, ghi rõ **chỉ so PHO trước/sau**, không tạo ảnh Word giả. Microsoft mô tả [cấu trúc tab/nhóm/lệnh](https://support.microsoft.com/en-us/word/customize-the-ribbon-in-word) và [QAT độc lập với tab hiện hành](https://support.microsoft.com/en-us/office/move-the-quick-access-toolbar); đây là nguồn về hành vi, không phải số đo pixel.
+
+## Thứ tự và tiêu chí nghiệm thu
+
+| Mục | Thay đổi người dùng nhìn thấy | Nghiệm thu |
+|---|---|---|
+| **DUX0 – bằng chứng** | Chốt trạng thái thật trước khi chỉnh. | Chụp Start, editor/Home, Backstage, Find, Font, Paragraph, Options bằng fixture tổng hợp từ một build xác định. Lưu SHA, backend thật/giả, ngôn ngữ, theme, viewport, scale, fixture, OS, phiên bản công cụ và thao tác. Đưa chuột ra ngoài nút. Phân biệt ảnh native, ảnh từ bộ kiểm thử app và ca chưa chạy. |
+| **DUX1a – Search thu gọn** | Giữ ô Search giữa titlebar rộng; lúc không đủ chỗ dùng một nút Search có tên thay vì bỏ hẳn hoặc đè tên file/QAT/nút cửa sổ. | Chuột, bàn phím và trợ năng mở đúng command palette của Alt+Q đúng một lần; Ctrl+F vẫn tìm trong văn bản. Giữ điều kiện vô hiệu; đóng palette không sửa tài liệu. Kiểm tên dài, trạng thái đã/chưa lưu, QAT nhiều nút và titlebar native/tích hợp. |
+| **DUX1b – ribbon thích ứng** | Hiện nhóm nguyên vẹn; ở chiều rộng nhỏ có lối vào có nhãn cho nhóm thiếu chỗ thay vì chỉ thấy một phần nút. Bố cục rộng đủ chỗ không đổi. | Kiểm kê nhóm, ID, thứ tự, điều kiện và lời giải thích. Mỗi lệnh bật được truy cập một lần qua đường dẫn ribbon tương ứng, không xé vùng bấm giữa hai bề mặt. Kiểm tab hiện hành, key tip, focus, Escape/mở lại và resize lúc menu mở. Không tạo handler qua mặt registry. |
+| **DUX2 – dialog và pane** | So Font, Paragraph, Options, Find/Replace theo thứ tự. Chỉnh căn cột/danh sách, footer, preview và tương phản của modal sáng trên editor tối. | Header, nội dung, footer không bị cắt ở chiều cao tối thiểu. Trả focus về nút đã mở. Giữ nguyên thao tác áp dụng ngay hay tạm chờ; không đổi Close thành OK/Cancel khi không có giao dịch hoàn tác. Giữ lý do lệnh chưa dùng được; kiểm focus giữa điều hướng/tìm văn bản và editor/modal. |
+| **DUX3 – trang, thước và status** | So cạnh/độ nổi trang giấy, khoảng trống, nhóm trạng thái và vùng zoom với ảnh đối chiếu. | Giữ tọa độ vùng bấm/caret/selection, tùy chọn màu trang và phạm vi zoom. Không bịa số trang, kéo lề hay phân trang mới. Kiểm 100%, Fit Page, DPI, con lăn và lệnh status. |
+| **DUX4 – Start/Backstage** | Căn rail, thẻ template, cột danh sách, ô tìm và hàng nút; bố cục nhỏ vẫn đọc được nội dung. | Start → Blank/Open vẫn trong cửa sổ root. Giữ cửa sổ phụ, chặn mất sửa đổi, Back, Recent/Favorites cục bộ. Không làm giả tài khoản, chia sẻ, template đám mây hay tải hình bên ngoài. |
+| **DUX5 – chốt** | Kiểm tra cả luồng soạn thảo qua các màn hình. | Có ảnh trước/sau cùng điều kiện và checklist từng trạng thái; ghi khác biệt do font, backend, OS hoặc thiếu ảnh đối chiếu. Theo dõi native Windows/macOS, screen reader, IME, cài đặt riêng. Xong mới quay lại các lỗi tính năng đã hoãn. |
+
+Tùy từng mục, dùng viewport logic **640×480 cửa sổ phụ**, **900×600 cửa sổ root**, 1100×800, 1366×768, 1920×1032. Có EN/VI, White/Black, scale 100%/125%, ghi cả điểm logic và pixel thực. Bộ ảnh đại diện bổ sung chứ không thay ma trận hình học/tương tác. Đánh giá theo từng vùng, tên/vai trò trợ năng, focus, đường vào lệnh và vùng bấm. Không thu nhỏ toàn bộ font để ép vừa, không dùng một tỷ lệ pixel khác nhau để kết luận đạt.
+
+## Giữ gì và đo gì
+
+- **Chrome và ribbon:** trong ảnh rộng đã lưu ở 1×, ribbon trải từ y=79 đến 176, đúng 98 px. Cặp màu chrome/ribbon là `#F0F0F0`/`#FFFFFF` của White và `#0A0A0A`/`#292929` của Black, đã khớp số đo §8.1. Giữ token màu và nhãn đủ tương phản. Khi chia nhóm phải tính cả nút mở hộp thoại và mục vô hiệu, giữ tùy chọn tab ẩn/QAT, đo nhãn tab và nút đã dịch thay vì giữ một khoảng trống cố định. Đo không được gọi hoặc vẽ lệnh hai lần.
+- **Dialog và hình học tài liệu:** Options hiện yêu cầu rộng 820 điểm và áp chiều cao tối thiểu cho nội dung; riêng chiều rộng đã vượt cửa sổ phụ 640 điểm. Tính kích thước theo viewport thực, chừa lề 8 điểm nếu có thể; chỉ cuộn nội dung hoặc rail, không đẩy footer xác nhận ra khỏi vùng bấm. Tách việc vẽ khỏi tính toán hình học: đo nét cạnh và ba dải bóng trang hiện tại, không ép chiều rộng của hai fixture khác nhau cho bằng nhau. Giữ thước lệch mép trang tối đa một điểm logic, ánh xạ vùng bấm, mức zoom và hình học khi xuất. Trong ảnh compact/rộng cũ, phần nền status cuối màn hình cao 14 pixel; đó không chứng minh vùng bấm cao 14 điểm. Đo vùng bấm thực; ưu tiên giữ zoom và dấu chưa lưu trước các nhãn phụ.
+- **Home và menu:** giữ lối vào cả tám template cục bộ, rút gọn đường dẫn dài nhưng vẫn xem được tên đầy đủ. Menu phải mở trọn trong viewport, giữ nhãn, phím tắt, focus và lý do lệnh vô hiệu. Không lặp lệnh hay thêm lệnh chưa hỗ trợ; tùy chọn màu trang tách biệt với theme khung. Chỉ chỉnh hình thức khi có số đo hoặc ảnh cùng điều kiện.
+
+## Ranh giới review
+
+DUX0 là tài liệu/bằng chứng R0. Chạm `shell.rs` là **R2 theo đường dẫn**, dù thay đổi nhỏ. Duyệt phạm vi trước DUX1a/b; mỗi mục một PR, có review độc lập. Với hai mục này, đầu vào không đáng tin là kích thước/scale, nhãn đã dịch, tên tài liệu, nội dung QAT, chuột và bàn phím. Bố cục không được mở rộng quyền file/process/network; phải dùng ID, điều kiện và luồng gọi lệnh có sẵn. Bấm nhầm có thể làm thay đổi tài liệu: test mở/đóng, giữ phím, resize, popup cũ không chạy nhầm lệnh; dùng fixture tổng hợp, không đọc tài liệu riêng hoặc credential để chụp ảnh.
+
+Chạy `scripts/security-check.sh` đúng commit, test tương tác của mục đó và CI. Ghi rõ nếu thiếu toolchain hoặc chưa kiểm tra native. Hoàn tác bằng revert từng PR; không di trú dữ liệu, reset tùy chọn, đổi dependency hay thay quy trình phát hành.
