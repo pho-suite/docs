@@ -2052,11 +2052,17 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     let mut status_popup = None;
     let mut status_popup_scope = None;
     let dismiss_status_popup = status_input.dismiss_popup;
+    // The panel reserves the existing one-point separator and paints it from the
+    // parent's style after its content is laid out. Scope the colour to that edge;
+    // inner separators, controls and every subsequent panel keep the original style.
+    let status_parent_style = Arc::clone(ui.style());
+    ui.style_mut().visuals.widgets.noninteractive.bg_stroke.color = tokens.status_separator;
     let status_panel = egui::Panel::bottom(("pho-docs-doc-status", &document.session_id))
         .exact_size(theme::size::STATUS_BAR)
         .show_separator_line(true)
         .frame(egui::Frame::new().fill(tokens.status).inner_margin(egui::Margin::symmetric(theme::spacing::SM as i8, 0)))
         .show(ui, |ui| {
+            ui.set_style(Arc::clone(&status_parent_style));
             status_scope = Some(ui.unique_id());
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = theme::spacing::XS + 1.0;
@@ -2110,6 +2116,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = theme::spacing::XS + 1.0;
                     let zoom_field = pho_ui::form::SliderField::new(i18n::t("Zoom"), Bind::given(f64::from(document.zoom) * 100.0), 50.0..=300.0)
+                        .size(ControlSize::Sm)
                         .step(1.0)
                         .layout(pho_ui::form::SliderFieldLayout::Inline)
                         .unit_kind(pho_ui::runtime::env::UnitKind::Percent)
@@ -2198,7 +2205,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                     }
                     ui.separator();
                     let (more, popup) = egui::containers::menu::MenuButton::from_button(
-                        egui::Button::new("").min_size(egui::vec2(20.0, 20.0)).frame(false),
+                        egui::Button::new("").small().min_size(egui::vec2(20.0, 20.0)).frame(false),
                     )
                     .ui(ui, |ui| {
                         status_popup_scope = Some(ui.unique_id());
@@ -2240,6 +2247,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                 });
             });
         });
+    ui.set_style(status_parent_style);
 
     let status_surface = status_scope.zip(status_popup).map(|(scope, (popup_id, popup_rect))| StatusSurface {
         rect: status_panel.response.rect.intersect(status_clip),
