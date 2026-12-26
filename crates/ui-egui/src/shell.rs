@@ -8592,6 +8592,9 @@ mod tests {
         let initial_commands = all_commands();
         let initial_style = document.format.style;
         for (name, forward) in [("More ribbon groups", true), ("Previous ribbon groups", false)] {
+            // Start a fresh double-click sequence for each direction. Egui's triple-click
+            // counter also examines the preceding click time across different targets.
+            time += 1.0;
             let tree = dux1b_settled_tree(&ctx, document, &menu, 640.0, &mut time);
             let (_, original) = dux1b_named_node(&tree, name).unwrap_or_else(|| panic!("actual {name}"));
             let pos = original.center();
@@ -8603,7 +8606,8 @@ mod tests {
                 if repeat == 1 {
                     assert!(
                         ctx.input(|input| input.pointer.button_double_clicked(egui::PointerButton::Primary)),
-                        "actual repeat must meet double-click timing"
+                        "actual repeat {name} must meet double-click timing (triple={})",
+                        ctx.input(|input| input.pointer.button_triple_clicked(egui::PointerButton::Primary))
                     );
                 }
                 // One intervening display frame represents a rapid second click just as the next page appears.
