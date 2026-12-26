@@ -1516,6 +1516,9 @@ struct WideParagraphRoute {
     buttons: [bool; egui::NUM_POINTER_BUTTONS],
     keys: Vec<egui::Key>,
     fenced_frame: Option<u64>,
+    fence_buttons: [bool; egui::NUM_POINTER_BUTTONS],
+    fence_keys: Vec<egui::Key>,
+    popup_open_frame: Option<u64>,
     find_open: bool,
     modal_from_paragraph: bool,
 }
@@ -1527,6 +1530,9 @@ fn wide_paragraph_input_id(document: &DocumentWindow) -> egui::Id {
 struct WideParagraphInputFrame {
     id: egui::Id,
     route: WideParagraphRoute,
+    events: Vec<egui::Event>,
+    entry_focus: Option<egui::Id>,
+    fence_processed: bool,
     popup_was_open: bool,
     popup_dismissal: bool,
     keyboard_before: bool,
@@ -1553,12 +1559,12 @@ impl WideParagraphInputFrame {
         let mut route = ctx.data(|d| d.get_temp::<WideParagraphRoute>(id)).unwrap_or_default();
         let old = route.surface.as_ref();
         let popup_was_open = old.is_some_and(|s| egui::ComboBox::is_open(ctx, s.combo));
-        let prior_focus = old.is_some_and(|s| {
-            ctx.memory(|m| m.focused()).is_some_and(|id| s.contains_focus(ctx, id))
-                || s.focus.is_some_and(|id| ctx.memory(|m| m.had_focus_last_frame(id)))
-        });
+        let entry_focus = ctx.memory(|m| m.focused()).filter(|id| old.is_some_and(|s| s.contains_focus(ctx, *id)));
+        let prior_focus = entry_focus.is_some() || old.is_some_and(|s| s.focus.is_some_and(|id| ctx.memory(|m| m.had_focus_last_frame(id))));
+        let new_find = document.find_open && !route.find_open;
+        let focused_find = document.find_open && document.find_text_focused;
         let superseded = canvas_input_blocked(document)
-            || (document.find_open && (!route.find_open || document.find_text_focused))
+            || new_find
             || document.text_fallback
             || document.backstage.is_some()
             || document.active_tab != RibbonTab::Home
@@ -1573,7 +1579,8 @@ impl WideParagraphInputFrame {
                 .iter()
                 .any(|event| matches!(event, egui::Event::PointerButton {pos, pressed:true, ..} if s.popup_rect.is_none_or(|r| !r.contains(*pos))))
         });
-        let popup_dismissal = popup_was_open && (superseded || escape || outside || key_tip_transition_pending(document.key_tips, events));
+        let popup_dismissal =
+            popup_was_open && (superseded || focused_find || escape || outside || key_tip_transition_pending(document.key_tips, events));
         if let Some(s) = old {
             if popup_dismissal || superseded {
                 s.close(ctx);
@@ -1589,10 +1596,13 @@ impl WideParagraphInputFrame {
         }
         route.find_open = document.find_open;
         route.modal_from_paragraph &= document.paragraph_dialog;
-        let keyboard_before = !superseded && (prior_focus || popup_was_open);
+        let keyboard_before = !superseded && !focused_find && (prior_focus || popup_was_open);
         Self {
             id,
             route,
+            events: events.to_vec(),
+            entry_focus,
+            fence_processed: false,
             popup_was_open,
             popup_dismissal,
             keyboard_before,
@@ -1619,24 +1629,132 @@ impl WideParagraphInputFrame {
         }
     }
 
+    fn surrender_entry_focus(&self, ctx: &egui::Context) {
+        if let Some(id) = self.entry_focus {
+            // Don't re-interpret an old auto-ID scope after a different tab
+            // rendered; only the actual captured entry focus may be retired.
+            if ctx.memory(|m| m.has_focus(id)) {
+                ctx.memory_mut(|m| m.surrender_focus(id));
+            }
+        }
+    }
+
+    fn update_action_fence(&mut self, ctx: &egui::Context, current: Option<egui::Rect>, changed: bool) {
+        const BUTTONS: [egui::PointerButton; egui::NUM_POINTER_BUTTONS] = [
+            egui::PointerButton::Primary,
+            egui::PointerButton::Secondary,
+            egui::PointerButton::Middle,
+            egui::PointerButton::Extra1,
+            egui::PointerButton::Extra2,
+        ];
+        self.fence_processed = true;
+        let old = self.route.surface.as_ref().map(|s| s.rect);
+        let in_group = |p| current.is_some_and(|r| r.contains(p)) || old.is_some_and(|r| r.contains(p));
+        let mut blocked = changed;
+        if changed {
+            for (held, owned) in self.route.fence_buttons.iter_mut().zip(self.route.buttons) {
+                *held |= owned;
+            }
+            for key in &self.route.keys {
+                if !self.route.fence_keys.contains(key) {
+                    self.route.fence_keys.push(*key);
+                }
+            }
+            if self.keyboard_before {
+                // Some activation keys were consumed by their widget. Keep its
+                // real held key fenced, without adopting a canvas-origin key.
+                for key in [egui::Key::Enter, egui::Key::Space, egui::Key::Tab, egui::Key::Escape] {
+                    if ctx.input(|i| i.key_down(key)) && !self.route.fence_keys.contains(&key) {
+                        self.route.fence_keys.push(key);
+                    }
+                }
+            }
+        }
+        let mut transition_press = false;
+        for event in &self.events {
+            match event {
+                egui::Event::PointerButton { pos, button, pressed, .. } => {
+                    let held = &mut self.route.fence_buttons[*button as usize];
+                    if *pressed {
+                        if changed {
+                            *held = in_group(*pos) || self.popup_was_open;
+                            transition_press |= *held;
+                        } else {
+                            // Fresh presses supersede abandoned UI holds; the
+                            // raw-input tombstones are separately retained.
+                            *held = false;
+                        }
+                    } else if std::mem::take(held) {
+                        blocked = true;
+                    }
+                }
+                egui::Event::Key { key, pressed, repeat, .. } => {
+                    let held = self.route.fence_keys.contains(key);
+                    if *pressed {
+                        if changed && (self.keyboard_before || self.popup_was_open || transition_press) {
+                            if !held {
+                                self.route.fence_keys.push(*key);
+                            }
+                        } else if !*repeat {
+                            self.route.fence_keys.retain(|old| old != key);
+                        }
+                    } else if held {
+                        self.route.fence_keys.retain(|old| old != key);
+                        blocked = true;
+                    }
+                }
+                egui::Event::WindowFocused(false) => {
+                    blocked |= self.route.fence_buttons.iter().any(|held| *held) || !self.route.fence_keys.is_empty();
+                    self.route.fence_buttons.fill(false);
+                    self.route.fence_keys.clear();
+                }
+                _ => {}
+            }
+        }
+        // Reconcile physical state only for the UI fence; raw tombstones remain
+        // until matching up or a new press even if egui loses focus/PointerGone.
+        ctx.input(|input| {
+            for (held, button) in self.route.fence_buttons.iter_mut().zip(BUTTONS) {
+                if *held && (!input.focused || !input.pointer.button_down(button)) {
+                    *held = false;
+                    blocked = true;
+                }
+            }
+            let before = self.route.fence_keys.len();
+            self.route.fence_keys.retain(|key| input.focused && input.key_down(*key));
+            blocked |= self.route.fence_keys.len() != before;
+        });
+        if blocked || self.route.fence_buttons.iter().any(|held| *held) || !self.route.fence_keys.is_empty() {
+            self.route.fenced_frame = Some(ctx.cumulative_frame_nr());
+            if !self.route.fence_buttons.iter().any(|held| *held) && self.route.fence_keys.is_empty() {
+                ctx.request_repaint();
+            }
+        }
+    }
+
     fn observe(&mut self, ctx: &egui::Context, surface: WideParagraphSurface, changed: bool, retiring: bool, action: Option<ToolbarAction>) -> bool {
         // All-fit layouts keep their original IDs. If actual geometry moves, the
         // transition frame (including discarded passes) cannot dispatch an old hit.
-        let old = self.route.surface.as_ref();
-        let moved = old.is_some_and(|s| s.scope != surface.scope || s.combo != surface.combo || s.rect != surface.rect);
+        let moved = self.route.surface.as_ref().is_some_and(|s| s.scope != surface.scope || s.combo != surface.combo || s.rect != surface.rect);
         let retiring = retiring || self.retiring;
         self.retiring = retiring;
-        if changed || moved || retiring || self.popup_dismissal {
-            self.route.fenced_frame = Some(ctx.cumulative_frame_nr());
+        let transition = changed || moved || retiring || self.popup_dismissal;
+        self.update_action_fence(ctx, Some(surface.rect), transition);
+        let old = self.route.surface.as_ref();
+        let open_on_render = egui::ComboBox::is_open(ctx, surface.combo);
+        self.popup_opened |= open_on_render;
+        if open_on_render && !self.popup_was_open {
+            self.route.popup_open_frame = Some(ctx.cumulative_frame_nr());
+        }
+        if transition {
             if let Some(old) = old {
                 old.close(ctx);
-                if moved || retiring {
-                    old.surrender_focus(ctx);
-                }
+            }
+            if moved || retiring {
+                self.surrender_entry_focus(ctx);
             }
             surface.close(ctx);
         }
-        self.popup_opened |= egui::ComboBox::is_open(ctx, surface.combo);
         let fenced = self.route.fenced_frame == Some(ctx.cumulative_frame_nr());
         if fenced {
             surface.close(ctx);
@@ -1645,7 +1763,9 @@ impl WideParagraphInputFrame {
         // picker. Reopening plus a stale old option ID in one batch cannot select.
         // No indefinite promise about arbitrary delayed reused legacy IDs.
         let spacing_choice = matches!(action, Some(ToolbarAction::LineSpacing(_)));
-        let prior_picker = self.popup_was_open && old.is_some_and(|s| s.combo == surface.combo);
+        let prior_picker = self.popup_was_open
+            && old.is_some_and(|s| s.combo == surface.combo)
+            && self.route.popup_open_frame.is_some_and(|frame| frame != ctx.cumulative_frame_nr());
         let accept = !fenced && !retiring && (!spacing_choice || prior_picker) && (!self.popup_was_open || spacing_choice || action.is_none());
         if accept && action.is_some() {
             // At most one accepted local action in the same real frame, even
@@ -1666,17 +1786,19 @@ impl WideParagraphInputFrame {
     }
 
     fn finish(mut self, ctx: &egui::Context, events: &[egui::Event]) -> WideParagraphOwnership {
-        let old = self.route.surface.as_ref();
         let mut current = self.surface.take();
+        let retiring_surface = (self.retiring || current.is_none()) && self.route.surface.is_some();
+        if !self.fence_processed {
+            self.update_action_fence(ctx, current.as_ref().map(|s| s.rect), retiring_surface);
+        }
+        let old = self.route.surface.as_ref();
         if self.retiring || current.is_none() {
             if let Some(s) = old {
                 s.close(ctx);
-                s.surrender_focus(ctx);
-                self.route.fenced_frame = Some(ctx.cumulative_frame_nr());
+                self.surrender_entry_focus(ctx);
             }
             if let Some(s) = &current {
                 s.close(ctx);
-                s.surrender_focus(ctx);
             }
         }
         let in_group = |p| current.as_ref().is_some_and(|s| s.rect.contains(p)) || old.is_some_and(|s| s.rect.contains(p));
@@ -1747,6 +1869,9 @@ impl WideParagraphInputFrame {
             s.focus = focus;
         }
         self.route.surface = if self.retiring { None } else { current };
+        if !popup_is_open {
+            self.route.popup_open_frame = None;
+        }
         ctx.data_mut(|d| d.insert_temp(self.id, self.route));
         WideParagraphOwnership {
             events: flags,
@@ -2250,7 +2375,6 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
     {
         status_input.note_modal_escape();
-        wide_paragraph.note_modal_escape();
         if document.options_dialog {
             document.cancel_options_dialog();
         } else if document.replace_dialog {
@@ -2258,6 +2382,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         } else if document.font_dialog {
             document.font_dialog = false;
         } else if document.paragraph_dialog {
+            wide_paragraph.note_modal_escape();
             document.paragraph_dialog = false;
         } else if document.find_open {
             document.close_find();
@@ -6306,7 +6431,13 @@ fn render_ribbon(
                                         let mut paragraph_action = None;
                                         render_ribbon_group(document, ui, group, &mut paragraph_action, Some(&mut surface));
                                         if let Some(surface) = surface
-                                            && wide_paragraph.observe(ui.ctx(), surface, changed, retiring, paragraph_action)
+                                            && wide_paragraph.observe(
+                                                ui.ctx(),
+                                                surface,
+                                                changed,
+                                                retiring || (document.find_open && !wide_paragraph.route.find_open),
+                                                paragraph_action,
+                                            )
                                             && paragraph_action.is_some()
                                         {
                                             // Preserve the original group's position in the
