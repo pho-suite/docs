@@ -177,18 +177,29 @@ pub(crate) fn account_placeholder(ui: &mut Ui, tokens: theme::Tokens, label: &st
     profile.on_hover_text(tooltip);
 }
 
-/// A Word-style ribbon surface: full-width strip with group content and a bottom divider.
+/// An inset Word-style Ribbon card within the existing fixed-height band.
 pub(crate) fn ribbon_surface(ui: &mut Ui, tokens: theme::Tokens, add: impl FnOnce(&mut Ui)) {
     let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, theme::size::RIBBON), egui::Sense::hover());
-    ui.painter().rect_filled(rect, 0.0, tokens.ribbon);
+    let (band, _) = ui.allocate_exact_size(egui::vec2(width, theme::size::RIBBON), egui::Sense::hover());
+    let card = band.shrink2(egui::vec2(theme::spacing::SM, 0.0));
+    ui.painter().rect_filled(band, 0.0, tokens.chrome);
+    ui.painter().rect(card, theme::radius::RIBBON, tokens.ribbon, egui::Stroke::new(1.0, tokens.ribbon_card_border), egui::StrokeKind::Inside);
     if tokens.ribbon_accent.a() > 0 {
-        ui.painter().rect_filled(egui::Rect::from_min_max(rect.left_top(), egui::pos2(rect.right(), rect.top() + 3.0)), 0.0, tokens.ribbon_accent);
+        // Keep the Colorful theme's existing accent inside the rounded top edge.
+        ui.painter().rect_filled(
+            egui::Rect::from_min_max(
+                card.left_top() + egui::vec2(theme::radius::RIBBON, 1.0),
+                card.right_top() + egui::vec2(-theme::radius::RIBBON, 4.0),
+            ),
+            0.0,
+            tokens.ribbon_accent,
+        );
     }
-    let inner = rect.shrink2(egui::vec2(theme::spacing::SM, theme::spacing::XS));
+    // A small interior clearance keeps captions and interactive controls off the card edge.
+    // The outer band's allocation, vertical content geometry and child identity stay unchanged.
+    let inner = card.shrink(theme::spacing::XS);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
     add(&mut child);
-    ui.painter().line_segment([rect.left_bottom(), rect.right_bottom()], egui::Stroke::new(1.0, tokens.divider));
 }
 
 /// A ribbon group: content with the group caption pinned to the bottom and an optional launcher.
@@ -1015,6 +1026,70 @@ mod tests {
 
     fn commands(output: &egui::FullOutput) -> Vec<ViewportCommand> {
         output.viewport_output.get(&ViewportId::ROOT).map(|viewport| viewport.commands.clone()).unwrap_or_default()
+    }
+
+    #[test]
+    fn dux1c_ribbon_card_keeps_band_and_semantic_edge_at_both_scales() {
+        for (choice, dark, gutter, fill, edge) in [
+            (theme::ThemeChoice::White, false, 0xF0, 0xFF, 0xD2),
+            (theme::ThemeChoice::Black, true, 0x0A, 0x29, 0x36),
+            (theme::ThemeChoice::System, false, 0xF0, 0xFF, 0xD2),
+            (theme::ThemeChoice::System, true, 0x0A, 0x29, 0x36),
+            (theme::ThemeChoice::DarkGray, true, 0x33, 0x34, 0x4C),
+            (theme::ThemeChoice::Colorful, false, 0xF0, 0xF2, 0xD2),
+        ] {
+            let tokens = theme::Tokens::from_theme(choice, true, dark);
+            assert_eq!(tokens.chrome, egui::Color32::from_gray(gutter));
+            assert_eq!(tokens.ribbon.r(), fill);
+            assert_eq!(tokens.ribbon_card_border, egui::Color32::from_gray(edge));
+            for width in [640.0, 1920.0] {
+                for scale in [1.0, 1.25] {
+                    let ctx = egui::Context::default();
+                    ctx.set_pixels_per_point(scale);
+                    let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 480.0))), ..Default::default() };
+                    let mut band = Rect::NOTHING;
+                    let mut output = ctx.run_ui(input, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        band = Rect::from_min_size(ui.next_widget_position(), egui::vec2(ui.available_width(), 98.0));
+                        ribbon_surface(ui, tokens, |ui| {
+                            assert_eq!(ui.max_rect(), band.shrink2(egui::vec2(12.0, 4.0)));
+                        });
+                        assert_eq!(ui.next_widget_position().y, band.bottom(), "card must not grow the ribbon band");
+                    });
+                    let card = band.shrink2(egui::vec2(8.0, 0.0));
+                    let rects = output
+                        .shapes
+                        .iter()
+                        .filter_map(|shape| match &shape.shape {
+                            egui::Shape::Rect(rect) => Some(rect),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>();
+                    assert!(rects.iter().any(|r| r.rect == band && r.fill == tokens.chrome && r.stroke.is_empty()));
+                    assert_eq!(
+                        rects
+                            .iter()
+                            .filter(|r| {
+                                r.rect == card
+                                    && r.fill == tokens.ribbon
+                                    && r.corner_radius == egui::CornerRadius::same(6)
+                                    && r.stroke == egui::Stroke::new(1.0, tokens.ribbon_card_border)
+                                    && r.stroke_kind == egui::StrokeKind::Inside
+                            })
+                            .count(),
+                        1,
+                        "one rounded painted card"
+                    );
+                    if tokens.ribbon_accent.a() > 0 {
+                        let accent = rects.iter().find(|r| r.fill == tokens.ribbon_accent).unwrap_or_else(|| panic!("missing Colorful accent"));
+                        assert!(card.shrink(1.0).contains_rect(accent.rect));
+                        assert!(accent.rect.left() >= card.left() + 6.0 && accent.rect.right() <= card.right() - 6.0);
+                        assert_eq!(accent.rect.height(), 3.0);
+                    }
+                    output.textures_delta.clear();
+                }
+            }
+        }
     }
 
     #[test]
