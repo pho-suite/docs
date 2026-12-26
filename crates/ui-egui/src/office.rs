@@ -143,7 +143,7 @@ pub(crate) fn auto_save_pill(ui: &mut Ui, tokens: theme::Tokens, enabled: bool) 
 }
 
 /// Centered rounded command-search box in the title row.
-pub(crate) fn search_box(ui: &mut Ui, tokens: theme::Tokens, width: f32, label: &str, tooltip: &str, enabled: bool) -> bool {
+pub(crate) fn search_box(ui: &mut Ui, tokens: theme::Tokens, width: f32, label: &str, tooltip: &str, enabled: bool) -> egui::Response {
     let width = width.clamp(150.0, 370.0);
     let frame = egui::Frame::new()
         .fill(tokens.sunken)
@@ -160,10 +160,8 @@ pub(crate) fn search_box(ui: &mut Ui, tokens: theme::Tokens, width: f32, label: 
     let rect = shown.response.rect;
     let sense = if enabled { egui::Sense::click() } else { egui::Sense::click_and_drag() };
     let response = ui.interact(rect, ui.make_persistent_id("pho-docs-top-search"), sense);
-    let clicked = enabled && response.clicked();
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label.to_owned()));
-    let _ = tip(response, enabled, tooltip);
-    clicked
+    tip(response, enabled, tooltip)
 }
 
 /// Local profile/account placeholder chip (no account or cloud identity).
