@@ -8133,6 +8133,17 @@ fn mouse_modifiers(modifiers: egui::Modifiers) -> i32 {
 }
 
 fn write_clipboard_text(ctx: &egui::Context, text: &str) -> Result<(), String> {
+    // Synthetic regression only: the actual UI route must not cut if its
+    // clipboard offer fails. This never executes in a production build.
+    #[cfg(test)]
+    if ctx.data_mut(|data| {
+        let id = egui::Id::unique("clipboard-probe-one-shot-offer-error");
+        let fail = data.get_temp::<bool>(id).unwrap_or(false);
+        data.remove::<bool>(id);
+        fail
+    }) {
+        return Err("synthetic clipboard offer failure".into());
+    }
     let clipboard = pho_ui::runtime::commands::ClipboardHandle::of(ctx);
     clipboard.offer(&[pho_ui::runtime::commands::ClipItem::Text(std::sync::Arc::from(text))]).map(|_| ()).map_err(|error| error.to_string())
 }
@@ -10943,6 +10954,7 @@ mod tests {
 
     include!("wide_paragraph_input_tests.rs");
     include!("wide_font_input_tests.rs");
+    include!("wide_clipboard_input_tests.rs");
 
     fn status_input_trace_config(dir: &TestDir) -> (EngineConfig, PathBuf) {
         let config = dir.config();
