@@ -792,15 +792,18 @@ fn wide_paragraph_input_held_activation_key_and_canvas_origin_key_release() {
         assert!(craft_held.contains(&egui::Key::Enter), "actual framework physically held activation receipt");
         assert_eq!(physical, !leaf, "actual Craft leaf consumes raw down; native combo delivers raw down");
         assert_eq!(route.keys.contains(&egui::Key::Enter), !leaf, "raw ownership only for actually delivered raw key");
+        assert_eq!(route.craft_activation.contains(&egui::Key::Enter), leaf, "only genuine accepted Craft activation establishes a UI-only receipt");
         let before = status_input_trace(&trace);
         let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![]);
         let _ = wide_para_snapshot(&ctx, doc, &menu, &mut time);
         assert!(pho_ui::runtime::keys::held(&ctx).into_iter().any(|key| key.to_egui() == egui::Key::Enter), "actual Craft hold survives reentry");
-        if !leaf {
-            assert!(
-                wide_para_route(&ctx, doc).fence_keys.contains(&egui::Key::Enter),
-                "native combo's actual raw-held activation fences reentered route"
-            );
+        let route = wide_para_route(&ctx, doc);
+        if leaf {
+            assert!(route.craft_fence.contains(&egui::Key::Enter), "actual Craft-owned activation fences reentered route without a raw tombstone");
+            assert!(!route.keys.contains(&egui::Key::Enter));
+        } else {
+            assert!(route.fence_keys.contains(&egui::Key::Enter), "native combo's actual raw-held activation fences reentered route");
+            assert!(route.craft_fence.is_empty());
         }
         // Actual matching consumed Craft release vs delivered egui release;
         // a matching stale AT action is present on that same release frame.
@@ -832,6 +835,31 @@ fn wide_paragraph_input_held_activation_key_and_canvas_origin_key_release() {
         let rows = wide_para_trace_observe(&trace, before.len(), "actual-held-key-release-with-stale-AT");
         assert!(rows.is_empty(), "retired activation release cannot format or inject raw keyup: {rows:?}");
         assert!(!egui::ComboBox::is_open(&ctx, combo));
+        let route = wide_para_route(&ctx, doc);
+        assert!(route.craft_activation.is_empty() && route.craft_fence.is_empty() && route.fence_keys.is_empty(), "release clears UI holds");
+        let (tree, _, _) = wide_para_snapshot(&ctx, doc, &menu, &mut time);
+        let before = status_input_trace(&trace).len();
+        if leaf {
+            let (fresh, _) = dux1b_named_node(&tree, "Right").unwrap_or_else(|| panic!("actual fresh Right"));
+            let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![dux1a_at(fresh, egui::accesskit::Action::Click)]);
+            let _ = wide_para_snapshot(&ctx, doc, &menu, &mut time);
+            let rows = wide_para_trace_observe(&trace, before, "fresh-leaf-after-Craft-release");
+            assert_eq!(doc.format.alignment, Alignment::Right);
+            assert_eq!(wide_para_command_count(&rows, Alignment::Right.command()), 1);
+            assert_eq!(rows.len(), 1);
+        } else {
+            let (fresh_combo, _) = wide_para_combo(&ctx, doc, &tree);
+            let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![dux1a_at(fresh_combo.accesskit_id(), egui::accesskit::Action::Click)]);
+            let (tree, _, _) = wide_para_snapshot(&ctx, doc, &menu, &mut time);
+            let (fresh, _, _) = wide_para_popup_node(&ctx, fresh_combo, &tree, "Double");
+            let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![dux1a_at(fresh, egui::accesskit::Action::Click)]);
+            let _ = wide_para_snapshot(&ctx, doc, &menu, &mut time);
+            let rows = wide_para_trace_observe(&trace, before, "fresh-combo-after-native-release");
+            assert_eq!(doc.format.line_spacing, LineSpacing::Double);
+            assert_eq!(wide_para_command_count(&rows, LineSpacing::Double.command()), 1);
+            assert_eq!(rows.len(), 1);
+            assert!(!egui::ComboBox::is_open(&ctx, fresh_combo));
+        }
     }
     let (_, page, clip) = wide_para_snapshot(&ctx, doc, &menu, &mut time);
     status_input_click(&ctx, doc, &menu, 1920., &mut time, page.intersect(clip).center());
@@ -956,6 +984,8 @@ fn wide_paragraph_input_stale_focus_reentry_and_fresh_tab_traversal() {
         "old AT Focus must not acquire current Paragraph on reentry: {:?}",
         tree.focus
     );
+    let restored = tree.nodes.iter().find(|(_, n)| n.label() == Some("Document canvas")).unwrap_or_else(|| panic!("actual current canvas"));
+    assert_eq!(tree.focus, restored.0, "restore the actual prior canvas focus, not an arbitrary historical ID");
     assert_eq!(status_input_trace(&trace), before);
     // Stable next-frame actual fresh focus and traversal must remain available.
     let (fresh, _) = wide_para_focus_leaf(&ctx, doc, &menu, &mut time, "Center");
@@ -977,5 +1007,69 @@ fn wide_paragraph_input_stale_focus_reentry_and_fresh_tab_traversal() {
     let rows = wide_para_trace_observe(&trace, before.len(), "fresh-focus-after-reentry-and-Tab-activation");
     assert_eq!(wide_para_command_count(&rows, Alignment::Center.command()), 1);
     assert_eq!(rows.len(), 1);
+    assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+}
+
+#[test]
+fn wide_paragraph_input_canvas_activation_keys_are_not_adopted() {
+    let dir = TestDir::new("wide-paragraph-canvas-activation-keys");
+    let (config, trace) = status_input_trace_config(&dir);
+    let mut ws = Workspace::new(None, Some(config));
+    let source = dir.user_doc("synthetic-wide.odt", source_bytes());
+    let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+    let menu = ws.window_menu();
+    let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+    assert!(i18n::set_language("en"));
+    let ctx = dux1a_context();
+    theme::apply_preference(&ctx, Some("white"), true);
+    let mut time = 0.;
+    for (key, label, want) in [(egui::Key::Enter, "Center", Alignment::Center), (egui::Key::Space, "Right", Alignment::Right)] {
+        let (_, page, clip) = wide_para_snapshot(&ctx, doc, &menu, &mut time);
+        status_input_click(&ctx, doc, &menu, 1920., &mut time, page.intersect(clip).center());
+        let (tree, _, _) = wide_para_snapshot(&ctx, doc, &menu, &mut time);
+        let canvas = tree.nodes.iter().find(|(_, n)| n.label() == Some("Document canvas")).unwrap_or_else(|| panic!("actual canvas"));
+        assert_eq!(tree.focus, canvas.0, "actual canvas focus before origin key");
+        let before = status_input_trace(&trace).len();
+        let mut events = vec![status_input_key(key, true, egui::Modifiers::NONE)];
+        if key == egui::Key::Space {
+            events.push(egui::Event::Text(" ".into()));
+        }
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, events);
+        let _ = wide_para_snapshot(&ctx, doc, &menu, &mut time);
+        let rows = wide_para_trace_observe(&trace, before, &format!("actual-canvas-origin-{key:?}-down"));
+        if key == egui::Key::Enter {
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows.iter().filter(|l| l.starts_with("key|key_input|")).count(), 1);
+        } else {
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows.iter().filter(|l| l.as_str() == "ext_text_input|input|||| ||").count(), 1);
+            assert_eq!(rows.iter().filter(|l| l.starts_with("ext_text_input|end|")).count(), 1);
+        }
+        let route = wide_para_route(&ctx, doc);
+        assert!(pho_ui::runtime::keys::held(&ctx).into_iter().any(|k| k.to_egui() == key), "real public Craft hold");
+        assert!(route.craft_seen.contains(&key), "actual prior route records the canvas-origin activation key");
+        assert!(!route.keys.contains(&key) && !route.craft_activation.contains(&key), "canvas hold is not Paragraph input");
+        let (target, _) = wide_para_focus_leaf(&ctx, doc, &menu, &mut time, label);
+        let before_action = status_input_trace(&trace).len();
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![dux1a_at(target, egui::accesskit::Action::Click)]);
+        let _ = wide_para_snapshot(&ctx, doc, &menu, &mut time);
+        let rows = wide_para_trace_observe(&trace, before_action, &format!("actual-fresh-AT-with-held-canvas-{key:?}"));
+        assert_eq!(doc.format.alignment, want);
+        assert_eq!(wide_para_command_count(&rows, want.command()), 1);
+        assert_eq!(rows.len(), 1);
+        let route = wide_para_route(&ctx, doc);
+        assert!(!route.craft_activation.contains(&key) && !route.craft_fence.contains(&key) && !route.keys.contains(&key));
+        let before_up = status_input_trace(&trace).len();
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![status_input_key(key, false, egui::Modifiers::NONE)]);
+        let _ = wide_para_snapshot(&ctx, doc, &menu, &mut time);
+        let rows = wide_para_trace_observe(&trace, before_up, &format!("genuine-canvas-{key:?}-up-after-Paragraph-focus"));
+        if key == egui::Key::Enter {
+            assert_eq!(rows.len(), 1, "canvas-origin physical Enter release must remain intact");
+            assert_eq!(rows.iter().filter(|l| l.starts_with("key|key_up|")).count(), 1);
+        } else {
+            assert!(rows.is_empty(), "Space is a text protocol input, with no raw LOK key code");
+        }
+        assert!(!pho_ui::runtime::keys::held(&ctx).into_iter().any(|k| k.to_egui() == key));
+    }
     assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
 }

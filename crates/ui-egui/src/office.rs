@@ -208,6 +208,7 @@ pub(crate) struct RibbonGroupReceipt {
     pub clicked: bool,
     pub scope: egui::Id,
     pub rect: egui::Rect,
+    pub launcher: Option<egui::Id>,
 }
 
 /// Ribbon group with an optional bottom-right dialog launcher; returns its existing response.
@@ -219,6 +220,7 @@ pub(crate) fn ribbon_group_with_launcher(
     launcher: Option<(&'static str, &'static str)>,
 ) -> RibbonGroupReceipt {
     let mut clicked = false;
+    let mut launcher_id = None;
     let group = ui.vertical(|ui| {
         ui.set_min_height((theme::size::RIBBON - 8.0).max(24.0));
         add(ui);
@@ -228,18 +230,20 @@ pub(crate) fn ribbon_group_with_launcher(
                 ui.label(RichText::new(label).size(theme::font::CAPTION).color(tokens.text_secondary));
                 if let Some((symbol, tooltip)) = launcher {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        clicked = group_launcher(ui, tokens, symbol, tooltip, true);
+                        let (activated, id) = group_launcher(ui, tokens, symbol, tooltip, true);
+                        clicked = activated;
+                        launcher_id = Some(id);
                     });
                 }
             });
         });
         ui.unique_id()
     });
-    RibbonGroupReceipt { clicked, scope: group.inner, rect: group.response.rect.intersect(ui.clip_rect()) }
+    RibbonGroupReceipt { clicked, scope: group.inner, rect: group.response.rect.intersect(ui.clip_rect()), launcher: launcher_id }
 }
 
 /// Group launcher arrow (the small dialog launcher in the bottom-right of a ribbon group).
-pub(crate) fn group_launcher(ui: &mut Ui, tokens: theme::Tokens, _label: &str, tooltip: &str, enabled: bool) -> bool {
+pub(crate) fn group_launcher(ui: &mut Ui, tokens: theme::Tokens, _label: &str, tooltip: &str, enabled: bool) -> (bool, egui::Id) {
     let sense = if enabled { egui::Sense::click() } else { egui::Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), sense);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, tooltip.to_owned()));
@@ -251,8 +255,9 @@ pub(crate) fn group_launcher(ui: &mut Ui, tokens: theme::Tokens, _label: &str, t
     ui.painter().line_segment([end, egui::pos2(end.x - 4.0, end.y)], stroke);
     ui.painter().line_segment([end, egui::pos2(end.x, end.y + 4.0)], stroke);
     let clicked = response.clicked();
+    let id = response.id;
     let _ = tip(response, enabled, tooltip);
-    clicked
+    (clicked, id)
 }
 
 /// A flat ribbon tab button with an accent underline when selected.

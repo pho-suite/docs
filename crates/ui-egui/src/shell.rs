@@ -1295,6 +1295,8 @@ struct StatusCanvasInput {
     keyboard: bool,
     primary_owned: bool,
     shortcut_blocked: bool,
+    restore_paragraph_canvas_focus: bool,
+    actual_canvas: Option<egui::Id>,
 }
 
 impl StatusCanvasInput {
@@ -1328,6 +1330,7 @@ impl StatusCanvasInput {
         self.keyboard |= paragraph.keyboard;
         self.primary_owned |= paragraph.primary_owned;
         self.shortcut_blocked |= paragraph.popup_shortcuts;
+        self.restore_paragraph_canvas_focus = paragraph.restore_canvas_focus;
     }
 }
 
@@ -1485,6 +1488,8 @@ struct WideParagraphSurface {
     rect: egui::Rect,
     scope: egui::Id,
     combo: egui::Id,
+    leaves: Vec<egui::Id>,
+    activated_leaf: Option<ParagraphLeafReceipt>,
     popup_rect: Option<egui::Rect>,
     popup_scope: Option<egui::Id>,
     focus: Option<egui::Id>,
@@ -1510,6 +1515,14 @@ impl WideParagraphSurface {
     }
 }
 
+#[derive(Clone, Copy)]
+struct ParagraphPriorFocus {
+    id: egui::Id,
+    rect: egui::Rect,
+    layer: egui::LayerId,
+    canvas: bool,
+}
+
 #[derive(Clone, Default)]
 struct WideParagraphRoute {
     surface: Option<WideParagraphSurface>,
@@ -1520,9 +1533,16 @@ struct WideParagraphRoute {
     fence_keys: Vec<egui::Key>,
     abandoned_buttons: [bool; egui::NUM_POINTER_BUTTONS],
     abandoned_keys: Vec<egui::Key>,
+    // Craft strips certain focused activation presses/releases before egui.
+    // These UI-only receipts are not raw-input tombstones.
+    craft_seen: Vec<egui::Key>,
+    craft_activation: Vec<egui::Key>,
+    craft_fence: Vec<egui::Key>,
     popup_open_frame: Option<u64>,
     find_open: bool,
     modal_from_paragraph: bool,
+    prior_focus: Option<ParagraphPriorFocus>,
+    pending_other_focus: Option<(ParagraphPriorFocus, u64, egui::Rect)>,
 }
 
 fn wide_paragraph_input_id(document: &DocumentWindow) -> egui::Id {
@@ -1533,6 +1553,7 @@ struct WideParagraphInputFrame {
     id: egui::Id,
     route: WideParagraphRoute,
     events: Vec<egui::Event>,
+    craft_held: Vec<egui::Key>,
     entry_focus: Option<egui::Id>,
     fence_processed: bool,
     fence_transition: bool,
@@ -1546,6 +1567,9 @@ struct WideParagraphInputFrame {
     retiring: bool,
     popup_opened: bool,
     accepted_launcher: bool,
+    pending_craft_activation: Option<(egui::Key, ToolbarAction)>,
+    stale_focus_rejected: bool,
+    restore_canvas_focus: bool,
 }
 
 struct WideParagraphOwnership {
@@ -1553,6 +1577,7 @@ struct WideParagraphOwnership {
     keyboard: bool,
     primary_owned: bool,
     popup_shortcuts: bool,
+    restore_canvas_focus: bool,
 }
 
 impl WideParagraphInputFrame {
@@ -1560,6 +1585,30 @@ impl WideParagraphInputFrame {
         let ctx = ui.ctx();
         let id = wide_paragraph_input_id(document);
         let mut route = ctx.data(|d| d.get_temp::<WideParagraphRoute>(id)).unwrap_or_default();
+        // For an unrelated prior control we can validate actual registration
+        // only after the transition pass has finished. Do not request an old
+        // guessed ID, or compete with actual fresh input/focus/a modal.
+        if let Some((prior, frame, screen)) = route.pending_other_focus.take() {
+            if frame == ctx.cumulative_frame_nr() {
+                route.pending_other_focus = Some((prior, frame, screen));
+            } else if !canvas_input_blocked(document)
+                && ctx.memory(|m| m.focused()).is_none()
+                && !events.iter().any(|e| {
+                    matches!(
+                        e,
+                        egui::Event::PointerButton { pressed: true, .. }
+                            | egui::Event::AccessKitActionRequest(_)
+                            | egui::Event::Key { pressed: true, .. }
+                    )
+                })
+                && screen == ui.clip_rect()
+                && ctx
+                    .widget_rect_last_pass(prior.id)
+                    .is_some_and(|r| r.enabled && r.sense.interactive() && r.rect == prior.rect && r.layer_id == prior.layer)
+            {
+                ctx.memory_mut(|m| m.request_focus(prior.id));
+            }
+        }
         let old = route.surface.as_ref();
         let popup_was_open = old.is_some_and(|s| egui::ComboBox::is_open(ctx, s.combo));
         let entry_focus = ctx.memory(|m| m.focused()).filter(|id| old.is_some_and(|s| s.contains_focus(ctx, *id)));
@@ -1604,6 +1653,7 @@ impl WideParagraphInputFrame {
             id,
             route,
             events: events.to_vec(),
+            craft_held: pho_ui::runtime::keys::held(ctx).into_iter().map(|key| key.to_egui()).collect(),
             entry_focus,
             fence_processed: false,
             fence_transition: false,
@@ -1617,6 +1667,9 @@ impl WideParagraphInputFrame {
             retiring: superseded,
             popup_opened: false,
             accepted_launcher: false,
+            pending_craft_activation: None,
+            stale_focus_rejected: false,
+            restore_canvas_focus: false,
         }
     }
 
@@ -1657,6 +1710,11 @@ impl WideParagraphInputFrame {
         let in_group = |p| current.is_some_and(|r| r.contains(p)) || old.is_some_and(|r| r.contains(p));
         let mut blocked = changed;
         if changed {
+            for key in &self.route.craft_activation {
+                if !self.route.craft_fence.contains(key) {
+                    self.route.craft_fence.push(*key);
+                }
+            }
             for ((held, owned), abandoned) in self.route.fence_buttons.iter_mut().zip(self.route.buttons).zip(self.route.abandoned_buttons) {
                 *held |= owned && !abandoned;
             }
@@ -1753,11 +1811,107 @@ impl WideParagraphInputFrame {
             });
             blocked |= self.route.fence_keys.len() != before;
         });
-        if blocked || self.route.fence_buttons.iter().any(|held| *held) || !self.route.fence_keys.is_empty() {
+        // Unlike egui key_down, Craft's public held set includes its withheld
+        // activation presses. Fence only the previously accepted UI-origin
+        // receipt through an actual route change and its disappearance frame.
+        let craft_before = self.route.craft_fence.len();
+        let focused = ctx.input(|i| i.focused);
+        self.route.craft_fence.retain(|key| focused && self.craft_held.contains(key));
+        blocked |= self.route.craft_fence.len() != craft_before;
+        let held = self.route.fence_buttons.iter().any(|held| *held) || !self.route.fence_keys.is_empty() || !self.route.craft_fence.is_empty();
+        if blocked || held {
             self.route.fenced_frame = Some(ctx.cumulative_frame_nr());
-            if !self.route.fence_buttons.iter().any(|held| *held) && self.route.fence_keys.is_empty() {
+            if !held {
                 ctx.request_repaint();
             }
+        }
+    }
+
+    fn record_craft_activation(&mut self, ctx: &egui::Context, surface: &WideParagraphSurface, action: ToolbarAction) {
+        // An accepted existing leaf is the proof of activation, not merely a
+        // key found held while focus happens to move. Exclude a previously
+        // held canvas key, raw presses, pointer and AT clicks.
+        let Some(leaf) = surface.activated_leaf.filter(|leaf| {
+            leaf.accepted == Some(action) && leaf.focused_nonpointer && self.entry_focus == Some(leaf.id) && ctx.memory(|m| m.has_focus(leaf.id))
+        }) else {
+            return;
+        };
+        if self.events.iter().any(|event| match event {
+            egui::Event::PointerButton { .. } => true,
+            egui::Event::AccessKitActionRequest(req) => req.action == egui::accesskit::Action::Click && req.target_node == leaf.id.accesskit_id(),
+            _ => false,
+        }) {
+            return;
+        }
+        let mut newly = self.craft_held.iter().copied().filter(|key| {
+            matches!(key, egui::Key::Enter | egui::Key::Space)
+                && !self.route.craft_seen.contains(key)
+                && !self.events.iter().any(|event| matches!(event, egui::Event::Key {key: raw, pressed: true, ..} if raw == key))
+        });
+        let first = newly.next();
+        if let Some(key) = first.filter(|_| newly.next().is_none())
+            && !self.route.craft_activation.contains(&key)
+        {
+            self.pending_craft_activation = Some((key, action));
+        }
+    }
+
+    fn reject_fenced_focus(&mut self, ctx: &egui::Context, surface: &WideParagraphSurface) {
+        let Some(focus) = ctx.memory(|m| m.focused()).filter(|id| surface.leaves.contains(id)) else { return };
+        // Only this actually registered current leaf (including launcher and
+        // ComboBox), and only a matching delivered stale Focus request. A
+        // stable genuine focus on another control or a pointer is never cleared.
+        if !self.events.iter().any(|event| {
+            matches!(event, egui::Event::AccessKitActionRequest(req)
+            if req.action == egui::accesskit::Action::Focus && req.target_node == focus.accesskit_id())
+        }) {
+            return;
+        }
+        ctx.memory_mut(|m| m.surrender_focus(focus));
+        self.stale_focus_rejected = true;
+        let competing = self.events.iter().any(|event| match event {
+            egui::Event::PointerButton { pressed: true, .. } => true,
+            egui::Event::AccessKitActionRequest(req) => req.action == egui::accesskit::Action::Focus && req.target_node != focus.accesskit_id(),
+            _ => false,
+        });
+        if !competing
+            && !self.retiring
+            && !self.popup_was_open
+            && let Some(prior) = self.route.prior_focus.filter(|prior| prior.id != focus && ctx.memory(|m| m.had_focus_last_frame(prior.id)))
+        {
+            if prior.canvas {
+                // The current real canvas (not a historical ID) will restore
+                // its own focus after its existing response is registered.
+                self.restore_canvas_focus = true;
+            } else {
+                // Confirm the prior unrelated widget was actually registered
+                // on the completed transition frame before attempting restore.
+                self.route.pending_other_focus = Some((prior, ctx.cumulative_frame_nr(), ctx.content_rect()));
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    fn note_actual_focus(ctx: &egui::Context, id: egui::Id, canvas: Option<egui::Id>, blocked: bool) {
+        if let Some(mut route) = ctx.data(|d| d.get_temp::<WideParagraphRoute>(id)) {
+            // Record the genuine focus *after* the central canvas gets its
+            // response and any existing pointer request for focus.
+            route.prior_focus = if blocked {
+                route.pending_other_focus = None;
+                None
+            } else {
+                ctx.memory(|m| m.focused())
+                    .filter(|focus| !route.surface.as_ref().is_some_and(|s| s.leaves.contains(focus) || s.contains_focus(ctx, *focus)))
+                    .and_then(|focus| {
+                        ctx.read_response(focus).filter(|r| r.enabled() && r.rect.is_positive()).map(|r| ParagraphPriorFocus {
+                            id: focus,
+                            rect: r.rect,
+                            layer: r.layer_id,
+                            canvas: canvas == Some(focus),
+                        })
+                    })
+            };
+            ctx.data_mut(|d| d.insert_temp(id, route));
         }
     }
 
@@ -1784,19 +1938,21 @@ impl WideParagraphInputFrame {
             }
             surface.close(ctx);
         }
+        let prior_same_combo = old.is_some_and(|s| s.combo == surface.combo);
         let fenced = self.route.fenced_frame == Some(ctx.cumulative_frame_nr());
         if fenced {
             surface.close(ctx);
+            self.reject_fenced_focus(ctx, &surface);
         }
         // A pointer/keyboard/AT choice must come from the actually open previous
         // picker. Reopening plus a stale old option ID in one batch cannot select.
         // No indefinite promise about arbitrary delayed reused legacy IDs.
         let spacing_choice = matches!(action, Some(ToolbarAction::LineSpacing(_)));
-        let prior_picker = self.popup_was_open
-            && old.is_some_and(|s| s.combo == surface.combo)
-            && self.route.popup_open_frame.is_some_and(|frame| frame != ctx.cumulative_frame_nr());
+        let prior_picker =
+            self.popup_was_open && prior_same_combo && self.route.popup_open_frame.is_some_and(|frame| frame != ctx.cumulative_frame_nr());
         let accept = !fenced && !retiring && (!spacing_choice || prior_picker) && (!self.popup_was_open || spacing_choice || action.is_none());
-        if accept && action.is_some() {
+        if accept && let Some(accepted) = action {
+            self.record_craft_activation(ctx, &surface, accepted);
             // At most one accepted local action in the same real frame, even
             // if the UI asks egui to discard/re-run a pass.
             self.route.fenced_frame = Some(ctx.cumulative_frame_nr());
@@ -1837,7 +1993,8 @@ impl WideParagraphInputFrame {
         // Determine ordered ownership, not the physical page under a clipped
         // Ribbon. A real canvas-origin hold keeps its release and moves even
         // when it crosses the group. Missing release retains a bounded tombstone.
-        let mut keyboard = self.keyboard_before || self.popup_was_open || self.popup_opened || popup_is_open || focus.is_some();
+        let mut keyboard =
+            self.keyboard_before || self.popup_was_open || self.popup_opened || popup_is_open || focus.is_some() || self.stale_focus_rejected;
         let mut key_tips = self.key_tips_before;
         let mut popup_opened_by_press = false;
         let mut flags = Vec::with_capacity(events.len());
@@ -1898,6 +2055,9 @@ impl WideParagraphInputFrame {
             s.focus = focus;
         }
         self.route.surface = if self.retiring { None } else { current };
+        let focused = ctx.input(|i| i.focused);
+        self.route.craft_activation.retain(|key| focused && self.craft_held.contains(key));
+        self.route.craft_seen = self.craft_held;
         if !popup_is_open {
             self.route.popup_open_frame = None;
         }
@@ -1909,6 +2069,7 @@ impl WideParagraphInputFrame {
             keyboard,
             primary_owned,
             popup_shortcuts: self.popup_was_open || self.popup_opened || popup_is_open,
+            restore_canvas_focus: self.restore_canvas_focus,
         }
     }
 
@@ -3273,6 +3434,11 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     }
     let paragraph_launcher = wide_paragraph.accepted_launcher && toolbar == Some(ToolbarAction::OpenParagraphDialog) && !document.paragraph_dialog;
     let paragraph_id = wide_paragraph.id;
+    if let Some((key, _)) = wide_paragraph.pending_craft_activation.filter(|(_, accepted)| Some(*accepted) == toolbar) {
+        if !wide_paragraph.route.craft_activation.contains(&key) {
+            wide_paragraph.route.craft_activation.push(key);
+        }
+    }
     wide_paragraph.route.find_open = document.find_open;
     // status_canvas still holds the identical ordered snapshot from begin().
     // Join the two ownership decisions exactly once, before raw canvas routing.
@@ -3304,6 +3470,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         }
     });
 
+    WideParagraphInputFrame::note_actual_focus(ui.ctx(), paragraph_id, status_canvas.actual_canvas, canvas_input_blocked(document));
     if document.repaint_requested {
         document.repaint_requested = false;
         ui.ctx().request_repaint();
@@ -5765,10 +5932,26 @@ fn render_combo_control_observed(
     None
 }
 
+#[derive(Clone, Copy)]
+struct ParagraphLeafReceipt {
+    id: egui::Id,
+    accepted: Option<ToolbarAction>,
+    focused_nonpointer: bool,
+}
+
 fn render_compact_command(document: &DocumentWindow, ui: &mut Ui, id: CommandId, action: &mut Option<ToolbarAction>) {
+    let _ = render_compact_command_observed(document, ui, id, action);
+}
+
+fn render_compact_command_observed(
+    document: &DocumentWindow,
+    ui: &mut Ui,
+    id: CommandId,
+    action: &mut Option<ToolbarAction>,
+) -> Option<ParagraphLeafReceipt> {
     if is_combo_command(id) {
         render_combo_control(document, ui, id, action);
-        return;
+        return None;
     }
     let state = CommandState::for_document(document);
     let availability = command_availability(id, state);
@@ -5778,13 +5961,20 @@ fn render_compact_command(document: &DocumentWindow, ui: &mut Ui, id: CommandId,
     let label = i18n::t(command_spec(id).label);
     let icon = icons::for_command_active(id, active);
     let shown = ui.add_enabled_ui(enabled, |ui| IconButton::new(icons::spec(icon)).label(label).size(ControlSize::Md).selected(active).show(ui));
+    let leaf_id = shown.inner.response.id;
+    // The pointer-hover click flag is sticky across the pointer's stay. Use
+    // this pass's actual button click/hold, not a previous pointer activation.
+    let focused_nonpointer = shown.inner.response.has_focus() && !shown.inner.held && !shown.inner.response.clicked_by(egui::PointerButton::Primary);
     let _ = office::tip(shown.response, enabled, &tooltip);
+    let mut accepted = None;
     if shown.inner.clicked()
         && enabled
         && let Some(command) = toolbar_action_for_command(id)
     {
         *action = Some(command);
+        accepted = Some(command);
     }
+    Some(ParagraphLeafReceipt { id: leaf_id, accepted, focused_nonpointer })
 }
 
 fn render_stacked_command(document: &DocumentWindow, ui: &mut Ui, id: CommandId, action: &mut Option<ToolbarAction>) {
@@ -6060,6 +6250,8 @@ fn render_ribbon_group(
     let is_paragraph = group.tab == RibbonTab::Home && group.label == "Paragraph";
     let launcher = if is_paragraph { Some(("▾", i18n::t("Paragraph dialog launcher"))) } else { None };
     let mut line_spacing = None;
+    let mut paragraph_leaves = Vec::new();
+    let mut activated_leaf = None;
     let group_receipt = office::ribbon_group_with_launcher(
         ui,
         tokens,
@@ -6085,14 +6277,32 @@ fn render_ribbon_group(
                     }
                     let take = icons.len().min(2);
                     for command in icons.drain(..take) {
-                        render_compact_command(document, ui, command, action);
+                        if observe_paragraph.is_some() {
+                            if let Some(leaf) = render_compact_command_observed(document, ui, command, action) {
+                                paragraph_leaves.push(leaf.id);
+                                if leaf.accepted.is_some() {
+                                    activated_leaf = Some(leaf);
+                                }
+                            }
+                        } else {
+                            render_compact_command(document, ui, command, action);
+                        }
                     }
                 });
                 if !icons.is_empty() {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
                         for command in icons.drain(..) {
-                            render_compact_command(document, ui, command, action);
+                            if observe_paragraph.is_some() {
+                                if let Some(leaf) = render_compact_command_observed(document, ui, command, action) {
+                                    paragraph_leaves.push(leaf.id);
+                                    if leaf.accepted.is_some() {
+                                        activated_leaf = Some(leaf);
+                                    }
+                                }
+                            } else {
+                                render_compact_command(document, ui, command, action);
+                            }
                         }
                     });
                 }
@@ -6119,14 +6329,19 @@ fn render_ribbon_group(
     );
     if group_receipt.clicked && is_paragraph {
         *action = Some(ToolbarAction::OpenParagraphDialog);
+        activated_leaf = None;
     }
     if let Some(observed) = observe_paragraph
         && let Some(line) = line_spacing
     {
+        paragraph_leaves.push(line.combo);
+        paragraph_leaves.extend(group_receipt.launcher);
         *observed = Some(WideParagraphSurface {
             rect: group_receipt.rect,
             scope: group_receipt.scope,
             combo: line.combo,
+            leaves: paragraph_leaves,
+            activated_leaf,
             popup_rect: ui.memory(|m| m.area_rect(line.combo.with("popup"))),
             popup_scope: line.popup_scope,
             focus: None,
@@ -6592,6 +6807,7 @@ fn render_ribbon(
             }
             if next_anchor != range.start || retiring || chosen.is_some() || popup_dismissal {
                 wide_paragraph.accepted_launcher = false;
+                wide_paragraph.pending_craft_activation = None;
                 if chosen.is_some() || retiring {
                     wide_paragraph.retiring = true;
                 }
@@ -6603,9 +6819,12 @@ fn render_ribbon(
                     document.ribbon_navigation_input |= dismiss_ribbon_combos(ui.ctx(), &combos);
                 }
                 wide_paragraph.accepted_launcher &= ribbon_action == Some(ToolbarAction::OpenParagraphDialog);
+                wide_paragraph.pending_craft_activation =
+                    wide_paragraph.pending_craft_activation.filter(|(_, accepted)| Some(*accepted) == ribbon_action);
                 *action = ribbon_action;
             } else {
                 wide_paragraph.accepted_launcher = false;
+                wide_paragraph.pending_craft_activation = None;
             }
             // Avoid dispatch of an old ribbon action on the exact navigation/resize frame;
             // a fresh action from the newly laid out group is available on the next frame.
@@ -7171,6 +7390,10 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
             );
         }
         if response.clicked() {
+            response.request_focus();
+        }
+        status.actual_canvas = Some(response.id);
+        if status.restore_paragraph_canvas_focus && !blocked && response.enabled() && ctx.memory(|m| m.focused()).is_none() {
             response.request_focus();
         }
         let mut mini_rect: Option<egui::Rect> = None;
