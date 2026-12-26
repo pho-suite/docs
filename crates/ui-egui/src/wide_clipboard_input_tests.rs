@@ -1136,7 +1136,6 @@ fn wide_clipboard_input_actual_ordered_canvas_focus_and_key_or_text() {
 
 #[test]
 fn wide_clipboard_input_abandoned_ui_holds_and_genuine_canvas_after() {
-    use egui::accesskit::Action;
     for craft in [false, true] {
         clipboard_probe_fixture(&format!("clipboard-abandoned-held-{craft}"), |ctx, doc, menu, trace, time| {
             let (tree, page, clip) = clipboard_probe_wide(ctx, doc, menu, time);
