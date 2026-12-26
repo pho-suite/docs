@@ -1327,6 +1327,23 @@ impl StatusInputFrame {
                     if surface.rect.contains(*pos)
                         || surface.rect.translate(egui::vec2(0.0, ui.clip_rect().bottom() - surface.rect.bottom())).contains(*pos)))
                 }));
+        #[cfg(test)]
+        if std::env::var_os("PHO_DOCS_STATUS_DIAG").is_some() && (!events.is_empty() || ui.input(|i| !i.raw.events.is_empty())) {
+            eprintln!(
+                "STATUS BEGIN filtered={events:?} raw={:?} old_keys={:?} old_buttons={:?} old_rect={:?} focus={:?} old_focus={:?} keyboard={keyboard_before} superseded={superseded} popup={popup_was_open} font={} options={} find={} fallback={} zoom={}",
+                ui.input(|i| i.raw.events.clone()),
+                route.keys,
+                route.buttons,
+                route.surface.as_ref().map(|s| s.rect),
+                ctx.memory(|m| m.focused()),
+                route.surface.as_ref().and_then(|s| s.focus),
+                document.font_dialog,
+                document.options_dialog,
+                document.find_open,
+                document.text_fallback,
+                document.zoom
+            );
+        }
         Self { id, route, events, popup_was_open, dismiss_popup, keyboard_before }
     }
 
@@ -1400,6 +1417,18 @@ impl StatusInputFrame {
         // egui may clear its held state before the integration delivers the matching up.
         // Only that release or a fresh press reclassifies the gesture.
         guard.primary_owned = self.route.buttons[egui::PointerButton::Primary as usize];
+        #[cfg(test)]
+        if std::env::var_os("PHO_DOCS_STATUS_DIAG").is_some() && !guard.events.is_empty() {
+            eprintln!(
+                "STATUS FINISH guard={:?} keyboard={} keys={:?} buttons={:?} current_rect={:?} current_focus={:?}",
+                guard.events,
+                guard.keyboard,
+                self.route.keys,
+                self.route.buttons,
+                surface.as_ref().map(|s| s.rect),
+                surface.as_ref().and_then(|s| s.focus)
+            );
+        }
         self.route.surface = surface;
         ctx.data_mut(|data| data.insert_temp(self.id, self.route));
         guard
@@ -6149,6 +6178,16 @@ fn process_canvas_input(
         document.ribbon_reveal = false;
     }
     let events = ui.input(|input| input.events.clone());
+    #[cfg(test)]
+    if std::env::var_os("PHO_DOCS_STATUS_DIAG").is_some() && !events.is_empty() {
+        eprintln!(
+            "STATUS CANVAS events={events:?} rect={rect:?} ribbon_pointer={} ribbon_keyboard={} status_shortcut_block={} zoom={}",
+            document.ribbon_pointer_input,
+            document.ribbon_navigation_input,
+            status.blocks_shortcuts(),
+            document.zoom
+        );
+    }
     let shortcut = if status.blocks_shortcuts() {
         None
     } else {
@@ -9350,6 +9389,13 @@ mod tests {
         );
         let final_trace = status_input_trace(&trace);
         let events = &final_trace[after.len()..];
+        eprintln!(
+            "STATUS ACTUAL MIXED TRACE {events:?} zoom={} modal={} fallback={} ribbon_pointer={}",
+            document.zoom,
+            canvas_input_blocked(document),
+            document.text_fallback,
+            document.ribbon_pointer_input
+        );
         assert_eq!(events.iter().filter(|line| line.starts_with("mouse|button_down|")).count(), 1);
         assert_eq!(events.iter().filter(|line| line.starts_with("mouse|button_up|")).count(), 1);
     }
@@ -9395,6 +9441,13 @@ mod tests {
                 _ => unreachable!(),
             }
             let _ = dux1b_frame(&ctx, document, &menu, 900.0, &mut time, vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)]);
+            eprintln!(
+                "STATUS MODAL after down {dialog} font={} opts={} find={} trace={:?}",
+                document.font_dialog,
+                document.options_dialog,
+                document.find_open,
+                status_input_trace(&trace)
+            );
             let _ = dux1b_frame(&ctx, document, &menu, 900.0, &mut time, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
             assert!(!document.font_dialog && !document.options_dialog && !document.find_open, "real {dialog} dismissal lost to stale status focus");
             assert_eq!(status_input_trace(&trace), after, "status/modal transition leaked raw input");
@@ -9443,6 +9496,12 @@ mod tests {
         );
         let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
         assert_eq!(status_input_trace(&trace), before, "status paste/IME/commit forwarded");
+        eprintln!(
+            "STATUS BEFORE LOSS keys={:?} focus={:?} zoom={}",
+            ctx.data(|d| d.get_temp::<StatusInputRoute>(status_input_id(document))).map(|r| r.keys),
+            ctx.memory(|m| m.focused()),
+            document.zoom
+        );
         // Simulate operating-system focus loss while a status-owned Enter is held.
         time += 0.045;
         let mut lost = ctx.run_ui(
