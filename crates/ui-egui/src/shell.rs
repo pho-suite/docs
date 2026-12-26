@@ -4978,6 +4978,8 @@ struct RibbonPage {
     adaptive: bool,
     row: f32,
     scale: f32,
+    widths: Vec<f32>,
+    gap: f32,
     language: String,
     epoch: u64,
     nav: [Option<egui::Id>; 2],
@@ -5077,11 +5079,34 @@ fn render_ribbon(
             let anchor = previous.as_ref().filter(|p| p.tab == tab && p.visible).map_or(0, |p| p.anchor);
             let page_index = pages.iter().position(|r| r.contains(&anchor)).unwrap_or(0);
             let range = pages[page_index].clone();
-            let changed = previous
-                .as_ref()
-                .is_some_and(|p| p.tab != tab || p.range != range || p.row != row || p.language != measured.key.language || retiring);
+            let changed = previous.as_ref().is_some_and(|p| {
+                p.tab != tab
+                    || !p.visible
+                    || p.adaptive != adaptive
+                    || p.range != range
+                    || p.language != measured.key.language
+                    || (adaptive
+                        && (p.row != row || p.scale != measured.key.pixels_per_point || p.widths != measured.groups || p.gap != measured.separator))
+                    || retiring
+            });
             let epoch = if changed { previous.as_ref().map_or(1, |p| p.epoch.wrapping_add(1)) } else { previous.as_ref().map_or(0, |p| p.epoch) };
-            let old_nav_focus = previous.as_ref().and_then(|p| p.nav.iter().position(|id| id.is_some_and(|id| ui.memory(|m| m.has_focus(id)))));
+            let old_nav_focus = previous
+                .as_ref()
+                .and_then(|p| p.nav.iter().position(|id| id.is_some_and(|id| ui.memory(|m| m.has_focus(id) || m.had_focus_last_frame(id)))));
+            let popup_dismissal = previous.as_ref().filter(|p| p.adaptive).is_some_and(|p| {
+                p.combos.iter().any(|id| {
+                    if !egui::ComboBox::is_open(ui.ctx(), *id) {
+                        return false;
+                    }
+                    let popup_rect = ui.memory(|m| m.area_rect(id.with("popup")));
+                    ui.input(|input| {
+                        input.key_pressed(egui::Key::Escape)
+                            || input.events.iter().any(
+                                |event| matches!(event, egui::Event::PointerButton {pos, ..} if popup_rect.is_some_and(|rect| !rect.contains(*pos))),
+                            )
+                    })
+                })
+            });
             if changed && let Some(p) = &previous {
                 let closed_popup = dismiss_ribbon_combos(ui.ctx(), &p.combos);
                 document.ribbon_navigation_input |= old_nav_focus.is_some() || closed_popup;
@@ -5121,6 +5146,9 @@ fn render_ribbon(
                     // At supported minimum widths, the complete group must fit without scrolling.
                     let oversized = range.len() == 1 && measured.groups[range.start] > content_width;
                     let mut draw_groups = |ui: &mut Ui| {
+                        if retiring {
+                            ui.disable();
+                        }
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
                             for (i, entry) in entries[range.clone()].iter().copied().enumerate() {
@@ -5202,7 +5230,7 @@ fn render_ribbon(
                 document.ribbon_pointer_input = true;
                 document.ribbon_pointer_capture = ui.input(|input| input.pointer.any_down());
             }
-            if next_anchor != range.start || retiring || chosen.is_some() {
+            if next_anchor != range.start || retiring || chosen.is_some() || popup_dismissal {
                 document.ribbon_navigation_input |= dismiss_ribbon_combos(ui.ctx(), &combos);
             } else if !changed && ribbon_action.is_some() {
                 *action = ribbon_action;
@@ -5220,6 +5248,8 @@ fn render_ribbon(
                         adaptive,
                         row,
                         scale: measured.key.pixels_per_point,
+                        widths: measured.groups.clone(),
+                        gap: measured.separator,
                         language: measured.key.language.clone(),
                         epoch,
                         nav,
@@ -8074,7 +8104,9 @@ mod tests {
                     let wide = dux1b_settled_tree(&ctx, document, &menu, 3200.0, &mut time);
                     let mut expected = dux1b_leaf_nodes(&wide).into_iter().map(|(_, label, _)| label).collect::<Vec<_>>();
                     expected.sort();
-                    let wide_page = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).unwrap();
+                    let wide_page = ctx
+                        .data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document)))
+                        .unwrap_or_else(|| panic!("missing actual ribbon state or named target"));
                     assert!(!wide_page.adaptive, "no fully fitting wide ribbon for {language}/{theme_name}/{tab:?}");
                     assert!(!expected.is_empty(), "no actual ribbon leaf {tab:?}");
                     for width in [640.0, 900.0, 1100.0, 1366.0, 1920.0] {
@@ -8083,7 +8115,9 @@ mod tests {
                         let mut groups = Vec::new();
                         for _ in 0..ribbon_entries(tab).len() {
                             let tree = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
-                            let page = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).unwrap();
+                            let page = ctx
+                                .data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document)))
+                                .unwrap_or_else(|| panic!("missing actual ribbon state or named target"));
                             let nav = dux1b_named_node(&tree, "More ribbon groups");
                             let nodes = dux1b_leaf_nodes(&tree);
                             for (_, label, bounds) in &nodes {
@@ -8116,7 +8150,7 @@ mod tests {
             }
         }
         assert!(!document.is_dirty(), "navigation must not edit document");
-        assert_eq!(std::fs::read(source).unwrap(), source_bytes());
+        assert_eq!(std::fs::read(source).unwrap_or_else(|e| panic!("source: {e}")), source_bytes());
         assert!(i18n::set_language("en"));
     }
 
@@ -8133,17 +8167,23 @@ mod tests {
         let mut time = 0.0;
         let width = 640.0;
         let tree = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
-        let (next, next_rect) = dux1b_named_node(&tree, "More ribbon groups").unwrap();
-        let first = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).unwrap();
+        let (next, next_rect) =
+            dux1b_named_node(&tree, "More ribbon groups").unwrap_or_else(|| panic!("missing actual ribbon state or named target"));
+        let first = ctx
+            .data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document)))
+            .unwrap_or_else(|| panic!("missing actual ribbon state or named target"));
         assert!(first.adaptive);
         let pos = next_rect.center();
         let pointer = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
         let _ = dux1a_frame(&ctx, document, &menu, width, &mut time, vec![egui::Event::PointerMoved(pos), pointer(true)]);
         let _ = dux1a_frame(&ctx, document, &menu, width, &mut time, vec![pointer(false)]);
         let tree = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
-        let current = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).unwrap();
+        let current = ctx
+            .data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document)))
+            .unwrap_or_else(|| panic!("missing actual ribbon state or named target"));
         assert!(current.range.start > first.range.start);
-        let (previous, _) = dux1b_named_node(&tree, "Previous ribbon groups").unwrap();
+        let (previous, _) =
+            dux1b_named_node(&tree, "Previous ribbon groups").unwrap_or_else(|| panic!("missing actual ribbon state or named target"));
         let _ = dux1a_frame(&ctx, document, &menu, width, &mut time, vec![dux1a_at(previous, egui::accesskit::Action::Focus)]);
         let _ = dux1a_frame(
             &ctx,
@@ -8154,19 +8194,73 @@ mod tests {
             vec![dux1a_key(egui::Key::Space, egui::Modifiers::NONE), egui::Event::Text(" ".to_owned())],
         );
         let tree = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
-        let current = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).unwrap();
+        let current = ctx
+            .data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document)))
+            .unwrap_or_else(|| panic!("missing actual ribbon state or named target"));
         assert_eq!(current.range.start, first.range.start);
         assert!(!document.is_dirty(), "pager Space leaked into canvas");
-        let (new_next, _) = dux1b_named_node(&tree, "More ribbon groups").unwrap();
+        let (new_next, _) = dux1b_named_node(&tree, "More ribbon groups").unwrap_or_else(|| panic!("missing actual ribbon state or named target"));
         assert_ne!(new_next, next, "retired page identity reused");
         let _ = dux1a_frame(&ctx, document, &menu, width, &mut time, vec![dux1a_at(next, egui::accesskit::Action::Click)]);
         let _ = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
-        let current = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).unwrap();
+        let current = ctx
+            .data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document)))
+            .unwrap_or_else(|| panic!("missing actual ribbon state or named target"));
         assert_eq!(current.range.start, first.range.start, "stale AT page click accepted");
         let _ = dux1a_frame(&ctx, document, &menu, 3200.0, &mut time, vec![dux1a_at(new_next, egui::accesskit::Action::Click)]);
         let wide = dux1b_settled_tree(&ctx, document, &menu, 3200.0, &mut time);
         assert!(dux1b_named_node(&wide, "More ribbon groups").is_none());
-        assert_eq!(std::fs::read(source).unwrap(), source_bytes());
+        assert_eq!(std::fs::read(source).unwrap_or_else(|e| panic!("source: {e}")), source_bytes());
+    }
+
+    #[test]
+    fn dux1b_real_font_picker_positive_and_escape_beats_accessibility_result() {
+        let dir = TestDir::new("dux1b-combo");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("ribbon.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let document = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.0;
+        let width = 640.0;
+        // Reach the actual Font renderer via the compact pager, not a command-search surrogate.
+        for _ in 0..ribbon_entries(RibbonTab::Home).len() {
+            let tree = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
+            let page = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).unwrap_or_else(|| panic!("page"));
+            if page.range.contains(&1) {
+                break;
+            }
+            let (next, _) = dux1b_named_node(&tree, "More ribbon groups").unwrap_or_else(|| panic!("next"));
+            let _ = dux1a_frame(&ctx, document, &menu, width, &mut time, vec![dux1a_at(next, egui::accesskit::Action::Click)]);
+        }
+        let initial = document.format.font_name;
+        let chosen = FONT_FAMILIES.iter().copied().find(|font| *font != initial).unwrap_or_else(|| panic!("font inventory"));
+        for (font, escape) in [(chosen, false), (initial, true)] {
+            let tree = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
+            let page = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).unwrap_or_else(|| panic!("page"));
+            assert!(page.range.contains(&1) && page.adaptive);
+            let combo = *page.combos.first().unwrap_or_else(|| panic!("Font family combo"));
+            assert!(tree.nodes.iter().any(|(id, _)| *id == combo.accesskit_id()), "Font family combo must be accessible");
+            let _ = dux1a_frame(&ctx, document, &menu, width, &mut time, vec![dux1a_at(combo.accesskit_id(), egui::accesskit::Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
+            assert!(egui::ComboBox::is_open(&ctx, combo), "actual Font family popup did not open");
+            let target = tree
+                .nodes
+                .iter()
+                .find(|(_, node)| node.label() == Some(font))
+                .map(|(id, _)| *id)
+                .unwrap_or_else(|| panic!("actual font option {font} absent"));
+            let mut events = vec![dux1a_at(target, egui::accesskit::Action::Click)];
+            if escape {
+                events.push(dux1a_key(egui::Key::Escape, egui::Modifiers::NONE));
+            }
+            let _ = dux1a_frame(&ctx, document, &menu, width, &mut time, events);
+            let _ = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
+            assert_eq!(document.format.font_name, chosen, "Escape + old result must not change formatting");
+        }
+        assert_eq!(std::fs::read(source).unwrap_or_else(|e| panic!("source: {e}")), source_bytes());
     }
 
     #[test]
