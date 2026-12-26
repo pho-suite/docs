@@ -1409,6 +1409,19 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                 tokens.text_secondary
             }));
             state_response.on_hover_text(state_detail);
+            // Keep the existing wide Search before right-side controls in the tab order.
+            let wide_trigger = if show_search {
+                let mut search_ui = ui.new_child(egui::UiBuilder::new().max_rect(search_rect).layout(Layout::left_to_right(Align::Center)));
+                search_ui.set_clip_rect(search_rect.intersect(ui.clip_rect()));
+                if command_search_blocked {
+                    search_ui.disable();
+                }
+                let response =
+                    office::search_box(&mut search_ui, tokens, search_rect.width(), i18n::t("Search"), search_tooltip, !command_search_blocked);
+                Some((response.clicked(), response))
+            } else {
+                None
+            };
             let mut right_ui = ui.new_child(egui::UiBuilder::new().max_rect(right_rect).layout(Layout::right_to_left(Align::Center)));
             right_ui.spacing_mut().item_spacing.x = theme::spacing::SM;
             if right_inset > 0.0 {
@@ -1439,12 +1452,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
             });
             window_menu.on_hover_text(i18n::t("Window menu"));
             let trigger = if show_search {
-                let mut search_ui = ui.new_child(egui::UiBuilder::new().max_rect(search_rect).layout(Layout::left_to_right(Align::Center)));
-                search_ui.set_clip_rect(search_rect.intersect(ui.clip_rect()));
-                if command_search_blocked {
-                    search_ui.disable();
-                }
-                Some(office::search_box(&mut search_ui, tokens, search_rect.width(), i18n::t("Search"), search_tooltip, !command_search_blocked))
+                wide_trigger
             } else if let Some(slot) = compact_search_slot(rect, left_ui.min_rect().right(), right_ui.min_rect().left()) {
                 let mut small = ui.new_child(
                     egui::UiBuilder::new()
@@ -1457,20 +1465,20 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                     small.disable();
                 }
                 let icon = IconButton::new(icons::spec(UiIcon::Search)).label(i18n::t("Search")).size(ControlSize::Sm).show(&mut small);
-                Some(office::tip(icon.response, !command_search_blocked, search_tooltip))
+                Some((icon.clicked(), office::tip(icon.response, !command_search_blocked, search_tooltip)))
             } else {
                 None
             };
             let on_current_search = trigger
                 .as_ref()
-                .is_some_and(|r| ui.input(|i| i.pointer.press_origin().or(i.pointer.interact_pos()).is_some_and(|p| r.rect.contains(p))));
-            if let Some(trigger) = trigger {
-                if !command_search_blocked {
-                    search_trigger = Some(trigger.id);
-                    if trigger.clicked() {
-                        document.open_command_search();
-                        ui.ctx().request_repaint();
-                    }
+                .is_some_and(|(_, r)| ui.input(|i| i.pointer.press_origin().or(i.pointer.interact_pos()).is_some_and(|p| r.rect.contains(p))));
+            if let Some((picked, trigger)) = trigger
+                && !command_search_blocked
+            {
+                search_trigger = Some(trigger.id);
+                if picked {
+                    document.open_command_search();
+                    ui.ctx().request_repaint();
                 }
             }
             // The titlebar helper also uses last-pass control bounds. A first frame after a resize can
@@ -7530,6 +7538,210 @@ mod tests {
             assert!(!document.is_dirty() && !document.word_count_dialog);
         }
         assert_eq!(std::fs::read(path).unwrap_or_else(|error| panic!("source: {error}")), source_bytes());
+    }
+
+    fn dux1a_frame(
+        ctx: &egui::Context,
+        document: &mut DocumentWindow,
+        menu: &WindowMenu,
+        width: f32,
+        time: &mut f64,
+        events: Vec<egui::Event>,
+    ) -> egui::FullOutput {
+        *time += 0.045;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 640.0))),
+            time: Some(*time),
+            events,
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| {
+            let _ = show_document(document, ui, menu);
+        })
+    }
+
+    fn dux1a_tree(output: egui::FullOutput) -> egui::accesskit::TreeUpdate {
+        output.platform_output.accesskit_update.unwrap_or_else(|| panic!("missing accessibility tree"))
+    }
+
+    fn dux1a_search_node(tree: &egui::accesskit::TreeUpdate) -> Option<(egui::accesskit::NodeId, egui::Rect)> {
+        tree.nodes.iter().find_map(|(id, node)| {
+            let b = node.bounds()?;
+            (node.role() == egui::accesskit::Role::Button && node.label() == Some(i18n::t("Search")) && b.y0 < 48.0)
+                .then(|| (*id, egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))))
+        })
+    }
+
+    fn dux1a_key(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+        egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
+    }
+
+    fn dux1a_at(id: egui::accesskit::NodeId, action: egui::accesskit::Action) -> egui::Event {
+        egui::Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
+            action,
+            target_node: id,
+            target_tree: egui::accesskit::TreeId::ROOT,
+            data: None,
+        })
+    }
+
+    fn dux1a_context() -> egui::Context {
+        let ctx = egui::Context::default();
+        crate::install_runtime(&ctx, crate::decide_frame(), i18n::language());
+        crate::icons::install();
+        crate::theme::install(&ctx);
+        ctx.enable_accesskit();
+        ctx
+    }
+
+    #[test]
+    fn dux1a_first_resized_frame_never_moves_or_maximizes_from_search() {
+        let dir = TestDir::new("dux1a-resize");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let file = dir.user_doc("resize.odt", source_bytes());
+        let id = ws.open_path(&file).unwrap_or_else(|e| panic!("open: {e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        let mut stale_cases = [false; 2];
+        for (from, to) in [(1100.0, 1920.0), (1920.0, 1100.0), (1920.0, 640.0)] {
+            let ctx = dux1a_context();
+            let mut time = 0.0;
+            let mut render = |width, events| dux1a_frame(&ctx, doc, &menu, width, &mut time, events);
+            let _ = render(to, vec![]);
+            let (_, target) = dux1a_search_node(&dux1a_tree(render(to, vec![]))).unwrap_or_else(|| panic!("target at {to}"));
+            let press =
+                |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            let wm = |o: &egui::FullOutput| {
+                o.viewport_output
+                    .values()
+                    .flat_map(|v| &v.commands)
+                    .any(|cmd| matches!(cmd, egui::ViewportCommand::StartDrag | egui::ViewportCommand::Maximized(_)))
+            };
+            for drag in [true, false] {
+                let _ = render(from, vec![]);
+                let (_, before) = dux1a_search_node(&dux1a_tree(render(from, vec![]))).unwrap_or_else(|| panic!("before at {from}"));
+                // In particular exercise a drag whose press belonged to the *previous* titlebar:
+                // its first DragStarted event can land on a Search control after the resize.
+                let controls = ctx.interactive_rects_last_pass();
+                let blank = (target.left().ceil() as i32 + 2..target.right().floor() as i32 - 2)
+                    .map(|x| egui::pos2(x as f32, target.center().y))
+                    .find(|p| p.x < from - 8.0 && !before.contains(*p) && !controls.iter().any(|r| r.width() < from * 0.97 && r.contains(*p)));
+                let pos = blank.unwrap_or_else(|| target.center());
+                let moved = pos + egui::vec2(19.0, 0.0);
+                if blank.is_some() && drag {
+                    stale_cases[usize::from(to < from)] = true;
+                    let _ = render(from, vec![egui::Event::PointerMoved(pos), press(pos, true)]);
+                    assert!(!wm(&render(to, vec![egui::Event::PointerMoved(moved)])), "stale background DragStarted {from}->{to}");
+                    let _ = render(to, vec![press(moved, false)]);
+                    let _ = render(from, vec![]);
+                }
+                let mut frames = vec![vec![egui::Event::PointerMoved(pos), press(pos, true)]];
+                if drag {
+                    frames.extend([vec![egui::Event::PointerMoved(moved)], vec![press(moved, false)]]);
+                } else {
+                    frames.extend([vec![press(pos, false)], vec![press(pos, true)], vec![press(pos, false)]]);
+                }
+                for events in frames {
+                    assert!(!wm(&render(to, events)), "Search triggered a WM command, {from}->{to}, drag={drag}");
+                }
+            }
+        }
+        assert_eq!(stale_cases, [true, true], "exercise new Search over former drag zone in both resize directions");
+        assert_eq!(std::fs::read(file).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+    }
+
+    #[test]
+    fn dux1a_wide_search_preserves_tab_order_and_escape_beats_at_result() {
+        let dir = TestDir::new("dux1a-at");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let f = dir.user_doc("order.odt", source_bytes());
+        let id = ws.open_path(&f).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        let ctx = dux1a_context();
+        let mut t = 0.0;
+        let mut frame = |doc: &mut DocumentWindow, ev| dux1a_tree(dux1a_frame(&ctx, doc, &menu, 1920.0, &mut t, ev));
+        let _ = frame(doc, vec![]);
+        let (search, sr) = dux1a_search_node(&frame(doc, vec![])).unwrap_or_else(|| panic!("Search"));
+        let _ = frame(doc, vec![dux1a_at(search, egui::accesskit::Action::Focus)]);
+        let focused = frame(doc, vec![]);
+        assert_eq!(focused.focus, search);
+        let _ = frame(doc, vec![dux1a_key(egui::Key::Tab, egui::Modifiers::NONE)]);
+        let next = frame(doc, vec![]);
+        let n = next.nodes.iter().find(|(id, _)| *id == next.focus).unwrap_or_else(|| panic!("no next focus node"));
+        let b = n.1.bounds().unwrap_or_else(|| panic!("no next focus bounds"));
+        assert!(b.y0 < 48.0 && b.x0 > sr.right() as f64, "wide Tab must reach right title controls, got {:?} {:?}", n.1.label(), b);
+        let _ = frame(doc, vec![dux1a_at(search, egui::accesskit::Action::Click)]);
+        assert!(doc.command_search_open);
+        doc.command_search_query = "Word Count".into();
+        let t = frame(doc, vec![]);
+        let target = t
+            .nodes
+            .iter()
+            .find(|(_, n)| n.role() == egui::accesskit::Role::Button && n.label() == Some(i18n::t("Word Count")))
+            .map(|(id, _)| *id)
+            .unwrap_or_else(|| panic!("Word Count result"));
+        let _ = frame(doc, vec![dux1a_key(egui::Key::Escape, egui::Modifiers::NONE), dux1a_at(target, egui::accesskit::Action::Click)]);
+        assert!(!doc.word_count_dialog && !doc.command_search_open);
+        doc.outline_view = true;
+        doc.open_command_search();
+        let _ = frame(doc, vec![]);
+        let _ = frame(doc, vec![dux1a_key(egui::Key::Escape, egui::Modifiers::NONE)]);
+        let closed = frame(doc, vec![]);
+        assert_ne!(closed.focus, search, "disabled Search must not steal focus");
+        let _ = frame(doc, vec![dux1a_at(search, egui::accesskit::Action::Click), dux1a_key(egui::Key::Q, egui::Modifiers::ALT)]);
+        assert!(!doc.command_search_open && doc.outline_view && !doc.is_dirty());
+    }
+
+    #[test]
+    fn dux1a_custom_qat_vi_and_dirty_long_title_stay_clear_of_search() {
+        assert!(i18n::set_language("vi"));
+        let dir = TestDir::new("dux1a-qat");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let f = dir.user_doc("A very long synthetic document title for a Vietnamese window.odt", source_bytes());
+        let id = ws.open_path(&f).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        {
+            let mut prefs = doc.prefs.lock().unwrap_or_else(|e| e.into_inner());
+            for spec in crate::commands::COMMAND_SPECS {
+                let _ = prefs.add_qat(spec.id);
+            }
+            assert_eq!(prefs.qat.len(), 12);
+        }
+        doc.send_key(KeyEventKind::KeyInput, 0x0503, true, 0).unwrap_or_else(|e| panic!("{e}"));
+        assert!(doc.is_dirty());
+        let qat = doc.qat_commands();
+        for width in [640., 900., 1100., 1366.] {
+            let ctx = dux1a_context();
+            let mut t = 0.;
+            let _ = dux1a_frame(&ctx, doc, &menu, width, &mut t, vec![]);
+            let tree = dux1a_tree(dux1a_frame(&ctx, doc, &menu, width, &mut t, vec![]));
+            if let Some((search, r)) = dux1a_search_node(&tree) {
+                for (id, n) in &tree.nodes {
+                    if *id == search || n.label().is_none() {
+                        continue;
+                    }
+                    if let Some(b) = n.bounds()
+                        && b.y0 < 48.0
+                        && b.x1 > b.x0
+                        && b.y1 > b.y0
+                        && (n.role() == egui::accesskit::Role::Button
+                            || n.label() == Some(i18n::t("Modified"))
+                            || n.label() == Some(doc.name.as_str()))
+                    {
+                        let other = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+                        assert!(!other.intersects(r), "Search overlaps {:?} at {width}: {other:?}/{r:?}", n.label());
+                    }
+                }
+            }
+            let _ = dux1a_frame(&ctx, doc, &menu, width, &mut t, vec![dux1a_key(egui::Key::Q, egui::Modifiers::ALT)]);
+            assert!(doc.command_search_open && doc.is_dirty());
+            doc.close_command_search();
+            assert_eq!(doc.qat_commands(), qat);
+        }
+        assert_eq!(std::fs::read(&f).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+        let _ = i18n::set_language("en");
     }
 
     #[test]
