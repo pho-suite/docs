@@ -1402,7 +1402,20 @@ fn balanced_paragraph_screen_reader_caption_retired_focus() {
         .unwrap_or_else(|| panic!("actual balanced caption ID"));
     let old_node =
         tree.nodes.iter().find(|(id, _)| *id == old.accesskit_id()).unwrap_or_else(|| panic!("actual required geometry/focus fixture")).1.clone();
-    assert_eq!(old_node.label(), Some("Paragraph"));
+    println!(
+        "BALANCED_READER_CAPTION role={:?} label={:?} value={:?} focus={} click={}",
+        old_node.role(),
+        old_node.label(),
+        old_node.value(),
+        old_node.supports_action(egui::accesskit::Action::Focus),
+        old_node.supports_action(egui::accesskit::Action::Click)
+    );
+    // Pinned egui maps Role::Label widget text to AccessKit value, rather than
+    // label. The actual caption must expose its text and focus, not a click.
+    assert_eq!(old_node.role(), egui::accesskit::Role::Label);
+    assert_eq!(old_node.value(), Some("Paragraph"));
+    assert!(old_node.supports_action(egui::accesskit::Action::Focus));
+    assert!(!old_node.supports_action(egui::accesskit::Action::Click));
     let old_widget = ctx.widget_rect_last_pass(old).unwrap_or_else(|| panic!("actual caption widget"));
     assert!(old_widget.sense.is_focusable(), "actual screen reader focusable caption");
     assert!(!old_widget.sense.interactive(), "caption remains noninteractive");
