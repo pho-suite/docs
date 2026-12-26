@@ -244,6 +244,41 @@ fn root_paste_key() -> egui::Id {
     egui::Id::unique("pho-docs-root-ribbon-paste-pass-seal")
 }
 
+fn root_paste_competing_child_input(ui: &Ui) -> bool {
+    let ctx = ui.ctx();
+    // These are actual events/physical receipts from the running child
+    // viewport, not a prediction of whether it will accept a command. The
+    // child still receives and handles exactly its ordinary input.
+    ui.input(|input| {
+        input.focused
+            || input.pointer.any_down()
+            || input.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::AccessKitActionRequest(_)
+                        | egui::Event::Key { .. }
+                        | egui::Event::PointerButton { .. }
+                        | egui::Event::Text(_)
+                        | egui::Event::Ime(_)
+                        | egui::Event::Paste(_)
+                        | egui::Event::PasteImage(_)
+                        | egui::Event::MiddleClickPaste { .. }
+                        | egui::Event::Copy
+                        | egui::Event::Cut
+                        | egui::Event::Touch { .. }
+                        | egui::Event::MouseWheel { .. }
+                        | egui::Event::Zoom(_)
+                        | egui::Event::Rotate(_)
+                        | egui::Event::WindowFocused(_)
+                )
+            })
+    }) || pho_ui::runtime::keys::keyed(ctx)
+        || pho_ui::runtime::keys::textless_paste(ctx)
+        || !pho_ui::runtime::keys::held(ctx).is_empty()
+    // PointerMoved, MouseMoved, PointerGone and idle hosting are not
+    // competing actions; they cannot turn off a genuine current root Paste.
+}
+
 fn root_paste_document_available(document: &DocumentWindow) -> bool {
     document.viewport_id == egui::ViewportId::ROOT
         && document.active_tab == RibbonTab::Home

@@ -190,7 +190,7 @@ impl Workspace {
         } else {
             self.show_root(ui);
         }
-        root_competing |= self.show_documents(&ctx);
+        root_competing |= self.show_documents(&ctx, root_paste.is_some() && !root_competing);
         if let Some(notice) = self.root_dialog.clone() {
             root_competing = true;
             let output = Alert::new(notice.title, notice.body).show(ui);
@@ -761,7 +761,7 @@ impl Workspace {
         }
     }
 
-    fn show_documents(&mut self, ctx: &egui::Context) -> bool {
+    fn show_documents(&mut self, ctx: &egui::Context, inspect_root_paste: bool) -> bool {
         let menu = self.window_menu();
         let mut actions: Vec<(WindowId, DocAction)> = Vec::new();
         let mut competing = false;
@@ -788,9 +788,12 @@ impl Workspace {
                 document.activate_once = false;
             }
             ctx.show_viewport_immediate(viewport_id, builder, |ui, _class| {
-                // A simultaneously focused child cannot authorize root paste,
-                // even if its own command produces no root viewport output.
-                competing |= ui.input(|input| input.focused);
+                // Immediate child outputs return independently. Observe only
+                // actual competing child input for an eligible root candidate,
+                // even if that child was unfocused. Never consume or alter it.
+                if inspect_root_paste {
+                    competing |= root_paste_competing_child_input(ui);
+                }
                 if let Some(action) = show_document(document, ui, &menu) {
                     actions.push((id, action));
                 }
