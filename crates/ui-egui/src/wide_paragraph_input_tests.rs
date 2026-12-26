@@ -654,21 +654,31 @@ fn wide_paragraph_input_intentional_shortcuts_and_launcher_modal() {
     let _ = dux1b_settled_tree(&ctx, doc, &menu, 1920., &mut time);
     assert!(doc.paragraph_dialog, "actual live Paragraph dialog");
     assert!(wide_para_route(&ctx, doc).modal_from_paragraph, "actual accepted launcher provenance");
-    // Deliberately overlap the real Font modal to exercise existing precedence;
-    // it must not consume the real Paragraph launcher provenance.
+    // Baseline probes proved actual Craft topmost routing closes Paragraph
+    // before the earlier Font overlay, even though the shell's fallback
+    // Escape branch has a different internal ordering.
     doc.font_dialog = true;
     let _ = dux1b_settled_tree(&ctx, doc, &menu, 1920., &mut time);
     assert!(doc.font_dialog && doc.paragraph_dialog);
     let before = status_input_trace(&trace);
     wide_para_key_action(&ctx, doc, &menu, &mut time, egui::Key::Escape);
     let _ = dux1b_settled_tree(&ctx, doc, &menu, 1920., &mut time);
-    assert!(!doc.font_dialog && doc.paragraph_dialog, "existing higher-priority Font route closes first");
-    assert!(wide_para_route(&ctx, doc).modal_from_paragraph, "unrelated actual modal must not consume Paragraph provenance");
+    assert!(doc.font_dialog && !doc.paragraph_dialog, "actual topmost Paragraph closes first, matching measured baseline");
+    assert!(!wide_para_route(&ctx, doc).modal_from_paragraph, "closed actual Paragraph has no remaining modal provenance");
     assert_eq!(status_input_trace(&trace), before);
+    wide_para_key_action(&ctx, doc, &menu, &mut time, egui::Key::Escape);
+    let _ = wide_para_snapshot(&ctx, doc, &menu, &mut time);
+    assert!(!doc.font_dialog && !doc.paragraph_dialog, "actual remaining unrelated Font closes");
+    assert_eq!(status_input_trace(&trace), before, "unrelated actual Font dismissal retains baseline behavior");
+    assert!(!wide_para_route(&ctx, doc).modal_from_paragraph);
+    let (launcher, _) = wide_para_focus_leaf(&ctx, doc, &menu, &mut time, "Paragraph dialog launcher");
+    let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![dux1a_at(launcher, egui::accesskit::Action::Click)]);
+    let _ = dux1b_settled_tree(&ctx, doc, &menu, 1920., &mut time);
+    assert!(doc.paragraph_dialog && !doc.font_dialog && wide_para_route(&ctx, doc).modal_from_paragraph, "actual Paragraph-only launcher");
     let before = status_input_trace(&trace);
     wide_para_key_action(&ctx, doc, &menu, &mut time, egui::Key::Escape);
     let _ = wide_para_snapshot(&ctx, doc, &menu, &mut time);
-    assert!(!doc.paragraph_dialog, "actual modal Escape closes");
+    assert!(!doc.paragraph_dialog, "actual Paragraph-only modal Escape closes");
     assert_eq!(status_input_trace(&trace), before, "actual launcher-owned modal Escape up stays out of canvas");
     assert!(!wide_para_route(&ctx, doc).modal_from_paragraph);
     assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
@@ -708,14 +718,33 @@ fn wide_paragraph_input_accesskit_off_actual_pointer_focus() {
         let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![]);
     }
     assert!(!egui::ComboBox::is_open(&ctx, surface.combo));
+    assert_eq!(ctx.memory(|m| m.focused()), None, "baseline external pointer/Escape leaves no focus; don't force a new focus");
+    assert_eq!(status_input_trace(&trace), before, "no leaked input from actual pointer opener/dismissal with AT disabled");
+    // Independent real keyboard navigation. Measure only the scoped combo's
+    // action after it has genuine focus, not unrelated preceding wide groups.
+    let mut reached = None;
+    for n in 0..120 {
+        wide_para_key_action(&ctx, doc, &menu, &mut time, egui::Key::Tab);
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![]);
+        if ctx.memory(|m| m.has_focus(surface.combo)) {
+            reached = Some(n + 1);
+            break;
+        }
+    }
     let actual = wide_para_route(&ctx, doc).surface.unwrap_or_else(|| panic!("actual current group"));
-    assert!(ctx.memory(|m| m.focused()).is_some_and(|id| actual.contains_focus(&ctx, id)), "actual pointer-acquired group focus with AT off");
+    let expected = if office::has_integrated_frame(&ctx) { 64 } else { 38 };
+    println!("WIDE_PARAGRAPH_NO_AT real_Tab_steps={reached:?}, reference={expected}");
+    assert_eq!(reached, Some(expected), "actual bounded traversal count matches baseline both modes");
+    assert_eq!(actual.combo, surface.combo);
+    assert!(ctx.memory(|m| m.focused()).is_some_and(|id| actual.contains_focus(&ctx, id)), "actual real Tab-acquired group scope without AT");
+    let before = status_input_trace(&trace);
     wide_para_key_action(&ctx, doc, &menu, &mut time, egui::Key::Enter);
     for _ in 0..3 {
-        let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![]);
+        let out = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![]);
+        assert!(out.platform_output.accesskit_update.is_none());
     }
     assert!(egui::ComboBox::is_open(&ctx, surface.combo), "actual keyboard reopened combo with no AT");
-    assert_eq!(status_input_trace(&trace), before, "no raw input from pointer or keyboard with AT disabled");
+    assert_eq!(status_input_trace(&trace), before, "no raw Enter from genuine keyboard focused combo without AT");
     assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
 }
 
@@ -755,22 +784,53 @@ fn wide_paragraph_input_held_activation_key_and_canvas_origin_key_release() {
         }
         let route = wide_para_route(&ctx, doc);
         let physical = ctx.input(|i| i.key_down(egui::Key::Enter));
-        println!("WIDE_PARAGRAPH_HELD_KEY leaf={leaf} actual_down={physical} raw_receipt={}", route.keys.contains(&egui::Key::Enter));
-        assert!(physical, "genuine physically held activation key before resize");
+        let craft_held = pho_ui::runtime::keys::held(&ctx).into_iter().map(|key| key.to_egui()).collect::<Vec<_>>();
+        println!(
+            "WIDE_PARAGRAPH_HELD_KEY leaf={leaf} egui_down={physical} raw_receipt={} Craft_held={craft_held:?}",
+            route.keys.contains(&egui::Key::Enter)
+        );
+        assert!(craft_held.contains(&egui::Key::Enter), "actual framework physically held activation receipt");
+        assert_eq!(physical, !leaf, "actual Craft leaf consumes raw down; native combo delivers raw down");
+        assert_eq!(route.keys.contains(&egui::Key::Enter), !leaf, "raw ownership only for actually delivered raw key");
         let before = status_input_trace(&trace);
         let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![]);
         let _ = wide_para_snapshot(&ctx, doc, &menu, &mut time);
-        assert!(wide_para_route(&ctx, doc).fence_keys.contains(&egui::Key::Enter), "actual held activation must fence reentered route");
-        let _ = dux1b_frame(
-            &ctx,
-            doc,
-            &menu,
-            1920.,
-            &mut time,
-            vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE), dux1a_at(target, egui::accesskit::Action::Click)],
+        assert!(pho_ui::runtime::keys::held(&ctx).into_iter().any(|key| key.to_egui() == egui::Key::Enter), "actual Craft hold survives reentry");
+        if !leaf {
+            assert!(
+                wide_para_route(&ctx, doc).fence_keys.contains(&egui::Key::Enter),
+                "native combo's actual raw-held activation fences reentered route"
+            );
+        }
+        // Actual matching consumed Craft release vs delivered egui release;
+        // a matching stale AT action is present on that same release frame.
+        time += 0.045;
+        let mut delivered = Vec::new();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920., 1032.))),
+                time: Some(time),
+                events: vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE), dux1a_at(target, egui::accesskit::Action::Click)],
+                ..Default::default()
+            },
+            |ui| {
+                let actual = ui.input(|i| i.events.clone());
+                let up = actual.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::Enter, pressed: false, .. }));
+                let stale = actual
+                    .iter()
+                    .any(|e| matches!(e,egui::Event::AccessKitActionRequest(r) if r.target_node==target&&r.action==egui::accesskit::Action::Click));
+                delivered.push((up, stale));
+                let _ = show_document(doc, ui, &menu);
+            },
         );
+        output.textures_delta.clear();
         let _ = wide_para_snapshot(&ctx, doc, &menu, &mut time);
-        assert_eq!(status_input_trace(&trace), before, "retired activation release cannot format or inject raw keyup");
+        println!("WIDE_PARAGRAPH_HELD_RELEASE leaf={leaf} actual={delivered:?}");
+        assert!(delivered.iter().any(|(_, stale)| *stale), "actual stale matching AT action delivered");
+        assert_eq!(delivered.iter().any(|(up, _)| *up), !leaf, "actual Craft hides matching consumed release, egui combo delivers it");
+        assert!(!pho_ui::runtime::keys::held(&ctx).into_iter().any(|key| key.to_egui() == egui::Key::Enter));
+        let rows = wide_para_trace_observe(&trace, before.len(), "actual-held-key-release-with-stale-AT");
+        assert!(rows.is_empty(), "retired activation release cannot format or inject raw keyup: {rows:?}");
         assert!(!egui::ComboBox::is_open(&ctx, combo));
     }
     let (_, page, clip) = wide_para_snapshot(&ctx, doc, &menu, &mut time);
@@ -839,5 +899,83 @@ fn wide_paragraph_input_open_picker_owns_shortcuts_but_real_keytip_can_retire() 
     assert!(!egui::ComboBox::is_open(&ctx, combo));
     assert_eq!(doc.format.line_spacing, LineSpacing::Single);
     assert_eq!(status_input_trace(&trace), before, "no stale option mutation or raw key");
+    assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+}
+
+// Actual stale focus reentry and stable keyboard traversal.
+#[test]
+fn wide_paragraph_input_stale_focus_reentry_and_fresh_tab_traversal() {
+    let dir = TestDir::new("wide-paragraph-input-focus-reentry");
+    let (config, trace) = status_input_trace_config(&dir);
+    let mut ws = Workspace::new(None, Some(config));
+    let source = dir.user_doc("synthetic-wide.odt", source_bytes());
+    let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+    let menu = ws.window_menu();
+    let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+    assert!(i18n::set_language("en"));
+    let ctx = dux1a_context();
+    theme::apply_preference(&ctx, Some("white"), true);
+    let mut time = 0.;
+    let (tree, _, _) = wide_para_snapshot(&ctx, doc, &menu, &mut time);
+    let (old, _) = dux1b_named_node(&tree, "Center").unwrap_or_else(|| panic!("old actual Center"));
+    let _ = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+    // Genuine canvas focus away from the now-absent wide Paragraph route.
+    let canvas = egui::pos2(320., 300.);
+    status_input_click(&ctx, doc, &menu, 640., &mut time, canvas);
+    let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+    let canvas_node = tree.nodes.iter().find(|(_, n)| n.label() == Some("Document canvas")).unwrap_or_else(|| panic!("actual canvas"));
+    assert_eq!(tree.focus, canvas_node.0, "actual canvas focus before wide reentry");
+    let before = status_input_trace(&trace);
+    time += 0.045;
+    let mut delivered = Vec::new();
+    let mut out = ctx.run_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920., 1032.))),
+            time: Some(time),
+            events: vec![dux1a_at(old, egui::accesskit::Action::Focus)],
+            ..Default::default()
+        },
+        |ui| {
+            let raw = ui.input(|i| i.events.clone());
+            let stale = raw
+                .iter()
+                .any(|e| matches!(e,egui::Event::AccessKitActionRequest(r) if r.target_node==old&&r.action==egui::accesskit::Action::Focus));
+            let _ = show_document(doc, ui, &menu);
+            delivered.push((ui.ctx().cumulative_frame_nr(), stale));
+        },
+    );
+    out.textures_delta.clear();
+    let tree = dux1a_tree(out);
+    assert!(delivered.iter().any(|(_, stale)| *stale), "actual delivered stale legacy Focus on first reentry");
+    let (new, _) = dux1b_named_node(&tree, "Center").unwrap_or_else(|| panic!("actual legacy Center reappeared"));
+    assert_eq!(new, old);
+    let (tree, _, _) = wide_para_snapshot(&ctx, doc, &menu, &mut time);
+    let surface = wide_para_route(&ctx, doc).surface.unwrap_or_else(|| panic!("actual wide group"));
+    assert!(
+        !ctx.memory(|m| m.focused()).is_some_and(|id| surface.contains_focus(&ctx, id)),
+        "old AT Focus must not acquire current Paragraph on reentry: {:?}",
+        tree.focus
+    );
+    assert_eq!(status_input_trace(&trace), before);
+    // Stable next-frame actual fresh focus and traversal must remain available.
+    let (fresh, _) = wide_para_focus_leaf(&ctx, doc, &menu, &mut time, "Center");
+    assert_eq!(fresh, old);
+    let before = status_input_trace(&trace);
+    let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![status_input_key(egui::Key::Tab, true, egui::Modifiers::NONE)]);
+    let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![status_input_key(egui::Key::Tab, false, egui::Modifiers::NONE)]);
+    let (tree, _, _) = wide_para_snapshot(&ctx, doc, &menu, &mut time);
+    let (right, _) = dux1b_named_node(&tree, "Right").unwrap_or_else(|| panic!("actual Right"));
+    assert_eq!(tree.focus, right, "actual Tab follows original Paragraph sequence");
+    let shift = egui::Modifiers { shift: true, ..egui::Modifiers::NONE };
+    let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![status_input_key(egui::Key::Tab, true, shift)]);
+    let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![status_input_key(egui::Key::Tab, false, shift)]);
+    let (tree, _, _) = wide_para_snapshot(&ctx, doc, &menu, &mut time);
+    assert_eq!(tree.focus, fresh, "actual Shift+Tab reverses to original Center");
+    assert_eq!(status_input_trace(&trace), before, "ribbon traversal must not send canvas Tab down/up");
+    wide_para_key_action(&ctx, doc, &menu, &mut time, egui::Key::Enter);
+    let _ = wide_para_snapshot(&ctx, doc, &menu, &mut time);
+    let rows = wide_para_trace_observe(&trace, before.len(), "fresh-focus-after-reentry-and-Tab-activation");
+    assert_eq!(wide_para_command_count(&rows, Alignment::Center.command()), 1);
+    assert_eq!(rows.len(), 1);
     assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
 }
