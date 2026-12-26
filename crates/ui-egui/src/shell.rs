@@ -1630,20 +1630,29 @@ fn show_compact_status_left(ui: &mut Ui, tokens: theme::Tokens, plan: &StatusLay
         if i != 0 && slot.separated {
             ui.add(egui::Separator::default().spacing(STATUS_SEPARATOR_WIDTH));
         }
-        if slot.item.kind == StatusMetaKind::Proofing {
-            let proofing = ui
-                .add_enabled_ui(false, |ui| IconButton::new(icons::spec(UiIcon::Spelling)).label(i18n::t("Proofing")).size(ControlSize::Sm).show(ui));
-            let _ = office::disabled_tip(proofing.response, slot.item.tip.as_deref().unwrap_or_default());
-            continue;
-        }
-        ui.allocate_ui_with_layout(egui::vec2(slot.width, plan.left.height()), Layout::left_to_right(Align::Center), |ui| {
-            ui.set_min_width(slot.width);
-            let label = egui::Label::new(RichText::new(&slot.item.label).size(theme::font::CAPTION).color(tokens.text_secondary)).truncate();
-            let response = ui.add(label);
-            if let Some(tip) = &slot.item.tip {
-                response.on_hover_text(format!("{}\n{tip}", slot.item.label));
-            }
-        });
+        let slot_rect = egui::Rect::from_min_size(ui.available_rect_before_wrap().min, egui::vec2(slot.width, plan.left.height()));
+        // Metadata can disappear/reorder independently of the right controls.
+        // Explicit per-kind scopes prevent a former label/focus identity from
+        // becoming a different label merely because its predecessor was hidden.
+        ui.scope_builder(
+            egui::UiBuilder::new().scope_id(ui.scope_id().with(slot.item.kind)).max_rect(slot_rect).layout(Layout::left_to_right(Align::Center)),
+            |ui| {
+                ui.set_clip_rect(slot_rect.intersect(ui.clip_rect()));
+                ui.set_min_width(slot.width);
+                if slot.item.kind == StatusMetaKind::Proofing {
+                    let proofing = ui.add_enabled_ui(false, |ui| {
+                        IconButton::new(icons::spec(UiIcon::Spelling)).label(i18n::t("Proofing")).size(ControlSize::Sm).show(ui)
+                    });
+                    let _ = office::disabled_tip(proofing.response, slot.item.tip.as_deref().unwrap_or_default());
+                } else {
+                    let label = egui::Label::new(RichText::new(&slot.item.label).size(theme::font::CAPTION).color(tokens.text_secondary)).truncate();
+                    let response = ui.add(label);
+                    if let Some(tip) = &slot.item.tip {
+                        response.on_hover_text(format!("{}\n{tip}", slot.item.label));
+                    }
+                }
+            },
+        );
     }
 }
 
@@ -1689,7 +1698,8 @@ struct StatusResponsiveState {
     visible: bool,
     epoch: u64,
     details: Option<u64>,
-    fencing: bool,
+    fence_buttons: [bool; egui::NUM_POINTER_BUTTONS],
+    fence_keys: Vec<egui::Key>,
     restore: Option<StatusFocus>,
     controls: Vec<(StatusFocus, egui::Id)>,
 }
@@ -1707,7 +1717,7 @@ impl StatusResponsiveState {
         let route_changed = state.compact.is_some() && (!state.visible || state.compact != Some(plan.compact));
         let details_changed = state.visible && plan.compact && state.details != Some(details) && input.popup_was_open;
         let changed = route_changed || details_changed;
-        if plan.compact && (!state.visible || state.compact != Some(true)) {
+        if plan.compact && (!state.visible || state.compact != Some(true) || details_changed) {
             state.epoch = state.epoch.wrapping_add(1);
         }
         if changed {
@@ -1726,14 +1736,96 @@ impl StatusResponsiveState {
             }
             ctx.request_repaint();
         }
-        let held = input.route.buttons.iter().any(|owned| *owned) || !input.route.keys.is_empty();
-        let fenced = changed || (state.fencing && held);
-        state.fencing = fenced;
+        let fenced = state.update_fence(ctx, input, plan, changed);
         state.compact = Some(plan.compact);
         state.visible = true;
         state.details = Some(details);
         state.controls.clear();
         (state, fenced)
+    }
+
+    /// This is only a UI action fence, not the raw-input ownership router. The
+    /// latter deliberately keeps tombstones after focus loss until a matching
+    /// up/fresh press, which must never disable every status control indefinitely.
+    fn update_fence(&mut self, ctx: &egui::Context, input: &StatusInputFrame, plan: &StatusLayoutPlan, changed: bool) -> bool {
+        const BUTTONS: [egui::PointerButton; egui::NUM_POINTER_BUTTONS] = [
+            egui::PointerButton::Primary,
+            egui::PointerButton::Secondary,
+            egui::PointerButton::Middle,
+            egui::PointerButton::Extra1,
+            egui::PointerButton::Extra2,
+        ];
+        let old_status = input.route.surface.as_ref();
+        let strip = plan.left.union(plan.right).expand2(egui::vec2(theme::spacing::SM, 1.0));
+        let in_status = |pos| strip.contains(pos) || old_status.is_some_and(|surface| surface.rect.contains(pos));
+        let mut blocked_frame = changed;
+        if changed {
+            for (fenced, owned) in self.fence_buttons.iter_mut().zip(input.route.buttons) {
+                *fenced |= owned;
+            }
+            for key in &input.route.keys {
+                if !self.fence_keys.contains(key) {
+                    self.fence_keys.push(*key);
+                }
+            }
+        }
+        let mut transition_status_press = false;
+        for event in &input.events {
+            match event {
+                egui::Event::PointerButton { pos, button, pressed, .. } => {
+                    let held = &mut self.fence_buttons[*button as usize];
+                    if *pressed {
+                        if changed {
+                            *held = in_status(*pos) || input.popup_was_open;
+                            transition_status_press |= *held;
+                        } else if *held {
+                            // An actual fresh press supersedes its abandoned UI
+                            // hold; #42 still independently protects raw input.
+                            *held = false;
+                        }
+                    } else if std::mem::take(held) {
+                        blocked_frame = true;
+                    }
+                }
+                egui::Event::Key { key, pressed, repeat, .. } => {
+                    let held = self.fence_keys.contains(key);
+                    if *pressed {
+                        if changed && (input.keyboard_before || input.popup_was_open || transition_status_press) {
+                            if !held {
+                                self.fence_keys.push(*key);
+                            }
+                        } else if !*repeat {
+                            self.fence_keys.retain(|old| old != key);
+                        }
+                    } else if held {
+                        self.fence_keys.retain(|old| old != key);
+                        blocked_frame = true;
+                    }
+                }
+                egui::Event::WindowFocused(false) => {
+                    blocked_frame |= self.fence_buttons.iter().any(|held| *held) || !self.fence_keys.is_empty();
+                    self.fence_buttons.fill(false);
+                    self.fence_keys.clear();
+                    self.restore = None;
+                }
+                _ => {}
+            }
+        }
+        // A focus loss can clear egui's held state without a corresponding up.
+        // PointerGone alone does not imply release for a real held drag. End only
+        // this UI fence when the input is no longer held (or fresh reclassified).
+        ctx.input(|input| {
+            for (held, button) in self.fence_buttons.iter_mut().zip(BUTTONS) {
+                if *held && (!input.focused || !input.pointer.button_down(button)) {
+                    *held = false;
+                    blocked_frame = true;
+                }
+            }
+            let before = self.fence_keys.len();
+            self.fence_keys.retain(|key| input.focused && input.key_down(*key));
+            blocked_frame |= self.fence_keys.len() != before;
+        });
+        blocked_frame || self.fence_buttons.iter().any(|held| *held) || !self.fence_keys.is_empty()
     }
 
     fn remember(&mut self, target: StatusFocus, id: egui::Id) {
@@ -9868,7 +9960,7 @@ mod tests {
                     let ctx = dux1a_context();
                     theme::apply_preference(&ctx, Some(theme_name), true);
                     let mut time = 0.0;
-                    let mut ids = None;
+                    let mut ids: Option<(bool, Vec<egui::accesskit::NodeId>)> = None;
                     for (width, height) in cases {
                         if matches!(theme_name, "colorful" | "dark-gray") && width != 640.0 && width != 1920.0 {
                             continue;
@@ -9886,10 +9978,17 @@ mod tests {
                         let surface = status_input_surface(&ctx, doc);
                         let leaves = status_geometry_named_rects(&tree, &surface);
                         let actual_ids = leaves.iter().map(|(id, _, _)| *id).collect::<Vec<_>>();
-                        if let Some(previous) = &ids {
-                            assert_eq!(&actual_ids, previous, "status IDs stable across width");
+                        let compact = status_responsive_state(&ctx, doc).compact.unwrap_or_else(|| panic!("actual status route"));
+                        assert_eq!(compact, width == 640.0, "actual default compact route {width}");
+                        if let Some((previous_mode, previous)) = &ids {
+                            if *previous_mode == compact {
+                                assert_eq!(&actual_ids, previous, "status IDs stable on unchanged route across width");
+                            } else {
+                                assert!(actual_ids.iter().all(|id| !previous.contains(id)), "retired status route IDs must differ");
+                            }
                         }
-                        ids = Some(actual_ids);
+                        ids = Some((compact, actual_ids));
+                        status_assert_horizontal(&tree, &surface, dimensions.x);
                         let hits = ctx.interactive_rects_last_pass();
                         for (_, rect, disabled) in leaves {
                             if !disabled {
@@ -9950,21 +10049,466 @@ mod tests {
                 let bounds = tree
                     .nodes
                     .iter()
-                    .find_map(|(_, node)| {
-                        (node.label() == Some(notice.as_str()) || node.value() == Some(notice.as_str())).then(|| node.bounds()).flatten()
-                    })
+                    .find_map(|(_, node)| node.label().or(node.value()).is_some_and(|label| label.contains(&notice)).then(|| node.bounds()).flatten())
                     .unwrap_or_else(|| panic!("actual status notice bounds"));
-                let overflows = bounds.x1 > f64::from(dimensions.x);
-                assert_eq!(overflows, long && dimensions.x == 640.0, "actual single-line notice horizontal overflow: {bounds:?}");
+                assert!(bounds.x1 <= f64::from(dimensions.x), "actual full accessible notice exceeds viewport: {bounds:?}");
                 assert!(bounds.y0 >= f64::from(dimensions.y - 21.0) && bounds.y1 <= f64::from(dimensions.y), "actual notice vertically clipped");
-                let _ = status_geometry_measure(&ctx, doc, &out, dimensions, tokens, overflows);
-                assert_eq!(status_input_surface(&ctx, doc).rect.height(), 22.0);
-                println!(
-                    "actual dirty/truncated notice {language} {dimensions:?} long={long} horizontal_overflow={overflows} full status and canvas geometry verified"
-                );
+                let _ = status_geometry_measure(&ctx, doc, &out, dimensions, tokens, false);
+                let surface = status_input_surface(&ctx, doc);
+                assert_eq!(surface.rect.height(), 22.0);
+                status_assert_horizontal(tree, &surface, dimensions.x);
+                println!("actual dirty/truncated notice {language} {dimensions:?} long={long} fully bounded status and canvas geometry verified");
             }
         }
         assert!(i18n::set_language("en"));
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+    }
+
+    fn status_responsive_state(ctx: &egui::Context, doc: &DocumentWindow) -> StatusResponsiveState {
+        ctx.data(|data| data.get_temp::<StatusResponsiveState>(status_responsive_id(status_input_id(doc))))
+            .unwrap_or_else(|| panic!("actual responsive status state"))
+    }
+
+    fn status_assert_horizontal(tree: &egui::accesskit::TreeUpdate, surface: &StatusSurface, width: f32) {
+        use egui::accesskit::Role;
+        let mut right = Vec::new();
+        let mut left = Vec::new();
+        for (_, node) in &tree.nodes {
+            let Some(b) = node.bounds() else { continue };
+            let Some(name) = node.label().or(node.value()) else { continue };
+            let rect = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+            if rect.top() < surface.rect.top() || rect.bottom() > surface.rect.bottom() + 0.01 {
+                continue;
+            }
+            if node.role() == Role::Label || (node.role() == Role::Button && name == i18n::t("Proofing")) {
+                left.push((name, rect));
+            } else if matches!(node.role(), Role::Button | Role::Slider | Role::SpinButton) {
+                right.push((name, rect));
+            }
+        }
+        let (_, more) = right.iter().find(|(name, _)| *name == i18n::t("Local status and controls")).unwrap_or_else(|| panic!("actual More edge"));
+        let right_left = more.left();
+        assert!(
+            (width - theme::spacing::SM - right_left - STATUS_RIGHT_WIDTH).abs() <= 0.1,
+            "actual right cluster width changed {right_left} at {width}"
+        );
+        assert_eq!(right.len(), 12, "actual right view/zoom/More actionable and disabled leaves");
+        for (name, rect) in &right {
+            assert!(
+                rect.left() >= right_left - 0.05 && rect.right() <= width - theme::spacing::SM + 0.05,
+                "right status hit outside reservation: {name} {rect:?}"
+            );
+        }
+        for (i, (name, rect)) in right.iter().enumerate() {
+            assert!(right[i + 1..].iter().all(|(_, other)| rect.intersect(*other).width() <= 0.05), "overlapping right control {name}");
+        }
+        assert!(
+            left.iter().any(|(name, _)| name.starts_with(i18n::tf("Page {page}", &[("page", "")]).trim())),
+            "actual page label remains discoverable"
+        );
+        for (name, rect) in &left {
+            assert!(
+                rect.left() >= theme::spacing::SM - 0.05 && rect.right() <= right_left - STATUS_GROUP_GAP + 0.05,
+                "left metadata overlaps right controls: {name} {rect:?} right={right_left}"
+            );
+        }
+    }
+
+    #[test]
+    fn status_responsive_more_exposes_full_omitted_details_with_bounded_popup() {
+        use egui::accesskit::{Action, Role};
+        let dir = TestDir::new("status-responsive-details");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("status-responsive.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        doc.mark_edited();
+        let before = status_input_trace(&trace);
+        for language in ["en", "vi"] {
+            assert!(i18n::set_language(language));
+            let ctx = dux1a_context();
+            theme::apply_preference(&ctx, Some("black"), true);
+            let tokens = theme::Tokens::from_theme(theme::ThemeChoice::Black, true, true);
+            let dimensions = egui::vec2(640.0, 480.0);
+            let mut time = 0.0;
+            let notice = if language == "vi" {
+                "Thông báo mẫu rất dài, chỉ kiểm tra giao diện.\nDòng thứ hai có dấu tiếng Việt. ".repeat(12)
+            } else {
+                "Long synthetic notice for status layout only.\nSecond line remains available. ".repeat(12)
+            };
+            let set = |doc: &mut DocumentWindow| {
+                doc.status = Some(notice.clone());
+                doc.tile_truncated = true;
+                doc.page_number = Some(u32::MAX);
+                doc.word_count = Some(u32::MAX);
+                doc.char_count = Some(u32::MAX);
+            };
+            for _ in 0..3 {
+                set(doc);
+                let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, 1.25, &mut time, vec![]);
+            }
+            set(doc);
+            let out = status_geometry_frame(&ctx, doc, &menu, dimensions, 1.25, &mut time, vec![]);
+            let _ = status_geometry_measure(&ctx, doc, &out, dimensions, tokens, false);
+            let tree = dux1a_tree(out);
+            let surface = status_input_surface(&ctx, doc);
+            status_assert_horizontal(&tree, &surface, dimensions.x);
+            let (more, _) = status_input_node(&tree, Role::Button, i18n::t("Local status and controls"), &surface);
+            set(doc);
+            let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, 1.25, &mut time, vec![dux1a_at(more, Action::Click)]);
+            for _ in 0..2 {
+                set(doc);
+                let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, 1.25, &mut time, vec![]);
+            }
+            set(doc);
+            let tree = dux1a_tree(status_geometry_frame(&ctx, doc, &menu, dimensions, 1.25, &mut time, vec![]));
+            assert!(egui::Popup::is_id_open(&ctx, surface.popup_id), "actual compact More opened");
+            let area = ctx.memory(|memory| memory.area_rect(surface.popup_id)).unwrap_or_else(|| panic!("actual popup area"));
+            let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, dimensions);
+            assert!(viewport.expand(0.1).contains_rect(area), "actual popup not fully inside viewport: {area:?}");
+            assert!(area.height() < dimensions.y - 22.0, "long details must not expand popup beyond available height");
+            let texts = tree.nodes.iter().filter_map(|(_, node)| node.label().or(node.value())).collect::<Vec<_>>();
+            for label in [
+                notice.as_str(),
+                i18n::t("Only part of the document is rendered (tile limit)."),
+                i18n::t("Text Predictions: Off"),
+                i18n::t("Accessibility: Unavailable"),
+            ] {
+                assert!(texts.contains(&label), "actual full omitted detail missing: {label}");
+            }
+            let proof = tree
+                .nodes
+                .iter()
+                .find(|(_, node)| node.role() == Role::Button && node.label() == Some(i18n::t("Proofing")))
+                .unwrap_or_else(|| panic!("actual omitted Proofing"));
+            assert!(proof.1.is_disabled() && !proof.1.supports_action(Action::Click), "omitted proofing must not become available");
+            assert!(texts.contains(&i18n::t("Proofing is unavailable: no offline dictionary engine is wired and network proofing is never used.")));
+            assert!(texts.contains(&i18n::tf("Page {page}", &[("page", &u32::MAX.to_string())]).as_str()));
+            assert!(texts.contains(&i18n::tf("{count} words", &[("count", &u32::MAX.to_string())]).as_str()));
+            let (auto, _) = dux1b_named_node(&tree, if doc.autosave_enabled() { "AutoSave: On" } else { "AutoSave: Off" })
+                .unwrap_or_else(|| panic!("original AutoSave action still reachable"));
+            assert!(tree.nodes.iter().any(|(id, node)| *id == auto && !node.is_disabled()));
+            // Real wheel scroll over the long read-only details must move those
+            // actual label bounds, not the underlying document's page/scroll area.
+            let node_rect = |tree: &egui::accesskit::TreeUpdate, name: &str| {
+                tree.nodes
+                    .iter()
+                    .find_map(|(_, n)| {
+                        let b = n.bounds()?;
+                        (n.label().or(n.value()) == Some(name))
+                            .then(|| egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)))
+                    })
+                    .unwrap_or_else(|| panic!("actual {name} bounds"))
+            };
+            let page = node_rect(&tree, i18n::t("Document canvas"));
+            let old_notice = node_rect(&tree, &notice);
+            let visible_notice = old_notice.intersect(area);
+            assert!(visible_notice.is_positive(), "real visible notice details before wheel");
+            let wheel_pos = visible_notice.center();
+            set(doc);
+            let _ = status_geometry_frame(
+                &ctx,
+                doc,
+                &menu,
+                dimensions,
+                1.25,
+                &mut time,
+                vec![
+                    egui::Event::PointerMoved(wheel_pos),
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::vec2(0.0, -120.0),
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Unknown,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+            for _ in 0..3 {
+                set(doc);
+                let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, 1.25, &mut time, vec![]);
+            }
+            set(doc);
+            let scrolled = dux1a_tree(status_geometry_frame(&ctx, doc, &menu, dimensions, 1.25, &mut time, vec![]));
+            assert!(node_rect(&scrolled, &notice).top() < old_notice.top() - 1.0, "details scroll must actually move the long label");
+            assert_eq!(node_rect(&scrolled, i18n::t("Document canvas")), page, "popup wheel moved the underlying document canvas");
+            assert_eq!(doc.zoom, 1.0, "popup wheel changed zoom");
+            set(doc);
+            let _ = status_geometry_frame(
+                &ctx,
+                doc,
+                &menu,
+                dimensions,
+                1.25,
+                &mut time,
+                vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)],
+            );
+            set(doc);
+            let _ = status_geometry_frame(
+                &ctx,
+                doc,
+                &menu,
+                dimensions,
+                1.25,
+                &mut time,
+                vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)],
+            );
+            assert!(!egui::Popup::is_id_open(&ctx, surface.popup_id));
+        }
+        assert_eq!(status_input_trace(&trace), before, "read-only status details or dismissal leaked raw document input");
+        assert!(i18n::set_language("en"));
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+    }
+
+    #[test]
+    fn status_responsive_retired_routes_never_dispatch_and_current_actions_still_work() {
+        use egui::accesskit::{Action, Role};
+        let dir = TestDir::new("status-responsive-routes");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("status-routes.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.0;
+        let wide = dux1b_settled_tree(&ctx, doc, &menu, 1920.0, &mut time);
+        let old_surface = status_input_surface(&ctx, doc);
+        let (wide_plus, _) = status_input_node(&wide, Role::Button, "Zoom in", &old_surface);
+        let (wide_more, _) = status_input_node(&wide, Role::Button, "Local status and controls", &old_surface);
+        let before = status_input_trace(&trace);
+        let saved_auto = doc.autosave_enabled();
+        let label = if saved_auto { "AutoSave: On" } else { "AutoSave: Off" };
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920.0, &mut time, vec![dux1a_at(wide_more, Action::Click)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1920.0, &mut time);
+        assert!(egui::Popup::is_id_open(&ctx, old_surface.popup_id));
+        let (old_auto, _) = dux1b_named_node(&tree, label).unwrap_or_else(|| panic!("actual wide menu action"));
+        let _ = dux1b_frame(
+            &ctx,
+            doc,
+            &menu,
+            640.0,
+            &mut time,
+            vec![dux1a_at(old_auto, Action::Click), status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)],
+        );
+        let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
+        assert!(!egui::Popup::is_id_open(&ctx, old_surface.popup_id));
+        assert_eq!(doc.autosave_enabled(), saved_auto);
+        assert_eq!(status_input_trace(&trace), before);
+        let compact = dux1b_settled_tree(&ctx, doc, &menu, 640.0, &mut time);
+        let surface = status_input_surface(&ctx, doc);
+        let (first_plus, _) = status_input_node(&compact, Role::Button, "Zoom in", &surface);
+        let (first_more, _) = status_input_node(&compact, Role::Button, "Local status and controls", &surface);
+        let first_epoch = status_responsive_state(&ctx, doc).epoch;
+        assert_ne!(first_plus, wide_plus);
+        assert_ne!(first_more, wide_more);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![dux1a_at(first_more, Action::Click)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640.0, &mut time);
+        assert!(egui::Popup::is_id_open(&ctx, surface.popup_id));
+        let (old_compact_auto, _) = dux1b_named_node(&tree, label).unwrap_or_else(|| panic!("actual compact menu action"));
+        // A changed set of details closes the actual old popup before dispatch.
+        doc.status = Some("Synthetic changed notice for the open status menu. ".repeat(8));
+        let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![dux1a_at(old_compact_auto, Action::Click)]);
+        assert!(!egui::Popup::is_id_open(&ctx, surface.popup_id));
+        assert_eq!(doc.autosave_enabled(), saved_auto);
+        assert_eq!(status_input_trace(&trace), before);
+        doc.status = None;
+        let unchanged = dux1b_settled_tree(&ctx, doc, &menu, 640.0, &mut time);
+        let after_popup_retire = status_input_node(&unchanged, Role::Button, "Zoom in", &status_input_surface(&ctx, doc)).0;
+        assert_ne!(after_popup_retire, first_plus, "material open-popup details transition retires compact identities");
+        assert!(status_responsive_state(&ctx, doc).epoch > first_epoch);
+        let metadata_id = |tree: &egui::accesskit::TreeUpdate, name: &str| {
+            tree.nodes
+                .iter()
+                .find_map(|(id, n)| (n.role() == Role::Label && n.label().or(n.value()) == Some(name)).then_some(*id))
+                .unwrap_or_else(|| panic!("actual metadata {name}"))
+        };
+        let page_id = metadata_id(&unchanged, "Page —");
+        let words_id = metadata_id(&unchanged, "Words: —");
+        doc.status = Some("Closed-menu synthetic notice".to_owned());
+        let stable = dux1b_settled_tree(&ctx, doc, &menu, 640.0, &mut time);
+        assert_eq!(metadata_id(&stable, "Page —"), page_id, "page identity shifted with metadata slots");
+        assert_eq!(metadata_id(&stable, "Words: —"), words_id, "words identity shifted with metadata slots");
+        assert_eq!(
+            status_input_node(&stable, Role::Button, "Zoom in", &status_input_surface(&ctx, doc)).0,
+            after_popup_retire,
+            "ordinary dynamic left does not shift right IDs"
+        );
+        doc.status = None;
+        let stable = dux1b_settled_tree(&ctx, doc, &menu, 640.0, &mut time);
+        let (new_more, _) = status_input_node(&stable, Role::Button, "Local status and controls", &status_input_surface(&ctx, doc));
+        let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![dux1a_at(new_more, Action::Click)]);
+        let reopened = dux1b_settled_tree(&ctx, doc, &menu, 640.0, &mut time);
+        let (new_auto, _) = dux1b_named_node(&reopened, label).unwrap_or_else(|| panic!("current real menu action"));
+        assert_ne!(new_auto, old_compact_auto, "retired popup item ID recycled");
+        let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![dux1a_at(old_compact_auto, Action::Click)]);
+        assert_eq!(doc.autosave_enabled(), saved_auto, "retired popup item dispatched after reopen");
+        let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920.0, &mut time, vec![dux1a_at(first_plus, Action::Click)]);
+        assert_eq!(doc.zoom, 1.0);
+        let wide = dux1b_settled_tree(&ctx, doc, &menu, 1920.0, &mut time);
+        assert_eq!(status_input_node(&wide, Role::Button, "Zoom in", &status_input_surface(&ctx, doc)).0, wide_plus, "wide original ID recovered");
+        let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![dux1a_at(wide_plus, Action::Click)]);
+        let compact = dux1b_settled_tree(&ctx, doc, &menu, 640.0, &mut time);
+        let (second_plus, _) = status_input_node(&compact, Role::Button, "Zoom in", &status_input_surface(&ctx, doc));
+        assert!(status_responsive_state(&ctx, doc).epoch > first_epoch);
+        assert_ne!(first_plus, second_plus);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![dux1a_at(first_plus, Action::Click)]);
+        assert_eq!(doc.zoom, 1.0, "old compact ID recycled");
+        let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![dux1a_at(second_plus, Action::Click)]);
+        assert!((doc.zoom - 1.1).abs() < 0.001, "actual current compact action broken");
+        assert_eq!(status_input_trace(&trace), before);
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+    }
+
+    #[test]
+    fn status_responsive_focus_and_held_gestures_do_not_leak_or_commit_stale_zoom() {
+        use egui::accesskit::{Action, Role};
+        let dir = TestDir::new("status-responsive-gestures");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("status-gestures.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.0;
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1920.0, &mut time);
+        let surface = status_input_surface(&ctx, doc);
+        let (wide_plus, _) = status_input_node(&tree, Role::Button, "Zoom in", &surface);
+        let before = status_input_trace(&trace);
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920.0, &mut time, vec![dux1a_at(wide_plus, Action::Focus)]);
+        let _ = dux1b_settled_tree(&ctx, doc, &menu, 1920.0, &mut time);
+        assert!(ctx.memory(|m| m.focused()).is_some_and(|id| id.accesskit_id() == wide_plus), "actual wide Zoom in focus");
+        let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640.0, &mut time);
+        let surface = status_input_surface(&ctx, doc);
+        let (compact_plus, plus) = status_input_node(&tree, Role::Button, "Zoom in", &surface);
+        assert!(ctx.memory(|m| m.focused()).is_some_and(|id| id.accesskit_id() == compact_plus), "restore actual corresponding focus");
+        // A held press on the old route cannot fire when released after resize.
+        let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![egui::Event::PointerMoved(plus), status_input_button(plus, true)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920.0, &mut time, vec![status_input_button(plus, false)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1920.0, &mut time);
+        assert_eq!(doc.zoom, 1.0);
+        assert_eq!(status_input_trace(&trace), before);
+        let (number, _) = status_input_node(&tree, Role::SpinButton, "Zoom", &status_input_surface(&ctx, doc));
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920.0, &mut time, vec![dux1a_at(number, Action::Focus)]);
+        assert!(ctx.memory(|m| m.focused()).is_some_and(|id| status_input_surface(&ctx, doc).contains_focus(&ctx, id)), "real numeric focus");
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920.0, &mut time, vec![status_input_key(egui::Key::A, true, egui::Modifiers::COMMAND)]);
+        let _ = dux1b_frame(
+            &ctx,
+            doc,
+            &menu,
+            1920.0,
+            &mut time,
+            vec![status_input_key(egui::Key::A, false, egui::Modifiers::COMMAND), egui::Event::Text("175".to_owned())],
+        );
+        assert_eq!(doc.zoom, 1.0, "actual unapplied numeric draft must not update zoom yet");
+        let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
+        let _ = dux1b_settled_tree(&ctx, doc, &menu, 640.0, &mut time);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1920.0, &mut time);
+        assert_eq!(doc.zoom, 1.0, "discarded numeric draft committed on route re-entry");
+        assert_eq!(status_input_trace(&trace), before);
+        let (number, _) = status_input_node(&tree, Role::SpinButton, "Zoom", &status_input_surface(&ctx, doc));
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920.0, &mut time, vec![dux1a_at(number, Action::Focus)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920.0, &mut time, vec![status_input_key(egui::Key::A, true, egui::Modifiers::COMMAND)]);
+        let _ = dux1b_frame(
+            &ctx,
+            doc,
+            &menu,
+            1920.0,
+            &mut time,
+            vec![status_input_key(egui::Key::A, false, egui::Modifiers::COMMAND), egui::Event::Text("150".to_owned())],
+        );
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920.0, &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920.0, &mut time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
+        assert!((doc.zoom - 1.5).abs() < 0.001, "fresh numeric activation remains real");
+        assert_eq!(status_input_trace(&trace), before);
+        // A genuine canvas-origin drag must still receive its matching release across a compact resize.
+        let canvas = egui::pos2(960.0, 300.0);
+        let end = egui::pos2(320.0, 460.0);
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920.0, &mut time, vec![egui::Event::PointerMoved(canvas), status_input_button(canvas, true)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![egui::Event::PointerMoved(end)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![status_input_button(end, false)]);
+        let after = status_input_trace(&trace);
+        let events = &after[before.len()..];
+        assert_eq!(events.iter().filter(|line| line.starts_with("mouse|button_down|")).count(), 1, "actual canvas press {events:?}");
+        assert_eq!(events.iter().filter(|line| line.starts_with("mouse|button_up|")).count(), 1, "actual canvas release {events:?}");
+        let canvas = egui::pos2(320.0, 300.0);
+        status_input_click(&ctx, doc, &menu, 640.0, &mut time, canvas);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![egui::Event::Text("x".to_owned())]);
+        assert!(status_input_trace(&trace).iter().skip(after.len()).any(|line| line.starts_with("ext_text_input|")), "fresh canvas typing restored");
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+    }
+
+    #[test]
+    fn status_responsive_focus_loss_does_not_leave_controls_disabled_or_leak_late_release() {
+        use egui::accesskit::{Action, Role};
+        let dir = TestDir::new("status-responsive-focus-loss");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("status-focus-loss.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.0;
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640.0, &mut time);
+        let surface = status_input_surface(&ctx, doc);
+        let (plus, _) = status_input_node(&tree, Role::Button, "Zoom in", &surface);
+        let before = status_input_trace(&trace);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![dux1a_at(plus, Action::Focus)]);
+        let _ = dux1b_settled_tree(&ctx, doc, &menu, 640.0, &mut time);
+        assert!(ctx.memory(|m| m.focused()).is_some_and(|id| id.accesskit_id() == plus), "actual status button focus");
+        let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+        assert!(
+            ctx.data(|d| d.get_temp::<StatusInputRoute>(status_input_id(doc))).is_some_and(|r| r.keys.contains(&egui::Key::Enter)),
+            "actual held status key tombstone before loss"
+        );
+        let zoom = doc.zoom;
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920.0, &mut time, vec![]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920.0, &mut time, vec![egui::Event::WindowFocused(false)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920.0, &mut time, vec![egui::Event::WindowFocused(true)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1920.0, &mut time);
+        assert!(
+            ctx.data(|d| d.get_temp::<StatusInputRoute>(status_input_id(doc))).is_some_and(|r| r.keys.contains(&egui::Key::Enter)),
+            "raw #42 tombstone must remain until actual old up"
+        );
+        let surface = status_input_surface(&ctx, doc);
+        let (plus, hit) = status_input_node(&tree, Role::Button, "Zoom in", &surface);
+        assert!(
+            tree.nodes.iter().any(|(id, node)| *id == plus && !node.is_disabled() && node.supports_action(Action::Click)),
+            "fresh status control stays enabled after missing old key up"
+        );
+        status_input_click(&ctx, doc, &menu, 1920.0, &mut time, hit);
+        assert!((doc.zoom - (zoom + 0.1)).abs() < 0.001, "fresh actual Zoom in blocked by stale UI fence");
+        let after_zoom = doc.zoom;
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920.0, &mut time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
+        assert_eq!(doc.zoom, after_zoom);
+        assert_eq!(status_input_trace(&trace), before, "delayed old status up leaked or caused action");
+        // A held status pointer that leaves the window and loses focus also
+        // retains raw ownership independently of the retired control namespace.
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1920.0, &mut time);
+        let (_, hit) = status_input_node(&tree, Role::Button, "Zoom in", &status_input_surface(&ctx, doc));
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920.0, &mut time, vec![egui::Event::PointerMoved(hit), status_input_button(hit, true)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![egui::Event::PointerGone, egui::Event::WindowFocused(false)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![egui::Event::WindowFocused(true)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640.0, &mut time);
+        let (plus, _) = status_input_node(&tree, Role::Button, "Zoom in", &status_input_surface(&ctx, doc));
+        let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![dux1a_at(plus, Action::Click)]);
+        assert!((doc.zoom - (after_zoom + 0.1)).abs() < 0.001, "fresh AT action blocked by abandoned pointer fence");
+        let after_zoom = doc.zoom;
+        let canvas = egui::pos2(320.0, 300.0);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![egui::Event::PointerMoved(canvas), status_input_button(canvas, false)]);
+        assert_eq!(doc.zoom, after_zoom);
+        assert_eq!(status_input_trace(&trace), before, "late old status pointer up leaked");
         assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
     }
 
