@@ -436,7 +436,7 @@ impl WideFontInputFrame {
         self.stale_focus_rejected = true;
         let competing = self.events.iter().any(|event| match event {
             egui::Event::PointerButton { pressed: true, .. } | egui::Event::Key { pressed: true, .. } => true,
-            egui::Event::AccessKitActionRequest(req) => req.action == egui::accesskit::Action::Focus && req.target_node != focus.accesskit_id(),
+            egui::Event::AccessKitActionRequest(req) => req.action != egui::accesskit::Action::Focus || req.target_node != focus.accesskit_id(),
             _ => false,
         });
         if !competing

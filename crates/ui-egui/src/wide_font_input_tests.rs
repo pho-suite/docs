@@ -119,6 +119,31 @@ fn font_probe_trace(trace: &Path, before: usize, stage: &str) -> Vec<String> {
         _ => 0,
     };
     assert_eq!(raw, expected, "actual Font/canvas origin trace {stage}: {rows:?}");
+    let picker_choice =
+        ["Family-", "Color-", "Highlight-"].iter().any(|prefix| stage.starts_with(prefix)) && stage.ends_with("-choice") && !stage.contains("stale");
+    let one_command = picker_choice
+        || matches!(
+            stage,
+            "Bold-actual-pointer"
+                | "Italic-actual-pointer"
+                | "Bold-focused-Enter"
+                | "Italic-focused-Space"
+                | "Font-focused-intentional-Ctrl-B"
+                | "Font-popup-clickaway-to-Paragraph"
+                | "current-Paragraph-Right-positive"
+                | "Font-fresh-current-Bold-after-resize"
+                | "Font-Craft-Bold-actual-held-Enter"
+                | "Font-fresh-Italic-after-held-release"
+                | "Font-fresh-picker-choice-after-held-release"
+                | "actual-current-Font-AT-with-canvas-held-Enter"
+                | "actual-current-Font-AT-with-canvas-held-Space"
+                | "Font-fresh-settled-different-picker-positive"
+                | "Font-fresh-AT-after-abandoned-old-hold"
+                | "Font-fresh-AT-after-abandoned-key"
+                | "Font-competing-current-Paragraph-AT"
+                | "Font-fresh-after-competing-AT"
+        );
+    assert_eq!(rows.iter().filter(|r| r.starts_with("command|")).count(), usize::from(one_command), "exact total actual commands {stage}: {rows:?}");
     rows
 }
 
@@ -351,11 +376,16 @@ fn wide_font_input_launcher_shortcuts_and_modal() {
         let _ = wide_para_snapshot(ctx, doc, menu, time);
         assert!(!doc.font_dialog, "actual Font modal Escape");
         let _ = font_probe_trace(trace, before, "Font-launcher-Escape");
+        let before = status_input_trace(trace).len();
         let _ = font_probe_delivery(ctx, doc, menu, time, 1920., launcher, Action::Click, vec![dux1a_at(launcher, Action::Click)]);
         let _ = dux1b_settled_tree(ctx, doc, menu, 1920., time);
         assert!(doc.font_dialog, "actual AT launcher opens Font dialog");
+        let _ = font_probe_trace(trace, before, "Font-launcher-AT-open");
+        let before = status_input_trace(trace).len();
         wide_para_key_action(ctx, doc, menu, time, egui::Key::Escape);
         let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
+        assert!(!doc.font_dialog, "actual AT-launcher modal closes on Escape");
+        let _ = font_probe_trace(trace, before, "Font-launcher-AT-Escape");
         let (bold, _, _) = font_probe_node(&tree, "Bold");
         font_probe_focus(ctx, doc, menu, time, bold);
         let before = status_input_trace(trace).len();
@@ -1003,4 +1033,191 @@ fn wide_font_input_actual_at_off_pointer_and_keyboard() {
     assert!(egui::ComboBox::is_open(&ctx, combo));
     assert_eq!(status_input_trace(&trace), before, "genuine native keyboard Font opener, zero raw");
     assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+}
+
+#[test]
+fn wide_font_input_abandoned_native_and_craft_key() {
+    use egui::accesskit::Action;
+    for leaf in [false, true] {
+        font_probe_fixture(&format!("font-abandoned-key-{leaf}"), |ctx, doc, menu, trace, time| {
+            let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
+            let (combo, _) = FontProbePicker::Family.combo(ctx, doc, &tree);
+            let (bold, _, _) = font_probe_node(&tree, "Bold");
+            let target = if leaf { bold } else { combo.accesskit_id() };
+            font_probe_focus(ctx, doc, menu, time, target);
+            let before = status_input_trace(trace).len();
+            let _ = dux1b_frame(ctx, doc, menu, 1920., time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+            let _ = wide_para_snapshot(ctx, doc, menu, time);
+            let rows =
+                font_probe_trace(trace, before, if leaf { "Font-Craft-Bold-actual-held-Enter" } else { "Font-native-family-actual-held-Enter" });
+            if leaf {
+                assert_eq!(wide_para_command_count(&rows, ".uno:Bold"), 1);
+            } else {
+                assert!(egui::ComboBox::is_open(ctx, combo));
+            }
+            let held = current_font_route(ctx, doc);
+            assert!(
+                if leaf { held.craft_activation.contains(&egui::Key::Enter) } else { held.keys.contains(&egui::Key::Enter) },
+                "actual captured Font activation origin"
+            );
+            let _ = dux1b_settled_tree(ctx, doc, menu, 640., time);
+            let retiring = current_font_route(ctx, doc);
+            assert!(
+                if leaf { retiring.craft_fence.contains(&egui::Key::Enter) } else { retiring.fence_keys.contains(&egui::Key::Enter) },
+                "actual retired held fence"
+            );
+            *time += 0.045;
+            let mut lost = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640., 480.))),
+                    time: Some(*time),
+                    focused: false,
+                    events: vec![egui::Event::PointerGone, egui::Event::WindowFocused(false)],
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = show_document(doc, ui, menu);
+                },
+            );
+            lost.textures_delta.clear();
+            let _ = dux1b_frame(ctx, doc, menu, 1920., time, vec![egui::Event::WindowFocused(true)]);
+            let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
+            let resumed = current_font_route(ctx, doc);
+            assert!(
+                !resumed.fence_keys.contains(&egui::Key::Enter) && !resumed.craft_fence.contains(&egui::Key::Enter),
+                "abandoned physical key cannot hold UI forever"
+            );
+            if !leaf {
+                assert!(resumed.keys.contains(&egui::Key::Enter), "raw native tombstone retained until real up");
+            }
+            let (italic, _, _) = font_probe_node(&tree, "Italic");
+            let before = status_input_trace(trace).len();
+            let _ = font_probe_delivery(ctx, doc, menu, time, 1920., italic, Action::Click, vec![dux1a_at(italic, Action::Click)]);
+            let _ = wide_para_snapshot(ctx, doc, menu, time);
+            let rows = font_probe_trace(trace, before, "Font-fresh-AT-after-abandoned-key");
+            assert_eq!(wide_para_command_count(&rows, ".uno:Italic"), 1);
+            let before = status_input_trace(trace);
+            let _ = dux1b_frame(ctx, doc, menu, 1920., time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
+            let _ = wide_para_snapshot(ctx, doc, menu, time);
+            assert_eq!(status_input_trace(trace), before, "delayed captured/Framework-owned Enter up must not reach the document");
+            assert!(!current_font_route(ctx, doc).keys.contains(&egui::Key::Enter));
+            println!("FONT_ABANDONED_KEY leaf={leaf} native_tombstone={} all_fences_clear=true", resumed.keys.contains(&egui::Key::Enter));
+        });
+    }
+}
+
+#[test]
+fn wide_font_input_competing_fresh_other_at_during_matching_release() {
+    use egui::accesskit::{Action, Role};
+    for paragraph in [true, false] {
+        font_probe_fixture(&format!("font-competing-at-{paragraph}"), |ctx, doc, menu, trace, time| {
+            let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
+            let (old_bold, hit, _) = font_probe_node(&tree, "Bold");
+            let before = status_input_trace(trace);
+            let _ = dux1b_frame(ctx, doc, menu, 1920., time, vec![egui::Event::PointerMoved(hit.center()), status_input_button(hit.center(), true)]);
+            assert!(current_font_route(ctx, doc).buttons[0]);
+            let _ = dux1b_settled_tree(ctx, doc, menu, 640., time);
+            let (tree, page, clip) = wide_para_snapshot(ctx, doc, menu, time);
+            let canvas = tree.nodes.iter().find(|(_, n)| n.label() == Some("Document canvas")).unwrap_or_else(|| panic!("actual canvas")).0;
+            font_probe_focus(ctx, doc, menu, time, canvas);
+            let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
+            assert_eq!(tree.focus, canvas, "real prior canvas focus while held Font release pending");
+            let (bold, _, _) = font_probe_node(&tree, "Bold");
+            assert_eq!(bold, old_bold, "existing same wide ID");
+            assert!(current_font_route(ctx, doc).fence_buttons[0]);
+            let target = if paragraph {
+                font_probe_node(&tree, "Center").0
+            } else {
+                let surface = status_input_surface(ctx, doc);
+                status_input_node(&tree, Role::Button, "Zoom out", &surface).0
+            };
+            let old_zoom = doc.zoom;
+            let pos = page.intersect(clip).center();
+            *time += 0.045;
+            let mut observations = Vec::new();
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920., 1032.))),
+                    time: Some(*time),
+                    events: vec![dux1a_at(bold, Action::Focus), dux1a_at(target, Action::Click), status_input_button(pos, false)],
+                    ..Default::default()
+                },
+                |ui| {
+                    let actual = ui.input(|i| i.events.clone());
+                    let stale =
+                        actual.iter().any(|e| matches!(e,egui::Event::AccessKitActionRequest(r) if r.target_node==bold&&r.action==Action::Focus));
+                    let live =
+                        actual.iter().any(|e| matches!(e,egui::Event::AccessKitActionRequest(r) if r.target_node==target&&r.action==Action::Click));
+                    let up =
+                        actual.iter().any(|e| matches!(e, egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed: false, .. }));
+                    let _ = show_document(doc, ui, menu);
+                    observations.push((stale, live, up, ctx.memory(|m| m.focused())));
+                },
+            );
+            out.textures_delta.clear();
+            assert!(
+                observations.iter().any(|(stale, live, up, _)| *stale && *live && *up),
+                "actual stale Focus/current other AT/matching up same pass"
+            );
+            let rows = font_probe_trace(
+                trace,
+                before.len(),
+                if paragraph { "Font-competing-current-Paragraph-AT" } else { "Font-competing-current-status-AT" },
+            );
+            if paragraph {
+                assert_eq!(wide_para_command_count(&rows, Alignment::Center.command()), 1);
+                assert_eq!(doc.format.alignment, Alignment::Center);
+            } else {
+                assert!(rows.is_empty());
+                assert!((doc.zoom - (old_zoom - 0.1)).abs() < 0.001);
+            }
+            let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
+            assert_ne!(tree.focus, bold, "delivered stale Font Focus rejected");
+            assert!(
+                observations.iter().any(|(stale, live, up, focus)| *stale && *live && *up && focus.is_none_or(|id| id.accesskit_id() != canvas)),
+                "competing current AT action must not synthesize historical Canvas restore"
+            );
+            println!("FONT_COMPETING_CURRENT_AT paragraph={paragraph} observations={observations:?} actual_focus={:?}", tree.focus);
+            let (italic, _, _) = font_probe_node(&tree, "Italic");
+            let before = status_input_trace(trace).len();
+            let _ = font_probe_delivery(ctx, doc, menu, time, 1920., italic, Action::Click, vec![dux1a_at(italic, Action::Click)]);
+            let _ = wide_para_snapshot(ctx, doc, menu, time);
+            let rows = font_probe_trace(trace, before, "Font-fresh-after-competing-AT");
+            assert_eq!(wide_para_command_count(&rows, ".uno:Italic"), 1);
+        });
+    }
+}
+
+#[test]
+fn wide_font_input_interleaved_cross_button_ownership() {
+    font_probe_fixture("font-cross-interleaved-buttons", |ctx, doc, menu, trace, time| {
+        let (tree, page, clip) = wide_para_snapshot(ctx, doc, menu, time);
+        let (_, font, _) = font_probe_node(&tree, "Bold");
+        let (_, paragraph, _) = font_probe_node(&tree, "Center");
+        let status = status_input_surface(ctx, doc);
+        let canvas = page.intersect(clip).center();
+        let secondary =
+            |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, modifiers: egui::Modifiers::NONE };
+        for (label, hit) in [("Font", font.center()), ("Paragraph", paragraph.center()), ("status", status.rect.center())] {
+            let before = status_input_trace(trace).len();
+            let _ = dux1b_frame(ctx, doc, menu, 1920., time, vec![egui::Event::PointerMoved(canvas), status_input_button(canvas, true)]);
+            let _ = dux1b_frame(ctx, doc, menu, 1920., time, vec![egui::Event::PointerMoved(hit), secondary(hit, true)]);
+            let _ = dux1b_frame(ctx, doc, menu, 1920., time, vec![egui::Event::PointerMoved(canvas), secondary(canvas, false)]);
+            let _ = dux1b_frame(ctx, doc, menu, 1920., time, vec![status_input_button(canvas, false)]);
+            let _ = wide_para_snapshot(ctx, doc, menu, time);
+            let rows = wide_para_trace_observe(trace, before, &format!("actual-canvas-primary-cross-{label}-secondary"));
+            let transitions = rows.iter().filter(|r| r.starts_with("mouse|button_")).collect::<Vec<_>>();
+            assert_eq!(transitions.len(), 2, "only real canvas-origin primary down/up, no {label} secondary transition: {rows:?}");
+            assert!(transitions[0].starts_with("mouse|button_down|") && transitions[1].starts_with("mouse|button_up|"));
+            assert!(transitions.iter().all(|r| r.ends_with("|0|")), "actual primary transitions, not lost/swapped secondary: {rows:?}");
+            assert!(rows.iter().all(|r| r.starts_with("mouse|")), "no extra formatting/keys/text: {rows:?}");
+        }
+        let before = status_input_trace(trace).len();
+        status_input_click(ctx, doc, menu, 1920., time, canvas);
+        let _ = dux1b_frame(ctx, doc, menu, 1920., time, vec![egui::Event::Text("x".into())]);
+        let _ = wide_para_snapshot(ctx, doc, menu, time);
+        let rows = font_probe_trace(trace, before, "fresh-canv-click-and-text");
+        assert_eq!(rows.iter().filter(|r| r.as_str() == "ext_text_input|input||||x||").count(), 1);
+        assert_eq!(rows.iter().filter(|r| r.as_str() == "ext_text_input|end||||||").count(), 1);
+    });
 }
