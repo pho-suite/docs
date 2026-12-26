@@ -1198,6 +1198,18 @@ fn document_modal_open(document: &DocumentWindow) -> bool {
 }
 
 fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) -> Option<DocAction> {
+    let owned_popup = adaptive_ribbon_popup_open(document, ui.ctx());
+    let pager_had_focus = ui.ctx().data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).is_some_and(|page| {
+        page.nav.into_iter().flatten().chain(page.group_focus).any(|id| ui.memory(|memory| memory.has_focus(id) || memory.had_focus_last_frame(id)))
+    });
+    let navigation_key = |key: egui::Key| matches!(key, egui::Key::Enter | egui::Key::Space | egui::Key::Tab | egui::Key::Escape);
+    let navigation_key_event =
+        ui.input(|input| input.events.iter().any(|event| matches!(event, egui::Event::Key { key, .. } if navigation_key(*key))));
+    document.ribbon_navigation_input = owned_popup || pager_had_focus || (document.ribbon_keyboard_capture && navigation_key_event);
+    document.ribbon_keyboard_capture = document.ribbon_navigation_input
+        && ui.input(|input| [egui::Key::Enter, egui::Key::Space, egui::Key::Tab, egui::Key::Escape].into_iter().any(|key| input.key_down(key)));
+    document.ribbon_pointer_input = owned_popup || document.ribbon_pointer_capture;
+    document.ribbon_pointer_capture = document.ribbon_pointer_input && ui.input(|input| input.pointer.any_down());
     let tokens = theme::tokens(ui);
     office::resize_zones(ui.ctx(), Some(document.viewport_id), "doc", office::has_integrated_frame(ui.ctx()));
     ui.painter().rect_filled(ui.max_rect(), 0.0, tokens.workspace);
@@ -1209,15 +1221,18 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
             }
             ui.ctx().send_viewport_cmd_to(document.viewport_id, egui::ViewportCommand::CancelClose);
         } else {
+            retire_ribbon_page(document, ui.ctx());
             return Some(DocAction::Close);
         }
     }
 
     if document.text_fallback {
+        retire_ribbon_page(document, ui.ctx());
         return show_text_fallback(document, ui, menu);
     }
 
     if let Some(page) = document.backstage {
+        retire_ribbon_page(document, ui.ctx());
         let action = show_backstage(document, page, ui, menu);
         run_autosave_if_due(document, ui);
         let close = show_overlays(document, ui);
@@ -1527,7 +1542,8 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     // Ribbon tab row: reference tab order plus local-equivalent truthful chips and display-options menu.
     let pointer_over_top =
         ui.ctx().pointer_hover_pos().is_some_and(|p| p.y <= theme::size::TOP_BAR + theme::size::TAB_BAR + theme::size::RIBBON + 8.0);
-    let show_ribbon = !compact_chrome && ribbon_visible(ribbon_display, document.ribbon_collapsed, pointer_over_top, document.ribbon_reveal);
+    let show_ribbon =
+        !compact_chrome && ribbon_visible(ribbon_display, document.ribbon_collapsed, pointer_over_top || owned_popup, document.ribbon_reveal);
     if !compact_chrome && ribbon_display == RibbonDisplay::AutoHide && !show_ribbon {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
     }
@@ -1611,10 +1627,19 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     if show_ribbon {
         let saved_spacing = ui.spacing().item_spacing;
         ui.spacing_mut().item_spacing.y = 0.0;
-        if let Some(mode) = render_ribbon(document, ui, active_tab, &mut toolbar, ribbon_display) {
+        let switching_key_tip = ui.input(|input| key_tip_transition_pending(document.key_tips, &input.events));
+        let retiring = switching_key_tip
+            || tab_request.is_some_and(|tab| tab != active_tab)
+            || modal_overlay_open(document)
+            || document.command_search_open
+            || backstage_request.is_some()
+            || ribbon_display_change.is_some();
+        if let Some(mode) = render_ribbon(document, ui, active_tab, &mut toolbar, ribbon_display, retiring) {
             ribbon_display_change = Some(mode);
         }
         ui.spacing_mut().item_spacing = saved_spacing;
+    } else {
+        retire_ribbon_page(document, ui.ctx());
     }
     if let Some(mode) = ribbon_display_change {
         let prefs = Arc::clone(&document.prefs);
@@ -1731,11 +1756,13 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         ui.ctx().request_repaint();
     }
     if let Some(page) = backstage_request {
+        retire_ribbon_page(document, ui.ctx());
         document.open_backstage(page);
         ui.ctx().request_repaint();
         return None;
     }
     if document.backstage.is_some() {
+        retire_ribbon_page(document, ui.ctx());
         ui.ctx().request_repaint();
         return None;
     }
@@ -4347,7 +4374,7 @@ fn render_combo_control(document: &DocumentWindow, ui: &mut Ui, id: CommandId, a
     match id {
         CommandId::FontFamily => {
             let response = ui.add_enabled_ui(enabled, |ui| {
-                egui::ComboBox::from_id_salt(("pho-docs-font-family", &document.session_id))
+                let combo = egui::ComboBox::from_id_salt(("pho-docs-font-family", &document.session_id))
                     .width(width)
                     .selected_text(selected(document.format.font_name))
                     .show_ui(ui, |ui| {
@@ -4357,6 +4384,7 @@ fn render_combo_control(document: &DocumentWindow, ui: &mut Ui, id: CommandId, a
                             }
                         }
                     });
+                remember_ribbon_combo(document, ui.ctx(), combo.response.id);
             });
             let _ = office::tip(response.response, enabled, &tooltip);
         }
@@ -4381,18 +4409,16 @@ fn render_combo_control(document: &DocumentWindow, ui: &mut Ui, id: CommandId, a
                         swatch,
                     );
                     let salt = if is_color { "pho-docs-text-color" } else { "pho-docs-highlight" };
-                    egui::ComboBox::from_id_salt((salt, &document.session_id))
-                        .width(18.0)
-                        .selected_text("")
-                        .show_ui(ui, |ui| {
-                            for &(label, value) in values {
-                                if ui.selectable_label(current == label, i18n::t(label)).clicked() {
-                                    *action =
-                                        Some(if is_color { ToolbarAction::FontColor(label, value) } else { ToolbarAction::Highlight(label, value) });
-                                }
+                    let combo = egui::ComboBox::from_id_salt((salt, &document.session_id)).width(18.0).selected_text("").show_ui(ui, |ui| {
+                        for &(label, value) in values {
+                            if ui.selectable_label(current == label, i18n::t(label)).clicked() {
+                                *action =
+                                    Some(if is_color { ToolbarAction::FontColor(label, value) } else { ToolbarAction::Highlight(label, value) });
                             }
-                        })
-                        .response
+                        }
+                    });
+                    remember_ribbon_combo(document, ui.ctx(), combo.response.id);
+                    combo.response
                 })
                 .inner
             });
@@ -4406,7 +4432,7 @@ fn render_combo_control(document: &DocumentWindow, ui: &mut Ui, id: CommandId, a
         }
         CommandId::ParagraphStyle => {
             let response = ui.add_enabled_ui(enabled, |ui| {
-                egui::ComboBox::from_id_salt(("pho-docs-style", &document.session_id))
+                let combo = egui::ComboBox::from_id_salt(("pho-docs-style", &document.session_id))
                     .width(width)
                     .selected_text(selected(document.format.style.label()))
                     .show_ui(ui, |ui| {
@@ -4416,12 +4442,13 @@ fn render_combo_control(document: &DocumentWindow, ui: &mut Ui, id: CommandId, a
                             }
                         }
                     });
+                remember_ribbon_combo(document, ui.ctx(), combo.response.id);
             });
             let _ = office::tip(response.response, enabled, &tooltip);
         }
         CommandId::LineSpacing => {
             let response = ui.add_enabled_ui(enabled, |ui| {
-                egui::ComboBox::from_id_salt(("pho-docs-line-spacing", &document.session_id))
+                let combo = egui::ComboBox::from_id_salt(("pho-docs-line-spacing", &document.session_id))
                     .width(width)
                     .selected_text(selected(document.format.line_spacing.label()))
                     .show_ui(ui, |ui| {
@@ -4431,6 +4458,7 @@ fn render_combo_control(document: &DocumentWindow, ui: &mut Ui, id: CommandId, a
                             }
                         }
                     });
+                remember_ribbon_combo(document, ui.ctx(), combo.response.id);
             });
             let _ = office::tip(response.response, enabled, &tooltip);
         }
@@ -4629,11 +4657,12 @@ fn render_font_size_combo(document: &DocumentWindow, ui: &mut Ui) {
     let tooltip = command_tooltip(CommandId::FontSize, state);
     let font_size = document.format.font_size;
     let shown = ui.add_enabled_ui(enabled, |ui| {
-        egui::ComboBox::from_id_salt(("pho-docs-font-size", &document.session_id))
+        let combo = egui::ComboBox::from_id_salt(("pho-docs-font-size", &document.session_id))
             .width(58.0)
             .selected_text(RichText::new(font_size_text(font_size)).size(theme::font::LABEL))
-            .show_ui(ui, |_ui| {})
-            .response
+            .show_ui(ui, |_ui| {});
+        remember_ribbon_combo(document, ui.ctx(), combo.response.id);
+        combo.response
     });
     shown.inner.widget_info(|| {
         let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, i18n::t("Font size"));
@@ -4658,7 +4687,7 @@ fn font_group_rows(commands: &[CommandId]) -> (Vec<CommandId>, Vec<CommandId>) {
     (row1, row2)
 }
 
-fn render_font_group(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Option<ToolbarAction>, commands: &[CommandId]) {
+fn render_font_group(document: &DocumentWindow, ui: &mut Ui, action: &mut Option<ToolbarAction>, commands: &[CommandId]) {
     let (row1, row2) = font_group_rows(commands);
     ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
     ui.horizontal(|ui| {
@@ -4683,7 +4712,7 @@ fn render_font_group(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Op
     });
 }
 
-fn render_ribbon_group(document: &mut DocumentWindow, ui: &mut Ui, group: &crate::commands::RibbonGroup, action: &mut Option<ToolbarAction>) {
+fn render_ribbon_group(document: &DocumentWindow, ui: &mut Ui, group: &crate::commands::RibbonGroup, action: &mut Option<ToolbarAction>) {
     if group.tab == RibbonTab::Home && group.label == "Clipboard" {
         render_clipboard_group(document, ui, group, action);
         return;
@@ -4783,75 +4812,470 @@ fn render_ribbon_group(document: &mut DocumentWindow, ui: &mut Ui, group: &crate
     }
 }
 
-fn render_home_extra_groups(ui: &mut Ui) {
-    let tokens = theme::tokens(ui);
-    let definitions = [
-        ("Voice", "Dictate", UiIcon::Dictate, "Local dictation is not implemented in this prototype; network dictation is out of scope for v1."),
-        (
-            "Sensitivity",
-            "Sensitivity",
-            UiIcon::Sensitivity,
-            "Sensitivity labels require cloud/tenant services, which are out of scope for this local-first v1.",
-        ),
-        (
-            "Editor",
-            "Editor",
-            UiIcon::Editor,
-            "Editor suggestions require a local proofing backend and are unavailable offline; no cloud editor is used.",
-        ),
-        ("Add-ins", "Add-ins", UiIcon::AddIns, "Add-ins are disabled in this local-first v1 prototype."),
-    ];
-    for (group, label, icon, reason) in definitions {
-        ui.add_space(1.0);
-        ui.separator();
-        ui.add_space(1.0);
-        office::ribbon_group(ui, tokens, i18n::t(group), |ui| {
-            render_disabled_placeholder(ui, label, icon, i18n::t(reason));
+// Include the actual Home-only placeholders, not just the command registry.
+const HOME_EXTRA_GROUPS: [(&str, &str, UiIcon, &str); 4] = [
+    ("Voice", "Dictate", UiIcon::Dictate, "Local dictation is not implemented in this prototype; network dictation is out of scope for v1."),
+    (
+        "Sensitivity",
+        "Sensitivity",
+        UiIcon::Sensitivity,
+        "Sensitivity labels require cloud/tenant services, which are out of scope for this local-first v1.",
+    ),
+    ("Editor", "Editor", UiIcon::Editor, "Editor suggestions require a local proofing backend and are unavailable offline; no cloud editor is used."),
+    ("Add-ins", "Add-ins", UiIcon::AddIns, "Add-ins are disabled in this local-first v1 prototype."),
+];
+
+#[derive(Clone, Copy)]
+enum RibbonEntry {
+    Registered(&'static crate::commands::RibbonGroup),
+    Extra(&'static str, &'static str, UiIcon, &'static str),
+}
+
+impl RibbonEntry {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Registered(group) => group.label,
+            Self::Extra(group, ..) => group,
+        }
+    }
+}
+
+fn ribbon_entries(tab: RibbonTab) -> Vec<RibbonEntry> {
+    let mut groups = ribbon_groups(tab).map(RibbonEntry::Registered).collect::<Vec<_>>();
+    if tab == RibbonTab::Home {
+        groups.extend(HOME_EXTRA_GROUPS.into_iter().map(|(group, label, icon, reason)| RibbonEntry::Extra(group, label, icon, reason)));
+    }
+    groups
+}
+
+fn render_ribbon_entry(document: &DocumentWindow, ui: &mut Ui, entry: RibbonEntry, action: &mut Option<ToolbarAction>) {
+    match entry {
+        RibbonEntry::Registered(group) => render_ribbon_group(document, ui, group, action),
+        RibbonEntry::Extra(group, label, icon, reason) => {
+            let tokens = theme::tokens(ui);
+            office::ribbon_group(ui, tokens, i18n::t(group), |ui| render_disabled_placeholder(ui, label, icon, i18n::t(reason)));
+        }
+    }
+}
+
+fn ribbon_separator(ui: &mut Ui) {
+    ui.add_space(1.0);
+    ui.separator();
+    ui.add_space(1.0);
+}
+
+#[derive(Clone, PartialEq)]
+struct RibbonMeasureKey {
+    tab: RibbonTab,
+    language: String,
+    dark: bool,
+    pixels_per_point: f32,
+    font_name: &'static str,
+    font_size: String,
+    color: &'static str,
+    highlight: &'static str,
+    spacing: LineSpacing,
+}
+
+#[derive(Clone)]
+struct RibbonWidths {
+    key: RibbonMeasureKey,
+    groups: Vec<f32>,
+    separator: f32,
+}
+
+fn measure_ribbon(document: &DocumentWindow, live: &Ui, tab: RibbonTab, entries: &[RibbonEntry]) -> RibbonWidths {
+    let key = RibbonMeasureKey {
+        tab,
+        language: i18n::language().to_owned(),
+        dark: live.visuals().dark_mode,
+        pixels_per_point: live.ctx().pixels_per_point(),
+        font_name: document.format.font_name,
+        font_size: font_size_text(document.format.font_size),
+        color: document.format.text_color,
+        highlight: document.format.highlight,
+        spacing: document.format.line_spacing,
+    };
+    let cache = egui::Id::unique(("ribbon-widths", &document.session_id, tab as u8));
+    if let Some(widths) = live.ctx().data(|data| data.get_temp::<RibbonWidths>(cache))
+        && widths.key == key
+    {
+        return widths;
+    }
+
+    // A genuinely separate egui context: no live widget IDs, keyboard/pointer/AT events,
+    // focus, popups, rendering or document actions can escape this measurement pass.
+    // Use the same font definitions and style as the live ribbon, not guessed breakpoints.
+    let ctx = egui::Context::default();
+    crate::install_runtime(&ctx, crate::decide_frame(), &key.language);
+    ctx.set_fonts(live.ctx().fonts(|fonts| fonts.definitions().clone()));
+    ctx.set_pixels_per_point(key.pixels_per_point);
+    ctx.set_style_of(if key.dark { egui::Theme::Dark } else { egui::Theme::Light }, live.style().clone());
+    ctx.set_theme(if key.dark { egui::ThemePreference::Dark } else { egui::ThemePreference::Light });
+    let mut groups = Vec::new();
+    let mut separator = 0.0;
+    for _ in 0..2 {
+        groups.clear();
+        let input =
+            egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(8192.0, 256.0))), ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| {
+            ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+            ui.allocate_ui_with_layout(egui::vec2(8192.0, theme::size::RIBBON - 8.0), Layout::left_to_right(Align::Min), |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+                    for (index, entry) in entries.iter().copied().enumerate() {
+                        if index > 0 {
+                            let x = ui.cursor().left();
+                            ribbon_separator(ui);
+                            separator = (ui.cursor().left() - x).max(0.0);
+                        }
+                        let x = ui.cursor().left();
+                        let mut never_dispatch = None;
+                        render_ribbon_entry(document, ui, entry, &mut never_dispatch);
+                        debug_assert!(never_dispatch.is_none(), "input-free ribbon measure produced an action");
+                        groups.push((ui.cursor().left() - x).max(1.0));
+                    }
+                });
+            });
+        });
+        output.textures_delta.clear();
+    }
+    let measured = RibbonWidths { key, groups, separator };
+    live.ctx().data_mut(|data| data.insert_temp(cache, measured.clone()));
+    measured
+}
+
+// If everything fits, retain the original wide ribbon. Otherwise pack contiguous whole groups
+// into explicit pages, never duplicate a group or include a clipped trailing hit target.
+fn ribbon_pages(widths: &[f32], gap: f32, row: f32, pager: f32) -> Vec<std::ops::Range<usize>> {
+    if widths.iter().sum::<f32>() + gap * widths.len().saturating_sub(1) as f32 <= row {
+        return std::iter::once(0..widths.len()).collect();
+    }
+    let capacity = (row - pager).max(1.0);
+    let mut pages = Vec::new();
+    let mut start = 0;
+    let mut used = 0.0;
+    for (i, width) in widths.iter().copied().enumerate() {
+        if i > start && used + gap + width > capacity {
+            pages.push(start..i);
+            start = i;
+            used = 0.0;
+        }
+        used += if i == start { width } else { gap + width };
+    }
+    pages.push(start..widths.len());
+    pages
+}
+
+#[derive(Clone)]
+struct RibbonPage {
+    tab: RibbonTab,
+    anchor: usize,
+    range: std::ops::Range<usize>,
+    visible: bool,
+    adaptive: bool,
+    row: f32,
+    scale: f32,
+    widths: Vec<f32>,
+    gap: f32,
+    language: String,
+    epoch: u64,
+    nav: [Option<egui::Id>; 2],
+    group_focus: Option<egui::Id>,
+    // The old route's combo identities are retired on navigation, tab switch and layout change.
+    combos: Vec<egui::Id>,
+}
+
+fn ribbon_page_id(document: &DocumentWindow) -> egui::Id {
+    egui::Id::unique(("ribbon-page", &document.session_id))
+}
+
+fn ribbon_combo_id(document: &DocumentWindow) -> egui::Id {
+    ribbon_page_id(document).with("combos")
+}
+
+fn remember_ribbon_combo(document: &DocumentWindow, ctx: &egui::Context, id: egui::Id) {
+    ctx.data_mut(|data| {
+        let mut ids = data.get_temp::<Vec<egui::Id>>(ribbon_combo_id(document)).unwrap_or_default();
+        if !ids.contains(&id) {
+            ids.push(id);
+            data.insert_temp(ribbon_combo_id(document), ids);
+        }
+    });
+}
+
+fn dismiss_ribbon_combos(ctx: &egui::Context, ids: &[egui::Id]) -> bool {
+    let mut was_open = false;
+    for id in ids {
+        if egui::ComboBox::is_open(ctx, *id) {
+            was_open = true;
+            egui::Popup::close_id(ctx, id.with("popup"));
+        }
+    }
+    was_open
+}
+
+fn adaptive_ribbon_popup_open(document: &DocumentWindow, ctx: &egui::Context) -> bool {
+    ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document)))
+        .is_some_and(|page| page.visible && page.adaptive && page.combos.iter().any(|id| egui::ComboBox::is_open(ctx, *id)))
+}
+
+fn retire_ribbon_page(document: &mut DocumentWindow, ctx: &egui::Context) {
+    if let Some(mut page) = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document)))
+        && page.visible
+    {
+        document.ribbon_navigation_input |= dismiss_ribbon_combos(ctx, &page.combos);
+        for id in page.nav.into_iter().flatten().chain(page.group_focus) {
+            if ctx.memory(|memory| memory.has_focus(id)) {
+                document.ribbon_navigation_input = true;
+                ctx.memory_mut(|memory| memory.surrender_focus(id));
+            }
+        }
+        page.visible = false;
+        page.anchor = 0;
+        page.epoch = page.epoch.wrapping_add(1);
+        page.combos.clear();
+        page.nav = [None; 2];
+        page.group_focus = None;
+        ctx.data_mut(|data| {
+            data.insert_temp(ribbon_page_id(document), page);
+            data.remove::<Vec<egui::Id>>(ribbon_combo_id(document));
         });
     }
 }
 
+// Compact widths use a labelled inline pager instead of copying individual command handlers
+// into an overflow menu. The original full group is rendered on its selected page.
 fn render_ribbon(
     document: &mut DocumentWindow,
     ui: &mut Ui,
     tab: RibbonTab,
     action: &mut Option<ToolbarAction>,
     display: RibbonDisplay,
+    retiring: bool,
 ) -> Option<RibbonDisplay> {
     let tokens = theme::tokens(ui);
+    let entries = ribbon_entries(tab);
+    let measured = measure_ribbon(document, ui, tab, &entries);
     let mut chosen = None;
     office::ribbon_surface(ui, tokens, |ui| {
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+            ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
             let content_height = (theme::size::RIBBON - 8.0).max(48.0);
-            ui.allocate_ui_with_layout(
-                egui::vec2((ui.available_width() - 24.0).max(120.0), content_height),
-                Layout::left_to_right(Align::Min),
-                |ui| {
+            let row = (ui.available_width() - 24.0).max(120.0);
+            // Two named compact 24pt arrows preserve the full Styles gallery at 640pt.
+            let pager_width = 32.0;
+            let pages = ribbon_pages(&measured.groups, measured.separator, row, pager_width);
+            let adaptive = pages.len() > 1 || measured.groups.iter().any(|w| *w > row);
+            let previous = ui.ctx().data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document)));
+            let anchor = previous.as_ref().filter(|p| p.tab == tab && p.visible).map_or(0, |p| p.anchor);
+            let page_index = pages.iter().position(|r| r.contains(&anchor)).unwrap_or(0);
+            let range = pages[page_index].clone();
+            let changed = previous.as_ref().is_some_and(|p| {
+                p.tab != tab
+                    || !p.visible
+                    || p.adaptive != adaptive
+                    || p.range != range
+                    || p.language != measured.key.language
+                    || (adaptive
+                        && (p.row != row || p.scale != measured.key.pixels_per_point || p.widths != measured.groups || p.gap != measured.separator))
+                    || retiring
+            });
+            let epoch = if changed { previous.as_ref().map_or(1, |p| p.epoch.wrapping_add(1)) } else { previous.as_ref().map_or(0, |p| p.epoch) };
+            let old_nav_focus = previous
+                .as_ref()
+                .and_then(|p| p.nav.iter().position(|id| id.is_some_and(|id| ui.memory(|m| m.has_focus(id) || m.had_focus_last_frame(id)))));
+            let popup_dismissal = previous.as_ref().filter(|p| p.adaptive).is_some_and(|p| {
+                p.combos.iter().any(|id| {
+                    if !egui::ComboBox::is_open(ui.ctx(), *id) {
+                        return false;
+                    }
+                    let popup_rect = ui.memory(|m| m.area_rect(id.with("popup")));
+                    ui.input(|input| {
+                        input.key_pressed(egui::Key::Escape)
+                            || input.events.iter().any(
+                                |event| matches!(event, egui::Event::PointerButton {pos, ..} if popup_rect.is_none_or(|rect| !rect.contains(*pos))),
+                            )
+                    })
+                })
+            });
+            if changed && let Some(p) = &previous {
+                let closed_popup = dismiss_ribbon_combos(ui.ctx(), &p.combos);
+                document.ribbon_navigation_input |= old_nav_focus.is_some() || closed_popup || p.group_focus.is_some();
+                if let Some(id) = p.group_focus {
+                    ui.memory_mut(|memory| memory.surrender_focus(id));
+                }
+                if !adaptive || retiring {
+                    for id in p.nav.into_iter().flatten() {
+                        ui.memory_mut(|memory| memory.surrender_focus(id));
+                    }
+                }
+            }
+            ui.ctx().data_mut(|data| data.remove::<Vec<egui::Id>>(ribbon_combo_id(document)));
+            let mut ribbon_action = None;
+            let mut nav = [None; 2];
+            let mut group_focus = None;
+            let mut next_anchor = range.start;
+            if !adaptive {
+                // Exact original layout/IDs for full-width, all-fit ribbons.
+                ui.allocate_ui_with_layout(egui::vec2(row, content_height), Layout::left_to_right(Align::Min), |ui| {
                     egui::ScrollArea::horizontal()
                         .id_salt(("pho-docs-ribbon-scroll", &document.session_id))
                         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-                                for (index, group) in ribbon_groups(tab).enumerate() {
+                                ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+                                for (index, entry) in entries.iter().copied().enumerate() {
                                     if index > 0 {
-                                        ui.add_space(1.0);
-                                        ui.separator();
-                                        ui.add_space(1.0);
+                                        ribbon_separator(ui);
                                     }
-                                    render_ribbon_group(document, ui, group, action);
-                                }
-                                if tab == RibbonTab::Home {
-                                    render_home_extra_groups(ui);
+                                    render_ribbon_entry(document, ui, entry, &mut ribbon_action);
                                 }
                             });
                         });
-                },
-            );
+                });
+            } else {
+                let content_width = (row - pager_width).max(1.0);
+                let group_body = ui.allocate_ui_with_layout(egui::vec2(content_width, content_height), Layout::left_to_right(Align::Min), |ui| {
+                    // Reserve this complete column even when the visible page has a short group.
+                    // The pager stays in the same right-hand slot on every page.
+                    ui.set_min_width(content_width);
+                    // Only an unusually oversized single group gets an explicit, visible scrollbar.
+                    // At supported minimum widths, the complete group must fit without scrolling.
+                    let oversized = range.len() == 1 && measured.groups[range.start] > content_width;
+                    let mut draw_groups = |ui: &mut Ui| {
+                        if retiring {
+                            ui.disable();
+                        }
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+                            for (i, entry) in entries[range.clone()].iter().copied().enumerate() {
+                                if i > 0 {
+                                    ribbon_separator(ui);
+                                }
+                                ui.push_id(("ribbon-group-page", tab as u8, entry.label(), epoch), |ui| {
+                                    render_ribbon_entry(document, ui, entry, &mut ribbon_action);
+                                });
+                            }
+                        });
+                    };
+                    if oversized {
+                        egui::ScrollArea::horizontal()
+                            .id_salt(("ribbon-oversized", tab as u8, range.start, epoch))
+                            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                            .auto_shrink([false, false])
+                            .show(ui, draw_groups);
+                    } else {
+                        draw_groups(ui);
+                    }
+                });
+                group_focus = ui.memory(|memory| memory.focused()).filter(|id| {
+                    ui.ctx().read_response(*id).is_some_and(|response| {
+                        response.layer_id == ui.layer_id()
+                            && group_body.response.rect.contains(response.rect.center())
+                            && response.sense.interactive()
+                    })
+                });
+                if group_focus.is_some() || ribbon_action.is_some() {
+                    document.ribbon_navigation_input = true;
+                    document.ribbon_keyboard_capture |= ui.input(|input| {
+                        [egui::Key::Enter, egui::Key::Space, egui::Key::Tab, egui::Key::Escape].into_iter().any(|key| input.key_down(key))
+                    });
+                }
+                ui.allocate_ui_with_layout(egui::vec2(pager_width, content_height), Layout::top_down(Align::Center), |ui| {
+                    ui.set_min_width(pager_width);
+                    ui.push_id(("ribbon-pager", &document.session_id, tab as u8, epoch), |ui| {
+                        let mut navigation = None;
+                        let focus_target = old_nav_focus.map(|index| {
+                            if index == 0 && page_index == 0 {
+                                1
+                            } else if index == 1 && page_index + 1 == pages.len() {
+                                0
+                            } else {
+                                index
+                            }
+                        });
+                        for (index, (icon, name, enabled)) in [
+                            (UiIcon::Back, "Previous ribbon groups", page_index > 0),
+                            (UiIcon::Next, "More ribbon groups", page_index + 1 < pages.len()),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            let shown = ui.add_enabled_ui(enabled && !retiring, |ui| {
+                                IconButton::new(icons::spec(icon)).label(i18n::t(name)).size(ControlSize::Md).show(ui)
+                            });
+                            let clicked = shown.inner.clicked();
+                            let response = shown.inner.response;
+                            nav[index] = Some(response.id);
+                            if response.has_focus() || clicked {
+                                document.ribbon_navigation_input = true;
+                                document.ribbon_keyboard_capture |= ui.input(|input| {
+                                    [egui::Key::Enter, egui::Key::Space, egui::Key::Tab, egui::Key::Escape].into_iter().any(|key| input.key_down(key))
+                                });
+                            }
+                            if response.is_pointer_button_down_on() {
+                                document.ribbon_pointer_input = true;
+                                document.ribbon_pointer_capture = true;
+                            }
+                            if clicked && enabled && !retiring && navigation.is_none() {
+                                navigation = Some(index);
+                            }
+                            if changed && focus_target == Some(index) && enabled && !retiring {
+                                response.request_focus();
+                            }
+                            let _ = office::tip(response, enabled && !retiring, i18n::t(name));
+                        }
+                        if let Some(direction) = navigation {
+                            next_anchor = pages[if direction == 0 { page_index - 1 } else { page_index + 1 }].start;
+                            ui.ctx().request_repaint();
+                        }
+                    });
+                });
+            }
+
             ui.with_layout(Layout::right_to_left(Align::Max), |ui| {
                 chosen = ribbon_display_menu(ui, tokens, display);
+            });
+            let combos = ui.ctx().data(|data| data.get_temp::<Vec<egui::Id>>(ribbon_combo_id(document))).unwrap_or_default();
+            if adaptive && combos.iter().any(|id| egui::ComboBox::is_open(ui.ctx(), *id)) {
+                document.ribbon_navigation_input = true;
+                document.ribbon_pointer_input = true;
+                document.ribbon_pointer_capture = ui.input(|input| input.pointer.any_down());
+            }
+            if next_anchor != range.start || retiring || chosen.is_some() || popup_dismissal {
+                document.ribbon_navigation_input |= dismiss_ribbon_combos(ui.ctx(), &combos);
+            } else if !changed && ribbon_action.is_some() {
+                // Egui's native CloseOnClick only sees pointer clicks. An accessibility/keyboard
+                // choice must retire the exact compact ribbon picker before dispatch as well.
+                if adaptive {
+                    document.ribbon_navigation_input |= dismiss_ribbon_combos(ui.ctx(), &combos);
+                }
+                *action = ribbon_action;
+            }
+            // Avoid dispatch of an old ribbon action on the exact navigation/resize frame;
+            // a fresh action from the newly laid out group is available on the next frame.
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(
+                    ribbon_page_id(document),
+                    RibbonPage {
+                        tab,
+                        anchor: next_anchor,
+                        range,
+                        visible: !retiring,
+                        adaptive,
+                        row,
+                        scale: measured.key.pixels_per_point,
+                        widths: measured.groups.clone(),
+                        gap: measured.separator,
+                        language: measured.key.language.clone(),
+                        epoch,
+                        nav,
+                        group_focus,
+                        combos,
+                    },
+                )
             });
         });
     });
@@ -5466,7 +5890,8 @@ fn pointer_in_mini_toolbar(pos: egui::Pos2, mini_toolbar: Option<egui::Rect>) ->
 
 fn process_canvas_input(document: &mut DocumentWindow, ui: &mut Ui, rect: egui::Rect, blocked_pointer_rect: Option<egui::Rect>) -> Option<DocAction> {
     let read_only = document.read_only_view;
-    let canvas_pressed = ui.input(|input| input.pointer.any_pressed() && input.pointer.interact_pos().is_some_and(|pos| rect.contains(pos)));
+    let canvas_pressed = !document.ribbon_pointer_input
+        && ui.input(|input| input.pointer.any_pressed() && input.pointer.interact_pos().is_some_and(|pos| rect.contains(pos)));
     if canvas_pressed {
         document.ribbon_reveal = false;
     }
@@ -5482,7 +5907,7 @@ fn process_canvas_input(document: &mut DocumentWindow, ui: &mut Ui, rect: egui::
     }
 
     for event in events {
-        if find_owns_canvas_event(document, &event) {
+        if find_owns_canvas_event(document, &event) || (document.ribbon_pointer_input && matches!(&event, egui::Event::PointerButton { .. })) {
             continue;
         }
         if let egui::Event::PointerButton { pos, .. } = &event
@@ -5512,6 +5937,11 @@ fn process_canvas_input(document: &mut DocumentWindow, ui: &mut Ui, rect: egui::
                 continue;
             }
         }
+        if document.ribbon_navigation_input
+            && matches!(&event, egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Paste(_) | egui::Event::Key { .. })
+        {
+            continue;
+        }
         let result = match event {
             egui::Event::Text(text) if !text.is_empty() => document.insert_text(&text),
             egui::Event::Ime(egui::ImeEvent::Commit(text)) => document.insert_text(&text),
@@ -5537,7 +5967,8 @@ fn process_canvas_input(document: &mut DocumentWindow, ui: &mut Ui, rect: egui::
             return None;
         }
     }
-    if ui.input(|input| input.pointer.primary_down())
+    if !document.ribbon_pointer_input
+        && ui.input(|input| input.pointer.primary_down())
         && let Some(pos) = ui.input(|input| input.pointer.interact_pos())
         && rect.contains(pos)
         && !pointer_in_mini_toolbar(pos, blocked_pointer_rect)
@@ -5566,20 +5997,48 @@ fn find_owns_canvas_event(document: &DocumentWindow, event: &egui::Event) -> boo
     }
 }
 
+enum KeyTipRoute {
+    File,
+    Tab(RibbonTab),
+}
+
+fn key_tip_route(key: egui::Key) -> Option<KeyTipRoute> {
+    Some(match key {
+        egui::Key::F => KeyTipRoute::File,
+        egui::Key::H => KeyTipRoute::Tab(RibbonTab::Home),
+        egui::Key::I => KeyTipRoute::Tab(RibbonTab::Insert),
+        egui::Key::W => KeyTipRoute::Tab(RibbonTab::Draw),
+        egui::Key::G => KeyTipRoute::Tab(RibbonTab::Design),
+        egui::Key::L => KeyTipRoute::Tab(RibbonTab::Layout),
+        egui::Key::R => KeyTipRoute::Tab(RibbonTab::References),
+        egui::Key::M => KeyTipRoute::Tab(RibbonTab::Mailings),
+        egui::Key::E => KeyTipRoute::Tab(RibbonTab::Review),
+        egui::Key::V => KeyTipRoute::Tab(RibbonTab::View),
+        egui::Key::Y => KeyTipRoute::Tab(RibbonTab::Help),
+        _ => return None,
+    })
+}
+
+fn key_tip_transition_pending(mut active: bool, events: &[egui::Event]) -> bool {
+    for event in events {
+        if let egui::Event::Key { key, pressed: true, modifiers, .. } = event {
+            if matches!(key, egui::Key::AltLeft | egui::Key::AltRight) {
+                active = !active;
+            } else if active && modifiers.alt && key_tip_route(*key).is_some() {
+                return true;
+            } else if active && *key == egui::Key::Escape {
+                active = false;
+            }
+        }
+    }
+    false
+}
+
 fn key_tip_action(document: &mut DocumentWindow, key: egui::Key) -> bool {
-    match key {
-        egui::Key::F => document.open_backstage(BackstagePage::Home),
-        egui::Key::H => document.active_tab = RibbonTab::Home,
-        egui::Key::I => document.active_tab = RibbonTab::Insert,
-        egui::Key::W => document.active_tab = RibbonTab::Draw,
-        egui::Key::G => document.active_tab = RibbonTab::Design,
-        egui::Key::L => document.active_tab = RibbonTab::Layout,
-        egui::Key::R => document.active_tab = RibbonTab::References,
-        egui::Key::M => document.active_tab = RibbonTab::Mailings,
-        egui::Key::E => document.active_tab = RibbonTab::Review,
-        egui::Key::V => document.active_tab = RibbonTab::View,
-        egui::Key::Y => document.active_tab = RibbonTab::Help,
-        _ => return false,
+    match key_tip_route(key) {
+        Some(KeyTipRoute::File) => document.open_backstage(BackstagePage::Home),
+        Some(KeyTipRoute::Tab(tab)) => document.active_tab = tab,
+        None => return false,
     }
     document.ribbon_reveal = true;
     true
@@ -7617,6 +8076,619 @@ mod tests {
         crate::theme::install(&ctx);
         ctx.enable_accesskit();
         ctx
+    }
+
+    fn dux1b_frame(
+        ctx: &egui::Context,
+        document: &mut DocumentWindow,
+        menu: &WindowMenu,
+        width: f32,
+        time: &mut f64,
+        events: Vec<egui::Event>,
+    ) -> egui::FullOutput {
+        *time += 0.045;
+        let height = if width <= 640.0 {
+            480.0
+        } else if width <= 900.0 {
+            600.0
+        } else if width <= 1100.0 {
+            800.0
+        } else if width <= 1366.0 {
+            768.0
+        } else {
+            1032.0
+        };
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height))),
+            time: Some(*time),
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            let _ = show_document(document, ui, menu);
+        });
+        output.textures_delta.clear();
+        output
+    }
+    fn dux1b_leaf_nodes(tree: &egui::accesskit::TreeUpdate) -> Vec<(egui::accesskit::NodeId, String, egui::Rect)> {
+        tree.nodes
+            .iter()
+            .filter_map(|(id, node)| {
+                let b = node.bounds()?;
+                let name = node.label().or(node.value())?.to_owned();
+                let rect = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+                let is_leaf = matches!(node.role(), egui::accesskit::Role::Button | egui::accesskit::Role::ComboBox);
+                (is_leaf
+                    && rect.top() >= theme::size::TOP_BAR + theme::size::TAB_BAR - 2.0
+                    && rect.top() < theme::size::TOP_BAR + theme::size::TAB_BAR + theme::size::RIBBON - 2.0
+                    && ![i18n::t("Previous ribbon groups"), i18n::t("More ribbon groups"), i18n::t("Ribbon Display Options")]
+                        .contains(&name.as_str()))
+                .then_some((*id, name, rect))
+            })
+            .collect()
+    }
+
+    fn dux1b_leaf_signature(tree: &egui::accesskit::TreeUpdate, id: egui::accesskit::NodeId, label: String) -> (String, String, bool, bool) {
+        let node = tree.nodes.iter().find(|(node_id, _)| *node_id == id).map(|(_, node)| node).unwrap_or_else(|| panic!("leaf"));
+        (label, format!("{:?}", node.role()), node.is_disabled(), node.supports_action(egui::accesskit::Action::Click))
+    }
+
+    fn dux1b_named_node(tree: &egui::accesskit::TreeUpdate, name: &'static str) -> Option<(egui::accesskit::NodeId, egui::Rect)> {
+        tree.nodes.iter().find_map(|(id, node)| {
+            let b = node.bounds()?;
+            (node.role() == egui::accesskit::Role::Button && node.label() == Some(i18n::t(name)))
+                .then(|| (*id, egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))))
+        })
+    }
+
+    fn dux1b_settled_tree(
+        ctx: &egui::Context,
+        document: &mut DocumentWindow,
+        menu: &WindowMenu,
+        width: f32,
+        time: &mut f64,
+    ) -> egui::accesskit::TreeUpdate {
+        for _ in 0..2 {
+            let _ = dux1b_frame(ctx, document, menu, width, time, vec![]);
+        }
+        dux1a_tree(dux1b_frame(ctx, document, menu, width, time, vec![]))
+    }
+
+    #[test]
+    fn dux1b_packing_keeps_whole_groups_in_order_and_wide_path() {
+        assert_eq!(RibbonTab::ALL.iter().map(|t| ribbon_entries(*t).len()).sum::<usize>(), 24);
+        assert_eq!(ribbon_pages(&[110.0, 195.0, 250.0, 85.0], 3.0, 700.0, 48.0), vec![0..4]);
+        assert_eq!(ribbon_pages(&[110.0, 195.0, 250.0, 85.0], 3.0, 400.0, 48.0), vec![0..2, 2..4]);
+        assert_eq!(ribbon_pages(&[541.0, 25.0], 3.0, 600.0, 48.0), vec![0..2]);
+        assert_eq!(ribbon_pages(&[541.0, 250.0], 3.0, 600.0, 48.0), vec![0..1, 1..2]);
+        for width in [300.0, 640.0, 900.0, 1100.0, 1366.0, 1920.0, 2560.0] {
+            let widths = [175.0, 300.0, 340.0, 541.0, 98.0, 65.0, 75.0, 90.0, 70.0];
+            let pages = ribbon_pages(&widths, 3.0, width, 50.0);
+            assert_eq!(pages.iter().flat_map(|r| r.clone()).collect::<Vec<_>>(), (0..widths.len()).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn dux1b_each_existing_leaf_reachable_at_all_supported_widths() {
+        let dir = TestDir::new("dux1b-matrix");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("ribbon.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let document = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        for language in ["en", "vi"] {
+            assert!(i18n::set_language(language));
+            for (theme_name, scale) in [("white", 1.0), ("black", 1.0), ("white", 1.25), ("black", 1.25)] {
+                let ctx = dux1a_context();
+                theme::apply_preference(&ctx, Some(theme_name), false);
+                ctx.set_pixels_per_point(scale);
+                let mut time = 0.0;
+                for tab in RibbonTab::ALL {
+                    document.active_tab = tab;
+                    retire_ribbon_page(document, &ctx);
+                    let wide = dux1b_settled_tree(&ctx, document, &menu, 3200.0, &mut time);
+                    let mut expected =
+                        dux1b_leaf_nodes(&wide).into_iter().map(|(id, label, _)| dux1b_leaf_signature(&wide, id, label)).collect::<Vec<_>>();
+                    expected.sort();
+                    let wide_page = ctx
+                        .data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document)))
+                        .unwrap_or_else(|| panic!("missing actual ribbon state or named target"));
+                    assert!(!wide_page.adaptive, "no fully fitting wide ribbon for {language}/{theme_name}/{tab:?}");
+                    assert!(!expected.is_empty(), "no actual ribbon leaf {tab:?}");
+                    for width in [640.0, 900.0, 1100.0, 1366.0, 1920.0] {
+                        retire_ribbon_page(document, &ctx);
+                        let mut actual = Vec::new();
+                        let mut groups = Vec::new();
+                        let mut pager_x: Option<f32> = None;
+                        for _ in 0..ribbon_entries(tab).len() {
+                            let tree = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
+                            let page = ctx
+                                .data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document)))
+                                .unwrap_or_else(|| panic!("missing actual ribbon state or named target"));
+                            let nav = dux1b_named_node(&tree, "More ribbon groups");
+                            let nodes = dux1b_leaf_nodes(&tree);
+                            let group_width =
+                                page.widths[page.range.clone()].iter().sum::<f32>() + page.gap * page.range.len().saturating_sub(1) as f32;
+                            assert!(
+                                group_width <= page.row - if page.adaptive { 32.0 } else { 0.0 } + 0.5,
+                                "oversized group at supported width {language}/{theme_name}/{scale}/{tab:?}/{width}: {:?}, {group_width}",
+                                page.range
+                            );
+                            let hit_rects = ctx.interactive_rects_last_pass();
+                            let prev = dux1b_named_node(&tree, "Previous ribbon groups");
+                            for arrow in [prev, nav].into_iter().flatten() {
+                                let rect = arrow.1;
+                                assert!(rect.width() >= 24.0 && rect.height() >= 24.0 && rect.right() <= width, "bad arrow target {rect:?}");
+                            }
+                            if let (Some((_, previous)), Some((_, next))) = (prev, nav) {
+                                assert!(!previous.intersect(next).is_positive(), "pager targets overlap");
+                                let x = next.center().x;
+                                assert!((previous.center().x - x).abs() <= 0.6, "pager arrows misaligned: {previous:?} {next:?}");
+                                if let Some(first) = pager_x {
+                                    assert!(
+                                        (first - x).abs() <= 0.6,
+                                        "pager moved across pages: {language}/{theme_name}/{tab:?}/{width}/{scale}, {first} vs {x}"
+                                    );
+                                } else {
+                                    pager_x = Some(x);
+                                }
+                                let (_, display) =
+                                    dux1b_named_node(&tree, "Ribbon Display Options").unwrap_or_else(|| panic!("actual display options"));
+                                assert!(
+                                    next.right() <= display.left() + 0.6 && display.left() - next.right() < 32.0,
+                                    "pager not anchored beside display menu: {next:?} {display:?}"
+                                );
+                            }
+                            for (node_id, label, bounds) in &nodes {
+                                assert!(
+                                    bounds.bottom() <= theme::size::TOP_BAR + theme::size::TAB_BAR + theme::size::RIBBON + 1.0,
+                                    "vertical ribbon overflow {label}: {bounds:?}"
+                                );
+                                let node = tree.nodes.iter().find(|(id, _)| id == node_id).map(|(_, n)| n).unwrap_or_else(|| panic!("missing node"));
+                                if !node.is_disabled() && node.supports_action(egui::accesskit::Action::Click) {
+                                    assert!(
+                                        hit_rects.iter().any(|hit| hit.expand(1.0).contains_rect(*bounds)),
+                                        "partially clipped or absent actual hit rect {label}: {bounds:?}"
+                                    );
+                                }
+                                assert!(
+                                    bounds.left() >= 0.0 && bounds.right() <= width + 0.5,
+                                    "clipped ribbon leaf {label} {bounds:?} at {language}/{theme_name}/{tab:?}/{width}/{scale}, page {:?}",
+                                    page.range
+                                );
+                                if let Some((_, nav)) = nav {
+                                    assert!(bounds.right() <= nav.left() + 0.5, "group overlaps pager: {label} {bounds:?} vs {nav:?}");
+                                }
+                            }
+                            actual.extend(nodes.into_iter().map(|(id, label, _)| dux1b_leaf_signature(&tree, id, label)));
+                            groups.extend(page.range.clone());
+                            if page.range.end == ribbon_entries(tab).len() {
+                                break;
+                            }
+                            let (next, _) = nav.unwrap_or_else(|| panic!("missing labelled More page {tab:?}/{width}"));
+                            let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![dux1a_at(next, egui::accesskit::Action::Click)]);
+                        }
+                        actual.sort();
+                        assert_eq!(
+                            groups,
+                            (0..ribbon_entries(tab).len()).collect::<Vec<_>>(),
+                            "group reach {language}/{theme_name}/{scale}/{tab:?}/{width}"
+                        );
+                        assert_eq!(actual, expected, "leaf reach {language}/{theme_name}/{scale}/{tab:?}/{width}");
+                    }
+                }
+            }
+        }
+        assert!(!document.is_dirty(), "navigation must not edit document");
+        assert_eq!(std::fs::read(source).unwrap_or_else(|e| panic!("source: {e}")), source_bytes());
+        assert!(i18n::set_language("en"));
+    }
+
+    #[test]
+    fn dux1b_navigation_retires_old_leaf_and_does_not_type() {
+        let dir = TestDir::new("dux1b-action");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("ribbon.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let document = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.0;
+        let width = 640.0;
+        let tree = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
+        let (next, next_rect) =
+            dux1b_named_node(&tree, "More ribbon groups").unwrap_or_else(|| panic!("missing actual ribbon state or named target"));
+        let first = ctx
+            .data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document)))
+            .unwrap_or_else(|| panic!("missing actual ribbon state or named target"));
+        assert!(first.adaptive);
+        let pos = next_rect.center();
+        let pointer = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![egui::Event::PointerMoved(pos), pointer(true)]);
+        let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![pointer(false)]);
+        let tree = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
+        let current = ctx
+            .data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document)))
+            .unwrap_or_else(|| panic!("missing actual ribbon state or named target"));
+        assert!(current.range.start > first.range.start);
+        let (previous, _) =
+            dux1b_named_node(&tree, "Previous ribbon groups").unwrap_or_else(|| panic!("missing actual ribbon state or named target"));
+        let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![dux1a_at(previous, egui::accesskit::Action::Focus)]);
+        let _ = dux1b_frame(
+            &ctx,
+            document,
+            &menu,
+            width,
+            &mut time,
+            vec![dux1a_key(egui::Key::Space, egui::Modifiers::NONE), egui::Event::Text(" ".to_owned())],
+        );
+        let tree = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
+        let current = ctx
+            .data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document)))
+            .unwrap_or_else(|| panic!("missing actual ribbon state or named target"));
+        assert_eq!(current.range.start, first.range.start);
+        assert!(!document.is_dirty(), "pager Space leaked into canvas");
+        let (new_next, _) = dux1b_named_node(&tree, "More ribbon groups").unwrap_or_else(|| panic!("missing actual ribbon state or named target"));
+        assert_ne!(new_next, next, "retired page identity reused");
+        let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![dux1a_at(next, egui::accesskit::Action::Click)]);
+        let _ = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
+        let current = ctx
+            .data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document)))
+            .unwrap_or_else(|| panic!("missing actual ribbon state or named target"));
+        assert_eq!(current.range.start, first.range.start, "stale AT page click accepted");
+        let _ = dux1b_frame(&ctx, document, &menu, 3200.0, &mut time, vec![dux1a_at(new_next, egui::accesskit::Action::Click)]);
+        let wide = dux1b_settled_tree(&ctx, document, &menu, 3200.0, &mut time);
+        assert!(dux1b_named_node(&wide, "More ribbon groups").is_none());
+        assert_eq!(std::fs::read(source).unwrap_or_else(|e| panic!("source: {e}")), source_bytes());
+    }
+
+    #[test]
+    fn dux1b_real_font_picker_positive_and_escape_beats_accessibility_result() {
+        let dir = TestDir::new("dux1b-combo");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("ribbon.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let document = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.0;
+        let width = 640.0;
+        // Reach the actual Font renderer via the compact pager, not a command-search surrogate.
+        for _ in 0..ribbon_entries(RibbonTab::Home).len() {
+            let tree = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
+            let page = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).unwrap_or_else(|| panic!("page"));
+            if page.range.contains(&1) {
+                break;
+            }
+            let (next, _) = dux1b_named_node(&tree, "More ribbon groups").unwrap_or_else(|| panic!("next"));
+            let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![dux1a_at(next, egui::accesskit::Action::Click)]);
+        }
+        let initial = document.format.font_name;
+        let chosen = FONT_FAMILIES.iter().copied().find(|font| *font != initial).unwrap_or_else(|| panic!("font inventory"));
+        for (font, escape, pointer) in [(chosen, false, false), (initial, true, false), (initial, false, true)] {
+            let tree = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
+            let page = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).unwrap_or_else(|| panic!("page"));
+            assert!(page.range.contains(&1) && page.adaptive);
+            let combo = *page.combos.first().unwrap_or_else(|| panic!("Font family combo"));
+            assert!(
+                tree.nodes.iter().any(|(id, node)| *id == combo.accesskit_id()
+                    && node.role() == egui::accesskit::Role::ComboBox
+                    && node.supports_action(egui::accesskit::Action::Click)),
+                "Font family combo must be accessible"
+            );
+            assert!(!egui::ComboBox::is_open(&ctx, combo), "prior chooser must be closed before genuine reopen");
+            let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![dux1a_at(combo.accesskit_id(), egui::accesskit::Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
+            assert!(egui::ComboBox::is_open(&ctx, combo), "actual Font family popup did not open");
+            let (target, node) =
+                tree.nodes.iter().find(|(_, node)| node.label() == Some(font)).unwrap_or_else(|| panic!("actual font option {font} absent"));
+            if pointer {
+                let bounds = node.bounds().unwrap_or_else(|| panic!("font option bounds"));
+                let pos = egui::pos2(((bounds.x0 + bounds.x1) / 2.0) as f32, ((bounds.y0 + bounds.y1) / 2.0) as f32);
+                let popup = ctx.memory(|m| m.area_rect(combo.with("popup"))).unwrap_or_else(|| panic!("actual popup"));
+                assert!(popup.contains(pos), "positive font pointer must land inside popup");
+                let click =
+                    |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+                let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![egui::Event::PointerMoved(pos), click(true)]);
+                let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![click(false)]);
+            } else {
+                let mut events = vec![dux1a_at(*target, egui::accesskit::Action::Click)];
+                if escape {
+                    events.push(dux1a_key(egui::Key::Escape, egui::Modifiers::NONE));
+                }
+                let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, events);
+                if escape {
+                    let _ = dux1b_frame(
+                        &ctx,
+                        document,
+                        &menu,
+                        width,
+                        &mut time,
+                        vec![egui::Event::Key {
+                            key: egui::Key::Escape,
+                            physical_key: None,
+                            pressed: false,
+                            repeat: false,
+                            modifiers: egui::Modifiers::NONE,
+                        }],
+                    );
+                }
+            }
+            let _ = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
+            assert_eq!(document.format.font_name, if escape { chosen } else { font }, "actual selected font / Escape cancellation");
+            assert!(!egui::ComboBox::is_open(&ctx, combo), "accepted or dismissed adaptive chooser must close");
+            println!("actual Font picker: selected={font} escape={escape} pointer={pointer}, closed after action");
+        }
+        assert_eq!(std::fs::read(source).unwrap_or_else(|e| panic!("source: {e}")), source_bytes());
+    }
+
+    fn dux1b_trace_counts(path: &Path) -> [usize; 5] {
+        let log = fs::read_to_string(path).unwrap_or_else(|e| panic!("trace: {e}"));
+        [
+            log.lines().filter(|l| *l == "command|.uno:Bold").count(),
+            log.lines().filter(|l| l.starts_with("key|")).count(),
+            log.lines().filter(|l| l.starts_with("ext_text_input|")).count(),
+            log.lines().filter(|l| l.starts_with("mouse|")).count(),
+            log.lines().filter(|l| *l == "command|.uno:CharFontName").count(),
+        ]
+    }
+
+    fn dux1b_font_page(ctx: &egui::Context, document: &mut DocumentWindow, menu: &WindowMenu, time: &mut f64) -> egui::accesskit::TreeUpdate {
+        document.active_tab = RibbonTab::Home;
+        for _ in 0..ribbon_entries(RibbonTab::Home).len() {
+            let tree = dux1b_settled_tree(ctx, document, menu, 640.0, time);
+            let page = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).unwrap_or_else(|| panic!("page"));
+            if page.range.contains(&1) {
+                return tree;
+            }
+            let (next, _) = dux1b_named_node(&tree, "More ribbon groups").unwrap_or_else(|| panic!("Font route"));
+            let _ = dux1b_frame(ctx, document, menu, 640.0, time, vec![dux1a_at(next, egui::accesskit::Action::Click)]);
+        }
+        panic!("no Font group");
+    }
+
+    fn dux1b_traced_config(dir: &TestDir) -> (EngineConfig, PathBuf) {
+        let config = dir.config();
+        let bridge = dir.path().join("fake_bridge.py");
+        let trace = dir.path().join("requests.log");
+        let script = fs::read_to_string(&bridge).unwrap_or_else(|e| panic!("{e}"));
+        let marker = "    message = json.loads(payload)\n";
+        assert_eq!(script.matches(marker).count(), 1);
+        // Instrument just the local synthetic fixture; never capture real document data.
+        let replacement = format!(
+            "{marker}    with open({:?}, 'a', encoding='utf-8') as trace:\n        print(message.get('type', ''), message.get('command', ''), sep='|', file=trace)\n",
+            trace.to_string_lossy()
+        );
+        fs::write(&bridge, script.replace(marker, &replacement)).unwrap_or_else(|e| panic!("{e}"));
+        (config, trace)
+    }
+
+    #[test]
+    fn dux1b_adaptive_leaf_keyboard_dispatch_once_and_stale_routes_do_not_dispatch() {
+        let dir = TestDir::new("dux1b-trace");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("ribbon.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let document = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.0;
+        let tree = dux1b_font_page(&ctx, document, &menu, &mut time);
+        let (bold, _) = dux1b_named_node(&tree, "Bold").unwrap_or_else(|| panic!("actual Bold"));
+        let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![dux1a_at(bold, egui::accesskit::Action::Focus)]);
+        let tree = dux1b_settled_tree(&ctx, document, &menu, 640.0, &mut time);
+        assert_eq!(tree.focus, bold, "actual keyboard focus");
+        let before = dux1b_trace_counts(&trace);
+        for (idx, key) in [egui::Key::Enter, egui::Key::Space].into_iter().enumerate() {
+            let mut events = vec![dux1a_key(key, egui::Modifiers::NONE)];
+            if key == egui::Key::Space {
+                events.push(egui::Event::Text(" ".to_owned()));
+            }
+            let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, events);
+            let _ = dux1b_frame(
+                &ctx,
+                document,
+                &menu,
+                640.0,
+                &mut time,
+                vec![egui::Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers: egui::Modifiers::NONE }],
+            );
+            assert_eq!(
+                dux1b_trace_counts(&trace),
+                [before[0] + idx + 1, before[1], before[2], before[3], before[4]],
+                "keyboard activation leaked or dispatched more than once"
+            );
+        }
+        let settled = dux1b_settled_tree(&ctx, document, &menu, 640.0, &mut time);
+        let (bold, _) = dux1b_named_node(&settled, "Bold").unwrap_or_else(|| panic!("Bold"));
+        let (next, _) = dux1b_named_node(&settled, "More ribbon groups").unwrap_or_else(|| panic!("More"));
+        let expected = dux1b_trace_counts(&trace);
+        let _ = dux1b_frame(
+            &ctx,
+            document,
+            &menu,
+            640.0,
+            &mut time,
+            vec![dux1a_at(bold, egui::accesskit::Action::Click), dux1a_at(next, egui::accesskit::Action::Click)],
+        );
+        let _ = dux1b_settled_tree(&ctx, document, &menu, 640.0, &mut time);
+        assert_eq!(dux1b_trace_counts(&trace), expected, "retired leaf dispatched with pager");
+        assert!(!ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).unwrap_or_else(|| panic!("page")).range.contains(&1));
+        retire_ribbon_page(document, &ctx);
+        let tree = dux1b_font_page(&ctx, document, &menu, &mut time);
+        let (bold2, _) = dux1b_named_node(&tree, "Bold").unwrap_or_else(|| panic!("Bold"));
+        assert_ne!(bold, bold2);
+        let (insert, _) = dux1b_named_node(&tree, "Insert").unwrap_or_else(|| panic!("Insert tab"));
+        let _ = dux1b_frame(
+            &ctx,
+            document,
+            &menu,
+            640.0,
+            &mut time,
+            vec![dux1a_at(bold2, egui::accesskit::Action::Click), dux1a_at(insert, egui::accesskit::Action::Click)],
+        );
+        assert_eq!(document.active_tab, RibbonTab::Insert);
+        assert_eq!(dux1b_trace_counts(&trace), expected, "retired leaf dispatched with tab");
+        for preenabled in [true, false] {
+            retire_ribbon_page(document, &ctx);
+            let tree = dux1b_font_page(&ctx, document, &menu, &mut time);
+            let (stale, _) = dux1b_named_node(&tree, "Bold").unwrap_or_else(|| panic!("Bold key-tip control"));
+            document.key_tips = preenabled;
+            let alt = egui::Modifiers { alt: true, ..egui::Modifiers::NONE };
+            let mut events = vec![dux1a_at(stale, egui::accesskit::Action::Click)];
+            if !preenabled {
+                events.push(dux1a_key(egui::Key::AltLeft, alt));
+            }
+            events.push(dux1a_key(egui::Key::I, alt));
+            let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, events);
+            assert_eq!(document.active_tab, RibbonTab::Insert, "actual key tips did not switch");
+            assert_eq!(dux1b_trace_counts(&trace), expected, "stale leaf with key-tip route preenabled={preenabled}");
+        }
+
+        retire_ribbon_page(document, &ctx);
+        let tree = dux1b_font_page(&ctx, document, &menu, &mut time);
+        let (bold3, _) = dux1b_named_node(&tree, "Bold").unwrap_or_else(|| panic!("Bold"));
+        document.ribbon_collapsed = true;
+        let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![dux1a_at(bold3, egui::accesskit::Action::Click)]);
+        assert_eq!(dux1b_trace_counts(&trace), expected, "collapsed ribbon dispatched stale leaf");
+        document.ribbon_collapsed = false;
+        let _ = dux1b_settled_tree(&ctx, document, &menu, 640.0, &mut time);
+        // Positive control: normal pointer interaction with the actual document canvas resumes typing.
+        let pos = egui::pos2(320.0, 300.0);
+        let click = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![egui::Event::PointerMoved(pos), click(true)]);
+        let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![click(false)]);
+        let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![egui::Event::Text("x".to_owned())]);
+        assert!(dux1b_trace_counts(&trace)[2] > expected[2] && dux1b_trace_counts(&trace)[3] > expected[3], "normal pointer/typing did not resume");
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+    }
+
+    #[test]
+    fn dux1b_stationary_pager_rapid_double_clicks_never_activate_styles() {
+        let dir = TestDir::new("dux1b-pager-double-click");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("ribbon.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let document = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.0;
+        let _ = dux1b_settled_tree(&ctx, document, &menu, 640.0, &mut time);
+        let before = dux1b_trace_counts(&trace);
+        let all_commands = || {
+            fs::read_to_string(&trace)
+                .unwrap_or_else(|e| panic!("{e}"))
+                .lines()
+                .filter(|l| l.starts_with("command|"))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let initial_commands = all_commands();
+        let initial_style = document.format.style;
+        for (name, forward) in [("More ribbon groups", true), ("Previous ribbon groups", false)] {
+            // Start a fresh double-click sequence for each direction. Egui's triple-click
+            // counter also examines the preceding click time across different targets.
+            time += 1.0;
+            let tree = dux1b_settled_tree(&ctx, document, &menu, 640.0, &mut time);
+            let (_, original) = dux1b_named_node(&tree, name).unwrap_or_else(|| panic!("actual {name}"));
+            let pos = original.center();
+            let click = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            let mut anchor = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).unwrap_or_else(|| panic!("page")).range.start;
+            for repeat in 0..2 {
+                let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![egui::Event::PointerMoved(pos), click(true)]);
+                let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![click(false)]);
+                if repeat == 1 {
+                    assert!(
+                        ctx.input(|input| input.pointer.button_double_clicked(egui::PointerButton::Primary)),
+                        "actual repeat {name} must meet double-click timing (triple={})",
+                        ctx.input(|input| input.pointer.button_triple_clicked(egui::PointerButton::Primary))
+                    );
+                }
+                // One intervening display frame represents a rapid second click just as the next page appears.
+                let tree = dux1a_tree(dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![]));
+                let page = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).unwrap_or_else(|| panic!("page"));
+                assert!(
+                    if forward { page.range.start > anchor } else { page.range.start < anchor },
+                    "physical click must navigate {name}, repeat={repeat}"
+                );
+                anchor = page.range.start;
+                let (_, current) = dux1b_named_node(&tree, name).unwrap_or_else(|| panic!("actual {name} remains visible"));
+                assert!(
+                    (original.center() - current.center()).length() <= 0.6 && (original.size() - current.size()).length() <= 0.6,
+                    "physical target moved: {original:?} -> {current:?}"
+                );
+                assert_eq!(all_commands(), initial_commands, "pager unexpectedly dispatched backend command");
+                assert_eq!(dux1b_trace_counts(&trace), before, "pager forwarded input to document");
+            }
+        }
+        assert_eq!(document.format.style, initial_style);
+        assert!(!document.is_dirty());
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+    }
+
+    #[test]
+    fn dux1b_picker_click_away_drops_stale_result_and_captures_pointer_release() {
+        let dir = TestDir::new("dux1b-picker-trace");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("ribbon.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let document = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.0;
+        let _ = dux1b_font_page(&ctx, document, &menu, &mut time);
+        let page = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).unwrap_or_else(|| panic!("page"));
+        let combo = *page.combos.first().unwrap_or_else(|| panic!("actual font combo"));
+        let initial = document.format.font_name;
+        let other = FONT_FAMILIES.iter().copied().find(|name| *name != initial).unwrap_or_else(|| panic!("font"));
+        let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![dux1a_at(combo.accesskit_id(), egui::accesskit::Action::Click)]);
+        let tree = dux1b_settled_tree(&ctx, document, &menu, 640.0, &mut time);
+        assert!(egui::ComboBox::is_open(&ctx, combo));
+        let target =
+            tree.nodes.iter().find(|(_, node)| node.label() == Some(other)).map(|(id, _)| *id).unwrap_or_else(|| panic!("actual popup option"));
+        let pos = egui::pos2(500.0, 360.0);
+        let popup = ctx.memory(|m| m.area_rect(combo.with("popup"))).unwrap_or_else(|| panic!("popup rect"));
+        assert!(!popup.contains(pos), "click-away must land outside popup");
+        let canvas = tree
+            .nodes
+            .iter()
+            .find_map(|(_, node)| {
+                let b = node.bounds()?;
+                (node.label() == Some("Document canvas"))
+                    .then(|| egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)))
+            })
+            .unwrap_or_else(|| panic!("canvas"));
+        assert!(canvas.contains(pos), "click-away must be on actual canvas");
+        let before = dux1b_trace_counts(&trace);
+        let click = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let _ = dux1b_frame(
+            &ctx,
+            document,
+            &menu,
+            640.0,
+            &mut time,
+            vec![egui::Event::PointerMoved(pos), click(true), dux1a_at(target, egui::accesskit::Action::Click)],
+        );
+        let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![click(false)]);
+        let _ = dux1b_settled_tree(&ctx, document, &menu, 640.0, &mut time);
+        assert!(!egui::ComboBox::is_open(&ctx, combo), "click-away did not close popup");
+        assert_eq!(document.format.font_name, initial);
+        assert_eq!(dux1b_trace_counts(&trace), before, "click-away leaked format or pointer events");
+        let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![click(true)]);
+        let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![click(false)]);
+        let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![egui::Event::Text("x".to_owned())]);
+        let after = dux1b_trace_counts(&trace);
+        assert!(after[2] > before[2] && after[3] > before[3], "fresh canvas pointer/text positive control");
+        assert_eq!(after[4], before[4]);
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
     }
 
     #[test]
