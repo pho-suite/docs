@@ -4890,7 +4890,7 @@ fn measure_ribbon(document: &DocumentWindow, live: &Ui, tab: RibbonTab, entries:
     crate::install_runtime(&ctx, crate::decide_frame(), &key.language);
     ctx.set_fonts(live.ctx().fonts(|fonts| fonts.definitions().clone()));
     ctx.set_pixels_per_point(key.pixels_per_point);
-    ctx.set_style(live.style().clone());
+    ctx.set_style_of(if key.dark { egui::Theme::Dark } else { egui::Theme::Light }, live.style().clone());
     ctx.set_theme(if key.dark { egui::ThemePreference::Dark } else { egui::ThemePreference::Light });
     let mut groups = Vec::new();
     let mut separator = 0.0;
