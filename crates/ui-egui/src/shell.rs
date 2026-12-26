@@ -8182,7 +8182,7 @@ mod tests {
                                 assert!(rect.width() >= 24.0 && rect.height() >= 24.0 && rect.right() <= width, "bad arrow target {rect:?}");
                             }
                             if let (Some((_, previous)), Some((_, next))) = (prev, nav) {
-                                assert!(!previous.intersects(next), "pager targets overlap");
+                                assert!(!previous.intersect(next).is_positive(), "pager targets overlap");
                             }
                             for (node_id, label, bounds) in &nodes {
                                 assert!(
@@ -8346,9 +8346,9 @@ mod tests {
     fn dux1b_trace_counts(path: &Path) -> [usize; 3] {
         let log = fs::read_to_string(path).unwrap_or_else(|e| panic!("trace: {e}"));
         [
-            log.lines().filter(|l| *l == "command\t.uno:Bold").count(),
-            log.lines().filter(|l| l.starts_with("key\t")).count(),
-            log.lines().filter(|l| l.starts_with("ext_text_input\t")).count(),
+            log.lines().filter(|l| *l == "command|.uno:Bold").count(),
+            log.lines().filter(|l| l.starts_with("key|")).count(),
+            log.lines().filter(|l| l.starts_with("ext_text_input|")).count(),
         ]
     }
 
@@ -8377,7 +8377,7 @@ mod tests {
         assert_eq!(script.matches(marker).count(), 1);
         // Instrument just the local synthetic fixture; never capture real document data.
         let replacement = format!(
-            "{marker}    with open({:?}, 'a', encoding='utf-8') as trace:\n        trace.write(str(message.get('type', '')) + '\t' + str(message.get('command', '')) + '\n')\n",
+            "{marker}    with open({:?}, 'a', encoding='utf-8') as trace:\n        print(message.get('type', ''), message.get('command', ''), sep='|', file=trace)\n",
             trace.to_string_lossy()
         );
         fs::write(&bridge, script.replace(marker, &replacement)).unwrap_or_else(|e| panic!("{e}"));
