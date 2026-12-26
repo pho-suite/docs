@@ -8568,6 +8568,67 @@ mod tests {
     }
 
     #[test]
+    fn dux1b_stationary_pager_rapid_double_clicks_never_activate_styles() {
+        let dir = TestDir::new("dux1b-pager-double-click");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("ribbon.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let document = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.0;
+        let _ = dux1b_settled_tree(&ctx, document, &menu, 640.0, &mut time);
+        let before = dux1b_trace_counts(&trace);
+        let all_commands = || {
+            fs::read_to_string(&trace)
+                .unwrap_or_else(|e| panic!("{e}"))
+                .lines()
+                .filter(|l| l.starts_with("command|"))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let initial_commands = all_commands();
+        let initial_style = document.format.style;
+        for (name, forward) in [("More ribbon groups", true), ("Previous ribbon groups", false)] {
+            let tree = dux1b_settled_tree(&ctx, document, &menu, 640.0, &mut time);
+            let (_, original) = dux1b_named_node(&tree, name).unwrap_or_else(|| panic!("actual {name}"));
+            let pos = original.center();
+            let click = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            let mut anchor = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).unwrap_or_else(|| panic!("page")).range.start;
+            for repeat in 0..2 {
+                let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![egui::Event::PointerMoved(pos), click(true)]);
+                let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![click(false)]);
+                if repeat == 1 {
+                    assert!(
+                        ctx.input(|input| input.pointer.button_double_clicked(egui::PointerButton::Primary)),
+                        "actual repeat must meet double-click timing"
+                    );
+                }
+                // One intervening display frame represents a rapid second click just as the next page appears.
+                let tree = dux1a_tree(dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![]));
+                let page = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).unwrap_or_else(|| panic!("page"));
+                assert!(
+                    if forward { page.range.start > anchor } else { page.range.start < anchor },
+                    "physical click must navigate {name}, repeat={repeat}"
+                );
+                anchor = page.range.start;
+                let (_, current) = dux1b_named_node(&tree, name).unwrap_or_else(|| panic!("actual {name} remains visible"));
+                assert!(
+                    (original.center() - current.center()).length() <= 0.6 && (original.size() - current.size()).length() <= 0.6,
+                    "physical target moved: {original:?} -> {current:?}"
+                );
+                assert_eq!(all_commands(), initial_commands, "pager unexpectedly dispatched backend command");
+                assert_eq!(dux1b_trace_counts(&trace), before, "pager forwarded input to document");
+            }
+        }
+        assert_eq!(document.format.style, initial_style);
+        assert!(!document.is_dirty());
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+    }
+
+    #[test]
     fn dux1b_picker_click_away_drops_stale_result_and_captures_pointer_release() {
         let dir = TestDir::new("dux1b-picker-trace");
         let (config, trace) = dux1b_traced_config(&dir);
