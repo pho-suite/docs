@@ -3706,9 +3706,10 @@ fn show_document_with_root_paste(
         && root_paste_document_available(document)
         && !wide_clipboard.retiring
         && !wide_clipboard.fence_transition
-        && wide_clipboard.route.fenced_frame != Some(ui.ctx().cumulative_frame_nr())
     {
-        root_paste_origin.and_then(|origin| origin.activation(ui.ctx(), &wide_clipboard.events))
+        // The existing observe() granted this action before stamping its
+        // same-real-frame repeat fence. Do not reject that granted action.
+        root_paste_origin.and_then(|origin| origin.activation(ui.ctx(), &wide_clipboard.events, wide_clipboard.pending_craft_activation))
     } else {
         None
     };

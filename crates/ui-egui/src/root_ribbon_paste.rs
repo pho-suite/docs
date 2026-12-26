@@ -9,7 +9,7 @@ struct RootRibbonPasteOrigin {
 }
 
 impl RootRibbonPasteOrigin {
-    fn activation(self, ctx: &egui::Context, events: &[egui::Event]) -> Option<egui::Id> {
+    fn activation(self, ctx: &egui::Context, events: &[egui::Event], fresh_craft: Option<(egui::Key, ToolbarAction)>) -> Option<egui::Id> {
         let leaf = self.leaf.filter(|leaf| leaf.accepted == Some(ToolbarAction::Paste))?;
         let response = ctx.read_response(leaf.id)?;
         if self.competing_toolbar
@@ -17,6 +17,7 @@ impl RootRibbonPasteOrigin {
             || !response.interact_rect.is_positive()
             || ctx.viewport_id() != egui::ViewportId::ROOT
             || ctx.current_pass_index() != 0
+            || pho_ui::runtime::keys::textless_paste(ctx)
             || !ctx.input(|i| i.focused && !i.viewport().close_requested() && i.modifiers == egui::Modifiers::NONE && !i.pointer.any_down())
         {
             return None;
@@ -66,7 +67,7 @@ impl RootRibbonPasteOrigin {
         let key = match (raw_keys.as_slice(), held.as_slice()) {
             ([key], []) => *key,
             ([key], [held]) if key == held => *key,
-            ([], [key]) if keyed && matches!(key, egui::Key::Enter | egui::Key::Space) => *key,
+            ([], [key]) if keyed && fresh_craft == Some((*key, ToolbarAction::Paste)) && matches!(key, egui::Key::Enter | egui::Key::Space) => *key,
             _ => return None,
         };
         if !events.iter().all(|event| match event {
