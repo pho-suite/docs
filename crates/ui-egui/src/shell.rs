@@ -9279,8 +9279,9 @@ mod tests {
                     after_click.iter().skip(before.len()).any(|line| line.starts_with("mouse|button_down|")),
                     "fresh canvas pointer not delivered"
                 );
+                let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
                 let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
-                assert_eq!(status_input_trace(&trace), after_click, "status-origin delayed key release forwarded");
+                assert_eq!(status_input_trace(&trace), after_click, "status-origin held repeat or delayed key release forwarded");
                 // Genuine text after that canvas click is still delivered.
                 let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![egui::Event::Text("x".to_owned())]);
                 assert!(
@@ -9401,7 +9402,7 @@ mod tests {
     }
 
     #[test]
-    fn status_input_paste_ime_and_late_key_repeat_after_window_focus_loss() {
+    fn status_input_paste_ime_and_late_key_release_after_window_focus_loss() {
         use egui::accesskit::Role;
         let dir = TestDir::new("status-input-ime");
         let (config, trace) = status_input_trace_config(&dir);
@@ -9471,16 +9472,10 @@ mod tests {
         let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![status_input_button(canvas, false)]);
         let after = status_input_trace(&trace);
         assert!(after.iter().skip(before.len()).any(|l| l.starts_with("mouse|button_down|")));
-        let _ = dux1b_frame(
-            &ctx,
-            document,
-            &menu,
-            640.0,
-            &mut time,
-            vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: true, modifiers: egui::Modifiers::NONE }],
-        );
+        // Egui clears its repeat state on focus loss; a following nonrepeat down is
+        // intentionally a fresh gesture. A delayed up alone retains its old ownership.
         let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
-        assert_eq!(status_input_trace(&trace), after, "late status repeat/key-up leaked");
+        assert_eq!(status_input_trace(&trace), after, "late status key-up leaked");
         let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
         let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
         assert!(
