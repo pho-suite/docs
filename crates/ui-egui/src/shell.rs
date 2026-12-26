@@ -1487,8 +1487,11 @@ impl StatusInputFrame {
 struct WideParagraphSurface {
     rect: egui::Rect,
     scope: egui::Id,
+    balanced_scope: Option<egui::Id>,
+    balanced_caption: Option<egui::Id>,
     combo: egui::Id,
     leaves: Vec<egui::Id>,
+    popup_leaves: Vec<egui::Id>,
     activated_leaf: Option<ParagraphLeafReceipt>,
     popup_rect: Option<egui::Rect>,
     popup_scope: Option<egui::Id>,
@@ -1857,7 +1860,12 @@ impl WideParagraphInputFrame {
     }
 
     fn reject_fenced_focus(&mut self, ctx: &egui::Context, surface: &WideParagraphSurface) {
-        let Some(focus) = ctx.memory(|m| m.focused()).filter(|id| surface.leaves.contains(id)) else { return };
+        let Some(focus) = ctx.memory(|m| m.focused()).filter(|id| {
+            surface.leaves.contains(id)
+                || (surface.balanced_scope.is_some() && (surface.popup_leaves.contains(id) || surface.balanced_caption == Some(*id)))
+        }) else {
+            return;
+        };
         // Only this actually registered current leaf (including launcher and
         // ComboBox), and only a matching delivered stale Focus request. A
         // stable genuine focus on another control or a pointer is never cleared.
@@ -1892,6 +1900,27 @@ impl WideParagraphInputFrame {
         }
     }
 
+    fn retire_balanced_focus(&mut self, ctx: &egui::Context, surface: &WideParagraphSurface) {
+        if surface.balanced_scope.is_none() {
+            return;
+        }
+        // These are actual rendered widget IDs belonging to an epoch that
+        // will never be reused. Egui may resolve an AT Focus from its old
+        // focus cache before this pass starts, even after the widget vanished.
+        // Reject only that delivered matching request and remove this exact
+        // retired cache, not any other group's focus or a live legacy ID.
+        self.reject_fenced_focus(ctx, surface);
+        ctx.memory_mut(|m| {
+            for id in surface.leaves.iter().chain(&surface.popup_leaves) {
+                m.ignore_focus(*id);
+            }
+            if let Some(caption) = surface.balanced_caption {
+                // Labels also become genuine focus stops in screen-reader mode.
+                m.ignore_focus(caption);
+            }
+        });
+    }
+
     fn note_actual_focus(ctx: &egui::Context, id: egui::Id, canvas: Option<egui::Id>, blocked: bool) {
         if let Some(mut route) = ctx.data(|d| d.get_temp::<WideParagraphRoute>(id)) {
             // Record the genuine focus *after* the central canvas gets its
@@ -1915,7 +1944,14 @@ impl WideParagraphInputFrame {
         }
     }
 
-    fn observe(&mut self, ctx: &egui::Context, surface: WideParagraphSurface, changed: bool, retiring: bool, action: Option<ToolbarAction>) -> bool {
+    fn observe(
+        &mut self,
+        ctx: &egui::Context,
+        mut surface: WideParagraphSurface,
+        changed: bool,
+        retiring: bool,
+        action: Option<ToolbarAction>,
+    ) -> bool {
         // All-fit layouts keep their original IDs. If actual geometry moves, the
         // transition frame (including discarded passes) cannot dispatch an old hit.
         let moved = self.route.surface.as_ref().is_some_and(|s| s.scope != surface.scope || s.combo != surface.combo || s.rect != surface.rect);
@@ -1923,7 +1959,22 @@ impl WideParagraphInputFrame {
         self.retiring = retiring;
         let transition = changed || moved || retiring || self.popup_dismissal;
         self.update_action_fence(ctx, Some(surface.rect), transition);
+        let retired = self.route.surface.as_ref().filter(|old| old.balanced_scope.is_some() && old.balanced_scope != surface.balanced_scope).cloned();
+        if let Some(old) = retired.as_ref() {
+            self.retire_balanced_focus(ctx, old);
+        }
         let old = self.route.surface.as_ref();
+        // A closed popup's previously observed actual choice IDs belong to the
+        // same balanced epoch until the whole group is retired.
+        if let Some(old) =
+            old.filter(|old| old.balanced_scope.is_some() && old.balanced_scope == surface.balanced_scope && old.combo == surface.combo)
+        {
+            for id in &old.popup_leaves {
+                if !surface.popup_leaves.contains(id) {
+                    surface.popup_leaves.push(*id);
+                }
+            }
+        }
         let open_on_render = egui::ComboBox::is_open(ctx, surface.combo);
         self.popup_opened |= open_on_render;
         if open_on_render && !self.popup_was_open {
@@ -1976,16 +2027,18 @@ impl WideParagraphInputFrame {
         if !self.fence_processed || (retiring_surface && !self.fence_transition) {
             self.update_action_fence(ctx, current.as_ref().map(|s| s.rect), retiring_surface);
         }
-        let old = self.route.surface.as_ref();
         if self.retiring || current.is_none() {
-            if let Some(s) = old {
+            if let Some(s) = self.route.surface.clone() {
+                self.retire_balanced_focus(ctx, &s);
                 s.close(ctx);
                 self.surrender_entry_focus(ctx);
             }
             if let Some(s) = &current {
+                self.retire_balanced_focus(ctx, s);
                 s.close(ctx);
             }
         }
+        let old = self.route.surface.as_ref();
         let in_group = |p| current.as_ref().is_some_and(|s| s.rect.contains(p)) || old.is_some_and(|s| s.rect.contains(p));
         let popup_is_open = !self.retiring && current.as_ref().is_some_and(|s| egui::ComboBox::is_open(ctx, s.combo));
         let focus =
@@ -2074,6 +2127,10 @@ impl WideParagraphInputFrame {
 
     fn retire(mut self, ctx: &egui::Context, events: &[egui::Event]) {
         self.retiring = true;
+        if self.route.surface.as_ref().is_some_and(|s| s.balanced_scope.is_some()) {
+            self.route.prior_focus = None;
+            self.route.pending_other_focus = None;
+        }
         let _ = self.finish(ctx, events);
     }
 }
@@ -5813,6 +5870,7 @@ fn combo_width(id: CommandId) -> f32 {
 struct LineSpacingReceipt {
     combo: egui::Id,
     popup_scope: Option<egui::Id>,
+    popup_leaves: Vec<egui::Id>,
 }
 
 fn render_combo_control(document: &DocumentWindow, ui: &mut Ui, id: CommandId, action: &mut Option<ToolbarAction>) {
@@ -5908,6 +5966,7 @@ fn render_combo_control_observed(
         }
         CommandId::LineSpacing => {
             let mut popup_scope = None;
+            let mut popup_leaves = Vec::new();
             let response = ui.add_enabled_ui(enabled, |ui| {
                 let combo = egui::ComboBox::from_id_salt(("pho-docs-line-spacing", &document.session_id))
                     .width(width)
@@ -5915,7 +5974,9 @@ fn render_combo_control_observed(
                     .show_ui(ui, |ui| {
                         popup_scope = Some(ui.unique_id());
                         for spacing in LineSpacing::ALL {
-                            if ui.selectable_label(document.format.line_spacing == spacing, spacing.label()).clicked() {
+                            let option = ui.selectable_label(document.format.line_spacing == spacing, spacing.label());
+                            popup_leaves.push(option.id);
+                            if option.clicked() {
                                 *action = Some(ToolbarAction::LineSpacing(spacing));
                             }
                         }
@@ -5924,7 +5985,7 @@ fn render_combo_control_observed(
                 combo.response.id
             });
             let _ = office::tip(response.response, enabled, &tooltip);
-            return Some(LineSpacingReceipt { combo: response.inner, popup_scope });
+            return Some(LineSpacingReceipt { combo: response.inner, popup_scope, popup_leaves });
         }
         _ => {}
     }
@@ -6206,6 +6267,7 @@ fn render_ribbon_group(
     group: &crate::commands::RibbonGroup,
     action: &mut Option<ToolbarAction>,
     observe_paragraph: Option<&mut Option<WideParagraphSurface>>,
+    balanced_scope: Option<egui::Id>,
 ) {
     if group.tab == RibbonTab::Home && group.label == "Clipboard" {
         render_clipboard_group(document, ui, group, action);
@@ -6251,7 +6313,7 @@ fn render_ribbon_group(
     let mut line_spacing = None;
     let mut paragraph_leaves = Vec::new();
     let mut activated_leaf = None;
-    let group_receipt = office::ribbon_group_with_launcher(
+    let group_receipt = office::ribbon_group_with_launcher_scoped(
         ui,
         tokens,
         i18n::t(group.label),
@@ -6274,7 +6336,10 @@ fn render_ribbon_group(
                             render_combo_control(document, ui, *command, action);
                         }
                     }
-                    let take = icons.len().min(2);
+                    // Keep the existing flattened keyboard/command order;
+                    // only the all-fit balanced Paragraph wraps five icons
+                    // after LineSpacing instead of leaving twelve below.
+                    let take = icons.len().min(if is_paragraph && balanced_scope.is_some() { 5 } else { 2 });
                     for command in icons.drain(..take) {
                         if observe_paragraph.is_some() {
                             if let Some(leaf) = render_compact_command_observed(document, ui, command, action) {
@@ -6325,6 +6390,7 @@ fn render_ribbon_group(
             }
         },
         launcher,
+        balanced_scope,
     );
     if group_receipt.clicked && is_paragraph {
         *action = Some(ToolbarAction::OpenParagraphDialog);
@@ -6338,8 +6404,11 @@ fn render_ribbon_group(
         *observed = Some(WideParagraphSurface {
             rect: group_receipt.rect,
             scope: group_receipt.scope,
+            balanced_scope,
+            balanced_caption: group_receipt.balanced_caption,
             combo: line.combo,
             leaves: paragraph_leaves,
+            popup_leaves: line.popup_leaves,
             activated_leaf,
             popup_rect: ui.memory(|m| m.area_rect(line.combo.with("popup"))),
             popup_scope: line.popup_scope,
@@ -6386,7 +6455,7 @@ fn ribbon_entries(tab: RibbonTab) -> Vec<RibbonEntry> {
 
 fn render_ribbon_entry(document: &DocumentWindow, ui: &mut Ui, entry: RibbonEntry, action: &mut Option<ToolbarAction>) {
     match entry {
-        RibbonEntry::Registered(group) => render_ribbon_group(document, ui, group, action, None),
+        RibbonEntry::Registered(group) => render_ribbon_group(document, ui, group, action, None, None),
         RibbonEntry::Extra(group, label, icon, reason) => {
             let tokens = theme::tokens(ui);
             office::ribbon_group(ui, tokens, i18n::t(group), |ui| render_disabled_placeholder(ui, label, icon, i18n::t(reason)));
@@ -6418,6 +6487,7 @@ struct RibbonWidths {
     key: RibbonMeasureKey,
     groups: Vec<f32>,
     separator: f32,
+    balanced_paragraph: Option<(usize, f32)>,
 }
 
 fn measure_ribbon(document: &DocumentWindow, live: &Ui, tab: RibbonTab, entries: &[RibbonEntry]) -> RibbonWidths {
@@ -6450,6 +6520,7 @@ fn measure_ribbon(document: &DocumentWindow, live: &Ui, tab: RibbonTab, entries:
     ctx.set_theme(if key.dark { egui::ThemePreference::Dark } else { egui::ThemePreference::Light });
     let mut groups = Vec::new();
     let mut separator = 0.0;
+    let mut balanced_paragraph = None;
     for _ in 0..2 {
         groups.clear();
         let input =
@@ -6473,10 +6544,35 @@ fn measure_ribbon(document: &DocumentWindow, live: &Ui, tab: RibbonTab, entries:
                     }
                 });
             });
+            // Measure the actual alternate group separately in this input-free
+            // context; never add a duplicate group to the live tree or change
+            // the baseline page packing measurements.
+            if tab == RibbonTab::Home
+                && let Some((index, RibbonEntry::Registered(group))) = entries.iter().copied().enumerate().find(|(_, e)| e.label() == "Paragraph")
+            {
+                ui.allocate_ui_with_layout(egui::vec2(8192.0, theme::size::RIBBON - 8.0), Layout::left_to_right(Align::Min), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+                        let x = ui.cursor().left();
+                        let mut never_dispatch = None;
+                        render_ribbon_group(
+                            document,
+                            ui,
+                            group,
+                            &mut never_dispatch,
+                            None,
+                            Some(egui::Id::unique(("measure-balanced-paragraph", &document.session_id))),
+                        );
+                        debug_assert!(never_dispatch.is_none(), "input-free balanced measure produced an action");
+                        let width = ui.cursor().left() - x;
+                        balanced_paragraph = (width.is_finite() && width > 0.0).then_some((index, width));
+                    });
+                });
+            }
         });
         output.textures_delta.clear();
     }
-    let measured = RibbonWidths { key, groups, separator };
+    let measured = RibbonWidths { key, groups, separator, balanced_paragraph };
     live.ctx().data_mut(|data| data.insert_temp(cache, measured.clone()));
     measured
 }
@@ -6510,6 +6606,9 @@ struct RibbonPage {
     range: std::ops::Range<usize>,
     visible: bool,
     adaptive: bool,
+    // Only the independently measured all-fit alternate is selected. Original
+    // widths/ranges remain the source of the compact threshold and pager.
+    balanced_paragraph: Option<f32>,
     row: f32,
     scale: f32,
     widths: Vec<f32>,
@@ -6604,6 +6703,10 @@ fn render_ribbon(
             let pager_width = 32.0;
             let pages = ribbon_pages(&measured.groups, measured.separator, row, pager_width);
             let adaptive = pages.len() > 1 || measured.groups.iter().any(|w| *w > row);
+            let balanced_paragraph = (!adaptive).then_some(measured.balanced_paragraph).flatten().and_then(|(index, width)| {
+                let total = measured.groups.iter().sum::<f32>() + measured.separator * measured.groups.len().saturating_sub(1) as f32;
+                (total - measured.groups[index] + width <= row).then_some(width)
+            });
             let previous = ui.ctx().data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document)));
             let anchor = previous.as_ref().filter(|p| p.tab == tab && p.visible).map_or(0, |p| p.anchor);
             let page_index = pages.iter().position(|r| r.contains(&anchor)).unwrap_or(0);
@@ -6612,6 +6715,8 @@ fn render_ribbon(
                 p.tab != tab
                     || !p.visible
                     || p.adaptive != adaptive
+                    || p.balanced_paragraph != balanced_paragraph
+                    || (balanced_paragraph.is_some() && (p.scale != measured.key.pixels_per_point || wide_paragraph.route.surface.is_none()))
                     || p.range != range
                     || p.language != measured.key.language
                     || (adaptive
@@ -6673,7 +6778,9 @@ fn render_ribbon(
                                     {
                                         let mut surface = None;
                                         let mut paragraph_action = None;
-                                        render_ribbon_group(document, ui, group, &mut paragraph_action, Some(&mut surface));
+                                        let balanced_scope = balanced_paragraph
+                                            .map(|_| egui::Id::unique(("pho-docs-balanced-paragraph", &document.session_id, epoch)));
+                                        render_ribbon_group(document, ui, group, &mut paragraph_action, Some(&mut surface), balanced_scope);
                                         if let Some(surface) = surface
                                             && wide_paragraph.observe(
                                                 ui.ctx(),
@@ -6836,6 +6943,7 @@ fn render_ribbon(
                         range,
                         visible: !retiring,
                         adaptive,
+                        balanced_paragraph,
                         row,
                         scale: measured.key.pixels_per_point,
                         widths: measured.groups.clone(),
