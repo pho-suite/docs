@@ -5243,6 +5243,11 @@ fn render_ribbon(
             if next_anchor != range.start || retiring || chosen.is_some() || popup_dismissal {
                 document.ribbon_navigation_input |= dismiss_ribbon_combos(ui.ctx(), &combos);
             } else if !changed && ribbon_action.is_some() {
+                // Egui's native CloseOnClick only sees pointer clicks. An accessibility/keyboard
+                // choice must retire the exact compact ribbon picker before dispatch as well.
+                if adaptive {
+                    document.ribbon_navigation_input |= dismiss_ribbon_combos(ui.ctx(), &combos);
+                }
                 *action = ribbon_action;
             }
             // Avoid dispatch of an old ribbon action on the exact navigation/resize frame;
@@ -8341,7 +8346,7 @@ mod tests {
         }
         let initial = document.format.font_name;
         let chosen = FONT_FAMILIES.iter().copied().find(|font| *font != initial).unwrap_or_else(|| panic!("font inventory"));
-        for (font, escape) in [(chosen, false), (initial, true)] {
+        for (font, escape, pointer) in [(chosen, false, false), (initial, true, false), (initial, false, true)] {
             let tree = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
             let page = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).unwrap_or_else(|| panic!("page"));
             assert!(page.range.contains(&1) && page.adaptive);
@@ -8352,25 +8357,48 @@ mod tests {
                     && node.supports_action(egui::accesskit::Action::Click)),
                 "Font family combo must be accessible"
             );
+            assert!(!egui::ComboBox::is_open(&ctx, combo), "prior chooser must be closed before genuine reopen");
             let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![dux1a_at(combo.accesskit_id(), egui::accesskit::Action::Click)]);
             let tree = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
             assert!(egui::ComboBox::is_open(&ctx, combo), "actual Font family popup did not open");
-            let target = tree
-                .nodes
-                .iter()
-                .find(|(_, node)| node.label() == Some(font))
-                .map(|(id, _)| *id)
-                .unwrap_or_else(|| panic!("actual font option {font} absent"));
-            let mut events = vec![dux1a_at(target, egui::accesskit::Action::Click)];
-            if escape {
-                events.push(dux1a_key(egui::Key::Escape, egui::Modifiers::NONE));
+            let (target, node) =
+                tree.nodes.iter().find(|(_, node)| node.label() == Some(font)).unwrap_or_else(|| panic!("actual font option {font} absent"));
+            if pointer {
+                let bounds = node.bounds().unwrap_or_else(|| panic!("font option bounds"));
+                let pos = egui::pos2(((bounds.x0 + bounds.x1) / 2.0) as f32, ((bounds.y0 + bounds.y1) / 2.0) as f32);
+                let popup = ctx.memory(|m| m.area_rect(combo.with("popup"))).unwrap_or_else(|| panic!("actual popup"));
+                assert!(popup.contains(pos), "positive font pointer must land inside popup");
+                let click =
+                    |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+                let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![egui::Event::PointerMoved(pos), click(true)]);
+                let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![click(false)]);
+            } else {
+                let mut events = vec![dux1a_at(*target, egui::accesskit::Action::Click)];
+                if escape {
+                    events.push(dux1a_key(egui::Key::Escape, egui::Modifiers::NONE));
+                }
+                let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, events);
+                if escape {
+                    let _ = dux1b_frame(
+                        &ctx,
+                        document,
+                        &menu,
+                        width,
+                        &mut time,
+                        vec![egui::Event::Key {
+                            key: egui::Key::Escape,
+                            physical_key: None,
+                            pressed: false,
+                            repeat: false,
+                            modifiers: egui::Modifiers::NONE,
+                        }],
+                    );
+                }
             }
-            let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, events);
             let _ = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
-            assert_eq!(document.format.font_name, chosen, "Escape + old result must not change formatting");
-            if !escape {
-                assert!(!egui::ComboBox::is_open(&ctx, combo), "accepted AT Font choice changed format but adaptive popup remained open");
-            }
+            assert_eq!(document.format.font_name, if escape { chosen } else { font }, "actual selected font / Escape cancellation");
+            assert!(!egui::ComboBox::is_open(&ctx, combo), "accepted or dismissed adaptive chooser must close");
+            println!("actual Font picker: selected={font} escape={escape} pointer={pointer}, closed after action");
         }
         assert_eq!(std::fs::read(source).unwrap_or_else(|e| panic!("source: {e}")), source_bytes());
     }
