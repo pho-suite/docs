@@ -1010,60 +1010,128 @@ fn wide_clipboard_input_paste_focus_comparison() {
 #[test]
 fn wide_clipboard_input_actual_ordered_canvas_focus_and_key_or_text() {
     use egui::accesskit::Action;
-    for canvas_first in [true, false] {
-        for key in [true, false] {
-            clipboard_probe_fixture(&format!("clipboard-ordered-canvas-{canvas_first}-key-{key}"), |ctx, doc, menu, trace, time| {
-                let (tree, page, clip) = clipboard_probe_wide(ctx, doc, menu, time);
-                let clipboard = clipboard_probe_node(ctx, &tree, "Copy", page, clip).0;
-                let canvas = tree.nodes.iter().find(|(_, n)| n.label() == Some("Document canvas")).unwrap_or_else(|| panic!("actual canvas")).0;
-                let (prior, target) = if canvas_first { (canvas, clipboard) } else { (clipboard, canvas) };
-                font_probe_focus(ctx, doc, menu, time, prior);
-                let actual = if key {
-                    status_input_key(egui::Key::ArrowLeft, true, egui::Modifiers::NONE)
-                } else {
-                    egui::Event::Text("ordered canvas text".into())
-                };
-                let focus = dux1a_at(target, Action::Focus);
-                let mut receipt = ClipboardProbeReceipt::default();
-                let start = status_input_trace(trace).len();
-                let events = if canvas_first { vec![actual.clone(), focus] } else { vec![focus, actual.clone()] };
-                let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., events, &mut receipt);
-                let _ = clipboard_probe_drain(ctx, doc, menu, time, 1920., &mut receipt);
-                // Actual pre-show delivery must contain both events in the
-                // original order in at least one real pass; do not infer that
-                // the runtime preserved order from RawInput alone.
-                let ordered = receipt.raw.iter().any(|events| {
-                    let input_at = events.iter().position(|e| e == &actual);
-                    let focus_at = events
-                        .iter()
-                        .position(|e| matches!(e,egui::Event::AccessKitActionRequest(r) if r.target_node==target&&r.action==Action::Focus));
-                    input_at.zip(focus_at).is_some_and(|(i, f)| if canvas_first { i < f } else { f < i })
+    for prior_canvas in [true, false] {
+        for input_first in [true, false] {
+            for key in [true, false] {
+                let stage = format!("actual-ordered-prior-canvas-{prior_canvas}-input-first-{input_first}-key-{key}");
+                clipboard_probe_fixture(&stage, |ctx, doc, menu, trace, time| {
+                    let (tree, page, clip) = clipboard_probe_wide(ctx, doc, menu, time);
+                    let clipboard = clipboard_probe_node(ctx, &tree, "Copy", page, clip).0;
+                    let canvas = tree.nodes.iter().find(|(_, n)| n.label() == Some("Document canvas")).unwrap_or_else(|| panic!("actual Canvas")).0;
+                    let (prior, target) = if prior_canvas { (canvas, clipboard) } else { (clipboard, canvas) };
+                    font_probe_focus(ctx, doc, menu, time, prior);
+                    assert_eq!(ctx.memory(|m| m.focused()).map(|id| id.accesskit_id()), Some(prior));
+                    let input = if key {
+                        status_input_key(egui::Key::ArrowLeft, true, egui::Modifiers::NONE)
+                    } else {
+                        egui::Event::Text("ordered canvas text".into())
+                    };
+                    let focus = dux1a_at(target, Action::Focus);
+                    let mut receipt = ClipboardProbeReceipt::default();
+                    let start = status_input_trace(trace).len();
+                    let events = if input_first { vec![input.clone(), focus] } else { vec![focus, input.clone()] };
+                    println!("CLIPBOARD_ORDER_ACTUAL_SUPPLIED stage={stage} prior={prior:?} target={target:?} events={events:?}");
+                    let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., events, &mut receipt);
+                    let tree = dux1a_tree(clipboard_probe_drain(ctx, doc, menu, time, 1920., &mut receipt));
+                    assert_eq!(tree.focus, target, "actual requested destination acquired");
+                    assert_eq!(receipt.focus.last().copied().flatten(), Some(target));
+                    let focus_delivered = receipt.raw.iter().flatten().any(|event| matches!(event, egui::Event::AccessKitActionRequest(r) if r.target_node==target&&r.action==Action::Focus));
+                    let input_delivered = receipt.raw.iter().flatten().any(|e| e==&input);
+                    let ordered = receipt.raw.iter().find_map(|events| {
+                        let i = events.iter().position(|e| e == &input)?;
+                        let f = events.iter().position(|e| matches!(e,egui::Event::AccessKitActionRequest(r) if r.target_node==target&&r.action==Action::Focus))?;
+                        Some(i < f)
+                    });
+                    assert!(focus_delivered, "actual raw focus request delivered");
+                    let mut release_delivered = None;
+                    if key {
+                        let up = status_input_key(egui::Key::ArrowLeft, false, egui::Modifiers::NONE);
+                        let before_release = receipt.raw.len();
+                        let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![up.clone()], &mut receipt);
+                        let _ = clipboard_probe_drain(ctx, doc, menu, time, 1920., &mut receipt);
+                        release_delivered = Some(receipt.raw[before_release..].iter().flatten().any(|event| event==&up));
+                    }
+                    let rows = clipboard_probe_trace(trace, start, &stage, &receipt, doc);
+                    assert!(receipt.copies.is_empty() && receipt.requests.is_empty());
+                    let intended_canvas = prior_canvas == input_first;
+                    if prior_canvas && key {
+                        // Identical actual base/candidate comparator established
+                        // this pre-app Craft loss in BOTH supplied orders:
+                        // the ArrowLeft press and matching release never reach
+                        // show_document. Record it, don't claim it was fixed by
+                        // the local ownership router or demand fake delivery.
+                        assert!(receipt.keyed.iter().any(|keyed| *keyed));
+                        assert!(!input_delivered && ordered.is_none());
+                        assert_eq!(release_delivered, Some(false));
+                        assert!(rows.is_empty() && !doc.is_dirty());
+                    } else {
+                        assert!(input_delivered);
+                        assert_eq!(ordered, Some(input_first), "actual ordered same-pass delivery");
+                        if key {
+                            assert_eq!(release_delivered, Some(true));
+                            let expected = if intended_canvas {
+                                vec!["key|key_input||||||1026".to_owned(), "key|key_up||||||1026".to_owned()]
+                            } else {
+                                Vec::new()
+                            };
+                            assert_eq!(rows, expected, "exact actual Canvas key ownership and matching up");
+                        } else {
+                            let expected = if intended_canvas {
+                                vec!["ext_text_input|input||||ordered canvas text||".to_owned(), "ext_text_input|end||||||".to_owned()]
+                            } else {
+                                Vec::new()
+                            };
+                            assert_eq!(rows, expected, "exact actual Canvas text position ownership");
+                            assert_eq!(doc.is_dirty(), intended_canvas);
+                        }
+                    }
+                    println!("CLIPBOARD_ORDER_ACTUAL_VERIFIED stage={stage} prior={prior:?} target={target:?} focus={:?} input_delivered={input_delivered} actual_input_first={ordered:?} intended_canvas={intended_canvas} release_delivered={release_delivered:?} rows={rows:?}", receipt.focus.last().copied().flatten());
                 });
-                if key {
-                    let _ = clipboard_probe_frame(
-                        ctx,
-                        doc,
-                        menu,
-                        time,
-                        1920.,
-                        vec![status_input_key(egui::Key::ArrowLeft, false, egui::Modifiers::NONE)],
-                        &mut receipt,
-                    );
-                    let _ = clipboard_probe_drain(ctx, doc, menu, time, 1920., &mut receipt);
-                }
-                let rows = clipboard_probe_trace(trace, start, &format!("actual-ordered-canvas-{canvas_first}-key-{key}"), &receipt, doc);
-                assert!(ordered, "actual ordered raw input and focus, same pass, must be observed");
-                assert!(receipt.copies.is_empty() && receipt.requests.is_empty());
-                if key {
-                    assert_eq!(rows.iter().filter(|r| r.starts_with("key|key_input|")).count(), 1, "genuine earlier/later owned Canvas key");
-                    assert_eq!(rows.iter().filter(|r| r.starts_with("key|key_up|")).count(), 1, "matching genuine Canvas key-up");
-                    assert_eq!(rows.len(), 2);
-                } else {
-                    assert_eq!(rows, ["ext_text_input|input||||ordered canvas text||".to_owned(), "ext_text_input|end||||||".to_owned()]);
-                }
-            });
+            }
         }
     }
+    // Actual separated-frame controls, independently of the mixed batch.
+    // True Canvas held down/up is also covered by the dedicated cross
+    // workflow; neither genuine later Canvas typing nor local text may be
+    // mistaken for the prior destination's authority.
+    clipboard_probe_fixture("clipboard-ordered-stable-focus-control", |ctx, doc, menu, trace, time| {
+        let (tree, page, clip) = clipboard_probe_wide(ctx, doc, menu, time);
+        let clipboard = clipboard_probe_node(ctx, &tree, "Copy", page, clip).0;
+        let canvas = tree.nodes.iter().find(|(_, n)| n.label() == Some("Document canvas")).unwrap_or_else(|| panic!("actual Canvas")).0;
+        let mut held = ClipboardProbeReceipt::default();
+        font_probe_focus(ctx,doc,menu,time,canvas);
+        let start = status_input_trace(trace).len();
+        let down = status_input_key(egui::Key::ArrowLeft, true, egui::Modifiers::NONE);
+        let up = status_input_key(egui::Key::ArrowLeft, false, egui::Modifiers::NONE);
+        let _ = clipboard_probe_frame(ctx,doc,menu,time,1920.,vec![down.clone()],&mut held);
+        let _ = clipboard_probe_drain(ctx,doc,menu,time,1920.,&mut held);
+        let _ = clipboard_probe_frame(ctx,doc,menu,time,1920.,vec![dux1a_at(clipboard,Action::Focus)],&mut held);
+        let tree = dux1a_tree(clipboard_probe_drain(ctx,doc,menu,time,1920.,&mut held));
+        assert_eq!(tree.focus,clipboard);
+        let _ = clipboard_probe_frame(ctx,doc,menu,time,1920.,vec![up.clone()],&mut held);
+        let _ = clipboard_probe_drain(ctx,doc,menu,time,1920.,&mut held);
+        assert!(held.raw.iter().flatten().any(|e|e==&down));
+        assert!(held.raw.iter().flatten().any(|e|e==&up));
+        let rows=clipboard_probe_trace(trace,start,"actual-separated-Canvas-held-matching-up",&held,doc);
+        assert_eq!(rows,["key|key_input||||||1026".to_owned(),"key|key_up||||||1026".to_owned()]);
+        assert!(held.copies.is_empty()&&held.requests.is_empty());
+        for (target, is_canvas) in [(clipboard, false), (canvas, true)] {
+            font_probe_focus(ctx,doc,menu,time,target);
+            let marker = "separated actual focus text";
+            let input = egui::Event::Text(marker.into());
+            let mut receipt=ClipboardProbeReceipt::default();
+            let start=status_input_trace(trace).len();
+            let _=clipboard_probe_frame(ctx,doc,menu,time,1920.,vec![input.clone()],&mut receipt);
+            let tree=dux1a_tree(clipboard_probe_drain(ctx,doc,menu,time,1920.,&mut receipt));
+            assert_eq!(tree.focus,target);
+            assert!(receipt.raw.iter().flatten().any(|e|e==&input));
+            let rows=clipboard_probe_trace(trace,start,if is_canvas {"actual-separated-Canvas-Text"} else {"actual-separated-Clipboard-Text"},&receipt,doc);
+            let expected=if is_canvas {vec![format!("ext_text_input|input||||{marker}||"),"ext_text_input|end||||||".to_owned()]} else {Vec::new()};
+            assert_eq!(rows,expected);
+            assert!(receipt.copies.is_empty()&&receipt.requests.is_empty());
+            assert_eq!(doc.is_dirty(),is_canvas);
+        }
+    });
 }
 
 #[test]

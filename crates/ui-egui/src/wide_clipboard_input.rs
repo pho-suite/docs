@@ -431,7 +431,30 @@ impl WideClipboardInputFrame {
         let focus = if self.retiring { None } else { actual_focus.filter(|id| current.as_ref().is_some_and(|s| s.contains_focus(ctx, *id))) };
         // Each raw gesture belongs to the actual surface where it began.
         // Retain matching releases even if the visible route disappears.
-        let mut keyboard = self.keyboard_before || focus.is_some() || self.stale_focus_rejected;
+        // Egui may already grant a delivered AT Focus before show_document.
+        // For the proven stable Canvas -> Clipboard transition, don't let
+        // that final focus steal preceding, actually delivered Canvas text
+        // or key input. The matching Focus event below changes ownership at
+        // its real position. Ambiguous or retired routes remain fail-closed.
+        let ordered_canvas_prefix = !self.retiring
+            && !self.fence_transition
+            && !self.stale_focus_rejected
+            && self.route.fenced_frame != Some(ctx.cumulative_frame_nr())
+            && self.route.prior_focus.is_some_and(|prior| prior.canvas && ctx.memory(|m| m.had_focus_last_frame(prior.id)))
+            && !old.is_some_and(|s| s.focus.is_some_and(|id| ctx.memory(|m| m.had_focus_last_frame(id))))
+            && !events.iter().any(|event| matches!(event, egui::Event::PointerButton { pressed: true, .. }))
+            && focus.is_some_and(|id| {
+                if !current.as_ref().is_some_and(|s| s.leaves.contains(&id) || s.caption == Some(id)) {
+                    return false;
+                }
+                let mut requests = events.iter().filter_map(|event| match event {
+                    egui::Event::AccessKitActionRequest(req) => Some(req),
+                    _ => None,
+                });
+                requests.next().is_some_and(|req| req.action == egui::accesskit::Action::Focus && req.target_node == id.accesskit_id())
+                    && requests.next().is_none()
+            });
+        let mut keyboard = !ordered_canvas_prefix && (self.keyboard_before || focus.is_some() || self.stale_focus_rejected);
         let mut key_tips = self.key_tips_before;
         let mut flags = Vec::with_capacity(events.len());
         for event in events {
