@@ -2056,6 +2056,8 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     // parent's style after its content is laid out. Scope the colour to that edge;
     // inner separators, controls and every subsequent panel keep the original style.
     let status_parent_style = Arc::clone(ui.style());
+    #[cfg(test)]
+    let status_style_receipt = (Arc::clone(&status_parent_style), ui.ctx().style_of(egui::Theme::Light), ui.ctx().style_of(egui::Theme::Dark));
     ui.style_mut().visuals.widgets.noninteractive.bg_stroke.color = tokens.status_separator;
     let status_panel = egui::Panel::bottom(("pho-docs-doc-status", &document.session_id))
         .exact_size(theme::size::STATUS_BAR)
@@ -2063,6 +2065,8 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         .frame(egui::Frame::new().fill(tokens.status).inner_margin(egui::Margin::symmetric(theme::spacing::SM as i8, 0)))
         .show(ui, |ui| {
             ui.set_style(Arc::clone(&status_parent_style));
+            #[cfg(test)]
+            assert!(Arc::ptr_eq(ui.style(), &status_style_receipt.0), "actual status child restored original style Arc");
             status_scope = Some(ui.unique_id());
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = theme::spacing::XS + 1.0;
@@ -2247,6 +2251,12 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
             });
         });
     ui.set_style(status_parent_style);
+    #[cfg(test)]
+    {
+        assert!(Arc::ptr_eq(ui.style(), &status_style_receipt.0), "actual status parent restored original style Arc");
+        assert!(Arc::ptr_eq(&ui.ctx().style_of(egui::Theme::Light), &status_style_receipt.1));
+        assert!(Arc::ptr_eq(&ui.ctx().style_of(egui::Theme::Dark), &status_style_receipt.2));
+    }
 
     let status_surface = status_scope.zip(status_popup).map(|(scope, (popup_id, popup_rect))| StatusSurface {
         rect: status_panel.response.rect.intersect(status_clip),
@@ -9300,7 +9310,10 @@ mod tests {
             let light_style = ctx.style_of(egui::Theme::Light);
             let dark_style = ctx.style_of(egui::Theme::Dark);
             let _ = show_document(document, ui, menu);
-            assert!(Arc::ptr_eq(ui.style(), &parent_style), "status separator style escaped its panel");
+            // The unchanged Ribbon locally mutates and restores spacing with COW;
+            // the exact merged baseline restores the full Style but not the outer
+            // document's original Arc. The status-local Arc is checked above.
+            assert_eq!(ui.style().as_ref(), parent_style.as_ref(), "document parent style values changed");
             assert!(Arc::ptr_eq(&ctx.style_of(egui::Theme::Light), &light_style));
             assert!(Arc::ptr_eq(&ctx.style_of(egui::Theme::Dark), &dark_style), "status separator changed global style");
         });
