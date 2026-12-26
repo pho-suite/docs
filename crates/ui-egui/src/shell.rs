@@ -1518,6 +1518,8 @@ struct WideParagraphRoute {
     fenced_frame: Option<u64>,
     fence_buttons: [bool; egui::NUM_POINTER_BUTTONS],
     fence_keys: Vec<egui::Key>,
+    abandoned_buttons: [bool; egui::NUM_POINTER_BUTTONS],
+    abandoned_keys: Vec<egui::Key>,
     popup_open_frame: Option<u64>,
     find_open: bool,
     modal_from_paragraph: bool,
@@ -1533,6 +1535,7 @@ struct WideParagraphInputFrame {
     events: Vec<egui::Event>,
     entry_focus: Option<egui::Id>,
     fence_processed: bool,
+    fence_transition: bool,
     popup_was_open: bool,
     popup_dismissal: bool,
     keyboard_before: bool,
@@ -1603,6 +1606,7 @@ impl WideParagraphInputFrame {
             events: events.to_vec(),
             entry_focus,
             fence_processed: false,
+            fence_transition: false,
             popup_was_open,
             popup_dismissal,
             keyboard_before,
@@ -1648,15 +1652,16 @@ impl WideParagraphInputFrame {
             egui::PointerButton::Extra2,
         ];
         self.fence_processed = true;
+        self.fence_transition |= changed;
         let old = self.route.surface.as_ref().map(|s| s.rect);
         let in_group = |p| current.is_some_and(|r| r.contains(p)) || old.is_some_and(|r| r.contains(p));
         let mut blocked = changed;
         if changed {
-            for (held, owned) in self.route.fence_buttons.iter_mut().zip(self.route.buttons) {
-                *held |= owned;
+            for ((held, owned), abandoned) in self.route.fence_buttons.iter_mut().zip(self.route.buttons).zip(self.route.abandoned_buttons) {
+                *held |= owned && !abandoned;
             }
             for key in &self.route.keys {
-                if !self.route.fence_keys.contains(key) {
+                if !self.route.abandoned_keys.contains(key) && !self.route.fence_keys.contains(key) {
                     self.route.fence_keys.push(*key);
                 }
             }
@@ -1664,7 +1669,7 @@ impl WideParagraphInputFrame {
                 // Some activation keys were consumed by their widget. Keep its
                 // real held key fenced, without adopting a canvas-origin key.
                 for key in [egui::Key::Enter, egui::Key::Space, egui::Key::Tab, egui::Key::Escape] {
-                    if ctx.input(|i| i.key_down(key)) && !self.route.fence_keys.contains(&key) {
+                    if ctx.input(|i| i.key_down(key)) && !self.route.abandoned_keys.contains(&key) && !self.route.fence_keys.contains(&key) {
                         self.route.fence_keys.push(key);
                     }
                 }
@@ -1675,6 +1680,7 @@ impl WideParagraphInputFrame {
             match event {
                 egui::Event::PointerButton { pos, button, pressed, .. } => {
                     let held = &mut self.route.fence_buttons[*button as usize];
+                    self.route.abandoned_buttons[*button as usize] = false;
                     if *pressed {
                         if changed {
                             *held = in_group(*pos) || self.popup_was_open;
@@ -1690,6 +1696,9 @@ impl WideParagraphInputFrame {
                 }
                 egui::Event::Key { key, pressed, repeat, .. } => {
                     let held = self.route.fence_keys.contains(key);
+                    if !*pressed || !*repeat {
+                        self.route.abandoned_keys.retain(|old| old != key);
+                    }
                     if *pressed {
                         if changed && (self.keyboard_before || self.popup_was_open || transition_press) {
                             if !held {
@@ -1705,6 +1714,18 @@ impl WideParagraphInputFrame {
                 }
                 egui::Event::WindowFocused(false) => {
                     blocked |= self.route.fence_buttons.iter().any(|held| *held) || !self.route.fence_keys.is_empty();
+                    // Remember that this physical ownership generation was
+                    // abandoned. A later reentry must not re-seed the UI fence
+                    // from the long-lived raw tombstone if egui still holds a button.
+                    for ((abandoned, owned), fenced) in self.route.abandoned_buttons.iter_mut().zip(self.route.buttons).zip(self.route.fence_buttons)
+                    {
+                        *abandoned |= owned || fenced;
+                    }
+                    for key in self.route.keys.iter().chain(&self.route.fence_keys) {
+                        if !self.route.abandoned_keys.contains(key) {
+                            self.route.abandoned_keys.push(*key);
+                        }
+                    }
                     self.route.fence_buttons.fill(false);
                     self.route.fence_keys.clear();
                 }
@@ -1714,14 +1735,22 @@ impl WideParagraphInputFrame {
         // Reconcile physical state only for the UI fence; raw tombstones remain
         // until matching up or a new press even if egui loses focus/PointerGone.
         ctx.input(|input| {
-            for (held, button) in self.route.fence_buttons.iter_mut().zip(BUTTONS) {
+            for ((held, abandoned), button) in self.route.fence_buttons.iter_mut().zip(&mut self.route.abandoned_buttons).zip(BUTTONS) {
                 if *held && (!input.focused || !input.pointer.button_down(button)) {
                     *held = false;
+                    *abandoned = true;
                     blocked = true;
                 }
             }
             let before = self.route.fence_keys.len();
-            self.route.fence_keys.retain(|key| input.focused && input.key_down(*key));
+            let abandoned = &mut self.route.abandoned_keys;
+            self.route.fence_keys.retain(|key| {
+                let active = input.focused && input.key_down(*key);
+                if !active && !abandoned.contains(key) {
+                    abandoned.push(*key);
+                }
+                active
+            });
             blocked |= self.route.fence_keys.len() != before;
         });
         if blocked || self.route.fence_buttons.iter().any(|held| *held) || !self.route.fence_keys.is_empty() {
@@ -1788,7 +1817,7 @@ impl WideParagraphInputFrame {
     fn finish(mut self, ctx: &egui::Context, events: &[egui::Event]) -> WideParagraphOwnership {
         let mut current = self.surface.take();
         let retiring_surface = (self.retiring || current.is_none()) && self.route.surface.is_some();
-        if !self.fence_processed {
+        if !self.fence_processed || (retiring_surface && !self.fence_transition) {
             self.update_action_fence(ctx, current.as_ref().map(|s| s.rect), retiring_surface);
         }
         let old = self.route.surface.as_ref();
@@ -3244,6 +3273,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     }
     let paragraph_launcher = wide_paragraph.accepted_launcher && toolbar == Some(ToolbarAction::OpenParagraphDialog) && !document.paragraph_dialog;
     let paragraph_id = wide_paragraph.id;
+    wide_paragraph.route.find_open = document.find_open;
     // status_canvas still holds the identical ordered snapshot from begin().
     // Join the two ownership decisions exactly once, before raw canvas routing.
     let raw = status_canvas.events.iter().map(|(event, _)| event.clone()).collect::<Vec<_>>();

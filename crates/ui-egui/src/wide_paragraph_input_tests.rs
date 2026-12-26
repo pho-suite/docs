@@ -654,6 +654,17 @@ fn wide_paragraph_input_intentional_shortcuts_and_launcher_modal() {
     let _ = dux1b_settled_tree(&ctx, doc, &menu, 1920., &mut time);
     assert!(doc.paragraph_dialog, "actual live Paragraph dialog");
     assert!(wide_para_route(&ctx, doc).modal_from_paragraph, "actual accepted launcher provenance");
+    // Deliberately overlap the real Font modal to exercise existing precedence;
+    // it must not consume the real Paragraph launcher provenance.
+    doc.font_dialog = true;
+    let _ = dux1b_settled_tree(&ctx, doc, &menu, 1920., &mut time);
+    assert!(doc.font_dialog && doc.paragraph_dialog);
+    let before = status_input_trace(&trace);
+    wide_para_key_action(&ctx, doc, &menu, &mut time, egui::Key::Escape);
+    let _ = dux1b_settled_tree(&ctx, doc, &menu, 1920., &mut time);
+    assert!(!doc.font_dialog && doc.paragraph_dialog, "existing higher-priority Font route closes first");
+    assert!(wide_para_route(&ctx, doc).modal_from_paragraph, "unrelated actual modal must not consume Paragraph provenance");
+    assert_eq!(status_input_trace(&trace), before);
     let before = status_input_trace(&trace);
     wide_para_key_action(&ctx, doc, &menu, &mut time, egui::Key::Escape);
     let _ = wide_para_snapshot(&ctx, doc, &menu, &mut time);
@@ -705,5 +716,128 @@ fn wide_paragraph_input_accesskit_off_actual_pointer_focus() {
     }
     assert!(egui::ComboBox::is_open(&ctx, surface.combo), "actual keyboard reopened combo with no AT");
     assert_eq!(status_input_trace(&trace), before, "no raw input from pointer or keyboard with AT disabled");
+    assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+}
+
+#[test]
+fn wide_paragraph_input_held_activation_key_and_canvas_origin_key_release() {
+    let dir = TestDir::new("wide-paragraph-input-held-key");
+    let (config, trace) = status_input_trace_config(&dir);
+    let mut ws = Workspace::new(None, Some(config));
+    let source = dir.user_doc("synthetic-wide.odt", source_bytes());
+    let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+    let menu = ws.window_menu();
+    let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+    assert!(i18n::set_language("en"));
+    let ctx = dux1a_context();
+    theme::apply_preference(&ctx, Some("white"), true);
+    let mut time = 0.;
+    // Actual keyboard activation of both an ordinary leaf (Craft may consume
+    // its down) and the existing egui LineSpacing combo. Neither may leak an up
+    // after the original wide route has been retired and genuinely reentered.
+    for leaf in [true, false] {
+        let (tree, _, _) = wide_para_snapshot(&ctx, doc, &menu, &mut time);
+        let (combo, _) = wide_para_combo(&ctx, doc, &tree);
+        let target = if leaf { dux1b_named_node(&tree, "Center").unwrap_or_else(|| panic!("actual Center")).0 } else { combo.accesskit_id() };
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![dux1a_at(target, egui::accesskit::Action::Focus)]);
+        let (tree, _, _) = wide_para_snapshot(&ctx, doc, &menu, &mut time);
+        assert_eq!(tree.focus, target);
+        let before = status_input_trace(&trace);
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+        let _ = wide_para_snapshot(&ctx, doc, &menu, &mut time);
+        let rows = wide_para_trace_observe(&trace, before.len(), if leaf { "actual-held-Enter-leaf" } else { "actual-held-Enter-combo" });
+        if leaf {
+            assert_eq!(wide_para_command_count(&rows, Alignment::Center.command()), 1);
+            assert_eq!(rows.len(), 1);
+        } else {
+            assert!(egui::ComboBox::is_open(&ctx, combo));
+            assert!(rows.is_empty());
+        }
+        let route = wide_para_route(&ctx, doc);
+        let physical = ctx.input(|i| i.key_down(egui::Key::Enter));
+        println!("WIDE_PARAGRAPH_HELD_KEY leaf={leaf} actual_down={physical} raw_receipt={}", route.keys.contains(&egui::Key::Enter));
+        assert!(physical, "genuine physically held activation key before resize");
+        let before = status_input_trace(&trace);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![]);
+        let _ = wide_para_snapshot(&ctx, doc, &menu, &mut time);
+        assert!(wide_para_route(&ctx, doc).fence_keys.contains(&egui::Key::Enter), "actual held activation must fence reentered route");
+        let _ = dux1b_frame(
+            &ctx,
+            doc,
+            &menu,
+            1920.,
+            &mut time,
+            vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE), dux1a_at(target, egui::accesskit::Action::Click)],
+        );
+        let _ = wide_para_snapshot(&ctx, doc, &menu, &mut time);
+        assert_eq!(status_input_trace(&trace), before, "retired activation release cannot format or inject raw keyup");
+        assert!(!egui::ComboBox::is_open(&ctx, combo));
+    }
+    let (_, page, clip) = wide_para_snapshot(&ctx, doc, &menu, &mut time);
+    status_input_click(&ctx, doc, &menu, 1920., &mut time, page.intersect(clip).center());
+    let before = status_input_trace(&trace).len();
+    let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![status_input_key(egui::Key::ArrowLeft, true, egui::Modifiers::NONE)]);
+    assert!(status_input_trace(&trace).last().is_some_and(|s| s.starts_with("key|key_input|")), "actual canvas-origin key down");
+    let _ = wide_para_focus_leaf(&ctx, doc, &menu, &mut time, "Right");
+    let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![status_input_key(egui::Key::ArrowLeft, false, egui::Modifiers::NONE)]);
+    let rows = wide_para_trace_observe(&trace, before, "genuine-canvas-origin-key-release-with-Paragraph-focus");
+    assert_eq!(rows.iter().filter(|l| l.starts_with("key|key_input|")).count(), 1);
+    assert_eq!(rows.iter().filter(|l| l.starts_with("key|key_up|")).count(), 1);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+}
+
+#[test]
+fn wide_paragraph_input_open_picker_owns_shortcuts_but_real_keytip_can_retire() {
+    let dir = TestDir::new("wide-paragraph-input-popup-shortcut");
+    let (config, trace) = status_input_trace_config(&dir);
+    let mut ws = Workspace::new(None, Some(config));
+    let source = dir.user_doc("synthetic-wide.odt", source_bytes());
+    let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+    let menu = ws.window_menu();
+    let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+    assert!(i18n::set_language("en"));
+    let ctx = dux1a_context();
+    theme::apply_preference(&ctx, Some("white"), true);
+    let mut time = 0.;
+    let (tree, _, _) = wide_para_snapshot(&ctx, doc, &menu, &mut time);
+    let (combo, _) = wide_para_combo(&ctx, doc, &tree);
+    let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![dux1a_at(combo.accesskit_id(), egui::accesskit::Action::Click)]);
+    let (tree, _, _) = wide_para_snapshot(&ctx, doc, &menu, &mut time);
+    let (stale, _, _) = wide_para_popup_node(&ctx, combo, &tree, "Double");
+    let before = status_input_trace(&trace);
+    let alt = egui::Modifiers { alt: true, ..egui::Modifiers::NONE };
+    for (key, modifiers) in [(egui::Key::B, egui::Modifiers::COMMAND), (egui::Key::Q, alt)] {
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![status_input_key(key, true, modifiers)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![status_input_key(key, false, modifiers)]);
+        let _ = wide_para_snapshot(&ctx, doc, &menu, &mut time);
+        assert!(egui::ComboBox::is_open(&ctx, combo));
+        assert!(!doc.command_search_open);
+        assert_eq!(status_input_trace(&trace), before, "open LineSpacing owns unrelated shortcut");
+    }
+    let _ = dux1b_frame(
+        &ctx,
+        doc,
+        &menu,
+        1920.,
+        &mut time,
+        vec![
+            dux1a_at(stale, egui::accesskit::Action::Click),
+            status_input_key(egui::Key::AltLeft, true, alt),
+            status_input_key(egui::Key::I, true, alt),
+        ],
+    );
+    let _ = dux1b_frame(
+        &ctx,
+        doc,
+        &menu,
+        1920.,
+        &mut time,
+        vec![status_input_key(egui::Key::I, false, alt), status_input_key(egui::Key::AltLeft, false, egui::Modifiers::NONE)],
+    );
+    assert_eq!(doc.active_tab, RibbonTab::Insert, "actual deliberate keytip retires the exact popup");
+    assert!(!egui::ComboBox::is_open(&ctx, combo));
+    assert_eq!(doc.format.line_spacing, LineSpacing::Single);
+    assert_eq!(status_input_trace(&trace), before, "no stale option mutation or raw key");
     assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
 }
