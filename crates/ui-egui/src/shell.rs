@@ -7484,59 +7484,41 @@ mod tests {
         let id = workspace.open_path(&path).unwrap_or_else(|error| panic!("open: {error}"));
         let menu = workspace.window_menu();
         let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
-        for width in [640.0, 900.0, 1100.0, 1366.0, 1920.0] {
-            let ctx = egui::Context::default();
-            crate::install_runtime(&ctx, crate::decide_frame(), i18n::language());
-            crate::icons::install();
-            crate::theme::install(&ctx);
-            ctx.enable_accesskit();
-            let mut time = 0.0;
-            let mut frame = |document: &mut DocumentWindow, events: Vec<egui::Event>| {
-                time += 0.1;
-                let input = egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 640.0))),
-                    time: Some(time),
-                    events,
-                    ..Default::default()
-                };
-                ctx.run_ui(input, |ui| {
-                    let _ = show_document(document, ui, &menu);
-                })
-            };
-            let mut button = None;
-            for _ in 0..3 {
-                let output = frame(document, vec![]);
-                if let Some(tree) = output.platform_output.accesskit_update {
-                    for (_, node) in tree.nodes {
-                        if node.role() == egui::accesskit::Role::Button && node.label() == Some(i18n::t("Search")) {
-                            let b = node.bounds().unwrap_or_else(|| panic!("missing Search bounds"));
-                            if b.y0 < 48.0 {
-                                button = Some(egui::pos2((0.5 * (b.x0 + b.x1)) as f32, (0.5 * (b.y0 + b.y1)) as f32));
-                            }
-                        }
-                    }
-                }
+        for language in ["en", "vi"] {
+            assert!(i18n::set_language(language));
+            for width in [640.0, 900.0, 1100.0, 1366.0, 1920.0] {
+                let ctx = dux1a_context();
+                let mut time = 0.0;
+                let mut frame = |document: &mut DocumentWindow, events| dux1a_frame(&ctx, document, &menu, width, &mut time, events);
+                let _ = frame(document, vec![]);
+                let (search, rect) =
+                    dux1a_search_node(&dux1a_tree(frame(document, vec![]))).unwrap_or_else(|| panic!("missing title Search at {width} / {language}"));
+                let pos = rect.center();
+                let _ = frame(document, vec![dux1a_at(search, egui::accesskit::Action::Click)]);
+                assert!(document.command_search_open, "AT opens the palette at {width} / {language}");
+                let _ = frame(document, vec![dux1a_key(egui::Key::Escape, egui::Modifiers::NONE)]);
+                assert!(!document.command_search_open);
+                let pointer =
+                    |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+                let key = |key, modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+                let _ = frame(document, vec![egui::Event::PointerMoved(pos), pointer(true)]);
+                let _ = frame(document, vec![pointer(false)]);
+                assert!(document.command_search_open, "pointer at {width} {pos:?}");
+                let _ = frame(document, vec![key(egui::Key::Escape, egui::Modifiers::NONE)]);
+                assert!(!document.command_search_open, "Escape");
+                let _ = frame(document, vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
+                assert!(document.command_search_open, "Enter reopens the focused Search control at {width}");
+                document.close_command_search();
+                let _ = frame(document, vec![key(egui::Key::Q, egui::Modifiers::ALT)]);
+                assert!(document.command_search_open, "Alt+Q still uses the same palette");
+                document.close_command_search();
+                let _ = frame(document, vec![key(egui::Key::F, egui::Modifiers::COMMAND)]);
+                assert!(document.find_open && !document.command_search_open, "Ctrl+F remains text Find");
+                document.close_find();
+                assert!(!document.is_dirty() && !document.word_count_dialog);
             }
-            let pos = button.unwrap_or_else(|| panic!("no named title Search at {width}"));
-            let pointer =
-                |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
-            let key = |key, modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
-            let _ = frame(document, vec![egui::Event::PointerMoved(pos), pointer(true)]);
-            let _ = frame(document, vec![pointer(false)]);
-            assert!(document.command_search_open, "pointer at {width} {pos:?}");
-            let _ = frame(document, vec![key(egui::Key::Escape, egui::Modifiers::NONE)]);
-            assert!(!document.command_search_open, "Escape");
-            let _ = frame(document, vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
-            assert!(document.command_search_open, "Enter reopens the focused Search control at {width}");
-            document.close_command_search();
-            let _ = frame(document, vec![key(egui::Key::Q, egui::Modifiers::ALT)]);
-            assert!(document.command_search_open, "Alt+Q still uses the same palette");
-            document.close_command_search();
-            let _ = frame(document, vec![key(egui::Key::F, egui::Modifiers::COMMAND)]);
-            assert!(document.find_open && !document.command_search_open, "Ctrl+F remains text Find");
-            document.close_find();
-            assert!(!document.is_dirty() && !document.word_count_dialog);
         }
+        let _ = i18n::set_language("en");
         assert_eq!(std::fs::read(path).unwrap_or_else(|error| panic!("source: {error}")), source_bytes());
     }
 
@@ -7565,11 +7547,14 @@ mod tests {
     }
 
     fn dux1a_search_node(tree: &egui::accesskit::TreeUpdate) -> Option<(egui::accesskit::NodeId, egui::Rect)> {
-        tree.nodes.iter().find_map(|(id, node)| {
+        let mut found = tree.nodes.iter().filter_map(|(id, node)| {
             let b = node.bounds()?;
             (node.role() == egui::accesskit::Role::Button && node.label() == Some(i18n::t("Search")) && b.y0 < 48.0)
                 .then(|| (*id, egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))))
-        })
+        });
+        let first = found.next();
+        assert!(found.next().is_none(), "titlebar exposes duplicate Search buttons");
+        first
     }
 
     fn dux1a_key(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
@@ -7629,6 +7614,23 @@ mod tests {
                 let pos = blank.unwrap_or_else(|| target.center());
                 let moved = pos + egui::vec2(19.0, 0.0);
                 if blank.is_some() && drag {
+                    // Positive controls: with no resize, this exact location *does* send both native commands.
+                    let _ = render(from, vec![egui::Event::PointerMoved(pos), press(pos, true)]);
+                    assert!(wm(&render(from, vec![egui::Event::PointerMoved(moved)])), "blank title drag positive control");
+                    let _ = render(from, vec![press(moved, false)]);
+                    for _ in 0..12 {
+                        let _ = render(from, vec![]);
+                    }
+                    let mut maximized = false;
+                    for down in [true, false, true, false] {
+                        let out = render(from, vec![egui::Event::PointerMoved(pos), press(pos, down)]);
+                        maximized |=
+                            out.viewport_output.values().flat_map(|v| &v.commands).any(|cmd| matches!(cmd, egui::ViewportCommand::Maximized(_)));
+                    }
+                    assert!(maximized, "blank title double click positive control");
+                    for _ in 0..12 {
+                        let _ = render(from, vec![]);
+                    }
                     stale_cases[usize::from(to < from)] = true;
                     let _ = render(from, vec![egui::Event::PointerMoved(pos), press(pos, true)]);
                     assert!(!wm(&render(to, vec![egui::Event::PointerMoved(moved)])), "stale background DragStarted {from}->{to}");
@@ -7674,13 +7676,22 @@ mod tests {
         let _ = frame(doc, vec![dux1a_at(search, egui::accesskit::Action::Click)]);
         assert!(doc.command_search_open);
         doc.command_search_query = "Word Count".into();
-        let t = frame(doc, vec![]);
-        let target = t
-            .nodes
-            .iter()
-            .find(|(_, n)| n.role() == egui::accesskit::Role::Button && n.label() == Some(i18n::t("Word Count")))
-            .map(|(id, _)| *id)
-            .unwrap_or_else(|| panic!("Word Count result"));
+        let result = |tree: egui::accesskit::TreeUpdate| {
+            tree.nodes
+                .iter()
+                .find(|(_, n)| n.role() == egui::accesskit::Role::Button && n.label() == Some(i18n::t("Word Count")))
+                .map(|(id, _)| *id)
+                .unwrap_or_else(|| panic!("missing actual Word Count result"))
+        };
+        let target = result(frame(doc, vec![]));
+        let _ = frame(doc, vec![dux1a_at(target, egui::accesskit::Action::Click)]);
+        assert!(doc.word_count_dialog && !doc.command_search_open, "AT positive control opens Word Count");
+        doc.word_count_dialog = false;
+        let _ = frame(doc, vec![]);
+        let _ = frame(doc, vec![dux1a_at(search, egui::accesskit::Action::Click)]);
+        assert!(doc.command_search_open);
+        doc.command_search_query = "Word Count".into();
+        let target = result(frame(doc, vec![]));
         let _ = frame(doc, vec![dux1a_key(egui::Key::Escape, egui::Modifiers::NONE), dux1a_at(target, egui::accesskit::Action::Click)]);
         assert!(!doc.word_count_dialog && !doc.command_search_open);
         doc.outline_view = true;
