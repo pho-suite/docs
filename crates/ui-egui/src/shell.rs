@@ -2030,10 +2030,9 @@ impl WideParagraphInputFrame {
                         let intentional_tip = if matches!(key, egui::Key::AltLeft | egui::Key::AltRight) {
                             key_tips = !key_tips;
                             true
-                        } else if key_tips && modifiers.alt && key_tip_route(*key).is_some() {
-                            key_tips = false;
-                            true
-                        } else if key_tips && *key == egui::Key::Escape && !self.popup_was_open {
+                        } else if key_tips
+                            && ((modifiers.alt && key_tip_route(*key).is_some()) || (*key == egui::Key::Escape && !self.popup_was_open))
+                        {
                             key_tips = false;
                             true
                         } else {
@@ -3434,10 +3433,10 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     }
     let paragraph_launcher = wide_paragraph.accepted_launcher && toolbar == Some(ToolbarAction::OpenParagraphDialog) && !document.paragraph_dialog;
     let paragraph_id = wide_paragraph.id;
-    if let Some((key, _)) = wide_paragraph.pending_craft_activation.filter(|(_, accepted)| Some(*accepted) == toolbar) {
-        if !wide_paragraph.route.craft_activation.contains(&key) {
-            wide_paragraph.route.craft_activation.push(key);
-        }
+    if let Some((key, _)) = wide_paragraph.pending_craft_activation.filter(|(_, accepted)| Some(*accepted) == toolbar)
+        && !wide_paragraph.route.craft_activation.contains(&key)
+    {
+        wide_paragraph.route.craft_activation.push(key);
     }
     wide_paragraph.route.find_open = document.find_open;
     // status_canvas still holds the identical ordered snapshot from begin().
