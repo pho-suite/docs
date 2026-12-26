@@ -9297,10 +9297,12 @@ mod tests {
         input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap_or_else(|| panic!("root viewport")).native_pixels_per_point = Some(scale);
         let mut output = ctx.run_ui(input, |ui| {
             let parent_style = Arc::clone(ui.style());
-            let context_style = ctx.style();
+            let light_style = ctx.style_of(egui::Theme::Light);
+            let dark_style = ctx.style_of(egui::Theme::Dark);
             let _ = show_document(document, ui, menu);
             assert!(Arc::ptr_eq(ui.style(), &parent_style), "status separator style escaped its panel");
-            assert!(Arc::ptr_eq(&ctx.style(), &context_style), "status separator changed global style");
+            assert!(Arc::ptr_eq(&ctx.style_of(egui::Theme::Light), &light_style));
+            assert!(Arc::ptr_eq(&ctx.style_of(egui::Theme::Dark), &dark_style), "status separator changed global style");
         });
         assert_eq!(output.pixels_per_point, scale, "actual native-pixel scale");
         assert_eq!(ctx.input(|i| i.content_rect().size()), dimensions, "actual logical viewport");
@@ -9577,11 +9579,11 @@ mod tests {
                 let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![dux1a_at(target, Action::Click)]);
                 let output = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]);
                 let (central, _) = status_geometry_measure(&ctx, doc, &output, dimensions, tokens);
-                let available = canvas_fit_size(central.size(), rulers, rulers, ctx.style().spacing.scroll);
+                let available = canvas_fit_size(central.size(), rulers, rulers, ctx.global_style().spacing.scroll);
                 let expected = preset_zoom(preset, doc.document_width_px as f32, doc.document_height_px as f32, available.x, available.y);
                 assert_eq!(doc.zoom_preset, Some(preset), "actual status preset action {label}");
                 assert!((doc.zoom - expected).abs() < 0.0001, "actual recalculation of {label}");
-                let previous = canvas_fit_size(central.size() + egui::vec2(0.0, 7.0), rulers, rulers, ctx.style().spacing.scroll);
+                let previous = canvas_fit_size(central.size() + egui::vec2(0.0, 7.0), rulers, rulers, ctx.global_style().spacing.scroll);
                 let prior = preset_zoom(preset, doc.document_width_px as f32, doc.document_height_px as f32, previous.x, previous.y);
                 if preset == ZoomPreset::WholePage {
                     assert!(prior > expected + 0.001, "actual reclaimed height must change height-limited Fit Page");
