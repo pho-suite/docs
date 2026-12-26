@@ -1289,6 +1289,93 @@ struct StatusInputFrame {
     escape_from_status_modal: bool,
 }
 
+/// Receipt from the actual previously rendered Font dialog; not merely an open flag
+/// or the egui area id. A different topmost layer may have superseded this modal.
+#[derive(Clone, Copy)]
+struct FontModalLive {
+    id: egui::Id,
+    frame: u64,
+    pass: u64,
+}
+
+#[derive(Clone, Default)]
+struct FontModalPointerRoute {
+    live: Option<FontModalLive>,
+    primary_owned: bool,
+}
+
+struct FontModalPointerOwnership {
+    events: Vec<bool>,
+    primary_owned: bool,
+}
+
+fn font_modal_pointer_id(document: &DocumentWindow) -> egui::Id {
+    egui::Id::unique(("pho-docs-font-modal-pointer", document.viewport_id, &document.session_id))
+}
+
+impl FontModalPointerRoute {
+    fn note_shown(document: &DocumentWindow, ctx: &egui::Context, live: Option<egui::Id>) {
+        let id = font_modal_pointer_id(document);
+        let mut route = ctx.data(|data| data.get_temp::<Self>(id)).unwrap_or_default();
+        route.live = live.map(|modal_id| FontModalLive { id: modal_id, frame: ctx.cumulative_frame_nr(), pass: ctx.cumulative_pass_nr() });
+        ctx.data_mut(|data| data.insert_temp(id, route));
+    }
+
+    fn begin(document: &DocumentWindow, ctx: &egui::Context, events: &[egui::Event]) -> FontModalPointerOwnership {
+        let id = font_modal_pointer_id(document);
+        let mut route = ctx.data(|data| data.get_temp::<Self>(id)).unwrap_or_default();
+        // Freshness checks both real frame and last completed pass. An unshown flag,
+        // measure-only layer, or an older pass of a discarded layout cannot confer
+        // pointer origin. The public Craft predicate checks the actual top modal.
+        // The runtime predicate checks all live viewports. Keep this authority
+        // scoped to the current document/root viewport and reject any competing
+        // local modal or command-search overlay, even if a Font flag also survives.
+        let exclusive_font = document.font_dialog
+            && ctx.viewport_id() == document.viewport_id
+            && !document.close_dialog
+            && !document.recovery_dialog
+            && document.dialog.is_none()
+            && document.action_panel.is_none()
+            && document.insert_panel.is_none()
+            && !document.options_dialog
+            && !document.replace_dialog
+            && !document.paragraph_dialog
+            && !document.word_count_dialog
+            && !document.command_search_open;
+        let live_before = exclusive_font
+            && route.live.is_some_and(|live| {
+                live.frame.checked_add(1) == Some(ctx.cumulative_frame_nr())
+                    && live.pass.checked_add(1) == Some(ctx.cumulative_pass_nr())
+                    && pho_ui::runtime::overlay::is_top_modal(ctx, live.id)
+            });
+        let ownership = route.classify(events, live_before);
+        // Persist even on a show_document early return or an empty input pass; a
+        // modal-origin release can arrive after focus loss, PointerGone, or dismissal.
+        ctx.data_mut(|data| data.insert_temp(id, route));
+        ownership
+    }
+
+    fn classify(&mut self, events: &[egui::Event], live_before: bool) -> FontModalPointerOwnership {
+        let events = events
+            .iter()
+            .map(|event| match event {
+                egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed, .. } => {
+                    if *pressed {
+                        // A fresh actual press replaces the prior origin. Do not adopt a
+                        // genuinely Canvas-origin hold just because a modal is now open.
+                        self.primary_owned = live_before;
+                        self.primary_owned
+                    } else {
+                        std::mem::take(&mut self.primary_owned)
+                    }
+                }
+                _ => false,
+            })
+            .collect();
+        FontModalPointerOwnership { events, primary_owned: self.primary_owned }
+    }
+}
+
 #[derive(Default)]
 struct StatusCanvasInput {
     events: std::collections::VecDeque<(egui::Event, bool)>,
@@ -1321,6 +1408,16 @@ impl StatusCanvasInput {
 
     fn blocks_shortcuts(&self) -> bool {
         self.shortcut_blocked
+    }
+
+    fn include_font_modal_pointer(&mut self, modal: FontModalPointerOwnership) {
+        debug_assert_eq!(self.events.len(), modal.events.len());
+        for ((_, owned), modal_owned) in self.events.iter_mut().zip(modal.events) {
+            *owned |= modal_owned;
+        }
+        // process_canvas_input also relays an implicit Move on empty frames while
+        // primary is held. A per-event mask alone cannot protect that route.
+        self.primary_owned |= modal.primary_owned;
     }
 
     fn include_wide_font(&mut self, font: WideFontOwnership) {
@@ -2592,6 +2689,7 @@ impl StatusResponsiveState {
 
 fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) -> Option<DocAction> {
     let mut status_input = StatusInputFrame::begin(document, ui);
+    let font_modal_pointer = FontModalPointerRoute::begin(document, ui.ctx(), &status_input.events);
     let mut wide_paragraph = WideParagraphInputFrame::begin(document, ui, &status_input.events);
     let mut wide_font = WideFontInputFrame::begin(document, ui, &status_input.events);
     let mut wide_clipboard = WideClipboardInputFrame::begin(document, ui, &status_input.events);
@@ -3577,6 +3675,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     status_canvas.include_wide_paragraph(wide_paragraph.finish(ui.ctx(), &raw));
     status_canvas.include_wide_font(wide_font.finish(ui.ctx(), &raw));
     status_canvas.include_wide_clipboard(wide_clipboard.finish(ui.ctx(), &raw));
+    status_canvas.include_font_modal_pointer(font_modal_pointer);
     if let Some(action) = toolbar {
         let close = apply_toolbar_action(document, action, ui.ctx());
         if paragraph_launcher && document.paragraph_dialog {
@@ -4977,7 +5076,7 @@ fn show_font_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAct
     let mut close = false;
     let mut pending: Vec<ToolbarAction> = Vec::new();
     let effect_reason = i18n::t("This text effect is not exposed by pinned LibreOfficeKit in this prototype.");
-    let _ = office::dialog_shell(ui, i18n::t("Font"), &mut open, 560.0, |ui| {
+    let receipt = office::font_dialog_shell(ui, i18n::t("Font"), &mut open, 560.0, |ui| {
         ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::MD, 4.0);
         ui.horizontal(|ui| {
             let active = ui.add(egui::Button::new(RichText::new(i18n::t("Font")).size(theme::font::LABEL).color(tokens.accent_text)).frame(false));
@@ -5150,9 +5249,15 @@ fn show_font_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAct
             });
         });
     });
-    if close || !open {
+    if close || !open || receipt.closed {
         document.font_dialog = false;
+        FontModalPointerRoute::note_shown(document, ui.ctx(), None);
+        // Dismissal wins this pass even if a prior AT request activated a
+        // formatting control while Craft processed Escape. No rollback or staged
+        // transaction: actions from earlier live passes remain immediate.
+        return None;
     }
+    FontModalPointerRoute::note_shown(document, ui.ctx(), receipt.live);
     for action in pending {
         if let Some(close_doc) = apply_toolbar_action(document, action, ui.ctx()) {
             return Some(close_doc);
@@ -10955,6 +11060,7 @@ mod tests {
     include!("wide_paragraph_input_tests.rs");
     include!("wide_font_input_tests.rs");
     include!("wide_clipboard_input_tests.rs");
+    include!("font_modal_input_tests.rs");
 
     fn status_input_trace_config(dir: &TestDir) -> (EngineConfig, PathBuf) {
         let config = dir.config();
