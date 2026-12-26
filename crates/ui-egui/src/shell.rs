@@ -9566,8 +9566,8 @@ mod tests {
         let dimensions = egui::vec2(1920.0, 1032.0);
         let scale = 1.25;
         let mut time = 0.0;
+        let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]);
         let mut tree = dux1a_tree(status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]));
-        tree = dux1a_tree(status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]));
         let before = status_input_trace(&trace);
         for rulers in [false, true] {
             doc.ruler_open = rulers;
