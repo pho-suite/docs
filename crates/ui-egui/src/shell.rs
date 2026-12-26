@@ -10183,6 +10183,7 @@ mod tests {
                 .iter()
                 .find(|(_, node)| node.role() == Role::Button && node.label() == Some(i18n::t("Proofing")))
                 .unwrap_or_else(|| panic!("actual omitted Proofing"));
+            println!("actual omitted Proofing disabled={} Click={}", proof.1.is_disabled(), proof.1.supports_action(Action::Click));
             assert!(proof.1.is_disabled() && !proof.1.supports_action(Action::Click), "omitted proofing must not become available");
             assert!(texts.contains(&i18n::t("Proofing is unavailable: no offline dictionary engine is wired and network proofing is never used.")));
             assert!(texts.contains(&i18n::tf("Page {page}", &[("page", &u32::MAX.to_string())]).as_str()));
@@ -10408,6 +10409,28 @@ mod tests {
             &mut time,
             vec![status_input_key(egui::Key::A, false, egui::Modifiers::COMMAND), egui::Event::Text("175".to_owned())],
         );
+        let draft_output = dux1b_frame(&ctx, doc, &menu, 1920.0, &mut time, vec![]);
+        let draft_shapes = draft_output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text().contains("175") => Some((text.galley.text(), text.visual_bounding_rect())),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let draft_nodes = draft_output
+            .platform_output
+            .accesskit_update
+            .as_ref()
+            .unwrap_or_else(|| panic!("actual draft tree"))
+            .nodes
+            .iter()
+            .filter_map(|(_, node)| {
+                let value = node.value()?;
+                (value.contains("175") || node.role() == Role::SpinButton).then_some((node.role(), node.label(), value, node.bounds()))
+            })
+            .collect::<Vec<_>>();
+        println!("actual pre-resize draft shapes={draft_shapes:?} nodes={draft_nodes:?}");
         assert_eq!(doc.zoom, 1.0, "actual unapplied numeric draft must not update zoom yet");
         let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
         let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
@@ -10510,6 +10533,69 @@ mod tests {
         assert_eq!(doc.zoom, after_zoom);
         assert_eq!(status_input_trace(&trace), before, "late old status pointer up leaked");
         assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+    }
+
+    #[test]
+    fn status_responsive_transition_fence_survives_actual_discard_pass() {
+        use egui::accesskit::{Action, Role};
+        let dir = TestDir::new("status-responsive-discard");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("status-discard.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.0;
+        ctx.options_mut(|options| options.max_passes = std::num::NonZeroUsize::new(2).unwrap());
+        let old = dux1b_settled_tree(&ctx, doc, &menu, 1920.0, &mut time);
+        let surface = status_input_surface(&ctx, doc);
+        let (old_plus, _) = status_input_node(&old, Role::Button, "Zoom in", &surface);
+        let before = status_input_trace(&trace);
+        let mut pass_count = 0;
+        time += 0.045;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 480.0))),
+                time: Some(time),
+                events: vec![dux1a_at(old_plus, Action::Click)],
+                ..Default::default()
+            },
+            |ui| {
+                pass_count += 1;
+                let _ = show_document(doc, ui, &menu);
+                if ui.ctx().current_pass_index() == 0 {
+                    ui.ctx().request_discard("actual status route transition probe");
+                }
+            },
+        );
+        let actual_passes = out.platform_output.num_completed_passes;
+        out.textures_delta.clear();
+        let tree = dux1a_tree(out);
+        let surface = status_input_surface(&ctx, doc);
+        let (plus, _) = status_input_node(&tree, Role::Button, "Zoom in", &surface);
+        let node = tree.nodes.iter().find(|(id, _)| *id == plus).unwrap_or_else(|| panic!("actual status button"));
+        println!(
+            "real transition discard passes {pass_count}/{actual_passes}: new status Plus disabled={} Click={}",
+            node.1.is_disabled(),
+            node.1.supports_action(Action::Click)
+        );
+        assert_eq!(pass_count, 2);
+        assert_eq!(actual_passes, 2);
+        assert_ne!(old_plus, plus);
+        assert_eq!(doc.zoom, 1.0);
+        assert_eq!(status_input_trace(&trace), before);
+        assert!(
+            node.1.is_disabled() && !node.1.supports_action(Action::Click),
+            "the actual transition frame (including its discard pass) must remain fenced"
+        );
+        let settled = dux1b_settled_tree(&ctx, doc, &menu, 640.0, &mut time);
+        let (current, _) = status_input_node(&settled, Role::Button, "Zoom in", &status_input_surface(&ctx, doc));
+        assert_eq!(current, plus);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![dux1a_at(current, Action::Click)]);
+        assert!((doc.zoom - 1.1).abs() < 0.001, "actual fresh next-frame action");
+        assert_eq!(status_input_trace(&trace), before);
     }
 
     fn status_geometry_click(
