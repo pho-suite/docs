@@ -8,6 +8,12 @@ struct RootRibbonPasteOrigin {
     competing_toolbar: bool,
 }
 
+#[derive(Clone, Copy)]
+struct RootPasteActivation {
+    leaf: egui::Id,
+    keyboard: Option<egui::Key>,
+}
+
 impl RootRibbonPasteOrigin {
     fn activation(
         self,
@@ -15,7 +21,8 @@ impl RootRibbonPasteOrigin {
         events: &[egui::Event],
         entry_focus: Option<egui::Id>,
         fresh_craft: Option<(egui::Key, ToolbarAction)>,
-    ) -> Option<egui::Id> {
+        prior: &WideClipboardRoute,
+    ) -> Option<RootPasteActivation> {
         let leaf = self.leaf.filter(|leaf| leaf.accepted == Some(ToolbarAction::Paste))?;
         let response = ctx.read_response(leaf.id)?;
         if self.competing_toolbar
@@ -44,7 +51,7 @@ impl RootRibbonPasteOrigin {
                 matches!(event, egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers }
                     if *modifiers == egui::Modifiers::NONE && response.interact_rect.contains(*pos))
             });
-            return (release && actual.next().is_none()).then_some(leaf.id);
+            return (release && actual.next().is_none()).then_some(RootPasteActivation { leaf: leaf.id, keyboard: None });
         }
         if held.is_empty()
             && !keyed
@@ -54,7 +61,7 @@ impl RootRibbonPasteOrigin {
             })
             && actual.next().is_none()
         {
-            return Some(leaf.id);
+            return Some(RootPasteActivation { leaf: leaf.id, keyboard: None });
         }
         if !leaf.focused_nonpointer || entry_focus != Some(leaf.id) || !ctx.memory(|m| m.has_focus(leaf.id) && m.had_focus_last_frame(leaf.id)) {
             return None;
@@ -76,6 +83,12 @@ impl RootRibbonPasteOrigin {
             ([], [key]) if keyed && fresh_craft == Some((*key, ToolbarAction::Paste)) && matches!(key, egui::Key::Enter | egui::Key::Space) => *key,
             _ => return None,
         };
+        // Egui may normalize a genuinely repeated physical press to
+        // repeat=false after focus moves. A prior held actual generation
+        // cannot grant a new local keyboard activation.
+        if prior.craft_seen.contains(&key) || prior.root_paste_keys.iter().any(|held| held.key == key && held.live) {
+            return None;
+        }
         if !events.iter().all(|event| match event {
             egui::Event::PointerMoved(_) => true,
             egui::Event::Key { key: actual, pressed: true, repeat: false, modifiers, .. } => *actual == key && *modifiers == egui::Modifiers::NONE,
@@ -87,7 +100,84 @@ impl RootRibbonPasteOrigin {
         {
             return None;
         }
-        Some(leaf.id)
+        Some(RootPasteActivation { leaf: leaf.id, keyboard: Some(key) })
+    }
+}
+
+// Input-only receipt for an exact keyboard activation whose genuine
+// root Ribbon focus is moved to Canvas. It cannot authorize any Paste,
+// owns no payload, and survives only as a finite Enter/Space key-up
+// tombstone if the platform abandons the held physical generation.
+#[derive(Clone, Copy)]
+struct RootPasteHeldKey {
+    key: egui::Key,
+    live: bool,
+}
+
+#[derive(Default)]
+struct RootPasteHeldPass {
+    adjacent_space: bool,
+}
+
+impl RootPasteHeldPass {
+    fn owns(
+        &mut self,
+        keys: &mut Vec<RootPasteHeldKey>,
+        ctx: &egui::Context,
+        craft_held: &[egui::Key],
+        event: &egui::Event,
+        following: &[egui::Event],
+    ) -> bool {
+        // The only text claim is the one immediate exact companion observed
+        // after the same owned raw Space press. No text-only inference.
+        let adjacent_space = std::mem::take(&mut self.adjacent_space);
+        match event {
+            egui::Event::Key { key, pressed: true, repeat, .. } => {
+                let Some(index) = keys.iter().position(|held| held.key == *key) else {
+                    return false;
+                };
+                let continuous = keys[index].live
+                    && (craft_held.contains(key)
+                        || ctx.input(|input| input.key_down(*key))
+                        || following.iter().any(|event| matches!(event, egui::Event::Key {key: released, pressed: false, ..} if released == key)));
+                if continuous || *repeat {
+                    // Actual repeated Enter/Space can have repeat=false
+                    // after the focus transfer, but its same physical
+                    // generation is still known from the previous pass.
+                    self.adjacent_space = *key == egui::Key::Space;
+                    true
+                } else {
+                    // Observed physical disappearance/loss followed by a
+                    // fresh nonrepeat press: supersede the orphan tombstone.
+                    keys.remove(index);
+                    false
+                }
+            }
+            egui::Event::Key { key, pressed: false, .. } => {
+                let before = keys.len();
+                keys.retain(|held| held.key != *key);
+                before != keys.len()
+            }
+            egui::Event::Text(text) => adjacent_space && text == " ",
+            egui::Event::WindowFocused(false) => {
+                for held in keys {
+                    held.live = false;
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
+    fn finish(keys: &mut [RootPasteHeldKey], ctx: &egui::Context, craft_held: &[egui::Key]) {
+        ctx.input(|input| {
+            for held in keys {
+                // Never resurrect an abandoned generation just because
+                // public held state later reappears. A real fresh press
+                // supersedes it; a delayed matching release clears it.
+                held.live &= input.focused && (craft_held.contains(&held.key) || input.key_down(held.key));
+            }
+        });
     }
 }
 
@@ -137,7 +227,7 @@ impl RootPasteCanvas {
 
 struct RootPasteCandidate {
     session: String,
-    leaf: egui::Id,
+    activation: RootPasteActivation,
     canvas: RootPasteCanvas,
     frame: u64,
     pass: u64,
@@ -178,15 +268,40 @@ impl RootPasteCandidate {
             || ctx.will_discard()
             || !ctx.input(|input| input.focused && !input.viewport().close_requested())
             || egui::Popup::is_any_open(ctx)
-            || ctx.memory(|memory| memory.focused()).is_some_and(|focus| focus != self.leaf && focus != self.canvas.id)
+            || ctx.memory(|memory| memory.focused()).is_some_and(|focus| focus != self.activation.leaf && focus != self.canvas.id)
         {
             return;
         }
         let Some(response) = self.canvas.response(ctx) else {
             return;
         };
+        if let Some(key) = self.activation.keyboard {
+            let route_id = wide_clipboard_input_id(document);
+            let egui_down = ctx.input(|input| input.key_down(key));
+            let seeded = ctx.data_mut(|data| {
+                let Some(mut route) = data.get_temp::<WideClipboardRoute>(route_id) else {
+                    return false;
+                };
+                let actual = route
+                    .surface
+                    .as_ref()
+                    .and_then(|surface| surface.activated_leaf)
+                    .is_some_and(|leaf| leaf.id == self.activation.leaf && leaf.accepted == Some(ToolbarAction::Paste));
+                if !actual || !(route.craft_seen.contains(&key) || (egui_down && route.keys.contains(&key))) {
+                    return false;
+                }
+                route.root_paste_keys.retain(|held| held.key != key);
+                route.root_paste_keys.push(RootPasteHeldKey { key, live: true });
+                data.insert_temp(route_id, route);
+                true
+            });
+            if !seeded {
+                return;
+            }
+        }
         // The current real root Canvas should receive the existing runtime's
-        // focus registration before Craft finishes this pass.
+        // focus registration before Craft finishes this pass. A later discard
+        // can cancel the request, not the input ownership of that moved focus.
         response.request_focus();
         ctx.data_mut(|data| data.insert_temp(root_paste_key(), RootPasteSeal { canvas: self.canvas, frame: self.frame, pass: self.pass }));
     }

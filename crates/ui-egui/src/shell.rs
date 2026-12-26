@@ -3710,7 +3710,13 @@ fn show_document_with_root_paste(
         // The existing observe() granted this action before stamping its
         // same-real-frame repeat fence. Do not reject that granted action.
         root_paste_origin.and_then(|origin| {
-            origin.activation(ui.ctx(), &wide_clipboard.events, wide_clipboard.entry_focus, wide_clipboard.pending_craft_activation)
+            origin.activation(
+                ui.ctx(),
+                &wide_clipboard.events,
+                wide_clipboard.entry_focus,
+                wide_clipboard.pending_craft_activation,
+                &wide_clipboard.route,
+            )
         })
     } else {
         None
@@ -3795,11 +3801,11 @@ fn show_document_with_root_paste(
     }
     if result.is_none()
         && root_paste_document_available(document)
-        && let (Some(out), Some(leaf), Some(canvas)) = (root_paste_out, root_paste_leaf, status_canvas.root_paste_canvas)
+        && let (Some(out), Some(activation), Some(canvas)) = (root_paste_out, root_paste_leaf, status_canvas.root_paste_canvas)
     {
         *out = Some(RootPasteCandidate {
             session: document.session_id.clone(),
-            leaf,
+            activation,
             canvas,
             frame: ui.ctx().cumulative_frame_nr(),
             pass: ui.ctx().cumulative_pass_nr(),
