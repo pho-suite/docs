@@ -1327,7 +1327,22 @@ impl FontModalPointerRoute {
         // Freshness checks both real frame and last completed pass. An unshown flag,
         // measure-only layer, or an older pass of a discarded layout cannot confer
         // pointer origin. The public Craft predicate checks the actual top modal.
-        let live_before = document.font_dialog
+        // The runtime predicate checks all live viewports. Keep this authority
+        // scoped to the current document/root viewport and reject any competing
+        // local modal or command-search overlay, even if a Font flag also survives.
+        let exclusive_font = document.font_dialog
+            && ctx.viewport_id() == document.viewport_id
+            && !document.close_dialog
+            && !document.recovery_dialog
+            && document.dialog.is_none()
+            && document.action_panel.is_none()
+            && document.insert_panel.is_none()
+            && !document.options_dialog
+            && !document.replace_dialog
+            && !document.paragraph_dialog
+            && !document.word_count_dialog
+            && !document.command_search_open;
+        let live_before = exclusive_font
             && route.live.is_some_and(|live| {
                 live.frame.checked_add(1) == Some(ctx.cumulative_frame_nr())
                     && live.pass.checked_add(1) == Some(ctx.cumulative_pass_nr())
