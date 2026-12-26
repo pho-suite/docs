@@ -1172,8 +1172,10 @@ fn titlebar_regions(rect: egui::Rect, has_captions: bool, right_inset: f32) -> T
 /// Fit the narrow affordance only into space left by the controls actually laid out this frame.
 /// Neither a longer localized title nor a custom QAT may be overpainted; Alt+Q remains available.
 fn compact_search_slot(bar: egui::Rect, left_end: f32, right_start: f32) -> Option<egui::Rect> {
-    let side = 28.0;
-    let gap = theme::spacing::XS;
+    fit_search_slot(bar, left_end, right_start, 28.0, theme::spacing::XS)
+}
+
+fn fit_search_slot(bar: egui::Rect, left_end: f32, right_start: f32, side: f32, gap: f32) -> Option<egui::Rect> {
     let low = left_end.max(bar.left()) + gap;
     let high = right_start.min(bar.right()) - gap - side;
     if low > high || bar.height() < side {
@@ -1394,15 +1396,24 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
             let title_gap = if left_ui.available_width() < 130.0 { 8.0 } else { theme::spacing::XXL };
             let reserved = title_gap + 9.0 + 18.0 + state_width + 18.0;
             let name_width = (left_ui.available_width() - reserved).max(0.0);
+            let after_qat = left_ui.min_rect().right();
             left_ui.add_space(title_gap);
-            left_ui.separator();
-            if name_width >= 24.0 {
-                left_ui.add_sized(
-                    [name_width, 20.0],
-                    egui::Label::new(RichText::new(&document.name).strong().size(theme::font::TITLE).color(tokens.text_primary)).truncate(),
-                );
-            }
-            left_ui.label(RichText::new("•").size(theme::font::LABEL).color(tokens.text_secondary));
+            let separator = left_ui.separator().rect;
+            let name_left = if name_width >= 24.0 {
+                Some(
+                    left_ui
+                        .add_sized(
+                            [name_width, 20.0],
+                            egui::Label::new(RichText::new(&document.name).strong().size(theme::font::TITLE).color(tokens.text_primary)).truncate(),
+                        )
+                        .rect
+                        .left(),
+                )
+            } else {
+                None
+            };
+            let bullet = left_ui.label(RichText::new("•").size(theme::font::LABEL).color(tokens.text_secondary));
+            let before_title = name_left.unwrap_or(bullet.rect.left());
             let state_response = left_ui.label(RichText::new(state_label).size(theme::font::LABEL).color(if document.is_dirty() {
                 tokens.accent_text
             } else {
@@ -1453,7 +1464,16 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
             window_menu.on_hover_text(i18n::t("Window menu"));
             let trigger = if show_search {
                 wide_trigger
-            } else if let Some(slot) = compact_search_slot(rect, left_ui.min_rect().right(), right_ui.min_rect().left()) {
+            } else if let Some((slot, covered_separator)) = compact_search_slot(rect, left_ui.min_rect().right(), right_ui.min_rect().left())
+                .map(|r| (r, false))
+                .or_else(|| fit_search_slot(rect, after_qat, before_title.min(right_ui.min_rect().left()), 24.0, 2.0).map(|r| (r, true)))
+            {
+                // Last resort: replace the decorative separator in its existing measured gap. Do not
+                // reallocate the title, dirty state, QAT or window buttons to manufacture a slot.
+                if covered_separator {
+                    ui.painter().rect_filled(separator, 0.0, tokens.titlebar);
+                }
+
                 let mut small = ui.new_child(
                     egui::UiBuilder::new()
                         .id_salt("compact-command-search")
@@ -7481,7 +7501,7 @@ mod tests {
         let dir = TestDir::new("dux1a-entry");
         let mut workspace = Workspace::new(None, Some(dir.config()));
         let path = dir.user_doc("note.odt", source_bytes());
-        let id = workspace.open_path(&path).unwrap_or_else(|error| panic!("open: {error}"));
+        let id = workspace.open_path_from_root(&path).unwrap_or_else(|error| panic!("open: {error}"));
         let menu = workspace.window_menu();
         let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
         for language in ["en", "vi"] {
@@ -7587,7 +7607,7 @@ mod tests {
         let dir = TestDir::new("dux1a-resize");
         let mut ws = Workspace::new(None, Some(dir.config()));
         let file = dir.user_doc("resize.odt", source_bytes());
-        let id = ws.open_path(&file).unwrap_or_else(|e| panic!("open: {e}"));
+        let id = ws.open_path_from_root(&file).unwrap_or_else(|e| panic!("open: {e}"));
         let menu = ws.window_menu();
         let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
         let mut stale_cases = [false; 2];
@@ -7660,7 +7680,7 @@ mod tests {
         let dir = TestDir::new("dux1a-at");
         let mut ws = Workspace::new(None, Some(dir.config()));
         let f = dir.user_doc("order.odt", source_bytes());
-        let id = ws.open_path(&f).unwrap_or_else(|e| panic!("{e}"));
+        let id = ws.open_path_from_root(&f).unwrap_or_else(|e| panic!("{e}"));
         let menu = ws.window_menu();
         let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
         let ctx = dux1a_context();
@@ -7713,7 +7733,7 @@ mod tests {
         let dir = TestDir::new("dux1a-qat");
         let mut ws = Workspace::new(None, Some(dir.config()));
         let f = dir.user_doc("A very long synthetic document title for a Vietnamese window.odt", source_bytes());
-        let id = ws.open_path(&f).unwrap_or_else(|e| panic!("{e}"));
+        let id = ws.open_path_from_root(&f).unwrap_or_else(|e| panic!("{e}"));
         let menu = ws.window_menu();
         let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
         {
