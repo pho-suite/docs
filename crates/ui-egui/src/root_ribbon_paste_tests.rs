@@ -314,6 +314,11 @@ impl RootPasteTestFixture {
         out
     }
 
+    fn marker(&mut self, key: egui::Key) -> Option<RootPasteHeldKey> {
+        let ctx = self.ctx.clone();
+        clipboard_input_route(&ctx, self.doc()).root_paste_keys.into_iter().find(|held| held.key == key)
+    }
+
     fn trace_len(&self) -> usize {
         status_input_trace(&self.trace).len()
     }
@@ -549,7 +554,13 @@ fn root_ribbon_paste_actual_competing_input_find_focus_and_same_enum_origin() {
                 _ => panic!("unknown test fixture"),
             }
             let (paste, _) = fixture.leaf(0);
-            events.push(dux1a_at(paste.accesskit_id(), Action::Click));
+            if scenario == "CanvasPress" {
+                // Actual cdc and 6f91 proved AT before the physical press
+                // delivers both events in the same real pass (H0).
+                events.insert(0, dux1a_at(paste.accesskit_id(), Action::Click));
+            } else {
+                events.push(dux1a_at(paste.accesskit_id(), Action::Click));
+            }
             let start = fixture.trace_len();
             let out = fixture.normal(events);
             let current = out
@@ -645,6 +656,7 @@ fn root_ribbon_paste_actual_held_key_repeats_and_canvas_origin() {
                 }
                 let down = fixture.normal(initial);
                 fixture.assert_positive(&down);
+                assert!(fixture.marker(key).is_some_and(|held| held.live), "actual root keyboard focus transfer seeds its exact input-only hold");
                 // Real matching repeated physical press before keyup. No
                 // repeated Paste, raw backend press, text or orphan up.
                 let mut repeated = vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: true, modifiers: egui::Modifiers::NONE }];
@@ -652,10 +664,32 @@ fn root_ribbon_paste_actual_held_key_repeats_and_canvas_origin() {
                     repeated.push(egui::Event::Text(" ".into()));
                 }
                 let rep = fixture.normal(repeated);
-                assert!(rep.passes.iter().any(|p| p.keyed && p.held.contains(&key)));
+                assert!(
+                    rep.passes.iter().any(|p| p.keyed
+                        && p.held.contains(&key)
+                        && p.raw.iter().any(|e| matches!(e,egui::Event::Key{key:actual,pressed:true,repeat:false,..}if *actual==key))),
+                    "actual normalized repeat still delivered; not fixture removal"
+                );
+                if key == egui::Key::Space {
+                    assert!(rep.passes.iter().any(|p| {
+                        p.raw.windows(2).any(|events| {
+                            matches!(&events[0], egui::Event::Key { key: egui::Key::Space, pressed: true, .. })
+                                && matches!(&events[1],egui::Event::Text(text)if text==" ")
+                        })
+                    }));
+                }
                 assert_eq!(rep.requests(), 0);
+                assert!(fixture.marker(key).is_some_and(|held| held.live));
+                let repeat_rows = status_input_trace(&fixture.trace)[start..].to_vec();
+                println!("B3B_PRODUCT_HELD_REPEAT key={key:?} actual_backend={repeat_rows:?}");
+                assert!(repeat_rows.is_empty());
                 let up = fixture.normal(vec![status_input_key(key, false, egui::Modifiers::NONE)]);
                 assert_eq!(up.requests(), 0);
+                assert!(up.passes.iter().any(|p| p.raw.iter().any(|e| matches!(e,egui::Event::Key{key:actual,pressed:false,..}if *actual==key))));
+                assert!(fixture.marker(key).is_none());
+                let up_rows = status_input_trace(&fixture.trace)[start..].to_vec();
+                println!("B3B_PRODUCT_HELD_RELEASE key={key:?} actual_backend={up_rows:?}");
+                assert!(up_rows.is_empty());
                 fixture.known_response(start);
             });
         }
@@ -763,7 +797,9 @@ fn root_ribbon_paste_actual_workspace_child_boundary_modal_and_unfocused_root() 
         root_paste_test_fixture(&format!("root-paste-workspace-child-{at}"), at, |fixture, dir| {
             let child_source = dir.user_doc("synthetic-child.odt", source_bytes());
             let child = fixture.workspace.open_path_with(&child_source, false).unwrap_or_else(|e| panic!("{e}"));
-            let child_viewport = fixture.workspace.windows.get_mut(child).unwrap_or_else(|| panic!("actual live child")).viewport_id;
+            let child_document = fixture.workspace.windows.get_mut(child).unwrap_or_else(|| panic!("actual live child"));
+            let child_viewport = child_document.viewport_id;
+            let child_route_id = wide_clipboard_input_id(child_document);
             assert_ne!(child_viewport, egui::ViewportId::ROOT);
             let child_focus = std::rc::Rc::new(std::cell::Cell::new(false));
             let child_time = std::rc::Rc::new(std::cell::Cell::new(0.));
@@ -793,10 +829,15 @@ fn root_ribbon_paste_actual_workspace_child_boundary_modal_and_unfocused_root() 
                         ..Default::default()
                     },
                 );
-                let output = ctx.run_ui(input, |ui| {
+                let mut output = ctx.run_ui(input, |ui| {
                     assert_eq!(ui.ctx().viewport_id(), child_viewport);
                     assert_eq!(ui.input(|i| i.focused), focused);
                     (viewport.viewport_ui_cb)(ui);
+                    let route = ui
+                        .ctx()
+                        .data(|data| data.get_temp::<WideClipboardRoute>(child_route_id))
+                        .unwrap_or_else(|| panic!("actual independently registered child Clipboard route"));
+                    assert!(route.root_paste_keys.is_empty(), "root input-only ownership never inherited by actual child");
                 });
                 // The actual immediate child returned independently; its
                 // scope is not inferred from post-pop root memory.
@@ -814,6 +855,9 @@ fn root_ribbon_paste_actual_workspace_child_boundary_modal_and_unfocused_root() 
                 assert_eq!((receipt.child_requests, receipt.root_requests), (0, 0));
                 println!("B3B_PRODUCT_ACTUAL_CHILD_OUTPUT {receipt:?}");
                 records.borrow_mut().push(receipt);
+                // Actual returned output is observed, but this synthetic
+                // headless fixture intentionally has no texture renderer.
+                output.textures_delta.clear();
             });
             let _ = fixture.settle();
             assert!(!child_outputs.borrow().is_empty());
@@ -841,6 +885,26 @@ fn root_ribbon_paste_actual_workspace_child_boundary_modal_and_unfocused_root() 
             fixture.assert_positive(&fresh);
             assert!(child_outputs.borrow()[before..].iter().any(|r| r.child == child_viewport && !r.focused));
             fixture.known_response(start);
+            if at {
+                // Genuine root keyboard grant holds an exact root-session
+                // input receipt while the separately rendered child stays
+                // unmodified (actual child route assertion in its callback).
+                let (paste, _) = fixture.leaf(0);
+                fixture.focus_leaf(paste);
+                let start = fixture.trace_len();
+                let down = fixture.normal(root_paste_test_press_events(egui::Key::Enter, false));
+                fixture.assert_positive(&down);
+                assert!(fixture.marker(egui::Key::Enter).is_some_and(|held| held.live));
+                let before = child_outputs.borrow().len();
+                let repeated = fixture.normal(root_paste_test_press_events(egui::Key::Enter, true));
+                assert!(root_paste_test_actual_matching_press(&repeated, egui::Key::Enter));
+                assert_eq!(repeated.requests(), 0);
+                assert!(child_outputs.borrow().len() > before);
+                let up = fixture.normal(vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
+                assert_eq!(up.requests(), 0);
+                assert!(fixture.marker(egui::Key::Enter).is_none());
+                fixture.known_response(start);
+            }
             fixture.ctx.set_embed_viewports(true);
             assert_eq!(fs::read(child_source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
         });
@@ -871,4 +935,178 @@ fn root_ribbon_paste_actual_workspace_child_boundary_modal_and_unfocused_root() 
         fixture.assert_positive(&fresh);
         fixture.known_response(start);
     });
+}
+
+fn root_paste_test_press_events(key: egui::Key, repeat: bool) -> Vec<egui::Event> {
+    let mut events = vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat, modifiers: egui::Modifiers::NONE }];
+    if key == egui::Key::Space {
+        events.push(egui::Event::Text(" ".into()));
+    }
+    events
+}
+
+fn root_paste_test_actual_matching_press(out: &RootPasteTestFrame, key: egui::Key) -> bool {
+    out.passes.iter().any(|p| p.held.contains(&key) && p.raw.iter().any(|e| matches!(e,egui::Event::Key{key:actual,pressed:true,..}if *actual==key)))
+}
+
+fn root_paste_test_actual_matching_up(out: &RootPasteTestFrame, key: egui::Key) -> bool {
+    out.passes.iter().any(|p| p.raw.iter().any(|e| matches!(e,egui::Event::Key{key:actual,pressed:false,..}if *actual==key)))
+}
+
+#[test]
+fn root_ribbon_paste_actual_unrelated_canvas_input_while_owned_space_held() {
+    for at in [true, false] {
+        root_paste_test_fixture(&format!("root-paste-unrelated-after-space-{at}"), at, |fixture, _| {
+            let (paste, _) = fixture.leaf(0);
+            fixture.focus_leaf(paste);
+            let down = fixture.normal(root_paste_test_press_events(egui::Key::Space, false));
+            let canvas = fixture.assert_positive(&down);
+            assert!(fixture.marker(egui::Key::Space).is_some_and(|held| held.live));
+            let start = fixture.trace_len();
+            // A genuine different current Canvas key pair stays readable.
+            let other = fixture.normal(vec![status_input_key(egui::Key::ArrowLeft, true, egui::Modifiers::NONE)]);
+            assert!(root_paste_test_actual_matching_press(&other, egui::Key::ArrowLeft));
+            let other_up = fixture.normal(vec![status_input_key(egui::Key::ArrowLeft, false, egui::Modifiers::NONE)]);
+            assert!(root_paste_test_actual_matching_up(&other_up, egui::Key::ArrowLeft));
+            // These are separately delivered standalone Canvas text events,
+            // not the same-pass companion to any owned Space press.
+            for text in ["x", " "] {
+                let actual = fixture.normal(vec![egui::Event::Text(text.into())]);
+                assert!(actual.passes.iter().flat_map(|p| &p.raw).any(|e| matches!(e,egui::Event::Text(value)if value==text)));
+                assert!(
+                    actual.passes.iter().flat_map(|p| &p.raw).all(|e| !matches!(e, egui::Event::Key { key: egui::Key::Space, pressed: true, .. }))
+                );
+                assert_eq!(actual.requests(), 0);
+            }
+            assert!(fixture.ctx.memory(|m| m.has_focus(canvas.id)));
+            assert!(fixture.marker(egui::Key::Space).is_some_and(|held| held.live));
+            let rows = status_input_trace(&fixture.trace)[start..].to_vec();
+            println!("B3B_PRODUCT_UNRELATED_CURRENT_CANVAS rows={rows:?}");
+            let left = lok_key_code(egui::Key::ArrowLeft).unwrap_or_else(|| panic!("actual supported left arrow"));
+            assert_eq!(
+                rows,
+                [
+                    format!("key|key_input||||||{left}"),
+                    format!("key|key_up||||||{left}"),
+                    "ext_text_input|input||||x||".to_owned(),
+                    "ext_text_input|end||||||".to_owned(),
+                    "ext_text_input|input|||| ||".to_owned(),
+                    "ext_text_input|end||||||".to_owned(),
+                ]
+            );
+            let start = fixture.trace_len();
+            let repeat = fixture.normal(root_paste_test_press_events(egui::Key::Space, true));
+            assert!(root_paste_test_actual_matching_press(&repeat, egui::Key::Space));
+            assert_eq!(repeat.requests(), 0);
+            let up = fixture.normal(vec![status_input_key(egui::Key::Space, false, egui::Modifiers::NONE)]);
+            assert!(root_paste_test_actual_matching_up(&up, egui::Key::Space));
+            assert!(fixture.marker(egui::Key::Space).is_none());
+            fixture.known_response(start);
+        });
+    }
+}
+
+#[test]
+fn root_ribbon_paste_actual_held_focus_loss_delayed_up_or_fresh_generation() {
+    for at in [true, false] {
+        for key in [egui::Key::Enter, egui::Key::Space] {
+            for delayed_up in [true, false] {
+                root_paste_test_fixture(&format!("root-paste-lost-{at}-{key:?}-{delayed_up}"), at, |fixture, _| {
+                    let (paste, _) = fixture.leaf(0);
+                    fixture.focus_leaf(paste);
+                    let start = fixture.trace_len();
+                    let down = fixture.normal(root_paste_test_press_events(key, false));
+                    fixture.assert_positive(&down);
+                    assert!(fixture.marker(key).is_some_and(|held| held.live));
+                    // Actual raw repeated press is preserved at the pre-show
+                    // boundary. The first withheld Craft key release can
+                    // otherwise be consumed before the app.
+                    let repeat = fixture.normal(root_paste_test_press_events(key, true));
+                    assert!(root_paste_test_actual_matching_press(&repeat, key));
+                    assert_eq!(repeat.requests(), 0);
+                    assert!(status_input_trace(&fixture.trace)[start..].is_empty());
+
+                    fixture.focused = false;
+                    let loss = fixture.normal(vec![egui::Event::WindowFocused(false), egui::Event::PointerGone]);
+                    assert_eq!(loss.requests(), 0);
+                    assert!(
+                        loss.passes.iter().any(|p| p.raw.iter().any(|e| matches!(e, egui::Event::WindowFocused(false))) && !p.held.contains(&key))
+                    );
+                    assert!(fixture.marker(key).is_some_and(|held| !held.live), "actual abandoned gesture, raw matching-up tombstone remains");
+                    fixture.focused = true;
+                    let regain = fixture.normal(vec![egui::Event::WindowFocused(true)]);
+                    assert_eq!(regain.requests(), 0);
+                    let canvas =
+                        fixture.settle().passes.last().and_then(|p| p.canvas).unwrap_or_else(|| panic!("actual current Canvas after focus loss"));
+                    fixture.pointer_down(canvas.visible.center());
+                    let _ = fixture.normal(vec![status_input_button(canvas.visible.center(), false)]);
+                    let _ = fixture.settle();
+                    assert!(fixture.ctx.memory(|m| m.has_focus(canvas.id)));
+                    assert!(fixture.marker(key).is_some_and(|held| !held.live));
+                    if delayed_up {
+                        let start = fixture.trace_len();
+                        let up = fixture.normal(vec![status_input_key(key, false, egui::Modifiers::NONE)]);
+                        assert!(root_paste_test_actual_matching_up(&up, key), "actual delayed old UI-origin release delivered");
+                        assert_eq!(up.requests(), 0);
+                        assert!(fixture.marker(key).is_none());
+                        assert!(status_input_trace(&fixture.trace)[start..].is_empty());
+                    }
+                    // In the missing-up case the old tombstone must not
+                    // swallow a new actual nonrepeat Canvas key generation.
+                    let start = fixture.trace_len();
+                    let new_down = fixture.normal(root_paste_test_press_events(key, false));
+                    assert!(root_paste_test_actual_matching_press(&new_down, key));
+                    assert_eq!(new_down.requests(), 0);
+                    assert!(fixture.marker(key).is_none());
+                    let new_up = fixture.normal(vec![status_input_key(key, false, egui::Modifiers::NONE)]);
+                    assert!(root_paste_test_actual_matching_up(&new_up, key));
+                    assert_eq!(new_up.requests(), 0);
+                    let rows = status_input_trace(&fixture.trace)[start..].to_vec();
+                    println!("B3B_PRODUCT_FRESH_GENERATION at={at} key={key:?} delayed_up={delayed_up} rows={rows:?}");
+                    if key == egui::Key::Enter {
+                        assert_eq!(rows, ["key|key_input||||||1280", "key|key_up||||||1280"]);
+                    } else {
+                        assert_eq!(rows, ["ext_text_input|input|||| ||", "ext_text_input|end||||||"]);
+                    }
+                    let start = fixture.trace_len();
+                    let fresh = fixture.pointer_paste(RootPasteTestLate::None, None);
+                    fixture.assert_positive(&fresh);
+                    fixture.known_response(start);
+                });
+            }
+        }
+    }
+}
+
+#[test]
+fn root_ribbon_paste_actual_late_denied_keyboard_focus_owns_only_matching_gesture() {
+    for at in [true, false] {
+        for key in [egui::Key::Enter, egui::Key::Space] {
+            root_paste_test_fixture(&format!("root-paste-key-late-{at}-{key:?}"), at, |fixture, _| {
+                let (paste, _) = fixture.leaf(0);
+                fixture.focus_leaf(paste);
+                let start = fixture.trace_len();
+                let denied = fixture.frame(root_paste_test_press_events(key, false), RootPasteTestLate::Denied, None);
+                assert_eq!(denied.requests(), 0);
+                let end = denied.ends.iter().find(|end| end.seal).unwrap_or_else(|| panic!("actual keyboard accepted before late discard"));
+                let pass = denied.passes.iter().find(|p| p.frame == end.frame && p.pass == end.pass).unwrap_or_else(|| panic!("actual first pass"));
+                let canvas = pass.canvas.unwrap_or_else(|| panic!("actual current Canvas"));
+                assert!(pass.accepted && end.requested_discard && !end.will_discard);
+                assert_eq!(end.actual_focus, Some(canvas.id));
+                assert!(fixture.marker(key).is_some_and(|held| held.live));
+                let repeat = fixture.normal(root_paste_test_press_events(key, true));
+                assert!(root_paste_test_actual_matching_press(&repeat, key));
+                assert_eq!(repeat.requests(), 0);
+                let up = fixture.normal(vec![status_input_key(key, false, egui::Modifiers::NONE)]);
+                assert!(root_paste_test_actual_matching_up(&up, key));
+                assert_eq!(up.requests(), 0);
+                assert!(fixture.marker(key).is_none());
+                fixture.assert_no_replay();
+                assert!(status_input_trace(&fixture.trace)[start..].is_empty());
+                let fresh = fixture.pointer_paste(RootPasteTestLate::None, None);
+                fixture.assert_positive(&fresh);
+                fixture.known_response(start);
+            });
+        }
+    }
 }
