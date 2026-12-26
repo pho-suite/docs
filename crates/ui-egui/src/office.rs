@@ -1039,9 +1039,9 @@ mod tests {
             (theme::ThemeChoice::Colorful, false, 0xF0, 0xF2, 0xD2),
         ] {
             let tokens = theme::Tokens::from_theme(choice, true, dark);
-            assert_eq!(tokens.chrome, egui::Color32::from_gray(gutter));
+            assert_eq!(tokens.chrome.to_array(), [gutter, gutter, gutter, 0xFF]);
             assert_eq!(tokens.ribbon.r(), fill);
-            assert_eq!(tokens.ribbon_card_border, egui::Color32::from_gray(edge));
+            assert_eq!(tokens.ribbon_card_border.to_array(), [edge, edge, edge, 0xFF]);
             for width in [640.0, 1920.0] {
                 for scale in [1.0, 1.25] {
                     let ctx = egui::Context::default();
