@@ -252,6 +252,7 @@ fn root_paste_competing_child_input(ui: &Ui) -> bool {
     ui.input(|input| {
         input.focused
             || input.pointer.any_down()
+            || !input.keys_down.is_empty()
             || input.events.iter().any(|event| {
                 matches!(
                     event,
