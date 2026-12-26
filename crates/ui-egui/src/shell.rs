@@ -7537,9 +7537,12 @@ mod tests {
             events,
             ..Default::default()
         };
-        ctx.run_ui(input, |ui| {
+        let mut output = ctx.run_ui(input, |ui| {
             let _ = show_document(document, ui, menu);
-        })
+        });
+        // This event/geometry harness has no renderer; the separate image capture consumes textures.
+        output.textures_delta.clear();
+        output
     }
 
     fn dux1a_tree(output: egui::FullOutput) -> egui::accesskit::TreeUpdate {
