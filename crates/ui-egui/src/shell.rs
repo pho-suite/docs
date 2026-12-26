@@ -6074,7 +6074,11 @@ fn render_font_picker(document: &DocumentWindow, ui: &mut Ui, id: CommandId, act
     };
     let popup_rect = popup_scope.and_then(|_| ui.memory(|m| m.area_rect(combo.with("popup"))));
     FontPickerReceipt {
-        identity: FontPickerIdentity { kind, combo }, popup_scope, popup_leaves, popup_rect, choice,
+        identity: FontPickerIdentity { kind, combo },
+        popup_scope,
+        popup_leaves,
+        popup_rect,
+        choice,
         #[cfg(test)]
         composite_icon_rect,
     }
@@ -6733,8 +6737,14 @@ fn measure_ribbon(document: &DocumentWindow, live: &Ui, tab: RibbonTab, entries:
                         ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
                         let x = ui.cursor().left();
                         let mut never_dispatch = None;
-                        let _ = render_observed_font_group(document, ui, group, &mut never_dispatch, false,
-                            Some(egui::Id::unique(("measure-dense-font", &document.session_id))));
+                        let _ = render_observed_font_group(
+                            document,
+                            ui,
+                            group,
+                            &mut never_dispatch,
+                            false,
+                            Some(egui::Id::unique(("measure-dense-font", &document.session_id))),
+                        );
                         debug_assert!(never_dispatch.is_none(), "input-free dense Font measure produced an action");
                         let width = ui.cursor().left() - x;
                         dense_font = (width.is_finite() && width > 0.0).then_some((index, width));
