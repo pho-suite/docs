@@ -919,29 +919,81 @@ fn wide_font_input_abandoned_pointer_and_competing_fresh_canvas() {
         let _ = wide_para_snapshot(ctx, doc, menu, time);
         assert_eq!(status_input_trace(trace), before, "delayed old Font up must not click canvas");
         assert!(!current_font_route(ctx, doc).buttons[0]);
-        let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
+        let (tree, wide_page, wide_clip) = wide_para_snapshot(ctx, doc, menu, time);
         let (old, _, _) = font_probe_node(&tree, "Bold");
         let _ = dux1b_settled_tree(ctx, doc, menu, 640., time);
-        // A genuinely competing new canvas gesture on the first wide frame
-        // takes priority over any synthetic restore of historical focus.
+        // egui press hit-testing uses the previous completed pass, not merely the
+        // new screen rect. A first-wide-frame click must actually hit both the
+        // prior compact and current wide canvas. The distinct old outside-viewport
+        // case was measured on both baseline and candidate (no widget click until
+        // a settled frame, even with no stale Focus); do not invent a native hit.
+        let geometry = |out: &egui::FullOutput, doc: &DocumentWindow| {
+            let (w, h) = doc.rendered_extent_px();
+            let size = egui::vec2(w as f32 * doc.zoom, h as f32 * doc.zoom);
+            let tokens = theme::Tokens::from_theme(theme::ThemeChoice::White, true, false);
+            out.shapes
+                .iter()
+                .find_map(|cs| match &cs.shape {
+                    egui::Shape::Rect(r) if r.fill == tokens.page && (r.rect.size() - size).length() < 0.05 => Some(r.rect.intersect(cs.clip_rect)),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("actual visible canvas geometry"))
+        };
+        let compact = dux1b_frame(ctx, doc, menu, 640., time, vec![]);
+        let prior_visible = geometry(&compact, doc);
+        let overlap = prior_visible.intersect(wide_page.intersect(wide_clip));
+        assert!(overlap.is_positive());
+        let canvas = overlap.center();
+        assert!(prior_visible.contains(canvas) && wide_clip.contains(canvas) && wide_page.contains(canvas));
+        let prior_tree = dux1a_tree(compact);
+        let prior_canvas =
+            prior_tree.nodes.iter().find(|(_, n)| n.label() == Some("Document canvas")).unwrap_or_else(|| panic!("actual compact canvas"));
+        let prior_hit = prior_canvas.1.bounds().unwrap_or_else(|| panic!("actual compact canvas bounds"));
+        assert!(prior_hit.contains(egui::accesskit::Point::new(canvas.x as f64, canvas.y as f64)), "actual prior canvas hit");
         let before = status_input_trace(trace).len();
-        let _ = font_probe_delivery(
-            ctx,
-            doc,
-            menu,
-            time,
-            1920.,
-            old,
-            Action::Focus,
-            vec![dux1a_at(old, Action::Focus), egui::Event::PointerMoved(canvas), status_input_button(canvas, true)],
+        *time += 0.045;
+        let mut receipts = Vec::new();
+        let mut first = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920., 1032.))),
+                time: Some(*time),
+                events: vec![dux1a_at(old, Action::Focus), egui::Event::PointerMoved(canvas), status_input_button(canvas, true)],
+                ..Default::default()
+            },
+            |ui| {
+                let raw = ui.input(|i| i.events.clone());
+                let stale = raw.iter().any(|e| matches!(e,egui::Event::AccessKitActionRequest(r) if r.target_node==old&&r.action==Action::Focus));
+                let press = raw
+                    .iter()
+                    .any(|e| matches!(e,egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,pressed:true,..} if *pos==canvas));
+                let focus_before = ctx.memory(|m| m.focused()).map(|id| id.accesskit_id());
+                let _ = show_document(doc, ui, menu);
+                receipts.push((stale, press, focus_before, ctx.memory(|m| m.focused()).map(|id| id.accesskit_id())));
+            },
+        );
+        first.textures_delta.clear();
+        assert!(geometry(&first, doc).contains(canvas), "actual first wide canvas hit");
+        assert!(
+            receipts.iter().any(|(stale, press, prior, after)| *stale && *press && *prior == Some(old) && *after != Some(old)),
+            "actual same-pass stale Focus is rejected while competing press is delivered"
         );
         let _ = dux1b_frame(ctx, doc, menu, 1920., time, vec![status_input_button(canvas, false)]);
+        let clicked = ctx.interaction_snapshot(|snapshot| snapshot.clicked).unwrap_or_else(|| panic!("actual previously hit canvas release clicked"));
+        let response = ctx.read_response(clicked).unwrap_or_else(|| panic!("actual clicked response"));
+        assert!(response.clicked() && response.interact_rect.contains(canvas));
         let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
         let canvas_id = tree.nodes.iter().find(|(_, n)| n.label() == Some("Document canvas")).unwrap_or_else(|| panic!("actual canvas")).0;
         assert_eq!(tree.focus, canvas_id, "actual fresh competing canvas gesture can focus canvas");
+        assert_eq!(clicked.accesskit_id(), canvas_id, "actual matching release clicked the real canvas, not another widget");
+        println!(
+            "FONT_COMPETING_CANVAS actual_overlap={overlap:?} point={canvas:?} actual_receipts={receipts:?} release_hit={:?}",
+            response.interact_rect
+        );
         let rows = wide_para_trace_observe(trace, before, "actual-fresh-canvas-competing-stale-Font-Focus");
+        assert_eq!(rows.len(), 3, "exact actual canvas down, move, up, no extra mutation {rows:?}");
         assert_eq!(rows.iter().filter(|r| r.starts_with("mouse|button_down|")).count(), 1);
         assert_eq!(rows.iter().filter(|r| r.starts_with("mouse|button_up|")).count(), 1);
+        assert_eq!(rows.iter().filter(|r| r.starts_with("mouse|move|")).count(), 1);
         assert_eq!(rows.iter().filter(|r| r.starts_with("command|")).count(), 0);
     });
 }
