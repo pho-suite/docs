@@ -1204,7 +1204,199 @@ fn document_modal_open(document: &DocumentWindow) -> bool {
         || document.dialog.is_some()
 }
 
+// Status controls and their menu share the viewport with a raw-input document surface. The
+// page can extend behind the status panel (including while zoom changes), so a gesture must
+// belong to the surface where it began, not to the page rectangle at release.
+#[derive(Clone)]
+struct StatusSurface {
+    rect: egui::Rect,
+    scope: egui::Id,
+    popup_id: egui::Id,
+    popup_rect: Option<egui::Rect>,
+    popup_scope: Option<egui::Id>,
+    focus: Option<egui::Id>,
+}
+
+#[derive(Clone, Default)]
+struct StatusInputRoute {
+    surface: Option<StatusSurface>,
+    buttons: [bool; egui::NUM_POINTER_BUTTONS],
+    keys: Vec<egui::Key>,
+}
+
+fn status_input_id(document: &DocumentWindow) -> egui::Id {
+    egui::Id::new(("pho-docs-status-input", &document.session_id))
+}
+
+fn status_scope_contains(ctx: &egui::Context, scope: egui::Id, mut id: egui::Id) -> bool {
+    // WidgetRect ancestry is available independently of AccessKit, unlike the accessibility tree.
+    for _ in 0..64 {
+        if id == scope {
+            return true;
+        }
+        let Some(widget) = ctx.widget_rect_last_pass(id) else { return false };
+        if widget.parent_id == id {
+            return false;
+        }
+        id = widget.parent_id;
+    }
+    false
+}
+
+impl StatusSurface {
+    fn contains_focus(&self, ctx: &egui::Context, id: egui::Id) -> bool {
+        status_scope_contains(ctx, self.scope, id) || self.popup_scope.is_some_and(|scope| status_scope_contains(ctx, scope, id))
+    }
+}
+
+struct StatusInputFrame {
+    id: egui::Id,
+    route: StatusInputRoute,
+    events: Vec<egui::Event>,
+    popup_was_open: bool,
+    dismiss_popup: bool,
+    keyboard_before: bool,
+}
+
+#[derive(Default)]
+struct StatusCanvasInput {
+    events: std::collections::VecDeque<(egui::Event, bool)>,
+    keyboard: bool,
+    primary_owned: bool,
+}
+
+impl StatusCanvasInput {
+    fn owns(&mut self, event: &egui::Event) -> bool {
+        // Other egui controls may already have consumed events. Keep the original ordering so two
+        // button transitions in one pass cannot both be classified using the final held state.
+        if let Some(index) = self.events.iter().position(|(original, _)| original == event) {
+            self.events.drain(..index);
+            return self.events.pop_front().is_some_and(|(_, owned)| owned);
+        }
+        false
+    }
+
+    fn has_canvas_press(&self, rect: egui::Rect) -> bool {
+        self.events
+            .iter()
+            .any(|(event, owned)| !owned && matches!(event, egui::Event::PointerButton { pos, pressed: true, .. } if rect.contains(*pos)))
+    }
+
+    fn blocks_shortcuts(&self) -> bool {
+        self.keyboard || self.events.iter().any(|(event, owned)| *owned && matches!(event, egui::Event::Key { pressed: true, .. }))
+    }
+}
+
+impl StatusInputFrame {
+    fn begin(document: &DocumentWindow, ui: &Ui) -> Self {
+        let ctx = ui.ctx();
+        let id = status_input_id(document);
+        let route = ctx.data(|data| data.get_temp::<StatusInputRoute>(id)).unwrap_or_default();
+        let events = ui.input(|input| input.events.clone());
+        let popup_was_open = route.surface.as_ref().is_some_and(|surface| egui::Popup::is_id_open(ctx, surface.popup_id));
+        let dismiss_popup = popup_was_open
+            && events.iter().any(|event| match event {
+                egui::Event::Key { key: egui::Key::Escape, pressed: true, .. } => true,
+                egui::Event::PointerButton { pos, pressed: true, .. } => {
+                    route.surface.as_ref().and_then(|surface| surface.popup_rect).is_some_and(|rect| !rect.contains(*pos))
+                }
+                _ => false,
+            });
+        let keyboard_before = popup_was_open
+            || route.surface.as_ref().is_some_and(|surface| {
+                ctx.memory(|m| m.focused()).is_some_and(|id| surface.contains_focus(ctx, id))
+                || surface.focus.is_some_and(|id| ctx.memory(|m| m.had_focus_last_frame(id)))
+                // Early global keyboard shortcuts run before the bottom panel is laid out.
+                // Eguis prior hit-test and the same visible strip relocated after a resize
+                // cover a status press that accompanies keyboard input in this pass.
+                || events.iter().any(|event| matches!(event, egui::Event::PointerButton { pos, pressed: true, .. }
+                    if surface.rect.contains(*pos)
+                        || surface.rect.translate(egui::vec2(0.0, ui.clip_rect().bottom() - surface.rect.bottom())).contains(*pos)))
+            });
+        Self { id, route, events, popup_was_open, dismiss_popup, keyboard_before }
+    }
+
+    fn finish(mut self, ctx: &egui::Context, mut surface: Option<StatusSurface>) -> StatusCanvasInput {
+        if surface.is_none()
+            && let Some(old) = &self.route.surface
+        {
+            egui::Popup::close_id(ctx, old.popup_id);
+            if let Some(id) = ctx.memory(|m| m.focused()).filter(|id| old.contains_focus(ctx, *id)) {
+                ctx.memory_mut(|m| m.surrender_focus(id));
+            }
+        }
+        let popup_is_open = surface.as_ref().is_some_and(|surface| egui::Popup::is_id_open(ctx, surface.popup_id));
+        if let Some(surface) = &mut surface {
+            surface.focus = ctx.memory(|m| m.focused()).filter(|id| surface.contains_focus(ctx, *id));
+        }
+        let status_press = self.events.iter().any(|event| {
+            matches!(event, egui::Event::PointerButton { pos, pressed: true, .. }
+            if surface.as_ref().is_some_and(|surface| surface.rect.contains(*pos)))
+        });
+        let keyboard = self.keyboard_before || popup_is_open || status_press || surface.as_ref().is_some_and(|surface| surface.focus.is_some());
+        let mut guard = StatusCanvasInput { keyboard, ..Default::default() };
+        let mut opened_by_press = false;
+        for event in self.events {
+            let owned = match &event {
+                egui::Event::PointerButton { pos, button, pressed, .. } => {
+                    let capture = &mut self.route.buttons[*button as usize];
+                    if *pressed {
+                        let on_status = surface.as_ref().is_some_and(|surface| surface.rect.contains(*pos));
+                        *capture = on_status || self.popup_was_open || opened_by_press;
+                        opened_by_press |= popup_is_open && on_status;
+                        *capture
+                    } else {
+                        std::mem::take(capture)
+                    }
+                }
+                egui::Event::Key { key, pressed, repeat, .. } => {
+                    let was_owned = self.route.keys.contains(key);
+                    if *pressed {
+                        if !*repeat {
+                            self.route.keys.retain(|held| held != key);
+                        }
+                        let owned = keyboard || (*repeat && was_owned);
+                        if owned && !self.route.keys.contains(key) {
+                            self.route.keys.push(*key);
+                        }
+                        owned
+                    } else {
+                        self.route.keys.retain(|held| held != key);
+                        keyboard || was_owned
+                    }
+                }
+                egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Paste(_) => keyboard,
+                _ => false,
+            };
+            guard.events.push_back((event, owned));
+        }
+        // A lost release must not permanently capture a future unrelated gesture. A fresh
+        // press also replaces any old ownership, even if no intervening frame was delivered.
+        ctx.input(|input| {
+            for button in [
+                egui::PointerButton::Primary,
+                egui::PointerButton::Secondary,
+                egui::PointerButton::Middle,
+                egui::PointerButton::Extra1,
+                egui::PointerButton::Extra2,
+            ] {
+                self.route.buttons[button as usize] &= input.pointer.button_down(button);
+            }
+            self.route.keys.retain(|key| input.key_down(*key));
+        });
+        guard.primary_owned = self.route.buttons[egui::PointerButton::Primary as usize];
+        self.route.surface = surface;
+        ctx.data_mut(|data| data.insert_temp(self.id, self.route));
+        guard
+    }
+
+    fn retire(self, ctx: &egui::Context) {
+        let _ = self.finish(ctx, None);
+    }
+}
+
 fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) -> Option<DocAction> {
+    let status_input = StatusInputFrame::begin(document, ui);
     let owned_popup = adaptive_ribbon_popup_open(document, ui.ctx());
     let pager_had_focus = ui.ctx().data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).is_some_and(|page| {
         page.nav.into_iter().flatten().chain(page.group_focus).any(|id| ui.memory(|memory| memory.has_focus(id) || memory.had_focus_last_frame(id)))
@@ -1229,17 +1421,20 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
             ui.ctx().send_viewport_cmd_to(document.viewport_id, egui::ViewportCommand::CancelClose);
         } else {
             retire_ribbon_page(document, ui.ctx());
+            status_input.retire(ui.ctx());
             return Some(DocAction::Close);
         }
     }
 
     if document.text_fallback {
         retire_ribbon_page(document, ui.ctx());
+        status_input.retire(ui.ctx());
         return show_text_fallback(document, ui, menu);
     }
 
     if let Some(page) = document.backstage {
         retire_ribbon_page(document, ui.ctx());
+        status_input.retire(ui.ctx());
         let action = show_backstage(document, page, ui, menu);
         run_autosave_if_due(document, ui);
         let close = show_overlays(document, ui);
@@ -1249,7 +1444,8 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         return close.or(action);
     }
 
-    if (document.options_dialog || document.replace_dialog || document.font_dialog || document.paragraph_dialog || document.find_open)
+    if !status_input.keyboard_before
+        && (document.options_dialog || document.replace_dialog || document.font_dialog || document.paragraph_dialog || document.find_open)
         && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
     {
         if document.options_dialog {
@@ -1266,7 +1462,8 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         ui.ctx().request_repaint();
     }
 
-    if (document.read_only_view || document.focus_mode || document.outline_view || document.draft_view)
+    if !status_input.keyboard_before
+        && (document.read_only_view || document.focus_mode || document.outline_view || document.draft_view)
         && !auxiliary_exit_blocked(document)
         && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
     {
@@ -1274,7 +1471,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         ui.ctx().request_repaint();
     }
 
-    if !document_shortcuts_blocked(document) {
+    if !status_input.keyboard_before && !document_shortcuts_blocked(document) {
         let open_find = ui.input_mut(|input| consume_shortcut(input, CommandId::Find));
         let open_replace = ui.input_mut(|input| consume_shortcut(input, CommandId::Replace));
         if open_find || open_replace {
@@ -1749,6 +1946,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                 ui.ctx().request_repaint();
             } else {
                 if let Some(close) = apply_toolbar_action(document, action, ui.ctx()) {
+                    status_input.retire(ui.ctx());
                     return Some(close);
                 }
                 ui.ctx().request_repaint();
@@ -1765,11 +1963,13 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         retire_ribbon_page(document, ui.ctx());
         document.open_backstage(page);
         ui.ctx().request_repaint();
+        status_input.retire(ui.ctx());
         return None;
     }
     if document.backstage.is_some() {
         retire_ribbon_page(document, ui.ctx());
         ui.ctx().request_repaint();
+        status_input.retire(ui.ctx());
         return None;
     }
 
@@ -1782,11 +1982,17 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     let predictions_reason = i18n::t("Text Predictions are off: local predictions are not implemented in this prototype.");
     let accessibility_reason = i18n::t("Accessibility checker is unavailable in this prototype.");
     let web_layout_reason = command_tooltip(CommandId::WebLayout, status_state);
-    egui::Panel::bottom(("pho-docs-doc-status", &document.session_id))
+    let status_clip = ui.clip_rect();
+    let mut status_scope = None;
+    let mut status_popup = None;
+    let mut status_popup_scope = None;
+    let dismiss_status_popup = status_input.dismiss_popup;
+    let status_panel = egui::Panel::bottom(("pho-docs-doc-status", &document.session_id))
         .exact_size(theme::size::STATUS_BAR)
         .show_separator_line(true)
         .frame(egui::Frame::new().fill(tokens.status).inner_margin(egui::Margin::symmetric(theme::spacing::SM as i8, 0)))
         .show(ui, |ui| {
+            status_scope = Some(ui.unique_id());
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = theme::spacing::XS + 1.0;
                 if let Some(status) = &document.status {
@@ -1926,17 +2132,18 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                         toolbar = Some(ToolbarAction::ToggleFocusMode);
                     }
                     ui.separator();
-                    let (more, _) = egui::containers::menu::MenuButton::from_button(
+                    let (more, popup) = egui::containers::menu::MenuButton::from_button(
                         egui::Button::new("").min_size(egui::vec2(20.0, 20.0)).frame(false),
                     )
                     .ui(ui, |ui| {
+                        status_popup_scope = Some(ui.unique_id());
                         let state_response = ui.label(RichText::new(state_label).size(theme::font::CAPTION).color(if document.is_dirty() {
                             tokens.accent_text
                         } else {
                             tokens.text_secondary
                         }));
                         state_response.on_hover_text(state_detail);
-                        if ui.button(text_mode_menu_label(document.text_fallback)).clicked() {
+                        if ui.button(text_mode_menu_label(document.text_fallback)).clicked() && !dismiss_status_popup {
                             if document.text_fallback {
                                 document.leave_text_fallback();
                             } else if let Err(error) = document.load_text_fallback() {
@@ -1947,14 +2154,19 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                         let language = i18n::language();
                         let next_language = if language == "vi" { "en" } else { "vi" };
                         let language_label = if language == "vi" { i18n::t("Tiếng Việt") } else { i18n::t("English") };
-                        if ui.button(format!("{}: {language_label}", i18n::t("Language"))).clicked() {
+                        if ui.button(format!("{}: {language_label}", i18n::t("Language"))).clicked() && !dismiss_status_popup {
                             language_change = Some(next_language.to_owned());
                         }
                         let autosave_label = if autosave_on { i18n::t("AutoSave: On") } else { i18n::t("AutoSave: Off") };
-                        if ui.button(autosave_label).clicked() {
+                        if ui.button(autosave_label).clicked() && !dismiss_status_popup {
                             autosave_toggle = true;
                         }
                     });
+                    let popup_id = egui::Popup::default_response_id(&more);
+                    if dismiss_status_popup {
+                        egui::Popup::close_id(ui.ctx(), popup_id);
+                    }
+                    status_popup = Some((popup_id, popup.map(|inner| inner.response.rect.intersect(status_clip))));
                     let mut icon_ui = ui.new_child(egui::UiBuilder::new().max_rect(more.rect));
                     icon_ui.set_clip_rect(more.rect.intersect(ui.clip_rect()));
                     let _ = Icon::new(icons::spec(UiIcon::More)).show(&mut icon_ui);
@@ -1963,6 +2175,16 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                 });
             });
         });
+
+    let status_surface = status_scope.zip(status_popup).map(|(scope, (popup_id, popup_rect))| StatusSurface {
+        rect: status_panel.response.rect.intersect(status_clip),
+        scope,
+        popup_id,
+        popup_rect,
+        popup_scope: status_popup_scope,
+        focus: None,
+    });
+    let mut status_canvas = status_input.finish(ui.ctx(), status_surface);
 
     if autosave_toggle {
         let prefs = Arc::clone(&document.prefs);
@@ -2026,7 +2248,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         } else if document.text_fallback {
             render_text_fallback(document, ui);
         } else {
-            canvas_action = render_canvas(document, ui);
+            canvas_action = render_canvas(document, ui, &mut status_canvas);
         }
     });
 
@@ -5762,7 +5984,7 @@ fn render_draft_view(document: &DocumentWindow, ui: &mut Ui) {
     });
 }
 
-fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction> {
+fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut StatusCanvasInput) -> Option<DocAction> {
     let ctx = ui.ctx().clone();
     let mut doc_action: Option<DocAction> = None;
     let available = ui.available_size();
@@ -5834,7 +6056,7 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction
             mini_action = action;
         }
         if !blocked {
-            doc_action = process_canvas_input(document, ui, page_rect, mini_rect);
+            doc_action = process_canvas_input(document, ui, page_rect, mini_rect, status);
         }
         if let Some(action) = mini_action {
             let result = apply_toolbar_action(document, action, &ctx);
@@ -5894,26 +6116,43 @@ fn pointer_in_mini_toolbar(pos: egui::Pos2, mini_toolbar: Option<egui::Rect>) ->
     mini_toolbar.is_some_and(|rect| rect.contains(pos))
 }
 
-fn process_canvas_input(document: &mut DocumentWindow, ui: &mut Ui, rect: egui::Rect, blocked_pointer_rect: Option<egui::Rect>) -> Option<DocAction> {
+fn process_canvas_input(
+    document: &mut DocumentWindow,
+    ui: &mut Ui,
+    rect: egui::Rect,
+    blocked_pointer_rect: Option<egui::Rect>,
+    status: &mut StatusCanvasInput,
+) -> Option<DocAction> {
     let read_only = document.read_only_view;
     let canvas_pressed = !document.ribbon_pointer_input
-        && ui.input(|input| input.pointer.any_pressed() && input.pointer.interact_pos().is_some_and(|pos| rect.contains(pos)));
+        && if status.events.is_empty() {
+            ui.input(|input| input.pointer.any_pressed() && input.pointer.interact_pos().is_some_and(|pos| rect.contains(pos)))
+        } else {
+            status.has_canvas_press(rect)
+        };
     if canvas_pressed {
         document.ribbon_reveal = false;
     }
     let events = ui.input(|input| input.events.clone());
-    let shortcut = ui.input_mut(|input| {
-        crate::commands::SHORTCUT_COMMANDS
-            .iter()
-            .copied()
-            .find(|command| shortcut_allowed_in_view(read_only, *command) && consume_shortcut(input, *command))
-    });
+    let shortcut = if status.blocks_shortcuts() {
+        None
+    } else {
+        ui.input_mut(|input| {
+            crate::commands::SHORTCUT_COMMANDS
+                .iter()
+                .copied()
+                .find(|command| shortcut_allowed_in_view(read_only, *command) && consume_shortcut(input, *command))
+        })
+    };
     if let Some(command) = shortcut {
         return toolbar_action_for_command(command).and_then(|action| apply_toolbar_action(document, action, ui.ctx()));
     }
 
     for event in events {
-        if find_owns_canvas_event(document, &event) || (document.ribbon_pointer_input && matches!(&event, egui::Event::PointerButton { .. })) {
+        if status.owns(&event)
+            || find_owns_canvas_event(document, &event)
+            || (document.ribbon_pointer_input && matches!(&event, egui::Event::PointerButton { .. }))
+        {
             continue;
         }
         if let egui::Event::PointerButton { pos, .. } = &event
@@ -5974,6 +6213,7 @@ fn process_canvas_input(document: &mut DocumentWindow, ui: &mut Ui, rect: egui::
         }
     }
     if !document.ribbon_pointer_input
+        && !status.primary_owned
         && ui.input(|input| input.pointer.primary_down())
         && let Some(pos) = ui.input(|input| input.pointer.interact_pos())
         && rect.contains(pos)
@@ -7153,7 +7393,7 @@ mod tests {
         let mut output = ctx.run_ui(input, |ui| {
             let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
             let rect = ui.max_rect();
-            action = process_canvas_input(document, ui, rect, None);
+            action = process_canvas_input(document, ui, rect, None, &mut StatusCanvasInput::default());
         });
         output.textures_delta.clear();
         assert_eq!(action, Some(DocAction::NewBlank), "Ctrl+N must propagate NewBlank from the canvas shortcut");
@@ -7605,7 +7845,7 @@ mod tests {
         let small =
             egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(500.0, 400.0))), ..Default::default() };
         let mut output = ctx.run_ui(small, |ui| {
-            let _ = render_canvas(document, ui);
+            let _ = render_canvas(document, ui, &mut StatusCanvasInput::default());
         });
         output.textures_delta.clear();
         assert!(document.zoom < 1.0, "Page Width preset accounts for both rulers and scrollbars");
@@ -9192,7 +9432,7 @@ mod tests {
         let mut output = ctx.run_ui(input, |ui| {
             let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
             document.ribbon_reveal = true;
-            let _ = process_canvas_input(document, ui, rect, None);
+            let _ = process_canvas_input(document, ui, rect, None, &mut StatusCanvasInput::default());
             assert!(!document.ribbon_reveal, "canvas interaction clears Show tabs only reveal");
         });
         output.textures_delta.clear();
