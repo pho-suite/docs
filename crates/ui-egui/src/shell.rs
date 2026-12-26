@@ -5138,6 +5138,9 @@ fn render_ribbon(
             } else {
                 let content_width = (row - pager_width).max(1.0);
                 let group_body = ui.allocate_ui_with_layout(egui::vec2(content_width, content_height), Layout::left_to_right(Align::Min), |ui| {
+                    // Reserve this complete column even when the visible page has a short group.
+                    // The pager stays in the same right-hand slot on every page.
+                    ui.set_min_width(content_width);
                     // Only an unusually oversized single group gets an explicit, visible scrollbar.
                     // At supported minimum widths, the complete group must fit without scrolling.
                     let oversized = range.len() == 1 && measured.groups[range.start] > content_width;
@@ -5181,6 +5184,7 @@ fn render_ribbon(
                     });
                 }
                 ui.allocate_ui_with_layout(egui::vec2(pager_width, content_height), Layout::top_down(Align::Center), |ui| {
+                    ui.set_min_width(pager_width);
                     ui.push_id(("ribbon-pager", &document.session_id, tab as u8, epoch), |ui| {
                         let mut navigation = None;
                         let focus_target = old_nav_focus.map(|index| {
@@ -8195,6 +8199,7 @@ mod tests {
                         retire_ribbon_page(document, &ctx);
                         let mut actual = Vec::new();
                         let mut groups = Vec::new();
+                        let mut pager_x: Option<f32> = None;
                         for _ in 0..ribbon_entries(tab).len() {
                             let tree = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
                             let page = ctx
@@ -8217,6 +8222,22 @@ mod tests {
                             }
                             if let (Some((_, previous)), Some((_, next))) = (prev, nav) {
                                 assert!(!previous.intersect(next).is_positive(), "pager targets overlap");
+                                let x = next.center().x;
+                                assert!((previous.center().x - x).abs() <= 0.6, "pager arrows misaligned: {previous:?} {next:?}");
+                                if let Some(first) = pager_x {
+                                    assert!(
+                                        (first - x).abs() <= 0.6,
+                                        "pager moved across pages: {language}/{theme_name}/{tab:?}/{width}/{scale}, {first} vs {x}"
+                                    );
+                                } else {
+                                    pager_x = Some(x);
+                                }
+                                let (_, display) =
+                                    dux1b_named_node(&tree, "Ribbon Display Options").unwrap_or_else(|| panic!("actual display options"));
+                                assert!(
+                                    next.right() <= display.left() + 0.6 && display.left() - next.right() < 32.0,
+                                    "pager not anchored beside display menu: {next:?} {display:?}"
+                                );
                             }
                             for (node_id, label, bounds) in &nodes {
                                 assert!(
