@@ -404,7 +404,7 @@ fn font_escape_current_x(run: &FontModalTest<'_>, shown: &egui::FullOutput) -> M
 #[test]
 fn font_modal_escape_focus_loss_and_genuine_canvas_origin() {
     for wide in [true, false] {
-        for focus in ["explicit-delayed", "explicit-abandoned", "focus-only"] {
+        for focus in ["explicit-delayed", "explicit-abandoned", "focus-only-pre-focus", "focus-only-canvas"] {
             font_modal_fixture(wide, |run| {
                 let shown = run.open();
                 let before = status_input_trace(run.trace).len();
@@ -413,18 +413,63 @@ fn font_modal_escape_focus_loss_and_genuine_canvas_origin() {
                 let (_, receipt) =
                     font_escape_frame(run, vec![font_escape_key(true, false), dux1a_at(target, ModalAtAction::Click)], Some(target), false, true);
                 assert!(receipt.joint_raw);
-                if focus == "focus-only" {
+                if focus.starts_with("focus-only") {
                     // Actual focused=false without WindowFocused does not end the
                     // pinned key generation: both held states still prove it.
                     let (_, lost) = font_escape_frame(run, vec![egui::Event::PointerGone], None, false, false);
                     let (_, gained) = font_escape_frame(run, vec![], None, false, true);
                     assert!(lost.craft_held && lost.egui_held && gained.craft_held && gained.egui_held);
-                    let (_, repeat) = font_escape_frame(run, vec![font_escape_key(true, false)], None, false, true);
-                    assert!(repeat.raw.contains(&font_escape_key(true, true)), "integration-normalized continuing repeat, not fresh press");
-                } else {
-                    font_escape_focus(run, false);
-                    font_escape_focus(run, true);
+                    let initial = run.doc.format.clone();
+                    if focus == "focus-only-pre-focus" {
+                        // The original pre-focus sequence was observed on both
+                        // merged baseline and candidate: Craft withholds the old
+                        // repeat and up, leaving egui's hold after Craft releases.
+                        let (_, repeat) = font_escape_frame(run, vec![font_escape_key(true, false)], None, false, true);
+                        assert!(
+                            repeat.raw.is_empty() && repeat.craft_held && repeat.egui_held && !repeat.cancel_plain,
+                            "actual old pre-focus repeat withheld, not a fresh key: {:?}",
+                            repeat.raw
+                        );
+                        let (_, up) = font_escape_frame(run, vec![font_escape_key(false, false)], None, false, true);
+                        assert!(up.raw.is_empty() && !up.craft_held && up.egui_held, "actual withheld old up leaves split held state: {:?}", up.raw);
+                        let _ = run.frame(vec![status_input_button(pos, false)], false, None, false, false);
+                        let _ = run.settle();
+                        assert!(!run.doc.font_dialog && !run.doc.is_dirty() && run.doc.format == initial);
+                        assert_eq!(status_input_trace(run.trace).len(), before, "withheld repeat/up and old pointer never forward");
+                        // A supplied key now would still normalize as repeat. Do
+                        // not claim a new generation until actual focus events
+                        // end BOTH held states.
+                        font_escape_focus(run, false);
+                        font_escape_focus(run, true);
+                        font_escape_fresh_canvas_pair(run);
+                    } else {
+                        let _ = run.frame(vec![status_input_button(pos, false)], false, None, false, false);
+                        let _ = run.settle();
+                        assert!(!run.doc.font_dialog && !run.doc.is_dirty() && run.doc.format == initial);
+                        assert_eq!(status_input_trace(run.trace).len(), before, "clean close before actual Canvas positive");
+                        run.fresh_canvas();
+                        let before_repeat = status_input_trace(run.trace).len();
+                        let (_, repeat) = font_escape_frame(run, vec![font_escape_key(true, false)], None, false, true);
+                        assert!(
+                            repeat.raw.contains(&font_escape_key(true, true)) && repeat.craft_held && repeat.egui_held && !repeat.cancel_plain,
+                            "actual Canvas-focused old normalized repeat: {:?}",
+                            repeat.raw
+                        );
+                        let (_, up) = font_escape_frame(run, vec![font_escape_key(false, false)], None, false, true);
+                        assert!(
+                            up.raw.contains(&font_escape_key(false, false)) && !up.craft_held && !up.egui_held,
+                            "actual delivered old up ends both holds: {:?}",
+                            up.raw
+                        );
+                        let _ = run.settle();
+                        assert!(!run.doc.font_dialog && run.doc.format == initial);
+                        assert_eq!(status_input_trace(run.trace).len(), before_repeat, "old Font-owned repeat/up cannot leak to real Canvas");
+                        font_escape_fresh_canvas_pair(run);
+                    }
+                    return;
                 }
+                font_escape_focus(run, false);
+                font_escape_focus(run, true);
                 if focus != "explicit-abandoned" {
                     let (_, up) = font_escape_frame(run, vec![font_escape_key(false, false)], None, false, true);
                     assert!(up.raw.contains(&font_escape_key(false, false)), "actual delayed old raw up");
