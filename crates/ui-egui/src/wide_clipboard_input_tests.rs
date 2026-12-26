@@ -1035,11 +1035,17 @@ fn wide_clipboard_input_actual_ordered_canvas_focus_and_key_or_text() {
                     let tree = dux1a_tree(clipboard_probe_drain(ctx, doc, menu, time, 1920., &mut receipt));
                     assert_eq!(tree.focus, target, "actual requested destination acquired");
                     assert_eq!(receipt.focus.last().copied().flatten(), Some(target));
-                    let focus_delivered = receipt.raw.iter().flatten().any(|event| matches!(event, egui::Event::AccessKitActionRequest(r) if r.target_node==target&&r.action==Action::Focus));
-                    let input_delivered = receipt.raw.iter().flatten().any(|e| e==&input);
+                    let focus_delivered = receipt
+                        .raw
+                        .iter()
+                        .flatten()
+                        .any(|event| matches!(event, egui::Event::AccessKitActionRequest(r) if r.target_node==target&&r.action==Action::Focus));
+                    let input_delivered = receipt.raw.iter().flatten().any(|e| e == &input);
                     let ordered = receipt.raw.iter().find_map(|events| {
                         let i = events.iter().position(|e| e == &input)?;
-                        let f = events.iter().position(|e| matches!(e,egui::Event::AccessKitActionRequest(r) if r.target_node==target&&r.action==Action::Focus))?;
+                        let f = events
+                            .iter()
+                            .position(|e| matches!(e,egui::Event::AccessKitActionRequest(r) if r.target_node==target&&r.action==Action::Focus))?;
                         Some(i < f)
                     });
                     assert!(focus_delivered, "actual raw focus request delivered");
@@ -1049,7 +1055,7 @@ fn wide_clipboard_input_actual_ordered_canvas_focus_and_key_or_text() {
                         let before_release = receipt.raw.len();
                         let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![up.clone()], &mut receipt);
                         let _ = clipboard_probe_drain(ctx, doc, menu, time, 1920., &mut receipt);
-                        release_delivered = Some(receipt.raw[before_release..].iter().flatten().any(|event| event==&up));
+                        release_delivered = Some(receipt.raw[before_release..].iter().flatten().any(|event| event == &up));
                     }
                     let rows = clipboard_probe_trace(trace, start, &stage, &receipt, doc);
                     assert!(receipt.copies.is_empty() && receipt.requests.is_empty());
@@ -1085,7 +1091,10 @@ fn wide_clipboard_input_actual_ordered_canvas_focus_and_key_or_text() {
                             assert_eq!(doc.is_dirty(), intended_canvas);
                         }
                     }
-                    println!("CLIPBOARD_ORDER_ACTUAL_VERIFIED stage={stage} prior={prior:?} target={target:?} focus={:?} input_delivered={input_delivered} actual_input_first={ordered:?} intended_canvas={intended_canvas} release_delivered={release_delivered:?} rows={rows:?}", receipt.focus.last().copied().flatten());
+                    println!(
+                        "CLIPBOARD_ORDER_ACTUAL_VERIFIED stage={stage} prior={prior:?} target={target:?} focus={:?} input_delivered={input_delivered} actual_input_first={ordered:?} intended_canvas={intended_canvas} release_delivered={release_delivered:?} rows={rows:?}",
+                        receipt.focus.last().copied().flatten()
+                    );
                 });
             }
         }
@@ -1099,37 +1108,44 @@ fn wide_clipboard_input_actual_ordered_canvas_focus_and_key_or_text() {
         let clipboard = clipboard_probe_node(ctx, &tree, "Copy", page, clip).0;
         let canvas = tree.nodes.iter().find(|(_, n)| n.label() == Some("Document canvas")).unwrap_or_else(|| panic!("actual Canvas")).0;
         let mut held = ClipboardProbeReceipt::default();
-        font_probe_focus(ctx,doc,menu,time,canvas);
+        font_probe_focus(ctx, doc, menu, time, canvas);
         let start = status_input_trace(trace).len();
         let down = status_input_key(egui::Key::ArrowLeft, true, egui::Modifiers::NONE);
         let up = status_input_key(egui::Key::ArrowLeft, false, egui::Modifiers::NONE);
-        let _ = clipboard_probe_frame(ctx,doc,menu,time,1920.,vec![down.clone()],&mut held);
-        let _ = clipboard_probe_drain(ctx,doc,menu,time,1920.,&mut held);
-        let _ = clipboard_probe_frame(ctx,doc,menu,time,1920.,vec![dux1a_at(clipboard,Action::Focus)],&mut held);
-        let tree = dux1a_tree(clipboard_probe_drain(ctx,doc,menu,time,1920.,&mut held));
-        assert_eq!(tree.focus,clipboard);
-        let _ = clipboard_probe_frame(ctx,doc,menu,time,1920.,vec![up.clone()],&mut held);
-        let _ = clipboard_probe_drain(ctx,doc,menu,time,1920.,&mut held);
-        assert!(held.raw.iter().flatten().any(|e|e==&down));
-        assert!(held.raw.iter().flatten().any(|e|e==&up));
-        let rows=clipboard_probe_trace(trace,start,"actual-separated-Canvas-held-matching-up",&held,doc);
-        assert_eq!(rows,["key|key_input||||||1026".to_owned(),"key|key_up||||||1026".to_owned()]);
-        assert!(held.copies.is_empty()&&held.requests.is_empty());
+        let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![down.clone()], &mut held);
+        let _ = clipboard_probe_drain(ctx, doc, menu, time, 1920., &mut held);
+        let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![dux1a_at(clipboard, Action::Focus)], &mut held);
+        let tree = dux1a_tree(clipboard_probe_drain(ctx, doc, menu, time, 1920., &mut held));
+        assert_eq!(tree.focus, clipboard);
+        let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![up.clone()], &mut held);
+        let _ = clipboard_probe_drain(ctx, doc, menu, time, 1920., &mut held);
+        assert!(held.raw.iter().flatten().any(|e| e == &down));
+        assert!(held.raw.iter().flatten().any(|e| e == &up));
+        let rows = clipboard_probe_trace(trace, start, "actual-separated-Canvas-held-matching-up", &held, doc);
+        assert_eq!(rows, ["key|key_input||||||1026".to_owned(), "key|key_up||||||1026".to_owned()]);
+        assert!(held.copies.is_empty() && held.requests.is_empty());
         for (target, is_canvas) in [(clipboard, false), (canvas, true)] {
-            font_probe_focus(ctx,doc,menu,time,target);
+            font_probe_focus(ctx, doc, menu, time, target);
             let marker = "separated actual focus text";
             let input = egui::Event::Text(marker.into());
-            let mut receipt=ClipboardProbeReceipt::default();
-            let start=status_input_trace(trace).len();
-            let _=clipboard_probe_frame(ctx,doc,menu,time,1920.,vec![input.clone()],&mut receipt);
-            let tree=dux1a_tree(clipboard_probe_drain(ctx,doc,menu,time,1920.,&mut receipt));
-            assert_eq!(tree.focus,target);
-            assert!(receipt.raw.iter().flatten().any(|e|e==&input));
-            let rows=clipboard_probe_trace(trace,start,if is_canvas {"actual-separated-Canvas-Text"} else {"actual-separated-Clipboard-Text"},&receipt,doc);
-            let expected=if is_canvas {vec![format!("ext_text_input|input||||{marker}||"),"ext_text_input|end||||||".to_owned()]} else {Vec::new()};
-            assert_eq!(rows,expected);
-            assert!(receipt.copies.is_empty()&&receipt.requests.is_empty());
-            assert_eq!(doc.is_dirty(),is_canvas);
+            let mut receipt = ClipboardProbeReceipt::default();
+            let start = status_input_trace(trace).len();
+            let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![input.clone()], &mut receipt);
+            let tree = dux1a_tree(clipboard_probe_drain(ctx, doc, menu, time, 1920., &mut receipt));
+            assert_eq!(tree.focus, target);
+            assert!(receipt.raw.iter().flatten().any(|e| e == &input));
+            let rows = clipboard_probe_trace(
+                trace,
+                start,
+                if is_canvas { "actual-separated-Canvas-Text" } else { "actual-separated-Clipboard-Text" },
+                &receipt,
+                doc,
+            );
+            let expected =
+                if is_canvas { vec![format!("ext_text_input|input||||{marker}||"), "ext_text_input|end||||||".to_owned()] } else { Vec::new() };
+            assert_eq!(rows, expected);
+            assert!(receipt.copies.is_empty() && receipt.requests.is_empty());
+            assert_eq!(doc.is_dirty(), is_canvas);
         }
     });
 }
