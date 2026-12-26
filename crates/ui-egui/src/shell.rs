@@ -1484,7 +1484,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                 if command_search_blocked {
                     small.disable();
                 }
-                let icon = IconButton::new(icons::spec(UiIcon::Search)).label(i18n::t("Search")).size(ControlSize::Sm).show(&mut small);
+                let icon = IconButton::new(icons::spec(UiIcon::Search)).label(i18n::t("Search")).size(ControlSize::Md).show(&mut small);
                 Some((icon.clicked(), office::tip(icon.response, !command_search_blocked, search_tooltip)))
             } else {
                 None
