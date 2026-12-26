@@ -1199,7 +1199,16 @@ fn document_modal_open(document: &DocumentWindow) -> bool {
 
 fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) -> Option<DocAction> {
     let owned_popup = adaptive_ribbon_popup_open(document, ui.ctx());
-    document.ribbon_navigation_input = owned_popup;
+    let pager_had_focus = ui
+        .ctx()
+        .data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document)))
+        .is_some_and(|page| page.nav.into_iter().flatten().any(|id| ui.memory(|memory| memory.has_focus(id) || memory.had_focus_last_frame(id))));
+    let navigation_key = |key: egui::Key| matches!(key, egui::Key::Enter | egui::Key::Space | egui::Key::Tab | egui::Key::Escape);
+    let navigation_key_event =
+        ui.input(|input| input.events.iter().any(|event| matches!(event, egui::Event::Key { key, .. } if navigation_key(*key))));
+    document.ribbon_navigation_input = owned_popup || pager_had_focus || (document.ribbon_keyboard_capture && navigation_key_event);
+    document.ribbon_keyboard_capture = document.ribbon_navigation_input
+        && ui.input(|input| [egui::Key::Enter, egui::Key::Space, egui::Key::Tab, egui::Key::Escape].into_iter().any(|key| input.key_down(key)));
     document.ribbon_pointer_input = owned_popup || document.ribbon_pointer_capture;
     document.ribbon_pointer_capture = document.ribbon_pointer_input && ui.input(|input| input.pointer.any_down());
     let tokens = theme::tokens(ui);
@@ -1213,15 +1222,18 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
             }
             ui.ctx().send_viewport_cmd_to(document.viewport_id, egui::ViewportCommand::CancelClose);
         } else {
+            retire_ribbon_page(document, ui.ctx());
             return Some(DocAction::Close);
         }
     }
 
     if document.text_fallback {
+        retire_ribbon_page(document, ui.ctx());
         return show_text_fallback(document, ui, menu);
     }
 
     if let Some(page) = document.backstage {
+        retire_ribbon_page(document, ui.ctx());
         let action = show_backstage(document, page, ui, menu);
         run_autosave_if_due(document, ui);
         let close = show_overlays(document, ui);
@@ -1616,7 +1628,11 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     if show_ribbon {
         let saved_spacing = ui.spacing().item_spacing;
         ui.spacing_mut().item_spacing.y = 0.0;
-        let retiring = tab_request.is_some_and(|tab| tab != active_tab) || document_modal_open(document);
+        let retiring = tab_request.is_some_and(|tab| tab != active_tab)
+            || modal_overlay_open(document)
+            || document.command_search_open
+            || backstage_request.is_some()
+            || ribbon_display_change.is_some();
         if let Some(mode) = render_ribbon(document, ui, active_tab, &mut toolbar, ribbon_display, retiring) {
             ribbon_display_change = Some(mode);
         }
@@ -1739,11 +1755,13 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         ui.ctx().request_repaint();
     }
     if let Some(page) = backstage_request {
+        retire_ribbon_page(document, ui.ctx());
         document.open_backstage(page);
         ui.ctx().request_repaint();
         return None;
     }
     if document.backstage.is_some() {
+        retire_ribbon_page(document, ui.ctx());
         ui.ctx().request_repaint();
         return None;
     }
@@ -5151,6 +5169,9 @@ fn render_ribbon(
                             nav[index] = Some(response.id);
                             if response.has_focus() || response.clicked() {
                                 document.ribbon_navigation_input = true;
+                                document.ribbon_keyboard_capture |= ui.input(|input| {
+                                    [egui::Key::Enter, egui::Key::Space, egui::Key::Tab, egui::Key::Escape].into_iter().any(|key| input.key_down(key))
+                                });
                             }
                             if response.is_pointer_button_down_on() {
                                 document.ribbon_pointer_input = true;
@@ -7977,6 +7998,175 @@ mod tests {
         crate::theme::install(&ctx);
         ctx.enable_accesskit();
         ctx
+    }
+
+    fn dux1b_leaf_nodes(tree: &egui::accesskit::TreeUpdate) -> Vec<(egui::accesskit::NodeId, String, egui::Rect)> {
+        tree.nodes
+            .iter()
+            .filter_map(|(id, node)| {
+                let b = node.bounds()?;
+                let name = node.label().or(node.value())?.to_owned();
+                let rect = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+                let is_leaf = matches!(node.role(), egui::accesskit::Role::Button | egui::accesskit::Role::ComboBox);
+                (is_leaf
+                    && rect.top() >= theme::size::TOP_BAR + theme::size::TAB_BAR - 2.0
+                    && rect.top() < theme::size::TOP_BAR + theme::size::TAB_BAR + theme::size::RIBBON - 2.0
+                    && ![i18n::t("Previous ribbon groups"), i18n::t("More ribbon groups"), i18n::t("Ribbon Display Options")]
+                        .contains(&name.as_str()))
+                .then_some((*id, name, rect))
+            })
+            .collect()
+    }
+
+    fn dux1b_named_node(tree: &egui::accesskit::TreeUpdate, name: &str) -> Option<(egui::accesskit::NodeId, egui::Rect)> {
+        tree.nodes.iter().find_map(|(id, node)| {
+            let b = node.bounds()?;
+            (node.role() == egui::accesskit::Role::Button && node.label() == Some(i18n::t(name)))
+                .then(|| (*id, egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))))
+        })
+    }
+
+    fn dux1b_settled_tree(
+        ctx: &egui::Context,
+        document: &mut DocumentWindow,
+        menu: &WindowMenu,
+        width: f32,
+        time: &mut f64,
+    ) -> egui::accesskit::TreeUpdate {
+        for _ in 0..2 {
+            let _ = dux1a_frame(ctx, document, menu, width, time, vec![]);
+        }
+        dux1a_tree(dux1a_frame(ctx, document, menu, width, time, vec![]))
+    }
+
+    #[test]
+    fn dux1b_packing_keeps_whole_groups_in_order_and_wide_path() {
+        assert_eq!(RibbonTab::ALL.iter().map(|t| ribbon_entries(*t).len()).sum::<usize>(), 24);
+        assert_eq!(ribbon_pages(&[110.0, 195.0, 250.0, 85.0], 3.0, 700.0, 48.0), vec![0..4]);
+        assert_eq!(ribbon_pages(&[110.0, 195.0, 250.0, 85.0], 3.0, 400.0, 48.0), vec![0..2, 2..4]);
+        assert_eq!(ribbon_pages(&[541.0, 25.0], 3.0, 600.0, 48.0), vec![0..2]);
+        assert_eq!(ribbon_pages(&[541.0, 250.0], 3.0, 600.0, 48.0), vec![0..1, 1..2]);
+        for width in [300.0, 640.0, 900.0, 1100.0, 1366.0, 1920.0, 2560.0] {
+            let widths = [175.0, 300.0, 340.0, 541.0, 98.0, 65.0, 75.0, 90.0, 70.0];
+            let pages = ribbon_pages(&widths, 3.0, width, 50.0);
+            assert_eq!(pages.iter().flat_map(|r| r.clone()).collect::<Vec<_>>(), (0..widths.len()).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn dux1b_each_existing_leaf_reachable_at_all_supported_widths() {
+        let dir = TestDir::new("dux1b-matrix");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("ribbon.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let document = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        for language in ["en", "vi"] {
+            assert!(i18n::set_language(language));
+            for (theme_name, scale) in [("white", 1.0), ("black", 1.0), ("white", 1.25), ("black", 1.25)] {
+                let ctx = dux1a_context();
+                theme::apply_preference(&ctx, Some(theme_name), false);
+                ctx.set_pixels_per_point(scale);
+                let mut time = 0.0;
+                for tab in RibbonTab::ALL {
+                    document.active_tab = tab;
+                    retire_ribbon_page(document, &ctx);
+                    let wide = dux1b_settled_tree(&ctx, document, &menu, 3200.0, &mut time);
+                    let mut expected = dux1b_leaf_nodes(&wide).into_iter().map(|(_, label, _)| label).collect::<Vec<_>>();
+                    expected.sort();
+                    let wide_page = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).unwrap();
+                    assert!(!wide_page.adaptive, "no fully fitting wide ribbon for {language}/{theme_name}/{tab:?}");
+                    assert!(!expected.is_empty(), "no actual ribbon leaf {tab:?}");
+                    for width in [640.0, 900.0, 1100.0, 1366.0, 1920.0] {
+                        retire_ribbon_page(document, &ctx);
+                        let mut actual = Vec::new();
+                        let mut groups = Vec::new();
+                        for _ in 0..ribbon_entries(tab).len() {
+                            let tree = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
+                            let page = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).unwrap();
+                            let nav = dux1b_named_node(&tree, "More ribbon groups");
+                            let nodes = dux1b_leaf_nodes(&tree);
+                            for (_, label, bounds) in &nodes {
+                                assert!(
+                                    bounds.left() >= 0.0 && bounds.right() <= width + 0.5,
+                                    "clipped ribbon leaf {label} {bounds:?} at {language}/{theme_name}/{tab:?}/{width}/{scale}, page {:?}",
+                                    page.range
+                                );
+                                if let Some((_, nav)) = nav {
+                                    assert!(bounds.right() <= nav.left() + 0.5, "group overlaps pager: {label} {bounds:?} vs {nav:?}");
+                                }
+                            }
+                            actual.extend(nodes.into_iter().map(|(_, label, _)| label));
+                            groups.extend(page.range.clone());
+                            if page.range.end == ribbon_entries(tab).len() {
+                                break;
+                            }
+                            let (next, _) = nav.unwrap_or_else(|| panic!("missing labelled More page {tab:?}/{width}"));
+                            let _ = dux1a_frame(&ctx, document, &menu, width, &mut time, vec![dux1a_at(next, egui::accesskit::Action::Click)]);
+                        }
+                        actual.sort();
+                        assert_eq!(
+                            groups,
+                            (0..ribbon_entries(tab).len()).collect::<Vec<_>>(),
+                            "group reach {language}/{theme_name}/{scale}/{tab:?}/{width}"
+                        );
+                        assert_eq!(actual, expected, "leaf reach {language}/{theme_name}/{scale}/{tab:?}/{width}");
+                    }
+                }
+            }
+        }
+        assert!(!document.is_dirty(), "navigation must not edit document");
+        assert_eq!(std::fs::read(source).unwrap(), source_bytes());
+        assert!(i18n::set_language("en"));
+    }
+
+    #[test]
+    fn dux1b_navigation_retires_old_leaf_and_does_not_type() {
+        let dir = TestDir::new("dux1b-action");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("ribbon.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let document = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.0;
+        let width = 640.0;
+        let tree = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
+        let (next, next_rect) = dux1b_named_node(&tree, "More ribbon groups").unwrap();
+        let first = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).unwrap();
+        assert!(first.adaptive);
+        let pos = next_rect.center();
+        let pointer = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let _ = dux1a_frame(&ctx, document, &menu, width, &mut time, vec![egui::Event::PointerMoved(pos), pointer(true)]);
+        let _ = dux1a_frame(&ctx, document, &menu, width, &mut time, vec![pointer(false)]);
+        let tree = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
+        let current = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).unwrap();
+        assert!(current.range.start > first.range.start);
+        let (previous, _) = dux1b_named_node(&tree, "Previous ribbon groups").unwrap();
+        let _ = dux1a_frame(&ctx, document, &menu, width, &mut time, vec![dux1a_at(previous, egui::accesskit::Action::Focus)]);
+        let _ = dux1a_frame(
+            &ctx,
+            document,
+            &menu,
+            width,
+            &mut time,
+            vec![dux1a_key(egui::Key::Space, egui::Modifiers::NONE), egui::Event::Text(" ".to_owned())],
+        );
+        let tree = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
+        let current = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).unwrap();
+        assert_eq!(current.range.start, first.range.start);
+        assert!(!document.is_dirty(), "pager Space leaked into canvas");
+        let (new_next, _) = dux1b_named_node(&tree, "More ribbon groups").unwrap();
+        assert_ne!(new_next, next, "retired page identity reused");
+        let _ = dux1a_frame(&ctx, document, &menu, width, &mut time, vec![dux1a_at(next, egui::accesskit::Action::Click)]);
+        let _ = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
+        let current = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).unwrap();
+        assert_eq!(current.range.start, first.range.start, "stale AT page click accepted");
+        let _ = dux1a_frame(&ctx, document, &menu, 3200.0, &mut time, vec![dux1a_at(new_next, egui::accesskit::Action::Click)]);
+        let wide = dux1b_settled_tree(&ctx, document, &menu, 3200.0, &mut time);
+        assert!(dux1b_named_node(&wide, "More ribbon groups").is_none());
+        assert_eq!(std::fs::read(source).unwrap(), source_bytes());
     }
 
     #[test]

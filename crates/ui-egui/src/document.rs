@@ -669,6 +669,7 @@ pub(crate) struct DocumentWindow {
     pub(crate) ribbon_collapsed: bool,
     /// This frame’s ribbon navigation owns keyboard input, not the document canvas.
     pub(crate) ribbon_navigation_input: bool,
+    pub(crate) ribbon_keyboard_capture: bool,
     /// Scope the adaptive ribbon's pointer gestures through release, including a closed popup.
     pub(crate) ribbon_pointer_input: bool,
     pub(crate) ribbon_pointer_capture: bool,
@@ -806,6 +807,7 @@ impl DocumentWindow {
             options_error: None,
             ribbon_collapsed: false,
             ribbon_navigation_input: false,
+            ribbon_keyboard_capture: false,
             ribbon_pointer_input: false,
             ribbon_pointer_capture: false,
             ribbon_reveal: false,
