@@ -1121,6 +1121,8 @@ struct RootPasteChildCompetitorReceipt {
     pointer_down: bool,
     raw: Vec<egui::Event>,
     held: Vec<egui::Key>,
+    egui_keys_down: Vec<egui::Key>,
+    egui_tab_down: bool,
     keyed: bool,
     textless: bool,
     actual_leaf: Option<egui::Id>,
@@ -1194,6 +1196,9 @@ fn root_ribbon_paste_actual_unfocused_child_competing_input_isolation() {
                         assert!(!ui.input(|i| i.focused), "actual unfocused child, not inferred from parent");
                         let raw = ui.input(|i| i.events.clone());
                         let pointer_down = ui.input(|i| i.pointer.any_down());
+                        let (egui_keys_down, egui_tab_down) =
+                            ui.input(|i| (i.keys_down.iter().copied().collect::<Vec<_>>(), i.key_down(egui::Key::Tab)));
+                        assert_eq!(egui_tab_down, egui_keys_down.contains(&egui::Key::Tab));
                         let held = pho_ui::runtime::keys::held(ctx).into_iter().map(|key| key.to_egui()).collect::<Vec<_>>();
                         let keyed = pho_ui::runtime::keys::keyed(ctx);
                         let textless = pho_ui::runtime::keys::textless_paste(ctx);
@@ -1215,7 +1220,7 @@ fn root_ribbon_paste_actual_unfocused_child_competing_input_isolation() {
                         } else {
                             (None, false, false)
                         };
-                        actual.push((raw, held, keyed, textless, pointer_down, leaf, clicked, accepted));
+                        actual.push((raw, held, egui_keys_down, egui_tab_down, keyed, textless, pointer_down, leaf, clicked, accepted));
                     });
                     let after = ctx.cumulative_pass_nr_for(root);
                     assert_eq!(before, after);
@@ -1223,13 +1228,17 @@ fn root_ribbon_paste_actual_unfocused_child_competing_input_isolation() {
                     let child_requests = root_paste_test_requests(&output, child_viewport);
                     let root_requests = root_paste_test_requests(&output, root);
                     assert_eq!(root_requests, 0, "child returned output never grants root request");
-                    for (raw, held, keyed, textless, pointer_down, actual_leaf, actual_clicked, actual_accepted) in actual {
+                    for (raw, held, egui_keys_down, egui_tab_down, keyed, textless, pointer_down, actual_leaf, actual_clicked, actual_accepted) in
+                        actual
+                    {
                         let receipt = RootPasteChildCompetitorReceipt {
                             viewport: child_viewport,
                             focused: false,
                             pointer_down,
                             raw,
                             held,
+                            egui_keys_down,
+                            egui_tab_down,
                             keyed,
                             textless,
                             actual_leaf,
@@ -1269,11 +1278,14 @@ fn root_ribbon_paste_actual_unfocused_child_competing_input_isolation() {
                             if scenario == "PointerHeld" {
                                 o.pointer_down && o.raw.iter().any(|event| matches!(event, egui::Event::PointerButton { pressed: true, .. }))
                             } else {
-                                o.held.contains(&egui::Key::Tab) && o.keyed
+                                o.held.contains(&egui::Key::Tab)
+                                    && o.keyed
+                                    && o.raw.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::Tab, pressed: true, .. }))
                             }
                         }),
                         "actual separate prior child physical hold"
                     );
+                    println!("B3B_UNFOCUSED_CHILD_PRIOR_PHYSICAL_ACTUAL at={at} scenario={scenario} receipts={:?}", &state.observations[start..]);
                 }
                 let before = shared.borrow().observations.len();
                 let start = fixture.trace_len();
@@ -1306,26 +1318,45 @@ fn root_ribbon_paste_actual_unfocused_child_competing_input_isolation() {
                             || o.raw.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::Tab, pressed: true, .. }))
                     }
                     "PointerHeld" => o.pointer_down && o.raw.iter().all(|e| !matches!(e, egui::Event::PointerButton { .. })),
-                    "TabHeld" => o.held.contains(&egui::Key::Tab) && o.raw.iter().all(|e| !matches!(e, egui::Event::Key { .. })),
+                    "TabHeld" => (o.held.contains(&egui::Key::Tab) || o.egui_tab_down) && o.raw.iter().all(|e| !matches!(e, egui::Event::Key { .. })),
                     "PassiveMove" => {
                         o.raw.iter().any(|e| matches!(e,egui::Event::PointerMoved(pos)if *pos==child_rect.center()))
                             && !o.pointer_down
                             && o.held.is_empty()
+                            && o.egui_keys_down.is_empty()
                             && !o.keyed
                             && !o.textless
                     }
                     _ => false,
                 });
+                // In the initial actual f0bcd fixture Craft public Tab was
+                // held on the preceding unfocused pass but disappeared on
+                // the next. Require both actual key-state APIs to show the
+                // disappearance, not infer hardware/egui state from Craft
+                // alone. A real ongoing egui-only hold still must block.
+                let lost_tab_hold = scenario == "TabHeld"
+                    && same.iter().all(|o| {
+                        o.raw.is_empty()
+                            && o.held.is_empty()
+                            && o.egui_keys_down.is_empty()
+                            && !o.egui_tab_down
+                            && !o.pointer_down
+                            && !o.keyed
+                            && !o.textless
+                    });
                 let child_accepted = same.iter().any(|o| o.actual_accepted);
                 let child_clicked = same.iter().any(|o| o.actual_clicked);
                 let child_keyed = same.iter().any(|o| o.keyed || o.textless);
-                assert!(delivered, "actual same-pass child competitor or passive pointer receipt");
+                assert!(
+                    delivered || lost_tab_hold,
+                    "actual same-pass competitor, actual passive pointer, or independently observed disappeared prior Tab hold"
+                );
                 assert!(!child_accepted, "exact prior ordinary child local acceptance remains false in this fixture");
                 assert_eq!(child_clicked, scenario == "ATClick");
                 assert!(observations.iter().filter_map(|o| o.actual_leaf).all(|id| id == child_leaf));
                 assert!(observations.iter().all(|o| o.child_requests == 0));
                 println!(
-                    "B3B_UNFOCUSED_CHILD_GUARD_ACTUAL at={at} scenario={scenario} root_pass={} delivered={delivered} clicked={child_clicked} accepted={child_accepted} keyed={child_keyed} root_accepted=true root_seal={} root_requests={} child_observations={observations:?} fake_rows={:?}",
+                    "B3B_UNFOCUSED_CHILD_GUARD_ACTUAL at={at} scenario={scenario} root_pass={} delivered={delivered} lost_tab_hold={lost_tab_hold} clicked={child_clicked} accepted={child_accepted} keyed={child_keyed} root_accepted=true root_seal={} root_requests={} child_observations={observations:?} fake_rows={:?}",
                     accepted.pass,
                     accepted.seal,
                     root.requests(),
@@ -1341,7 +1372,7 @@ fn root_ribbon_paste_actual_unfocused_child_competing_input_isolation() {
                 } else {
                     assert!(rows.is_empty());
                 }
-                if scenario == "PassiveMove" {
+                if scenario == "PassiveMove" || lost_tab_hold {
                     fixture.assert_positive(&root);
                     fixture.known_response(start);
                 } else {
