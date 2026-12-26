@@ -145,6 +145,8 @@ pub(crate) fn auto_save_pill(ui: &mut Ui, tokens: theme::Tokens, enabled: bool) 
 /// Wide, fixed-slot command Search in the title row. Paint and interact with the same rectangle.
 pub(crate) fn search_box(ui: &mut Ui, tokens: theme::Tokens, label: &str, tooltip: &str, enabled: bool) -> egui::Response {
     let rect = ui.max_rect();
+    // Retain the field's parent geometry even though its exact paint and child layout are explicit.
+    ui.expand_to_include_rect(rect);
     ui.painter().rect(rect, theme::radius::TITLE_SEARCH, tokens.sunken, egui::Stroke::new(1.0, tokens.title_search_border), egui::StrokeKind::Inside);
     let mut contents = ui.new_child(
         egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(theme::spacing::MD - 1.0, 0.0))).layout(Layout::left_to_right(Align::Center)),
