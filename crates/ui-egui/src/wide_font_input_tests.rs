@@ -153,8 +153,7 @@ fn font_probe_delivery(
     menu: &WindowMenu,
     time: &mut f64,
     width: f32,
-    target: egui::accesskit::NodeId,
-    action: egui::accesskit::Action,
+    (target, action): (egui::accesskit::NodeId, egui::accesskit::Action),
     events: Vec<egui::Event>,
 ) -> Vec<(bool, bool)> {
     *time += 0.045;
@@ -205,8 +204,7 @@ fn wide_font_input_pointer_and_at_picker_choices() {
                         menu,
                         time,
                         1920.,
-                        combo.accesskit_id(),
-                        Action::Click,
+                        (combo.accesskit_id(), Action::Click),
                         vec![dux1a_at(combo.accesskit_id(), Action::Click)],
                     );
                 }
@@ -220,7 +218,7 @@ fn wide_font_input_pointer_and_at_picker_choices() {
                 if pointer {
                     status_input_click(ctx, doc, menu, 1920., time, pos);
                 } else {
-                    let _ = font_probe_delivery(ctx, doc, menu, time, 1920., target, Action::Click, vec![dux1a_at(target, Action::Click)]);
+                    let _ = font_probe_delivery(ctx, doc, menu, time, 1920., (target, Action::Click), vec![dux1a_at(target, Action::Click)]);
                 }
                 let _ = wide_para_snapshot(ctx, doc, menu, time);
                 let rows = font_probe_trace(trace, before, &format!("{picker:?}-{}-choice", if pointer { "pointer" } else { "AT" }));
@@ -297,8 +295,7 @@ fn wide_font_input_escape_stale_actual_option_and_clickaway() {
                 menu,
                 time,
                 1920.,
-                target,
-                Action::Click,
+                (target, Action::Click),
                 vec![dux1a_at(target, Action::Click), status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)],
             );
             assert!(receipt.contains(&(true, true)), "actual same-pass Escape and stale choice both delivered");
@@ -351,7 +348,7 @@ fn wide_font_input_direct_and_disabled_leaves() {
             let rows = font_probe_trace(trace, before, &format!("{label}-disabled-pointer"));
             assert_eq!(rows.iter().filter(|r| r.starts_with("command|")).count(), 0);
             let before = status_input_trace(trace).len();
-            let _ = font_probe_delivery(ctx, doc, menu, time, 1920., id, Action::Click, vec![dux1a_at(id, Action::Click)]);
+            let _ = font_probe_delivery(ctx, doc, menu, time, 1920., (id, Action::Click), vec![dux1a_at(id, Action::Click)]);
             let _ = wide_para_snapshot(ctx, doc, menu, time);
             let rows = font_probe_trace(trace, before, &format!("{label}-disabled-AT"));
             assert_eq!(rows.iter().filter(|r| r.starts_with("command|")).count(), 0);
@@ -377,7 +374,7 @@ fn wide_font_input_launcher_shortcuts_and_modal() {
         assert!(!doc.font_dialog, "actual Font modal Escape");
         let _ = font_probe_trace(trace, before, "Font-launcher-Escape");
         let before = status_input_trace(trace).len();
-        let _ = font_probe_delivery(ctx, doc, menu, time, 1920., launcher, Action::Click, vec![dux1a_at(launcher, Action::Click)]);
+        let _ = font_probe_delivery(ctx, doc, menu, time, 1920., (launcher, Action::Click), vec![dux1a_at(launcher, Action::Click)]);
         let _ = dux1b_settled_tree(ctx, doc, menu, 1920., time);
         assert!(doc.font_dialog, "actual AT launcher opens Font dialog");
         let _ = font_probe_trace(trace, before, "Font-launcher-AT-open");
@@ -511,7 +508,7 @@ fn wide_font_input_cross_routes_and_genuine_canvas_controls() {
         println!("FONT_CROSS paragraph_after={:?} popup_open={}", doc.format.alignment, egui::ComboBox::is_open(ctx, combo));
         let (right, _, _) = font_probe_node(&tree, "Right");
         let before = status_input_trace(trace).len();
-        let _ = font_probe_delivery(ctx, doc, menu, time, 1920., right, Action::Click, vec![dux1a_at(right, Action::Click)]);
+        let _ = font_probe_delivery(ctx, doc, menu, time, 1920., (right, Action::Click), vec![dux1a_at(right, Action::Click)]);
         let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
         let rows = font_probe_trace(trace, before, "current-Paragraph-Right-positive");
         assert_eq!(wide_para_command_count(&rows, Alignment::Right.command()), 1);
@@ -534,7 +531,7 @@ fn wide_font_input_cross_routes_and_genuine_canvas_controls() {
         let (plus, _) = status_input_node(&tree, Role::Button, "Zoom in", &status_input_surface(ctx, doc));
         let zoom = doc.zoom;
         let before = status_input_trace(trace).len();
-        let _ = font_probe_delivery(ctx, doc, menu, time, 1920., plus, Action::Click, vec![dux1a_at(plus, Action::Click)]);
+        let _ = font_probe_delivery(ctx, doc, menu, time, 1920., (plus, Action::Click), vec![dux1a_at(plus, Action::Click)]);
         let _ = wide_para_snapshot(ctx, doc, menu, time);
         let _ = font_probe_trace(trace, before, "genuine-current-status-Zoom-in-positive");
         assert!((doc.zoom - (zoom + 0.1)).abs() < 0.001);
@@ -552,7 +549,7 @@ fn wide_font_input_resize_stale_old_picker_and_focus() {
         let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
         let (option, _, _) = wide_para_popup_node(ctx, combo, &tree, "STIXGeneral");
         let before = status_input_trace(trace).len();
-        let _ = font_probe_delivery(ctx, doc, menu, time, 640., option, Action::Click, vec![dux1a_at(option, Action::Click)]);
+        let _ = font_probe_delivery(ctx, doc, menu, time, 640., (option, Action::Click), vec![dux1a_at(option, Action::Click)]);
         let _ = dux1b_settled_tree(ctx, doc, menu, 640., time);
         let route = ctx.data(|d| d.get_temp::<RibbonPage>(ribbon_page_id(doc))).unwrap_or_else(|| panic!("actual compact route"));
         assert!(route.adaptive, "actual collapsed layout");
@@ -582,7 +579,7 @@ fn wide_font_input_resize_stale_old_picker_and_focus() {
         assert_eq!(compact.focus, canvas.0, "actual compact canvas focus before stale wide reentry");
         println!("FONT_RESIZE prior_actual_canvas={:?} visible={visible:?}", canvas.0);
         let before = status_input_trace(trace).len();
-        let _ = font_probe_delivery(ctx, doc, menu, time, 1920., bold, Action::Focus, vec![dux1a_at(bold, Action::Focus)]);
+        let _ = font_probe_delivery(ctx, doc, menu, time, 1920., (bold, Action::Focus), vec![dux1a_at(bold, Action::Focus)]);
         let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
         let _ = font_probe_trace(trace, before, "Font-old-Bold-AT-focus-first-wide-reentry");
         let actual_canvas =
@@ -670,7 +667,7 @@ fn wide_font_input_native_and_craft_held_activation_across_resize() {
             if leaf {
                 let (italic, _, _) = font_probe_node(&tree, "Italic");
                 let before = status_input_trace(trace).len();
-                let _ = font_probe_delivery(ctx, doc, menu, time, 1920., italic, Action::Click, vec![dux1a_at(italic, Action::Click)]);
+                let _ = font_probe_delivery(ctx, doc, menu, time, 1920., (italic, Action::Click), vec![dux1a_at(italic, Action::Click)]);
                 let _ = wide_para_snapshot(ctx, doc, menu, time);
                 let rows = font_probe_trace(trace, before, "Font-fresh-Italic-after-held-release");
                 assert_eq!(wide_para_command_count(&rows, ".uno:Italic"), 1);
@@ -685,7 +682,7 @@ fn wide_font_input_native_and_craft_held_activation_across_resize() {
                 let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
                 let (choice, _, _) = wide_para_popup_node(ctx, fresh, &tree, "STIXGeneral");
                 let before = status_input_trace(trace).len();
-                let _ = font_probe_delivery(ctx, doc, menu, time, 1920., choice, Action::Click, vec![dux1a_at(choice, Action::Click)]);
+                let _ = font_probe_delivery(ctx, doc, menu, time, 1920., (choice, Action::Click), vec![dux1a_at(choice, Action::Click)]);
                 let _ = wide_para_snapshot(ctx, doc, menu, time);
                 let rows = font_probe_trace(trace, before, "Font-fresh-picker-choice-after-held-release");
                 assert_eq!(wide_para_command_count(&rows, ".uno:CharFontName"), 1);
@@ -724,7 +721,7 @@ fn wide_font_input_genuine_canvas_enter_space_release_after_font_focus() {
             let (target, _, _) = font_probe_node(&tree, label);
             font_probe_focus(ctx, doc, menu, time, target);
             let before = status_input_trace(trace).len();
-            let _ = font_probe_delivery(ctx, doc, menu, time, 1920., target, Action::Click, vec![dux1a_at(target, Action::Click)]);
+            let _ = font_probe_delivery(ctx, doc, menu, time, 1920., (target, Action::Click), vec![dux1a_at(target, Action::Click)]);
             let _ = wide_para_snapshot(ctx, doc, menu, time);
             let rows = font_probe_trace(trace, before, &format!("actual-current-Font-AT-with-canvas-held-{key:?}"));
             assert_eq!(wide_para_command_count(&rows, command), 1);
@@ -814,7 +811,7 @@ fn wide_font_input_competing_picker_and_reopen_discard() {
         let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
         let (red, _, _) = wide_para_popup_node(ctx, color, &tree, "Red");
         let before = status_input_trace(trace).len();
-        let _ = font_probe_delivery(ctx, doc, menu, time, 1920., red, Action::Click, vec![dux1a_at(red, Action::Click)]);
+        let _ = font_probe_delivery(ctx, doc, menu, time, 1920., (red, Action::Click), vec![dux1a_at(red, Action::Click)]);
         let _ = wide_para_snapshot(ctx, doc, menu, time);
         let rows = font_probe_trace(trace, before, "Font-fresh-settled-different-picker-positive");
         assert_eq!(wide_para_command_count(&rows, ".uno:FontColor"), 1);
@@ -909,7 +906,7 @@ fn wide_font_input_abandoned_pointer_and_competing_fresh_canvas() {
         let route = current_font_route(ctx, doc);
         assert!(route.buttons[0] && !route.fence_buttons[0], "raw tombstone survives, actual abandoned hold no permanent UI disable");
         let (italic, _, _) = font_probe_node(&tree, "Italic");
-        let _ = font_probe_delivery(ctx, doc, menu, time, 1920., italic, Action::Click, vec![dux1a_at(italic, Action::Click)]);
+        let _ = font_probe_delivery(ctx, doc, menu, time, 1920., (italic, Action::Click), vec![dux1a_at(italic, Action::Click)]);
         let _ = wide_para_snapshot(ctx, doc, menu, time);
         let rows = font_probe_trace(trace, before.len(), "Font-fresh-AT-after-abandoned-old-hold");
         assert_eq!(wide_para_command_count(&rows, ".uno:Italic"), 1);
@@ -1144,7 +1141,7 @@ fn wide_font_input_abandoned_native_and_craft_key() {
             }
             let (italic, _, _) = font_probe_node(&tree, "Italic");
             let before = status_input_trace(trace).len();
-            let _ = font_probe_delivery(ctx, doc, menu, time, 1920., italic, Action::Click, vec![dux1a_at(italic, Action::Click)]);
+            let _ = font_probe_delivery(ctx, doc, menu, time, 1920., (italic, Action::Click), vec![dux1a_at(italic, Action::Click)]);
             let _ = wide_para_snapshot(ctx, doc, menu, time);
             let rows = font_probe_trace(trace, before, "Font-fresh-AT-after-abandoned-key");
             assert_eq!(wide_para_command_count(&rows, ".uno:Italic"), 1);
@@ -1232,7 +1229,7 @@ fn wide_font_input_competing_fresh_other_at_during_matching_release() {
             println!("FONT_COMPETING_CURRENT_AT paragraph={paragraph} observations={observations:?} actual_focus={:?}", tree.focus);
             let (italic, _, _) = font_probe_node(&tree, "Italic");
             let before = status_input_trace(trace).len();
-            let _ = font_probe_delivery(ctx, doc, menu, time, 1920., italic, Action::Click, vec![dux1a_at(italic, Action::Click)]);
+            let _ = font_probe_delivery(ctx, doc, menu, time, 1920., (italic, Action::Click), vec![dux1a_at(italic, Action::Click)]);
             let _ = wide_para_snapshot(ctx, doc, menu, time);
             let rows = font_probe_trace(trace, before, "Font-fresh-after-competing-AT");
             assert_eq!(wide_para_command_count(&rows, ".uno:Italic"), 1);

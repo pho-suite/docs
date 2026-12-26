@@ -3044,7 +3044,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
             || document.command_search_open
             || backstage_request.is_some()
             || ribbon_display_change.is_some();
-        if let Some(mode) = render_ribbon(document, ui, active_tab, &mut toolbar, ribbon_display, retiring, &mut wide_paragraph, &mut wide_font) {
+        if let Some(mode) = render_ribbon(document, ui, active_tab, &mut toolbar, ribbon_display, retiring, (&mut wide_paragraph, &mut wide_font)) {
             ribbon_display_change = Some(mode);
         }
         ui.spacing_mut().item_spacing = saved_spacing;
@@ -6822,8 +6822,7 @@ fn render_ribbon(
     action: &mut Option<ToolbarAction>,
     display: RibbonDisplay,
     retiring: bool,
-    wide_paragraph: &mut WideParagraphInputFrame,
-    wide_font: &mut WideFontInputFrame,
+    (wide_paragraph, wide_font): (&mut WideParagraphInputFrame, &mut WideFontInputFrame),
 ) -> Option<RibbonDisplay> {
     let tokens = theme::tokens(ui);
     let entries = ribbon_entries(tab);
