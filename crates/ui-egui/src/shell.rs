@@ -1198,7 +1198,10 @@ fn document_modal_open(document: &DocumentWindow) -> bool {
 }
 
 fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) -> Option<DocAction> {
-    document.ribbon_navigation_input = false;
+    let owned_popup = adaptive_ribbon_popup_open(document, ui.ctx());
+    document.ribbon_navigation_input = owned_popup;
+    document.ribbon_pointer_input = owned_popup || document.ribbon_pointer_capture;
+    document.ribbon_pointer_capture = document.ribbon_pointer_input && ui.input(|input| input.pointer.any_down());
     let tokens = theme::tokens(ui);
     office::resize_zones(ui.ctx(), Some(document.viewport_id), "doc", office::has_integrated_frame(ui.ctx()));
     ui.painter().rect_filled(ui.max_rect(), 0.0, tokens.workspace);
@@ -1528,7 +1531,8 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     // Ribbon tab row: reference tab order plus local-equivalent truthful chips and display-options menu.
     let pointer_over_top =
         ui.ctx().pointer_hover_pos().is_some_and(|p| p.y <= theme::size::TOP_BAR + theme::size::TAB_BAR + theme::size::RIBBON + 8.0);
-    let show_ribbon = !compact_chrome && ribbon_visible(ribbon_display, document.ribbon_collapsed, pointer_over_top, document.ribbon_reveal);
+    let show_ribbon =
+        !compact_chrome && ribbon_visible(ribbon_display, document.ribbon_collapsed, pointer_over_top || owned_popup, document.ribbon_reveal);
     if !compact_chrome && ribbon_display == RibbonDisplay::AutoHide && !show_ribbon {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
     }
@@ -4952,7 +4956,10 @@ struct RibbonPage {
     tab: RibbonTab,
     anchor: usize,
     range: std::ops::Range<usize>,
+    visible: bool,
+    adaptive: bool,
     row: f32,
+    scale: f32,
     language: String,
     epoch: u64,
     nav: [Option<egui::Id>; 2],
@@ -4989,11 +4996,29 @@ fn dismiss_ribbon_combos(ctx: &egui::Context, ids: &[egui::Id]) -> bool {
     was_open
 }
 
+fn adaptive_ribbon_popup_open(document: &DocumentWindow, ctx: &egui::Context) -> bool {
+    ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document)))
+        .is_some_and(|page| page.visible && page.adaptive && page.combos.iter().any(|id| egui::ComboBox::is_open(ctx, *id)))
+}
+
 fn retire_ribbon_page(document: &mut DocumentWindow, ctx: &egui::Context) {
-    if let Some(page) = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))) {
+    if let Some(mut page) = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document)))
+        && page.visible
+    {
         document.ribbon_navigation_input |= dismiss_ribbon_combos(ctx, &page.combos);
+        for id in page.nav.into_iter().flatten() {
+            if ctx.memory(|memory| memory.has_focus(id)) {
+                document.ribbon_navigation_input = true;
+                ctx.memory_mut(|memory| memory.surrender_focus(id));
+            }
+        }
+        page.visible = false;
+        page.anchor = 0;
+        page.epoch = page.epoch.wrapping_add(1);
+        page.combos.clear();
+        page.nav = [None; 2];
         ctx.data_mut(|data| {
-            data.remove::<RibbonPage>(ribbon_page_id(document));
+            data.insert_temp(ribbon_page_id(document), page);
             data.remove::<Vec<egui::Id>>(ribbon_combo_id(document));
         });
     }
@@ -5031,7 +5056,7 @@ fn render_ribbon(
             let pages = ribbon_pages(&measured.groups, measured.separator, row, pager_width);
             let adaptive = pages.len() > 1 || measured.groups.iter().any(|w| *w > row);
             let previous = ui.ctx().data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document)));
-            let anchor = previous.as_ref().filter(|p| p.tab == tab).map_or(0, |p| p.anchor);
+            let anchor = previous.as_ref().filter(|p| p.tab == tab && p.visible).map_or(0, |p| p.anchor);
             let page_index = pages.iter().position(|r| r.contains(&anchor)).unwrap_or(0);
             let range = pages[page_index].clone();
             let changed = previous
@@ -5040,7 +5065,13 @@ fn render_ribbon(
             let epoch = if changed { previous.as_ref().map_or(1, |p| p.epoch.wrapping_add(1)) } else { previous.as_ref().map_or(0, |p| p.epoch) };
             let old_nav_focus = previous.as_ref().and_then(|p| p.nav.iter().position(|id| id.is_some_and(|id| ui.memory(|m| m.has_focus(id)))));
             if changed && let Some(p) = &previous {
-                document.ribbon_navigation_input |= old_nav_focus.is_some() || dismiss_ribbon_combos(ui.ctx(), &p.combos);
+                let closed_popup = dismiss_ribbon_combos(ui.ctx(), &p.combos);
+                document.ribbon_navigation_input |= old_nav_focus.is_some() || closed_popup;
+                if !adaptive || retiring {
+                    for id in p.nav.into_iter().flatten() {
+                        ui.memory_mut(|memory| memory.surrender_focus(id));
+                    }
+                }
             }
             ui.ctx().data_mut(|data| data.remove::<Vec<egui::Id>>(ribbon_combo_id(document)));
             let mut ribbon_action = None;
@@ -5071,7 +5102,7 @@ fn render_ribbon(
                     // Only an unusually oversized single group gets an explicit, visible scrollbar.
                     // At supported minimum widths, the complete group must fit without scrolling.
                     let oversized = range.len() == 1 && measured.groups[range.start] > content_width;
-                    let draw_groups = |ui: &mut Ui| {
+                    let mut draw_groups = |ui: &mut Ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
                             for (i, entry) in entries[range.clone()].iter().copied().enumerate() {
@@ -5097,6 +5128,15 @@ fn render_ribbon(
                 ui.allocate_ui_with_layout(egui::vec2(pager_width, content_height), Layout::top_down(Align::Center), |ui| {
                     ui.push_id(("ribbon-pager", &document.session_id, tab as u8, epoch), |ui| {
                         let mut navigation = None;
+                        let focus_target = old_nav_focus.map(|index| {
+                            if index == 0 && page_index == 0 {
+                                1
+                            } else if index == 1 && page_index + 1 == pages.len() {
+                                0
+                            } else {
+                                index
+                            }
+                        });
                         for (index, (label, name, enabled)) in
                             [("Previous", "Previous ribbon groups", page_index > 0), ("Next", "More ribbon groups", page_index + 1 < pages.len())]
                                 .into_iter()
@@ -5112,10 +5152,14 @@ fn render_ribbon(
                             if response.has_focus() || response.clicked() {
                                 document.ribbon_navigation_input = true;
                             }
+                            if response.is_pointer_button_down_on() {
+                                document.ribbon_pointer_input = true;
+                                document.ribbon_pointer_capture = true;
+                            }
                             if response.clicked() && enabled && !retiring && navigation.is_none() {
                                 navigation = Some(index);
                             }
-                            if changed && old_nav_focus == Some(index) && enabled {
+                            if changed && focus_target == Some(index) && enabled && !retiring {
                                 response.request_focus();
                             }
                             response.on_hover_text(i18n::t(name));
@@ -5132,6 +5176,11 @@ fn render_ribbon(
                 chosen = ribbon_display_menu(ui, tokens, display);
             });
             let combos = ui.ctx().data(|data| data.get_temp::<Vec<egui::Id>>(ribbon_combo_id(document))).unwrap_or_default();
+            if adaptive && combos.iter().any(|id| egui::ComboBox::is_open(ui.ctx(), *id)) {
+                document.ribbon_navigation_input = true;
+                document.ribbon_pointer_input = true;
+                document.ribbon_pointer_capture = ui.input(|input| input.pointer.any_down());
+            }
             if next_anchor != range.start || retiring || chosen.is_some() {
                 document.ribbon_navigation_input |= dismiss_ribbon_combos(ui.ctx(), &combos);
             } else if !changed && ribbon_action.is_some() {
@@ -5142,7 +5191,19 @@ fn render_ribbon(
             ui.ctx().data_mut(|data| {
                 data.insert_temp(
                     ribbon_page_id(document),
-                    RibbonPage { tab, anchor: next_anchor, range, row, language: measured.key.language.clone(), epoch, nav, combos },
+                    RibbonPage {
+                        tab,
+                        anchor: next_anchor,
+                        range,
+                        visible: !retiring,
+                        adaptive,
+                        row,
+                        scale: measured.key.pixels_per_point,
+                        language: measured.key.language.clone(),
+                        epoch,
+                        nav,
+                        combos,
+                    },
                 )
             });
         });
@@ -5758,7 +5819,8 @@ fn pointer_in_mini_toolbar(pos: egui::Pos2, mini_toolbar: Option<egui::Rect>) ->
 
 fn process_canvas_input(document: &mut DocumentWindow, ui: &mut Ui, rect: egui::Rect, blocked_pointer_rect: Option<egui::Rect>) -> Option<DocAction> {
     let read_only = document.read_only_view;
-    let canvas_pressed = ui.input(|input| input.pointer.any_pressed() && input.pointer.interact_pos().is_some_and(|pos| rect.contains(pos)));
+    let canvas_pressed = !document.ribbon_pointer_input
+        && ui.input(|input| input.pointer.any_pressed() && input.pointer.interact_pos().is_some_and(|pos| rect.contains(pos)));
     if canvas_pressed {
         document.ribbon_reveal = false;
     }
@@ -5774,7 +5836,7 @@ fn process_canvas_input(document: &mut DocumentWindow, ui: &mut Ui, rect: egui::
     }
 
     for event in events {
-        if find_owns_canvas_event(document, &event) {
+        if find_owns_canvas_event(document, &event) || (document.ribbon_pointer_input && matches!(&event, egui::Event::PointerButton { .. })) {
             continue;
         }
         if let egui::Event::PointerButton { pos, .. } = &event
@@ -5834,7 +5896,8 @@ fn process_canvas_input(document: &mut DocumentWindow, ui: &mut Ui, rect: egui::
             return None;
         }
     }
-    if ui.input(|input| input.pointer.primary_down())
+    if !document.ribbon_pointer_input
+        && ui.input(|input| input.pointer.primary_down())
         && let Some(pos) = ui.input(|input| input.pointer.interact_pos())
         && rect.contains(pos)
         && !pointer_in_mini_toolbar(pos, blocked_pointer_rect)
