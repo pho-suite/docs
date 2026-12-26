@@ -51,6 +51,9 @@ struct WideClipboardRoute {
     abandoned_keys: Vec<egui::Key>,
     // Public Craft-held activation is a separate UI receipt, never a raw key.
     craft_seen: Vec<egui::Key>,
+    // Only the root accepted keyboard Paste's actual Canvas focus transfer
+    // can seed these input-only matching release tombstones.
+    root_paste_keys: Vec<RootPasteHeldKey>,
     craft_activation: Vec<egui::Key>,
     craft_fence: Vec<egui::Key>,
     find_open: bool,
@@ -457,7 +460,9 @@ impl WideClipboardInputFrame {
         let mut keyboard = !ordered_canvas_prefix && (self.keyboard_before || focus.is_some() || self.stale_focus_rejected);
         let mut key_tips = self.key_tips_before;
         let mut flags = Vec::with_capacity(events.len());
-        for event in events {
+        let mut root_paste_held = RootPasteHeldPass::default();
+        for (index, event) in events.iter().enumerate() {
+            let root_owned = root_paste_held.owns(&mut self.route.root_paste_keys, ctx, &self.craft_held, event, &events[index + 1..]);
             let owned = match event {
                 egui::Event::PointerButton { pos, button, pressed, .. } => {
                     let capture = &mut self.route.buttons[*button as usize];
@@ -511,8 +516,9 @@ impl WideClipboardInputFrame {
                 }
                 _ => false,
             };
-            flags.push(owned);
+            flags.push(owned || root_owned);
         }
+        RootPasteHeldPass::finish(&mut self.route.root_paste_keys, ctx, &self.craft_held);
         let primary_owned = self.route.buttons[egui::PointerButton::Primary as usize];
         if let Some(s) = &mut current {
             s.focus = focus;

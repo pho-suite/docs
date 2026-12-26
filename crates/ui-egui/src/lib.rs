@@ -123,6 +123,7 @@ impl PhoDocsApp {
             None => i18n::use_system_language(),
         }
         install_runtime(&cc.egui_ctx, decision, i18n::language());
+        cc.egui_ctx.add_plugin(shell::RootRibbonPasteBoundary);
         icons::install();
         theme::install(&cc.egui_ctx);
         theme::apply_preference(&cc.egui_ctx, saved.theme.as_deref(), saved.never_change_page_color);
