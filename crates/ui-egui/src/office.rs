@@ -142,22 +142,18 @@ pub(crate) fn auto_save_pill(ui: &mut Ui, tokens: theme::Tokens, enabled: bool) 
     clicked
 }
 
-/// Centered rounded command-search box in the title row.
-pub(crate) fn search_box(ui: &mut Ui, tokens: theme::Tokens, width: f32, label: &str, tooltip: &str, enabled: bool) -> egui::Response {
-    let width = width.clamp(150.0, 370.0);
-    let frame = egui::Frame::new()
-        .fill(tokens.sunken)
-        .stroke(egui::Stroke::new(1.0, tokens.border))
-        .corner_radius(theme::radius::LG + 6.0)
-        .inner_margin(egui::Margin::symmetric(theme::spacing::MD as i8, theme::spacing::XS as i8));
-    let shown = frame.show(ui, |ui| {
-        ui.set_width(width - 2.0 * theme::spacing::MD);
-        ui.horizontal_centered(|ui| {
-            let _ = Icon::new(crate::icons::spec(UiIcon::Search)).show(ui);
-            ui.label(RichText::new(label).size(theme::font::LABEL).color(tokens.text_secondary));
-        });
-    });
-    let rect = shown.response.rect;
+/// Wide, fixed-slot command Search in the title row. Paint and interact with the same rectangle.
+pub(crate) fn search_box(ui: &mut Ui, tokens: theme::Tokens, label: &str, tooltip: &str, enabled: bool) -> egui::Response {
+    let rect = ui.max_rect();
+    // Retain the field's parent geometry even though its exact paint and child layout are explicit.
+    ui.expand_to_include_rect(rect);
+    ui.painter().rect(rect, theme::radius::TITLE_SEARCH, tokens.sunken, egui::Stroke::new(1.0, tokens.title_search_border), egui::StrokeKind::Inside);
+    let mut contents = ui.new_child(
+        egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(theme::spacing::MD - 1.0, 0.0))).layout(Layout::left_to_right(Align::Center)),
+    );
+    contents.spacing_mut().item_spacing.x = theme::spacing::MD;
+    let _ = Icon::new(crate::icons::spec(UiIcon::Search)).show(&mut contents);
+    contents.label(RichText::new(label).size(theme::font::LABEL).color(tokens.text_secondary));
     let sense = if enabled { egui::Sense::click() } else { egui::Sense::click_and_drag() };
     let response = ui.interact(rect, ui.make_persistent_id("pho-docs-top-search"), sense);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label.to_owned()));
@@ -1026,6 +1022,45 @@ mod tests {
 
     fn commands(output: &egui::FullOutput) -> Vec<ViewportCommand> {
         output.viewport_output.get(&ViewportId::ROOT).map(|viewport| viewport.commands.clone()).unwrap_or_default()
+    }
+
+    #[test]
+    fn dux1c_search_parent_and_named_leaf_have_actual_slot_geometry() {
+        let ctx = egui::Context::default();
+        crate::install_runtime(&ctx, crate::decide_frame(), "en");
+        crate::icons::install();
+        crate::theme::install(&ctx);
+        ctx.enable_accesskit();
+        let rect = Rect::from_min_max(egui::pos2(784.0, 8.0), egui::pos2(1152.0, 39.0));
+        let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1920.0, 640.0))), ..Default::default() };
+        let mut ids = None;
+        let mut output = ctx.run_ui(input, |ui| {
+            let mut field = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(Layout::left_to_right(Align::Center)));
+            field.set_clip_rect(rect.intersect(ui.clip_rect()));
+            let parent = field.unique_id();
+            let response = search_box(&mut field, theme::Tokens::from_theme(theme::ThemeChoice::White, true, false), "Search", "Search", true);
+            assert_eq!(response.rect, rect);
+            ids = Some((parent, response.id));
+        });
+        let (parent, leaf) = ids.unwrap_or_else(|| panic!("actual field"));
+        let hit = ctx.widget_rect_last_pass(leaf).unwrap_or_else(|| panic!("actual leaf"));
+        assert_eq!(hit.parent_id, parent);
+        assert_eq!(hit.rect, rect);
+        assert_eq!(hit.interact_rect, rect);
+        let tree = output.platform_output.accesskit_update.take().unwrap_or_else(|| panic!("accessibility tree"));
+        let node = tree.nodes.iter().find(|(id, _)| *id == leaf.accesskit_id()).unwrap_or_else(|| panic!("named leaf"));
+        assert_eq!(node.1.role(), egui::accesskit::Role::Button);
+        assert_eq!(node.1.label(), Some("Search"));
+        let bounds = node.1.bounds().unwrap_or_else(|| panic!("leaf bounds"));
+        assert_eq!([bounds.x0, bounds.y0, bounds.x1, bounds.y1], [784.0, 8.0, 1152.0, 39.0]);
+        let generic = tree.nodes.iter().find(|(id, _)| *id == parent.accesskit_id()).unwrap_or_else(|| panic!("actual container"));
+        assert!(generic.1.children().contains(&leaf.accesskit_id()));
+        assert_eq!(
+            ctx.widget_rect_last_pass(parent).unwrap_or_else(|| panic!("actual parent widget")).rect,
+            rect,
+            "field must retain its parent geometry"
+        );
+        output.textures_delta.clear();
     }
 
     #[test]

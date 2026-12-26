@@ -1153,18 +1153,25 @@ struct TitlebarRegions {
 
 /// Titlebar split: hidden/shrunk centered search, a non-clipped left region and a right region wide enough for
 /// profile/caption buttons and any macOS lights inset.
-fn titlebar_regions(rect: egui::Rect, has_captions: bool, right_inset: f32) -> TitlebarRegions {
+fn titlebar_regions(rect: egui::Rect, has_captions: bool, right_inset: f32, has_colorful_accent: bool) -> TitlebarRegions {
     let show_search = rect.width() >= 1600.0;
-    let search_width = (rect.width() * 0.195).clamp(190.0, 370.0);
-    let search = if show_search {
-        egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.center().y), egui::vec2(search_width, 28.0))
+    // Preserve the legacy centered budget for neighbouring QAT, title and dirty state.
+    let reserved_search_width = (rect.width() * 0.195).clamp(190.0, 370.0);
+    let mut search = if show_search {
+        let height = 31.0;
+        let bottom = rect.bottom() - if has_colorful_accent { 3.0 } else { 0.0 };
+        let center_y = (rect.center().y + 3.5).min(bottom - height / 2.0);
+        egui::Rect::from_center_size(egui::pos2(rect.center().x + 8.0, center_y), egui::vec2(reserved_search_width - 2.0, height))
     } else {
         egui::Rect::NOTHING
     };
     let gap = theme::spacing::SM;
     let right_width = (if has_captions { 290.0 } else { 220.0 } + right_inset).min(rect.width() * 0.42);
     let right = egui::Rect::from_min_max(egui::pos2((rect.right() - right_width).max(rect.left()), rect.top()), rect.max);
-    let left_end = if show_search { search.left() - gap } else { right.left() - gap };
+    if show_search {
+        search.max.x = search.right().min(right.left() - gap);
+    }
+    let left_end = if show_search { rect.center().x - reserved_search_width / 2.0 - gap } else { right.left() - gap };
     let left = egui::Rect::from_min_max(rect.min, egui::pos2(left_end.max(rect.left()), rect.bottom()));
     TitlebarRegions { show_search, search, left, right }
 }
@@ -1322,7 +1329,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
             let (left_inset, right_inset) = office::titlebar_insets(ui.ctx());
             let maximized = ui.input(|input| input.viewport().maximized.unwrap_or(false));
             let TitlebarRegions { show_search, search: search_rect, left: left_rect, right: right_rect } =
-                titlebar_regions(rect, captions.is_some(), right_inset);
+                titlebar_regions(rect, captions.is_some(), right_inset, tokens.ribbon_accent.a() > 0);
             let mut left_ui = ui.new_child(egui::UiBuilder::new().max_rect(left_rect).layout(Layout::left_to_right(Align::Center)));
             left_ui.spacing_mut().item_spacing.x = 6.0;
             if let Some((caps, plan)) = &captions
@@ -1442,8 +1449,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                 if command_search_blocked {
                     search_ui.disable();
                 }
-                let response =
-                    office::search_box(&mut search_ui, tokens, search_rect.width(), i18n::t("Search"), search_tooltip, !command_search_blocked);
+                let response = office::search_box(&mut search_ui, tokens, i18n::t("Search"), search_tooltip, !command_search_blocked);
                 Some((response.clicked(), response))
             } else {
                 None
@@ -8154,6 +8160,203 @@ mod tests {
         dux1a_tree(dux1b_frame(ctx, document, menu, width, time, vec![]))
     }
 
+    fn dux1c_scaled_search_frame(
+        ctx: &egui::Context,
+        document: &mut DocumentWindow,
+        menu: &WindowMenu,
+        width: f32,
+        scale: f32,
+        time: &mut f64,
+        events: Vec<egui::Event>,
+    ) -> egui::FullOutput {
+        *time += 0.045;
+        let mut input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 640.0))),
+            time: Some(*time),
+            events,
+            ..Default::default()
+        };
+        input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap_or_else(|| panic!("root viewport")).native_pixels_per_point = Some(scale);
+        let mut output = ctx.run_ui(input, |ui| {
+            let _ = show_document(document, ui, menu);
+        });
+        assert_eq!(output.pixels_per_point, scale, "actual DPI");
+        output.textures_delta.clear();
+        output
+    }
+
+    #[test]
+    fn dux1c_wide_search_actual_paint_hit_and_neighbours_at_real_dpi() {
+        let dir = TestDir::new("dux1c-search-geometry");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("A very long synthetic Vietnamese title with preserved status.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        for custom in [false, true] {
+            if custom {
+                let mut prefs = doc.prefs.lock().unwrap_or_else(|e| e.into_inner());
+                for spec in crate::commands::COMMAND_SPECS {
+                    let _ = prefs.add_qat(spec.id);
+                }
+                assert_eq!(prefs.qat.len(), 12);
+                drop(prefs);
+                doc.send_key(KeyEventKind::KeyInput, 0x0503, true, 0).unwrap_or_else(|e| panic!("{e}"));
+                assert!(doc.is_dirty());
+            }
+            let qat = doc.qat_commands();
+            for language in ["en", "vi"] {
+                assert!(i18n::set_language(language));
+                for theme_name in ["white", "black", "colorful"] {
+                    let choice = theme::ThemeChoice::from_preference(Some(theme_name));
+                    let tokens = theme::Tokens::from_theme(choice, true, false);
+                    let edge = if theme_name == "black" { 0x75 } else { 0xD6 };
+                    assert_eq!(tokens.title_search_border.to_array(), [edge, edge, edge, 0xFF]);
+                    let fill = if theme_name == "black" { 0x1F } else { 0xFA };
+                    assert_eq!(tokens.sunken.to_array(), [fill, fill, fill, 0xFF]);
+                    for scale in [1.0, 1.25] {
+                        let ctx = dux1a_context();
+                        theme::apply_preference(&ctx, Some(theme_name), true);
+                        let mut time = 0.0;
+                        let mut wide_id = None;
+                        for width in [640.0, 900.0, 1100.0, 1366.0, 1615.0, 1616.0, 1920.0, 3200.0] {
+                            let _ = dux1c_scaled_search_frame(&ctx, doc, &menu, width, scale, &mut time, vec![]);
+                            let output = dux1c_scaled_search_frame(&ctx, doc, &menu, width, scale, &mut time, vec![]);
+                            let painted = output
+                                .shapes
+                                .iter()
+                                .filter_map(|shape| match &shape.shape {
+                                    egui::Shape::Rect(r)
+                                        if r.fill == tokens.sunken
+                                            && r.stroke == egui::Stroke::new(1.0, tokens.title_search_border)
+                                            && r.corner_radius == egui::CornerRadius::same(3)
+                                            && r.stroke_kind == egui::StrokeKind::Inside =>
+                                    {
+                                        Some(r.rect)
+                                    }
+                                    _ => None,
+                                })
+                                .collect::<Vec<_>>();
+                            let tree = dux1a_tree(output);
+                            let actual = dux1a_search_node(&tree);
+                            if width >= 1616.0 {
+                                let (id, hit) = actual.unwrap_or_else(|| panic!("missing wide Search {width}/{language}/{theme_name}/{scale}"));
+                                // The panel's separator consumes part of its nominal 40pt height.
+                                // Compare against the actual registered titlebar, not the nominal band.
+                                let bar = ctx
+                                    .interactive_rects_last_pass()
+                                    .into_iter()
+                                    .find(|r| r.width() >= width - 16.5 && r.height() >= 37.0 && r.top() <= 0.5 && r.bottom() <= 40.5)
+                                    .unwrap_or_else(|| panic!("actual titlebar region"));
+                                let expected = titlebar_regions(bar, true, 0.0, theme_name == "colorful").search;
+                                assert_eq!(hit, expected, "actual named hit {width}/{language}/{theme_name}/{scale}");
+                                assert_eq!(painted, vec![hit], "one painted field and identical hit");
+                                assert!(ctx.interactive_rects_last_pass().contains(&hit), "actual interactive rect");
+                                if let Some(old) = wide_id {
+                                    assert_eq!(id, old, "stable wide Search identity across widths");
+                                }
+                                wide_id = Some(id);
+                            } else {
+                                assert!(painted.is_empty(), "compact path acquired a wide field");
+                                if let Some((_, hit)) = actual {
+                                    assert!(hit.width() <= 28.5 && hit.width() >= 24.0);
+                                } else {
+                                    assert!(custom, "default QAT Search is missing at {width}/{language}");
+                                }
+                            }
+                            if let Some((search, r)) = actual {
+                                for (id, n) in &tree.nodes {
+                                    if *id == search {
+                                        continue;
+                                    }
+                                    let relevant = n.role() == egui::accesskit::Role::Button
+                                        || [Some(i18n::t("Saved")), Some(i18n::t("Modified")), Some(doc.name.as_str())].contains(&n.label());
+                                    if relevant
+                                        && let Some(b) = n.bounds()
+                                        && b.y0 < 40.0
+                                        && b.x1 > b.x0
+                                        && b.y1 > b.y0
+                                    {
+                                        let other =
+                                            egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+                                        assert!(!other.intersect(r).is_positive(), "Search overlaps {:?}: {other:?}/{r:?}", n.label());
+                                    }
+                                }
+                            }
+                            assert_eq!(doc.qat_commands(), qat);
+                            assert_eq!(doc.is_dirty(), custom);
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+        assert!(i18n::set_language("en"));
+    }
+
+    #[test]
+    fn dux1c_search_new_edge_clicks_and_stale_blank_drag_are_safe() {
+        let dir = TestDir::new("dux1c-search-edges");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("search-edge.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        let ctx = dux1a_context();
+        let mut time = 0.0;
+        let to = 1920.0;
+        let _ = dux1c_scaled_search_frame(&ctx, doc, &menu, to, 1.25, &mut time, vec![]);
+        let tree = dux1a_tree(dux1c_scaled_search_frame(&ctx, doc, &menu, to, 1.25, &mut time, vec![]));
+        let (_, target) = dux1a_search_node(&tree).unwrap_or_else(|| panic!("wide target"));
+        let legacy = egui::Rect::from_min_max(egui::pos2(775.0, 6.0), egui::pos2(1145.0, 34.0));
+        let wm = |output: &egui::FullOutput| {
+            output
+                .viewport_output
+                .values()
+                .flat_map(|v| &v.commands)
+                .any(|command| matches!(command, egui::ViewportCommand::StartDrag | egui::ViewportCommand::Maximized(_)))
+        };
+        for pos in [egui::pos2(target.right() - 1.5, target.center().y), egui::pos2(target.center().x, target.bottom() - 1.5)] {
+            assert!(target.contains(pos) && !legacy.contains(pos), "actual newly gained field hit");
+            let pointer =
+                |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            time += 1.0;
+            let _ = dux1c_scaled_search_frame(&ctx, doc, &menu, to, 1.25, &mut time, vec![]);
+            for events in [vec![egui::Event::PointerMoved(pos), pointer(pos, true)], vec![pointer(pos, false)]] {
+                assert!(!wm(&dux1c_scaled_search_frame(&ctx, doc, &menu, to, 1.25, &mut time, events)));
+            }
+            assert!(doc.command_search_open, "physical click on gained edge opens same Search");
+            doc.close_command_search();
+            time += 1.0;
+            let from = [1366.0, 1500.0, 1540.0, 1580.0, 1615.0]
+                .into_iter()
+                .find(|width| {
+                    for _ in 0..2 {
+                        let _ = dux1c_scaled_search_frame(&ctx, doc, &menu, *width, 1.25, &mut time, vec![]);
+                    }
+                    pos.x < *width - 8.0 && !ctx.interactive_rects_last_pass().iter().any(|r| r.width() < *width * 0.97 && r.contains(pos))
+                })
+                .unwrap_or_else(|| panic!("no real former blank drag zone for gained edge {pos:?}"));
+            let moved = pos + egui::vec2(22.0, 0.0);
+            let _ = dux1c_scaled_search_frame(&ctx, doc, &menu, from, 1.25, &mut time, vec![egui::Event::PointerMoved(pos), pointer(pos, true)]);
+            assert!(
+                wm(&dux1c_scaled_search_frame(&ctx, doc, &menu, from, 1.25, &mut time, vec![egui::Event::PointerMoved(moved)])),
+                "blank drag positive control"
+            );
+            let _ = dux1c_scaled_search_frame(&ctx, doc, &menu, from, 1.25, &mut time, vec![pointer(moved, false)]);
+            time += 1.0;
+            let _ = dux1c_scaled_search_frame(&ctx, doc, &menu, from, 1.25, &mut time, vec![egui::Event::PointerMoved(pos), pointer(pos, true)]);
+            assert!(
+                !wm(&dux1c_scaled_search_frame(&ctx, doc, &menu, to, 1.25, &mut time, vec![egui::Event::PointerMoved(moved)])),
+                "new field blocks stale title drag"
+            );
+            assert!(!wm(&dux1c_scaled_search_frame(&ctx, doc, &menu, to, 1.25, &mut time, vec![pointer(moved, false)])));
+            doc.close_command_search();
+        }
+        assert!(!doc.is_dirty());
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+    }
+
     #[test]
     fn dux1b_packing_keeps_whole_groups_in_order_and_wide_path() {
         assert_eq!(RibbonTab::ALL.iter().map(|t| ribbon_entries(*t).len()).sum::<usize>(), 24);
@@ -8710,7 +8913,7 @@ mod tests {
         let menu = ws.window_menu();
         let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
         let mut stale_cases = [false; 2];
-        for (from, to) in [(1100.0, 1920.0), (1920.0, 1100.0), (1920.0, 640.0)] {
+        for (from, to) in [(1100.0, 1920.0), (1920.0, 1100.0), (1920.0, 640.0), (1615.0, 1616.0), (1616.0, 1615.0)] {
             let ctx = dux1a_context();
             let mut time = 0.0;
             let mut render = |width, events| dux1a_frame(&ctx, doc, &menu, width, &mut time, events);
@@ -8795,6 +8998,12 @@ mod tests {
         let n = next.nodes.iter().find(|(id, _)| *id == next.focus).unwrap_or_else(|| panic!("no next focus node"));
         let b = n.1.bounds().unwrap_or_else(|| panic!("no next focus bounds"));
         assert!(b.y0 < 48.0 && b.x0 > sr.right() as f64, "wide Tab must reach right title controls, got {:?} {:?}", n.1.label(), b);
+        let _ = frame(
+            doc,
+            vec![egui::Event::Key { key: egui::Key::Tab, physical_key: None, pressed: false, repeat: false, modifiers: egui::Modifiers::NONE }],
+        );
+        let _ = frame(doc, vec![dux1a_key(egui::Key::Tab, egui::Modifiers::SHIFT)]);
+        assert_eq!(frame(doc, vec![]).focus, search, "wide Shift+Tab must return to Search");
         let _ = frame(doc, vec![dux1a_at(search, egui::accesskit::Action::Click)]);
         assert!(doc.command_search_open);
         doc.command_search_query = "Word Count".into();
@@ -8845,12 +9054,15 @@ mod tests {
         doc.send_key(KeyEventKind::KeyInput, 0x0503, true, 0).unwrap_or_else(|e| panic!("{e}"));
         assert!(doc.is_dirty());
         let qat = doc.qat_commands();
-        for width in [640., 900., 1100., 1366.] {
+        for width in [640., 900., 1100., 1366., 1615., 1616., 1920., 3200.] {
             let ctx = dux1a_context();
             let mut t = 0.;
             let _ = dux1a_frame(&ctx, doc, &menu, width, &mut t, vec![]);
             let tree = dux1a_tree(dux1a_frame(&ctx, doc, &menu, width, &mut t, vec![]));
             let measured = dux1a_search_node(&tree);
+            if width >= 1616.0 {
+                assert!(measured.is_some_and(|(_, r)| r.width() > 300.0), "wide Search must remain reachable");
+            }
             eprintln!("12-QAT VI {width}pt pointer Search={} Alt+Q exercised", measured.is_some());
             if let Some((search, r)) = measured {
                 for (id, n) in &tree.nodes {
@@ -8881,20 +9093,44 @@ mod tests {
 
     #[test]
     fn titlebar_regions_center_search_and_leave_room_at_1100() {
-        let small = titlebar_regions(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1100.0, 40.0)), true, 0.0);
+        let small = titlebar_regions(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1100.0, 40.0)), true, 0.0, false);
         assert!(!small.show_search);
         assert!(small.left.width() >= 700.0);
         assert!(small.left.right() < small.right.left());
-        let wide = titlebar_regions(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1920.0, 40.0)), true, 0.0);
+        let wide = titlebar_regions(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1920.0, 40.0)), true, 0.0, false);
         assert!(wide.show_search);
-        assert_eq!(wide.search.width(), 370.0);
-        assert!((wide.search.center().x - 960.0).abs() < 0.01);
+        assert_eq!(wide.search, egui::Rect::from_min_max(egui::pos2(784.0, 8.0), egui::pos2(1152.0, 39.0)));
+        assert_eq!(wide.left.right(), 767.0);
         assert!(wide.left.right() < wide.search.left());
         assert!(wide.search.right() < wide.right.left());
-        let mac = titlebar_regions(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1920.0, 40.0)), false, 24.0);
+        let mac = titlebar_regions(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1920.0, 40.0)), false, 24.0, false);
         assert!(mac.right.width() >= 244.0);
-        let left_only = titlebar_regions(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1200.0, 40.0)), false, 78.0);
+        let left_only = titlebar_regions(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1200.0, 40.0)), false, 78.0, false);
         assert!((left_only.right.width() - 298.0).abs() < 0.01);
+        for outer_width in [640.0, 900.0, 1100.0, 1366.0, 1615.0, 1616.0, 1920.0, 3200.0] {
+            let bar = egui::Rect::from_min_size(egui::pos2(8.0, 0.0), egui::vec2(outer_width - 16.0, 40.0));
+            for (captions, inset) in [(true, 0.0), (false, 0.0), (false, 24.0), (false, 78.0), (false, 2000.0)] {
+                for colorful in [false, true] {
+                    let regions = titlebar_regions(bar, captions, inset, colorful);
+                    assert_eq!(regions.show_search, outer_width >= 1616.0);
+                    let old_right = (if captions { 290.0 } else { 220.0 } + inset).min(bar.width() * 0.42);
+                    let old_left_end = if regions.show_search {
+                        bar.center().x - (bar.width() * 0.195).clamp(190.0, 370.0) / 2.0 - theme::spacing::SM
+                    } else {
+                        bar.right() - old_right - theme::spacing::SM
+                    };
+                    assert_eq!(regions.right.left(), bar.right() - old_right);
+                    assert_eq!(regions.left.right(), old_left_end);
+                    if regions.show_search {
+                        assert!(regions.search.width() >= 240.0 && bar.contains_rect(regions.search));
+                        assert!(regions.left.right() < regions.search.left() && regions.search.right() <= regions.right.left() - theme::spacing::SM);
+                        if colorful {
+                            assert!(regions.search.bottom() <= bar.bottom() - 3.0);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
