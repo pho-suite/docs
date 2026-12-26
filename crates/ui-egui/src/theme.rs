@@ -246,13 +246,8 @@ const BLACK: Tokens = Tokens {
 };
 
 /// Office Colorful: White surfaces with the primary accent band on ribbon/header.
-const COLORFUL: Tokens = Tokens {
-    ribbon_accent: rgb(0x0F6CBD),
-    ribbon: rgb(0xF2F8FD),
-    titlebar: rgb(0xF7F7F7),
-    status_separator: rgb(0xE0E0E0),
-    ..WHITE
-};
+const COLORFUL: Tokens =
+    Tokens { ribbon_accent: rgb(0x0F6CBD), ribbon: rgb(0xF2F8FD), titlebar: rgb(0xF7F7F7), status_separator: rgb(0xE0E0E0), ..WHITE };
 
 impl Tokens {
     pub(crate) fn from_theme(choice: ThemeChoice, never_change_page_color: bool, system_dark: bool) -> Self {
@@ -485,6 +480,23 @@ pub(crate) fn install(ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_geometry_separator_tokens_are_local_and_exact() {
+        for (choice, dark, edge, divider, status) in [
+            (ThemeChoice::White, false, [255, 255, 255, 255], [224, 224, 224, 255], [245, 245, 245, 255]),
+            (ThemeChoice::Black, true, [59, 58, 57, 255], [48, 48, 48, 255], [20, 20, 20, 255]),
+            (ThemeChoice::DarkGray, true, [64, 64, 64, 255], [64, 64, 64, 255], [43, 43, 43, 255]),
+            (ThemeChoice::Colorful, false, [224, 224, 224, 255], [224, 224, 224, 255], [245, 245, 245, 255]),
+            (ThemeChoice::System, false, [255, 255, 255, 255], [224, 224, 224, 255], [245, 245, 245, 255]),
+            (ThemeChoice::System, true, [59, 58, 57, 255], [48, 48, 48, 255], [20, 20, 20, 255]),
+        ] {
+            let tokens = Tokens::from_theme(choice, true, dark);
+            assert_eq!(tokens.status_separator.to_array(), edge);
+            assert_eq!(tokens.divider.to_array(), divider, "other separators unchanged");
+            assert_eq!(tokens.status.to_array(), status, "existing status fill unchanged");
+        }
+    }
 
     #[test]
     fn tokens_resolve_for_all_office_themes_and_page_recolor_option() {
