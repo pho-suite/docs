@@ -1627,9 +1627,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     if show_ribbon {
         let saved_spacing = ui.spacing().item_spacing;
         ui.spacing_mut().item_spacing.y = 0.0;
-        let switching_key_tip = document.key_tips && ui.input(|input| input.events.iter().any(|event| matches!(event,
-            egui::Event::Key { key: egui::Key::F | egui::Key::H | egui::Key::I | egui::Key::W | egui::Key::G | egui::Key::L | egui::Key::R | egui::Key::M | egui::Key::E | egui::Key::V | egui::Key::Y,
-             modifiers, pressed: true, .. } if modifiers.alt)));
+        let switching_key_tip = ui.input(|input| key_tip_transition_pending(document.key_tips, &input.events));
         let retiring = switching_key_tip
             || tab_request.is_some_and(|tab| tab != active_tab)
             || modal_overlay_open(document)
@@ -4376,8 +4374,7 @@ fn render_combo_control(document: &DocumentWindow, ui: &mut Ui, id: CommandId, a
     match id {
         CommandId::FontFamily => {
             let response = ui.add_enabled_ui(enabled, |ui| {
-                remember_ribbon_combo(document, ui.ctx(), ui.make_persistent_id(("pho-docs-font-family", &document.session_id)));
-                egui::ComboBox::from_id_salt(("pho-docs-font-family", &document.session_id))
+                let combo = egui::ComboBox::from_id_salt(("pho-docs-font-family", &document.session_id))
                     .width(width)
                     .selected_text(selected(document.format.font_name))
                     .show_ui(ui, |ui| {
@@ -4387,6 +4384,7 @@ fn render_combo_control(document: &DocumentWindow, ui: &mut Ui, id: CommandId, a
                             }
                         }
                     });
+                remember_ribbon_combo(document, ui.ctx(), combo.response.id);
             });
             let _ = office::tip(response.response, enabled, &tooltip);
         }
@@ -4411,19 +4409,16 @@ fn render_combo_control(document: &DocumentWindow, ui: &mut Ui, id: CommandId, a
                         swatch,
                     );
                     let salt = if is_color { "pho-docs-text-color" } else { "pho-docs-highlight" };
-                    remember_ribbon_combo(document, ui.ctx(), ui.make_persistent_id((salt, &document.session_id)));
-                    egui::ComboBox::from_id_salt((salt, &document.session_id))
-                        .width(18.0)
-                        .selected_text("")
-                        .show_ui(ui, |ui| {
-                            for &(label, value) in values {
-                                if ui.selectable_label(current == label, i18n::t(label)).clicked() {
-                                    *action =
-                                        Some(if is_color { ToolbarAction::FontColor(label, value) } else { ToolbarAction::Highlight(label, value) });
-                                }
+                    let combo = egui::ComboBox::from_id_salt((salt, &document.session_id)).width(18.0).selected_text("").show_ui(ui, |ui| {
+                        for &(label, value) in values {
+                            if ui.selectable_label(current == label, i18n::t(label)).clicked() {
+                                *action =
+                                    Some(if is_color { ToolbarAction::FontColor(label, value) } else { ToolbarAction::Highlight(label, value) });
                             }
-                        })
-                        .response
+                        }
+                    });
+                    remember_ribbon_combo(document, ui.ctx(), combo.response.id);
+                    combo.response
                 })
                 .inner
             });
@@ -4437,8 +4432,7 @@ fn render_combo_control(document: &DocumentWindow, ui: &mut Ui, id: CommandId, a
         }
         CommandId::ParagraphStyle => {
             let response = ui.add_enabled_ui(enabled, |ui| {
-                remember_ribbon_combo(document, ui.ctx(), ui.make_persistent_id(("pho-docs-style", &document.session_id)));
-                egui::ComboBox::from_id_salt(("pho-docs-style", &document.session_id))
+                let combo = egui::ComboBox::from_id_salt(("pho-docs-style", &document.session_id))
                     .width(width)
                     .selected_text(selected(document.format.style.label()))
                     .show_ui(ui, |ui| {
@@ -4448,13 +4442,13 @@ fn render_combo_control(document: &DocumentWindow, ui: &mut Ui, id: CommandId, a
                             }
                         }
                     });
+                remember_ribbon_combo(document, ui.ctx(), combo.response.id);
             });
             let _ = office::tip(response.response, enabled, &tooltip);
         }
         CommandId::LineSpacing => {
             let response = ui.add_enabled_ui(enabled, |ui| {
-                remember_ribbon_combo(document, ui.ctx(), ui.make_persistent_id(("pho-docs-line-spacing", &document.session_id)));
-                egui::ComboBox::from_id_salt(("pho-docs-line-spacing", &document.session_id))
+                let combo = egui::ComboBox::from_id_salt(("pho-docs-line-spacing", &document.session_id))
                     .width(width)
                     .selected_text(selected(document.format.line_spacing.label()))
                     .show_ui(ui, |ui| {
@@ -4464,6 +4458,7 @@ fn render_combo_control(document: &DocumentWindow, ui: &mut Ui, id: CommandId, a
                             }
                         }
                     });
+                remember_ribbon_combo(document, ui.ctx(), combo.response.id);
             });
             let _ = office::tip(response.response, enabled, &tooltip);
         }
@@ -4662,12 +4657,12 @@ fn render_font_size_combo(document: &DocumentWindow, ui: &mut Ui) {
     let tooltip = command_tooltip(CommandId::FontSize, state);
     let font_size = document.format.font_size;
     let shown = ui.add_enabled_ui(enabled, |ui| {
-        remember_ribbon_combo(document, ui.ctx(), ui.make_persistent_id(("pho-docs-font-size", &document.session_id)));
-        egui::ComboBox::from_id_salt(("pho-docs-font-size", &document.session_id))
+        let combo = egui::ComboBox::from_id_salt(("pho-docs-font-size", &document.session_id))
             .width(58.0)
             .selected_text(RichText::new(font_size_text(font_size)).size(theme::font::LABEL))
-            .show_ui(ui, |_ui| {})
-            .response
+            .show_ui(ui, |_ui| {});
+        remember_ribbon_combo(document, ui.ctx(), combo.response.id);
+        combo.response
     });
     shown.inner.widget_info(|| {
         let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, i18n::t("Font size"));
@@ -5993,20 +5988,48 @@ fn find_owns_canvas_event(document: &DocumentWindow, event: &egui::Event) -> boo
     }
 }
 
+enum KeyTipRoute {
+    File,
+    Tab(RibbonTab),
+}
+
+fn key_tip_route(key: egui::Key) -> Option<KeyTipRoute> {
+    Some(match key {
+        egui::Key::F => KeyTipRoute::File,
+        egui::Key::H => KeyTipRoute::Tab(RibbonTab::Home),
+        egui::Key::I => KeyTipRoute::Tab(RibbonTab::Insert),
+        egui::Key::W => KeyTipRoute::Tab(RibbonTab::Draw),
+        egui::Key::G => KeyTipRoute::Tab(RibbonTab::Design),
+        egui::Key::L => KeyTipRoute::Tab(RibbonTab::Layout),
+        egui::Key::R => KeyTipRoute::Tab(RibbonTab::References),
+        egui::Key::M => KeyTipRoute::Tab(RibbonTab::Mailings),
+        egui::Key::E => KeyTipRoute::Tab(RibbonTab::Review),
+        egui::Key::V => KeyTipRoute::Tab(RibbonTab::View),
+        egui::Key::Y => KeyTipRoute::Tab(RibbonTab::Help),
+        _ => return None,
+    })
+}
+
+fn key_tip_transition_pending(mut active: bool, events: &[egui::Event]) -> bool {
+    for event in events {
+        if let egui::Event::Key { key, pressed: true, modifiers, .. } = event {
+            if matches!(key, egui::Key::AltLeft | egui::Key::AltRight) {
+                active = !active;
+            } else if active && modifiers.alt && key_tip_route(*key).is_some() {
+                return true;
+            } else if active && *key == egui::Key::Escape {
+                active = false;
+            }
+        }
+    }
+    false
+}
+
 fn key_tip_action(document: &mut DocumentWindow, key: egui::Key) -> bool {
-    match key {
-        egui::Key::F => document.open_backstage(BackstagePage::Home),
-        egui::Key::H => document.active_tab = RibbonTab::Home,
-        egui::Key::I => document.active_tab = RibbonTab::Insert,
-        egui::Key::W => document.active_tab = RibbonTab::Draw,
-        egui::Key::G => document.active_tab = RibbonTab::Design,
-        egui::Key::L => document.active_tab = RibbonTab::Layout,
-        egui::Key::R => document.active_tab = RibbonTab::References,
-        egui::Key::M => document.active_tab = RibbonTab::Mailings,
-        egui::Key::E => document.active_tab = RibbonTab::Review,
-        egui::Key::V => document.active_tab = RibbonTab::View,
-        egui::Key::Y => document.active_tab = RibbonTab::Help,
-        _ => return false,
+    match key_tip_route(key) {
+        Some(KeyTipRoute::File) => document.open_backstage(BackstagePage::Home),
+        Some(KeyTipRoute::Tab(tab)) => document.active_tab = tab,
+        None => return false,
     }
     document.ribbon_reveal = true;
     true
@@ -8096,6 +8119,11 @@ mod tests {
             .collect()
     }
 
+    fn dux1b_leaf_signature(tree: &egui::accesskit::TreeUpdate, id: egui::accesskit::NodeId, label: String) -> (String, String, bool, bool) {
+        let node = tree.nodes.iter().find(|(node_id, _)| *node_id == id).map(|(_, node)| node).unwrap_or_else(|| panic!("leaf"));
+        (label, format!("{:?}", node.role()), node.is_disabled(), node.supports_action(egui::accesskit::Action::Click))
+    }
+
     fn dux1b_named_node(tree: &egui::accesskit::TreeUpdate, name: &'static str) -> Option<(egui::accesskit::NodeId, egui::Rect)> {
         tree.nodes.iter().find_map(|(id, node)| {
             let b = node.bounds()?;
@@ -8150,7 +8178,8 @@ mod tests {
                     document.active_tab = tab;
                     retire_ribbon_page(document, &ctx);
                     let wide = dux1b_settled_tree(&ctx, document, &menu, 3200.0, &mut time);
-                    let mut expected = dux1b_leaf_nodes(&wide).into_iter().map(|(_, label, _)| label).collect::<Vec<_>>();
+                    let mut expected =
+                        dux1b_leaf_nodes(&wide).into_iter().map(|(id, label, _)| dux1b_leaf_signature(&wide, id, label)).collect::<Vec<_>>();
                     expected.sort();
                     let wide_page = ctx
                         .data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document)))
@@ -8205,7 +8234,7 @@ mod tests {
                                     assert!(bounds.right() <= nav.left() + 0.5, "group overlaps pager: {label} {bounds:?} vs {nav:?}");
                                 }
                             }
-                            actual.extend(nodes.into_iter().map(|(_, label, _)| label));
+                            actual.extend(nodes.into_iter().map(|(id, label, _)| dux1b_leaf_signature(&tree, id, label)));
                             groups.extend(page.range.clone());
                             if page.range.end == ribbon_entries(tab).len() {
                                 break;
@@ -8343,12 +8372,14 @@ mod tests {
         assert_eq!(std::fs::read(source).unwrap_or_else(|e| panic!("source: {e}")), source_bytes());
     }
 
-    fn dux1b_trace_counts(path: &Path) -> [usize; 3] {
+    fn dux1b_trace_counts(path: &Path) -> [usize; 5] {
         let log = fs::read_to_string(path).unwrap_or_else(|e| panic!("trace: {e}"));
         [
             log.lines().filter(|l| *l == "command|.uno:Bold").count(),
             log.lines().filter(|l| l.starts_with("key|")).count(),
             log.lines().filter(|l| l.starts_with("ext_text_input|")).count(),
+            log.lines().filter(|l| l.starts_with("mouse|")).count(),
+            log.lines().filter(|l| *l == "command|.uno:CharFontName").count(),
         ]
     }
 
@@ -8366,9 +8397,7 @@ mod tests {
         panic!("no Font group");
     }
 
-    #[test]
-    fn dux1b_adaptive_leaf_keyboard_dispatch_once_and_stale_routes_do_not_dispatch() {
-        let dir = TestDir::new("dux1b-trace");
+    fn dux1b_traced_config(dir: &TestDir) -> (EngineConfig, PathBuf) {
         let config = dir.config();
         let bridge = dir.path().join("fake_bridge.py");
         let trace = dir.path().join("requests.log");
@@ -8381,6 +8410,13 @@ mod tests {
             trace.to_string_lossy()
         );
         fs::write(&bridge, script.replace(marker, &replacement)).unwrap_or_else(|e| panic!("{e}"));
+        (config, trace)
+    }
+
+    #[test]
+    fn dux1b_adaptive_leaf_keyboard_dispatch_once_and_stale_routes_do_not_dispatch() {
+        let dir = TestDir::new("dux1b-trace");
+        let (config, trace) = dux1b_traced_config(&dir);
         let mut ws = Workspace::new(None, Some(config));
         let source = dir.user_doc("ribbon.odt", source_bytes());
         let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
@@ -8411,7 +8447,7 @@ mod tests {
             );
             assert_eq!(
                 dux1b_trace_counts(&trace),
-                [before[0] + idx + 1, before[1], before[2]],
+                [before[0] + idx + 1, before[1], before[2], before[3], before[4]],
                 "keyboard activation leaked or dispatched more than once"
             );
         }
@@ -8445,6 +8481,22 @@ mod tests {
         );
         assert_eq!(document.active_tab, RibbonTab::Insert);
         assert_eq!(dux1b_trace_counts(&trace), expected, "retired leaf dispatched with tab");
+        for preenabled in [true, false] {
+            retire_ribbon_page(document, &ctx);
+            let tree = dux1b_font_page(&ctx, document, &menu, &mut time);
+            let (stale, _) = dux1b_named_node(&tree, "Bold").unwrap_or_else(|| panic!("Bold key-tip control"));
+            document.key_tips = preenabled;
+            let alt = egui::Modifiers { alt: true, ..egui::Modifiers::NONE };
+            let mut events = vec![dux1a_at(stale, egui::accesskit::Action::Click)];
+            if !preenabled {
+                events.push(dux1a_key(egui::Key::AltLeft, alt));
+            }
+            events.push(dux1a_key(egui::Key::I, alt));
+            let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, events);
+            assert_eq!(document.active_tab, RibbonTab::Insert, "actual key tips did not switch");
+            assert_eq!(dux1b_trace_counts(&trace), expected, "stale leaf with key-tip route preenabled={preenabled}");
+        }
+
         retire_ribbon_page(document, &ctx);
         let tree = dux1b_font_page(&ctx, document, &menu, &mut time);
         let (bold3, _) = dux1b_named_node(&tree, "Bold").unwrap_or_else(|| panic!("Bold"));
@@ -8459,7 +8511,66 @@ mod tests {
         let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![egui::Event::PointerMoved(pos), click(true)]);
         let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![click(false)]);
         let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![egui::Event::Text("x".to_owned())]);
-        assert!(dux1b_trace_counts(&trace)[2] > expected[2], "normal typing did not resume");
+        assert!(dux1b_trace_counts(&trace)[2] > expected[2] && dux1b_trace_counts(&trace)[3] > expected[3], "normal pointer/typing did not resume");
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+    }
+
+    #[test]
+    fn dux1b_picker_click_away_drops_stale_result_and_captures_pointer_release() {
+        let dir = TestDir::new("dux1b-picker-trace");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("ribbon.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let document = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.0;
+        let _ = dux1b_font_page(&ctx, document, &menu, &mut time);
+        let page = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).unwrap_or_else(|| panic!("page"));
+        let combo = *page.combos.first().unwrap_or_else(|| panic!("actual font combo"));
+        let initial = document.format.font_name;
+        let other = FONT_FAMILIES.iter().copied().find(|name| *name != initial).unwrap_or_else(|| panic!("font"));
+        let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![dux1a_at(combo.accesskit_id(), egui::accesskit::Action::Click)]);
+        let tree = dux1b_settled_tree(&ctx, document, &menu, 640.0, &mut time);
+        assert!(egui::ComboBox::is_open(&ctx, combo));
+        let target =
+            tree.nodes.iter().find(|(_, node)| node.label() == Some(other)).map(|(id, _)| *id).unwrap_or_else(|| panic!("actual popup option"));
+        let pos = egui::pos2(500.0, 360.0);
+        let popup = ctx.memory(|m| m.area_rect(combo.with("popup"))).unwrap_or_else(|| panic!("popup rect"));
+        assert!(!popup.contains(pos), "click-away must land outside popup");
+        let canvas = tree
+            .nodes
+            .iter()
+            .find_map(|(_, node)| {
+                let b = node.bounds()?;
+                (node.label() == Some("Document canvas"))
+                    .then(|| egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)))
+            })
+            .unwrap_or_else(|| panic!("canvas"));
+        assert!(canvas.contains(pos), "click-away must be on actual canvas");
+        let before = dux1b_trace_counts(&trace);
+        let click = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let _ = dux1b_frame(
+            &ctx,
+            document,
+            &menu,
+            640.0,
+            &mut time,
+            vec![egui::Event::PointerMoved(pos), click(true), dux1a_at(target, egui::accesskit::Action::Click)],
+        );
+        let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![click(false)]);
+        let _ = dux1b_settled_tree(&ctx, document, &menu, 640.0, &mut time);
+        assert!(!egui::ComboBox::is_open(&ctx, combo), "click-away did not close popup");
+        assert_eq!(document.format.font_name, initial);
+        assert_eq!(dux1b_trace_counts(&trace), before, "click-away leaked format or pointer events");
+        let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![click(true)]);
+        let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![click(false)]);
+        let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![egui::Event::Text("x".to_owned())]);
+        let after = dux1b_trace_counts(&trace);
+        assert!(after[2] > before[2] && after[3] > before[3], "fresh canvas pointer/text positive control");
+        assert_eq!(after[4], before[4]);
         assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
     }
 
