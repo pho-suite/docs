@@ -203,16 +203,23 @@ pub(crate) fn ribbon_group(ui: &mut Ui, tokens: theme::Tokens, label: &str, add:
     let _ = ribbon_group_with_launcher(ui, tokens, label, add, None);
 }
 
-/// Ribbon group with an optional bottom-right dialog launcher; returns true when the launcher is clicked.
+/// Actual existing group geometry, including its caption and optional launcher.
+pub(crate) struct RibbonGroupReceipt {
+    pub clicked: bool,
+    pub scope: egui::Id,
+    pub rect: egui::Rect,
+}
+
+/// Ribbon group with an optional bottom-right dialog launcher; returns its existing response.
 pub(crate) fn ribbon_group_with_launcher(
     ui: &mut Ui,
     tokens: theme::Tokens,
     label: &str,
     add: impl FnOnce(&mut Ui),
     launcher: Option<(&'static str, &'static str)>,
-) -> bool {
+) -> RibbonGroupReceipt {
     let mut clicked = false;
-    ui.vertical(|ui| {
+    let group = ui.vertical(|ui| {
         ui.set_min_height((theme::size::RIBBON - 8.0).max(24.0));
         add(ui);
         let group_width = ui.min_rect().width().max(40.0);
@@ -226,8 +233,9 @@ pub(crate) fn ribbon_group_with_launcher(
                 }
             });
         });
+        ui.unique_id()
     });
-    clicked
+    RibbonGroupReceipt { clicked, scope: group.inner, rect: group.response.rect.intersect(ui.clip_rect()) }
 }
 
 /// Group launcher arrow (the small dialog launcher in the bottom-right of a ribbon group).
