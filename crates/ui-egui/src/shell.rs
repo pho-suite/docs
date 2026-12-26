@@ -8025,6 +8025,8 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Document, ui.is_enabled(), i18n::t("Document canvas")));
 
         let blocked = canvas_input_blocked(document);
+        #[cfg(test)]
+        tests::root_paste_test_observe_canvas(&ctx, &response, page_rect, blocked);
         let mini_state = if blocked { None } else { mini_toolbar_state(document, page_rect, &ctx) };
 
         let painter = ui.painter_at(outer_rect);
@@ -11168,6 +11170,7 @@ mod tests {
     include!("wide_font_input_tests.rs");
     include!("wide_clipboard_input_tests.rs");
     include!("font_modal_input_tests.rs");
+    include!("root_ribbon_paste_tests.rs");
 
     fn status_input_trace_config(dir: &TestDir) -> (EngineConfig, PathBuf) {
         let config = dir.config();
