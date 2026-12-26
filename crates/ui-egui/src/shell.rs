@@ -4372,7 +4372,8 @@ fn render_combo_control(document: &DocumentWindow, ui: &mut Ui, id: CommandId, a
     match id {
         CommandId::FontFamily => {
             let response = ui.add_enabled_ui(enabled, |ui| {
-                egui::ComboBox::from_id_salt(("pho-docs-font-family", &document.session_id))
+                remember_ribbon_combo(document, ui.ctx(), ui.make_persistent_id(("pho-docs-font-family", &document.session_id)));
+                    egui::ComboBox::from_id_salt(("pho-docs-font-family", &document.session_id))
                     .width(width)
                     .selected_text(selected(document.format.font_name))
                     .show_ui(ui, |ui| {
@@ -4383,7 +4384,6 @@ fn render_combo_control(document: &DocumentWindow, ui: &mut Ui, id: CommandId, a
                         }
                     });
             });
-            remember_ribbon_combo(document, ui.ctx(), response.response.id);
             let _ = office::tip(response.response, enabled, &tooltip);
         }
         CommandId::FontColor | CommandId::Highlight => {
@@ -4407,6 +4407,7 @@ fn render_combo_control(document: &DocumentWindow, ui: &mut Ui, id: CommandId, a
                         swatch,
                     );
                     let salt = if is_color { "pho-docs-text-color" } else { "pho-docs-highlight" };
+                    remember_ribbon_combo(document, ui.ctx(), ui.make_persistent_id((salt, &document.session_id)));
                     egui::ComboBox::from_id_salt((salt, &document.session_id))
                         .width(18.0)
                         .selected_text("")
@@ -4428,12 +4429,12 @@ fn render_combo_control(document: &DocumentWindow, ui: &mut Ui, id: CommandId, a
                 info.current_text_value = Some(i18n::t(current).to_owned());
                 info
             });
-            remember_ribbon_combo(document, ui.ctx(), response.inner.id);
             let _ = office::tip(response.response, enabled, &tooltip);
         }
         CommandId::ParagraphStyle => {
             let response = ui.add_enabled_ui(enabled, |ui| {
-                egui::ComboBox::from_id_salt(("pho-docs-style", &document.session_id))
+                remember_ribbon_combo(document, ui.ctx(), ui.make_persistent_id(("pho-docs-style", &document.session_id)));
+                    egui::ComboBox::from_id_salt(("pho-docs-style", &document.session_id))
                     .width(width)
                     .selected_text(selected(document.format.style.label()))
                     .show_ui(ui, |ui| {
@@ -4444,12 +4445,12 @@ fn render_combo_control(document: &DocumentWindow, ui: &mut Ui, id: CommandId, a
                         }
                     });
             });
-            remember_ribbon_combo(document, ui.ctx(), response.response.id);
             let _ = office::tip(response.response, enabled, &tooltip);
         }
         CommandId::LineSpacing => {
             let response = ui.add_enabled_ui(enabled, |ui| {
-                egui::ComboBox::from_id_salt(("pho-docs-line-spacing", &document.session_id))
+                remember_ribbon_combo(document, ui.ctx(), ui.make_persistent_id(("pho-docs-line-spacing", &document.session_id)));
+                    egui::ComboBox::from_id_salt(("pho-docs-line-spacing", &document.session_id))
                     .width(width)
                     .selected_text(selected(document.format.line_spacing.label()))
                     .show_ui(ui, |ui| {
@@ -4460,7 +4461,6 @@ fn render_combo_control(document: &DocumentWindow, ui: &mut Ui, id: CommandId, a
                         }
                     });
             });
-            remember_ribbon_combo(document, ui.ctx(), response.response.id);
             let _ = office::tip(response.response, enabled, &tooltip);
         }
         _ => {}
@@ -4658,6 +4658,7 @@ fn render_font_size_combo(document: &DocumentWindow, ui: &mut Ui) {
     let tooltip = command_tooltip(CommandId::FontSize, state);
     let font_size = document.format.font_size;
     let shown = ui.add_enabled_ui(enabled, |ui| {
+        remember_ribbon_combo(document, ui.ctx(), ui.make_persistent_id(("pho-docs-font-size", &document.session_id)));
         egui::ComboBox::from_id_salt(("pho-docs-font-size", &document.session_id))
             .width(58.0)
             .selected_text(RichText::new(font_size_text(font_size)).size(theme::font::LABEL))
@@ -4669,7 +4670,6 @@ fn render_font_size_combo(document: &DocumentWindow, ui: &mut Ui) {
         info.current_text_value = Some(font_size_accessible(font_size));
         info
     });
-    remember_ribbon_combo(document, ui.ctx(), shown.inner.id);
     let _ = office::tip(shown.response, enabled, &tooltip);
 }
 
@@ -5064,16 +5064,8 @@ fn render_ribbon(
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
             let content_height = (theme::size::RIBBON - 8.0).max(48.0);
             let row = (ui.available_width() - 24.0).max(120.0);
-            let label_width = ["Previous", "Next"]
-                .into_iter()
-                .map(|label| {
-                    ui.painter()
-                        .layout_no_wrap(i18n::t(label).to_owned(), egui::FontId::proportional(theme::font::LABEL), tokens.text_primary)
-                        .size()
-                        .x
-                })
-                .fold(0.0, f32::max);
-            let pager_width = (label_width + 2.0 * ui.spacing().button_padding.x + 4.0).max(38.0).ceil();
+            // Two named compact 24pt arrows preserve the full Styles gallery at 640pt.
+            let pager_width = 32.0;
             let pages = ribbon_pages(&measured.groups, measured.separator, row, pager_width);
             let adaptive = pages.len() > 1 || measured.groups.iter().any(|w| *w > row);
             let previous = ui.ctx().data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document)));
@@ -5201,19 +5193,17 @@ fn render_ribbon(
                                 index
                             }
                         });
-                        for (index, (label, name, enabled)) in
-                            [("Previous", "Previous ribbon groups", page_index > 0), ("Next", "More ribbon groups", page_index + 1 < pages.len())]
-                                .into_iter()
-                                .enumerate()
-                        {
-                            let response = ui.add_enabled(
-                                enabled && !retiring,
-                                egui::Button::new(RichText::new(i18n::t(label)).size(theme::font::LABEL))
-                                    .min_size(egui::vec2(pager_width - 4.0, 24.0)),
-                            );
-                            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled && !retiring, i18n::t(name)));
+                        for (index, (icon, name, enabled)) in [
+                            (UiIcon::Back, "Previous ribbon groups", page_index > 0),
+                            (UiIcon::Next, "More ribbon groups", page_index + 1 < pages.len()),
+                        ].into_iter().enumerate() {
+                            let shown = ui.add_enabled_ui(enabled && !retiring, |ui| {
+                                IconButton::new(icons::spec(icon)).label(i18n::t(name)).size(ControlSize::Md).show(ui)
+                            });
+                            let clicked = shown.inner.clicked();
+                            let response = shown.inner.response;
                             nav[index] = Some(response.id);
-                            if response.has_focus() || response.clicked() {
+                            if response.has_focus() || clicked {
                                 document.ribbon_navigation_input = true;
                                 document.ribbon_keyboard_capture |= ui.input(|input| {
                                     [egui::Key::Enter, egui::Key::Space, egui::Key::Tab, egui::Key::Escape].into_iter().any(|key| input.key_down(key))
@@ -5223,7 +5213,7 @@ fn render_ribbon(
                                 document.ribbon_pointer_input = true;
                                 document.ribbon_pointer_capture = true;
                             }
-                            if response.clicked() && enabled && !retiring && navigation.is_none() {
+                            if clicked && enabled && !retiring && navigation.is_none() {
                                 navigation = Some(index);
                             }
                             if changed && focus_target == Some(index) && enabled && !retiring {
