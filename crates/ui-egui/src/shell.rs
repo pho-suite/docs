@@ -2052,11 +2052,21 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     let mut status_popup = None;
     let mut status_popup_scope = None;
     let dismiss_status_popup = status_input.dismiss_popup;
+    // The panel reserves the existing one-point separator and paints it from the
+    // parent's style after its content is laid out. Scope the colour to that edge;
+    // inner separators, controls and every subsequent panel keep the original style.
+    let status_parent_style = Arc::clone(ui.style());
+    #[cfg(test)]
+    let status_style_receipt = (Arc::clone(&status_parent_style), ui.ctx().style_of(egui::Theme::Light), ui.ctx().style_of(egui::Theme::Dark));
+    ui.style_mut().visuals.widgets.noninteractive.bg_stroke.color = tokens.status_separator;
     let status_panel = egui::Panel::bottom(("pho-docs-doc-status", &document.session_id))
         .exact_size(theme::size::STATUS_BAR)
         .show_separator_line(true)
         .frame(egui::Frame::new().fill(tokens.status).inner_margin(egui::Margin::symmetric(theme::spacing::SM as i8, 0)))
         .show(ui, |ui| {
+            ui.set_style(Arc::clone(&status_parent_style));
+            #[cfg(test)]
+            assert!(Arc::ptr_eq(ui.style(), &status_style_receipt.0), "actual status child restored original style Arc");
             status_scope = Some(ui.unique_id());
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = theme::spacing::XS + 1.0;
@@ -2110,6 +2120,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = theme::spacing::XS + 1.0;
                     let zoom_field = pho_ui::form::SliderField::new(i18n::t("Zoom"), Bind::given(f64::from(document.zoom) * 100.0), 50.0..=300.0)
+                        .size(ControlSize::Sm)
                         .step(1.0)
                         .layout(pho_ui::form::SliderFieldLayout::Inline)
                         .unit_kind(pho_ui::runtime::env::UnitKind::Percent)
@@ -2197,36 +2208,35 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                         toolbar = Some(ToolbarAction::ToggleFocusMode);
                     }
                     ui.separator();
-                    let (more, popup) = egui::containers::menu::MenuButton::from_button(
-                        egui::Button::new("").min_size(egui::vec2(20.0, 20.0)).frame(false),
-                    )
-                    .ui(ui, |ui| {
-                        status_popup_scope = Some(ui.unique_id());
-                        let state_response = ui.label(RichText::new(state_label).size(theme::font::CAPTION).color(if document.is_dirty() {
-                            tokens.accent_text
-                        } else {
-                            tokens.text_secondary
-                        }));
-                        state_response.on_hover_text(state_detail);
-                        if ui.button(text_mode_menu_label(document.text_fallback)).clicked() && !dismiss_status_popup {
-                            if document.text_fallback {
-                                document.leave_text_fallback();
-                            } else if let Err(error) = document.load_text_fallback() {
-                                document.handle_error(error);
-                            }
-                            ui.ctx().request_repaint();
-                        }
-                        let language = i18n::language();
-                        let next_language = if language == "vi" { "en" } else { "vi" };
-                        let language_label = if language == "vi" { i18n::t("Tiếng Việt") } else { i18n::t("English") };
-                        if ui.button(format!("{}: {language_label}", i18n::t("Language"))).clicked() && !dismiss_status_popup {
-                            language_change = Some(next_language.to_owned());
-                        }
-                        let autosave_label = if autosave_on { i18n::t("AutoSave: On") } else { i18n::t("AutoSave: Off") };
-                        if ui.button(autosave_label).clicked() && !dismiss_status_popup {
-                            autosave_toggle = true;
-                        }
-                    });
+                    let (more, popup) =
+                        egui::containers::menu::MenuButton::from_button(egui::Button::new("").small().min_size(egui::vec2(20.0, 20.0)).frame(false))
+                            .ui(ui, |ui| {
+                                status_popup_scope = Some(ui.unique_id());
+                                let state_response = ui.label(RichText::new(state_label).size(theme::font::CAPTION).color(if document.is_dirty() {
+                                    tokens.accent_text
+                                } else {
+                                    tokens.text_secondary
+                                }));
+                                state_response.on_hover_text(state_detail);
+                                if ui.button(text_mode_menu_label(document.text_fallback)).clicked() && !dismiss_status_popup {
+                                    if document.text_fallback {
+                                        document.leave_text_fallback();
+                                    } else if let Err(error) = document.load_text_fallback() {
+                                        document.handle_error(error);
+                                    }
+                                    ui.ctx().request_repaint();
+                                }
+                                let language = i18n::language();
+                                let next_language = if language == "vi" { "en" } else { "vi" };
+                                let language_label = if language == "vi" { i18n::t("Tiếng Việt") } else { i18n::t("English") };
+                                if ui.button(format!("{}: {language_label}", i18n::t("Language"))).clicked() && !dismiss_status_popup {
+                                    language_change = Some(next_language.to_owned());
+                                }
+                                let autosave_label = if autosave_on { i18n::t("AutoSave: On") } else { i18n::t("AutoSave: Off") };
+                                if ui.button(autosave_label).clicked() && !dismiss_status_popup {
+                                    autosave_toggle = true;
+                                }
+                            });
                     let popup_id = egui::Popup::default_response_id(&more);
                     if dismiss_status_popup {
                         egui::Popup::close_id(ui.ctx(), popup_id);
@@ -2240,6 +2250,13 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                 });
             });
         });
+    ui.set_style(status_parent_style);
+    #[cfg(test)]
+    {
+        assert!(Arc::ptr_eq(ui.style(), &status_style_receipt.0), "actual status parent restored original style Arc");
+        assert!(Arc::ptr_eq(&ui.ctx().style_of(egui::Theme::Light), &status_style_receipt.1));
+        assert!(Arc::ptr_eq(&ui.ctx().style_of(egui::Theme::Dark), &status_style_receipt.2));
+    }
 
     let status_surface = status_scope.zip(status_popup).map(|(scope, (popup_id, popup_rect))| StatusSurface {
         rect: status_panel.response.rect.intersect(status_clip),
@@ -9269,6 +9286,563 @@ mod tests {
     fn status_input_click(ctx: &egui::Context, document: &mut DocumentWindow, menu: &WindowMenu, width: f32, time: &mut f64, pos: egui::Pos2) {
         let _ = dux1b_frame(ctx, document, menu, width, time, vec![egui::Event::PointerMoved(pos), status_input_button(pos, true)]);
         let _ = dux1b_frame(ctx, document, menu, width, time, vec![status_input_button(pos, false)]);
+    }
+
+    fn status_geometry_frame(
+        ctx: &egui::Context,
+        document: &mut DocumentWindow,
+        menu: &WindowMenu,
+        dimensions: egui::Vec2,
+        scale: f32,
+        time: &mut f64,
+        events: Vec<egui::Event>,
+    ) -> egui::FullOutput {
+        *time += 0.045;
+        let mut input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, dimensions)),
+            time: Some(*time),
+            events,
+            ..Default::default()
+        };
+        input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap_or_else(|| panic!("root viewport")).native_pixels_per_point = Some(scale);
+        let mut output = ctx.run_ui(input, |ui| {
+            let parent_style = Arc::clone(ui.style());
+            let light_style = ctx.style_of(egui::Theme::Light);
+            let dark_style = ctx.style_of(egui::Theme::Dark);
+            let _ = show_document(document, ui, menu);
+            // The unchanged Ribbon locally mutates and restores spacing with COW;
+            // the exact merged baseline restores the full Style but not the outer
+            // document's original Arc. The status-local Arc is checked above.
+            assert_eq!(ui.style().as_ref(), parent_style.as_ref(), "document parent style values changed");
+            assert!(Arc::ptr_eq(&ctx.style_of(egui::Theme::Light), &light_style));
+            assert!(Arc::ptr_eq(&ctx.style_of(egui::Theme::Dark), &dark_style), "status separator changed global style");
+        });
+        assert_eq!(output.pixels_per_point, scale, "actual native-pixel scale");
+        assert_eq!(ctx.input(|i| i.content_rect().size()), dimensions, "actual logical viewport");
+        output.textures_delta.clear();
+        output
+    }
+
+    fn status_geometry_measure(
+        ctx: &egui::Context,
+        document: &DocumentWindow,
+        output: &egui::FullOutput,
+        dimensions: egui::Vec2,
+        tokens: theme::Tokens,
+        long_notice_overflows: bool,
+    ) -> (egui::Rect, egui::Rect) {
+        let surface = status_input_surface(ctx, document);
+        let top = dimensions.y - theme::size::STATUS_BAR;
+        let expected = egui::Rect::from_min_max(egui::pos2(0.0, top), dimensions.to_pos2());
+        assert_eq!(surface.rect, expected, "actual visible status panel");
+        let scope = ctx.widget_rect_last_pass(surface.scope).unwrap_or_else(|| panic!("actual status content scope rect"));
+        assert!(
+            scope.rect.top() >= top + 1.0 - 0.01 && scope.rect.bottom() <= dimensions.y + 0.01,
+            "actual status content overflow: {:?}",
+            scope.rect
+        );
+        let fill = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(r) if r.fill == tokens.status && r.rect.width() >= dimensions.x - 0.5 && r.rect.top() >= top - 1.0 => {
+                    Some((r.rect, shape.clip_rect))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("actual status paint"));
+        assert!(
+            (fill.0.top() - (top + 1.0)).abs() <= 0.01 && (fill.0.bottom() - dimensions.y).abs() <= 0.01,
+            "status fill must have 21 actual points: {fill:?}"
+        );
+        assert_eq!(fill.1.bottom(), dimensions.y);
+        let lines = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::LineSegment { points, stroke }
+                    if (points[0].y - points[1].y).abs() < 0.01
+                        && (points[1].x - points[0].x).abs() >= dimensions.x - 0.5
+                        && (points[0].y - (top + 0.5)).abs() < 0.01 =>
+                {
+                    Some(*stroke)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(lines, vec![egui::Stroke::new(1.0, tokens.status_separator)], "one actual top edge with reserved width");
+        let inner_dividers = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::LineSegment { points, stroke }
+                    if (points[0].x - points[1].x).abs() < 0.01
+                        && points[0].y >= top
+                        && points[1].y <= dimensions.y + 0.01
+                        && points[1].y - points[0].y >= 19.9
+                        && points[0].x >= shape.clip_rect.left()
+                        && points[0].x <= shape.clip_rect.right() =>
+                {
+                    Some(*stroke)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert!(inner_dividers.iter().all(|stroke| stroke.color == tokens.divider), "visible inner status dividers retain original style");
+        // The exact merged baseline's single-line notice can exceed the entire
+        // compact viewport, leaving all separators off screen. Only the actual
+        // overflowing notice fixture may exercise that unchanged horizontal route.
+        assert_eq!(inner_dividers.is_empty(), long_notice_overflows, "original visible divider presence");
+        let central = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(r)
+                    if r.fill == tokens.workspace
+                        && r.rect.width() >= dimensions.x - 0.5
+                        && r.rect.top() > 0.0
+                        && (r.rect.bottom() - top).abs() < 0.01 =>
+                {
+                    Some(r.rect)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("actual central workspace ends at corrected status edge"));
+        let (width, height) = document.rendered_extent_px();
+        let physical = egui::vec2(width as f32 * document.zoom, height as f32 * document.zoom);
+        let page = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(r) if r.fill == tokens.page && (r.rect.size() - physical).length() < 0.05 && r.rect.top() > 0.0 => {
+                    assert!(shape.clip_rect.bottom() <= top + 0.01, "page render clip crosses status");
+                    Some(r.rect)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("actual fixed document physical page rect {physical:?}"));
+        (central, page)
+    }
+
+    fn status_geometry_named_rects(tree: &egui::accesskit::TreeUpdate, surface: &StatusSurface) -> Vec<(egui::accesskit::NodeId, egui::Rect, bool)> {
+        use egui::accesskit::{Action, Role};
+        [
+            (Role::Button, "100%", false),
+            (Role::Button, "Fit Page", false),
+            (Role::Button, "Page Width", false),
+            (Role::Button, "Print Layout", false),
+            (Role::Button, "Read Mode", false),
+            (Role::Button, "Focus", false),
+            (Role::Button, "Local status and controls", false),
+            (Role::Button, "Zoom in", false),
+            (Role::Button, "Zoom out", false),
+            (Role::Button, "Proofing", true),
+            (Role::Button, "Web Layout", true),
+            (Role::Slider, "Zoom", false),
+            (Role::SpinButton, "Zoom", false),
+        ]
+        .into_iter()
+        .map(|(role, name, disabled)| {
+            let localized = if name == "100%" { name } else { i18n::t(name) };
+            let mut matches = tree.nodes.iter().filter_map(|(id, node)| {
+                let b = node.bounds()?;
+                let r = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+                (node.role() == role && node.label().or(node.value()) == Some(localized) && r.top() >= surface.rect.top() - 5.0)
+                    .then_some((*id, node, r))
+            });
+            let (id, node, r) = matches.next().unwrap_or_else(|| panic!("actual status control {name} {role:?}"));
+            assert!(matches.next().is_none(), "duplicate actual status control {name} {role:?}");
+            assert_eq!(node.is_disabled(), disabled, "status availability {name}");
+            if role == Role::Button {
+                assert_eq!(node.supports_action(Action::Click), !disabled, "status click action {name}");
+            }
+            assert!(
+                r.top() >= surface.rect.top() + 1.0 - 0.01 && r.bottom() <= surface.rect.bottom() + 0.01,
+                "vertically clipped status control {name} {r:?}, {:?}",
+                surface.rect
+            );
+            assert!((r.height() - 20.0).abs() < 0.1, "status control height {name} {r:?}");
+            (id, r, disabled)
+        })
+        .collect()
+    }
+
+    #[test]
+    fn status_geometry_actual_frame_fill_leaf_hits_and_style_at_real_dpi() {
+        let dir = TestDir::new("status-geometry");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("A very long synthetic title for status geometry.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        let cases = [(640.0, 480.0), (900.0, 600.0), (1100.0, 800.0), (1366.0, 768.0), (1920.0, 1032.0)];
+        let mut count = 0;
+        for language in ["en", "vi"] {
+            assert!(i18n::set_language(language));
+            for theme_name in ["white", "black", "colorful", "dark-gray"] {
+                let choice = theme::ThemeChoice::from_preference(Some(theme_name));
+                let dark = matches!(theme_name, "black" | "dark-gray");
+                let tokens = theme::Tokens::from_theme(choice, true, dark);
+                for scale in [1.0, 1.25] {
+                    let ctx = dux1a_context();
+                    theme::apply_preference(&ctx, Some(theme_name), true);
+                    let mut time = 0.0;
+                    let mut ids = None;
+                    for (width, height) in cases {
+                        if matches!(theme_name, "colorful" | "dark-gray") && width != 640.0 && width != 1920.0 {
+                            continue;
+                        }
+                        doc.status = None;
+                        doc.zoom = 1.0;
+                        doc.zoom_preset = None;
+                        let dimensions = egui::vec2(width, height);
+                        let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]);
+                        let out = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]);
+                        let (_, page) = status_geometry_measure(&ctx, doc, &out, dimensions, tokens, false);
+                        let extent = doc.rendered_extent_px();
+                        assert_eq!(page.size(), egui::vec2(extent.0 as f32, extent.1 as f32));
+                        let tree = dux1a_tree(out);
+                        let surface = status_input_surface(&ctx, doc);
+                        let leaves = status_geometry_named_rects(&tree, &surface);
+                        let actual_ids = leaves.iter().map(|(id, _, _)| *id).collect::<Vec<_>>();
+                        if let Some(previous) = &ids {
+                            assert_eq!(&actual_ids, previous, "status IDs stable across width");
+                        }
+                        ids = Some(actual_ids);
+                        let hits = ctx.interactive_rects_last_pass();
+                        for (_, rect, disabled) in leaves {
+                            if !disabled {
+                                assert!(
+                                    hits.iter().any(|h| (h.min - rect.min).length() < 0.7 && (h.max - rect.max).length() < 0.7),
+                                    "actual full-height status hit not found {rect:?}"
+                                );
+                            }
+                        }
+                        println!(
+                            "status geometry {width}x{height} {language}/{theme_name} scale={scale} : outer22 fill21, 13 actual status controls"
+                        );
+                        count += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(count, 56, "complete width/theme/locale/DPI matrix");
+        assert!(i18n::set_language("en"));
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+    }
+
+    #[test]
+    fn status_geometry_keeps_height_for_dirty_truncated_and_long_single_line_notice() {
+        let dir = TestDir::new("status-geometry-notice");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("status-notice.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        doc.mark_edited();
+        assert!(doc.is_dirty());
+        for language in ["en", "vi"] {
+            assert!(i18n::set_language(language));
+            let ctx = dux1a_context();
+            theme::apply_preference(&ctx, Some("white"), true);
+            let tokens = theme::Tokens::from_theme(theme::ThemeChoice::White, true, false);
+            let mut time = 0.0;
+            for (dimensions, long) in [(egui::vec2(640.0, 480.0), false), (egui::vec2(640.0, 480.0), true), (egui::vec2(1920.0, 1032.0), true)] {
+                let notice = match (language, long) {
+                    ("vi", true) => "Thông báo tổng hợp dài, chỉ kiểm tra thanh trạng thái trên tài liệu mẫu. ".repeat(4),
+                    (_, true) => "Long synthetic notice for checking status geometry only. ".repeat(4),
+                    ("vi", false) => "Thông báo ngắn".to_owned(),
+                    (_, false) => "Short notice".to_owned(),
+                };
+                doc.page_number = Some(123);
+                doc.word_count = Some(98765);
+                doc.char_count = Some(654321);
+                for _ in 0..2 {
+                    doc.status = Some(notice.clone());
+                    doc.tile_truncated = true;
+                    let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, 1.25, &mut time, vec![]);
+                }
+                doc.status = Some(notice.clone());
+                doc.tile_truncated = true;
+                let out = status_geometry_frame(&ctx, doc, &menu, dimensions, 1.25, &mut time, vec![]);
+                let tree = out.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("actual status accessibility tree"));
+                let bounds = tree
+                    .nodes
+                    .iter()
+                    .find_map(|(_, node)| {
+                        (node.label() == Some(notice.as_str()) || node.value() == Some(notice.as_str())).then(|| node.bounds()).flatten()
+                    })
+                    .unwrap_or_else(|| panic!("actual status notice bounds"));
+                let overflows = bounds.x1 > f64::from(dimensions.x);
+                assert_eq!(overflows, long && dimensions.x == 640.0, "actual single-line notice horizontal overflow: {bounds:?}");
+                assert!(bounds.y0 >= f64::from(dimensions.y - 21.0) && bounds.y1 <= f64::from(dimensions.y), "actual notice vertically clipped");
+                let _ = status_geometry_measure(&ctx, doc, &out, dimensions, tokens, overflows);
+                assert_eq!(status_input_surface(&ctx, doc).rect.height(), 22.0);
+                println!(
+                    "actual dirty/truncated notice {language} {dimensions:?} long={long} horizontal_overflow={overflows} full status and canvas geometry verified"
+                );
+            }
+        }
+        assert!(i18n::set_language("en"));
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+    }
+
+    fn status_geometry_click(
+        ctx: &egui::Context,
+        doc: &mut DocumentWindow,
+        menu: &WindowMenu,
+        dimensions: egui::Vec2,
+        scale: f32,
+        time: &mut f64,
+        pos: egui::Pos2,
+    ) {
+        let _ = status_geometry_frame(ctx, doc, menu, dimensions, scale, time, vec![egui::Event::PointerMoved(pos), status_input_button(pos, true)]);
+        let _ = status_geometry_frame(ctx, doc, menu, dimensions, scale, time, vec![status_input_button(pos, false)]);
+    }
+
+    #[test]
+    fn status_geometry_existing_presets_view_and_zoom_actions_remain_operable() {
+        use egui::accesskit::{Action, Role};
+        let dir = TestDir::new("status-geometry-actions");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("status-presets.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        theme::apply_preference(&ctx, Some("black"), true);
+        let tokens = theme::Tokens::from_theme(theme::ThemeChoice::Black, true, true);
+        let dimensions = egui::vec2(1920.0, 1032.0);
+        let scale = 1.25;
+        let mut time = 0.0;
+        let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]);
+        let mut tree = dux1a_tree(status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]));
+        let before = status_input_trace(&trace);
+        for rulers in [false, true] {
+            doc.ruler_open = rulers;
+            doc.vertical_ruler_open = rulers;
+            for (label, preset) in [("Fit Page", ZoomPreset::WholePage), ("Page Width", ZoomPreset::PageWidth)] {
+                let (target, _) = status_input_node(&tree, Role::Button, label, &status_input_surface(&ctx, doc));
+                let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![dux1a_at(target, Action::Click)]);
+                let output = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]);
+                let (central, _) = status_geometry_measure(&ctx, doc, &output, dimensions, tokens, false);
+                let available = canvas_fit_size(central.size(), rulers, rulers, ctx.global_style().spacing.scroll);
+                let expected = preset_zoom(preset, doc.document_width_px as f32, doc.document_height_px as f32, available.x, available.y);
+                assert_eq!(doc.zoom_preset, Some(preset), "actual status preset action {label}");
+                assert!((doc.zoom - expected).abs() < 0.0001, "actual recalculation of {label}");
+                let previous = canvas_fit_size(central.size() + egui::vec2(0.0, 7.0), rulers, rulers, ctx.global_style().spacing.scroll);
+                let prior = preset_zoom(preset, doc.document_width_px as f32, doc.document_height_px as f32, previous.x, previous.y);
+                if preset == ZoomPreset::WholePage {
+                    assert!(prior > expected + 0.001, "actual reclaimed height must change height-limited Fit Page");
+                } else {
+                    assert_eq!(prior, expected, "Page Width unaffected by vertical space");
+                }
+                tree = dux1a_tree(output);
+            }
+        }
+        let (_, reset) = status_input_node(&tree, Role::Button, "100%", &status_input_surface(&ctx, doc));
+        status_geometry_click(&ctx, doc, &menu, dimensions, scale, &mut time, reset);
+        assert_eq!(doc.zoom, 1.0);
+        assert!(doc.zoom_preset.is_none());
+        tree = dux1a_tree(status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]));
+        let (_, minus) = status_input_node(&tree, Role::Button, "Zoom out", &status_input_surface(&ctx, doc));
+        status_geometry_click(&ctx, doc, &menu, dimensions, scale, &mut time, minus);
+        assert!((doc.zoom - 0.9).abs() < 0.001);
+        tree = dux1a_tree(status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]));
+        let (plus, _) = status_input_node(&tree, Role::Button, "Zoom in", &status_input_surface(&ctx, doc));
+        let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![dux1a_at(plus, Action::Click)]);
+        assert!((doc.zoom - 1.0).abs() < 0.001);
+        for label in ["Read Mode", "Print Layout", "Focus", "Print Layout"] {
+            tree = dux1a_tree(status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]));
+            let (target, _) = status_input_node(&tree, Role::Button, label, &status_input_surface(&ctx, doc));
+            let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![dux1a_at(target, Action::Click)]);
+            let output = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]);
+            assert_eq!(status_input_surface(&ctx, doc).rect.height(), 22.0);
+            let _ = status_geometry_measure(&ctx, doc, &output, dimensions, tokens, false);
+            match label {
+                "Read Mode" => assert!(doc.read_only_view),
+                "Focus" => assert!(doc.focus_mode),
+                "Print Layout" => assert!(!doc.read_only_view && !doc.focus_mode && !doc.outline_view && !doc.draft_view),
+                _ => unreachable!(),
+            }
+        }
+        assert_eq!(status_input_trace(&trace), before, "status controls forwarded raw document input");
+        assert!(!doc.is_dirty());
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+    }
+
+    #[test]
+    fn status_geometry_reclaimed_strip_never_edits_canvas_and_keeps_real_resize_grip() {
+        use egui::accesskit::Role;
+        let dir = TestDir::new("status-geometry-strip");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("status-strip.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        theme::apply_preference(&ctx, Some("white"), true);
+        let tokens = theme::Tokens::from_theme(theme::ThemeChoice::White, true, false);
+        let dimensions = egui::vec2(1920.0, 1032.0);
+        let scale = 1.25;
+        let mut time = 0.0;
+        let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]);
+        let out = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]);
+        let (central, page) = status_geometry_measure(&ctx, doc, &out, dimensions, tokens, false);
+        let surface = status_input_surface(&ctx, doc);
+        let strip = egui::pos2(page.center().x, dimensions.y - 18.0);
+        assert!(
+            surface.rect.contains(strip) && page.contains(strip) && !central.contains(strip),
+            "actual new reclaimed strip is behind the full page"
+        );
+        assert!(strip.y < dimensions.y - 15.0, "was inside the legacy canvas viewport");
+        let hits = ctx.interactive_rects_last_pass();
+        assert!(!hits.iter().any(|r| r.contains(strip)), "reclaimed strip must be blank, not another control");
+        let canvas = (1..=40)
+            .map(|inset| egui::pos2(strip.x, central.bottom() - inset as f32))
+            .find(|pos| {
+                page.contains(*pos)
+                    && central.contains(*pos)
+                    && hits.iter().any(|r| r.contains(*pos) && r.width() > 500.0 && r.height() > 100.0)
+                    && !hits.iter().any(|r| r.contains(*pos) && (r.width() < 200.0 || r.height() < 40.0))
+            })
+            .unwrap_or_else(|| panic!("actual visible canvas point above status, outside scroll controls"));
+        let before = status_input_trace(&trace);
+        let _ = status_geometry_frame(
+            &ctx,
+            doc,
+            &menu,
+            dimensions,
+            scale,
+            &mut time,
+            vec![egui::Event::PointerMoved(strip), status_input_button(strip, true)],
+        );
+        let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![egui::Event::PointerMoved(canvas)]);
+        let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![status_input_button(canvas, false)]);
+        assert_eq!(status_input_trace(&trace), before, "reclaimed status-origin gesture leaked");
+        let _ = status_geometry_frame(
+            &ctx,
+            doc,
+            &menu,
+            dimensions,
+            scale,
+            &mut time,
+            vec![egui::Event::PointerMoved(canvas), status_input_button(canvas, true)],
+        );
+        let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![egui::Event::PointerMoved(strip)]);
+        let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![status_input_button(strip, false)]);
+        let after = status_input_trace(&trace);
+        let actual = &after[before.len()..];
+        let (x0, y0) = twips_from_pos(page.min, canvas, 1.0);
+        let (x1, y1) = twips_from_pos(page.min, strip, 1.0);
+        let start = format!("mouse|button_down||{x0}|{y0}||0|");
+        let end = format!("mouse|button_up||{x1}|{y1}||0|");
+        assert_eq!(actual.first(), Some(&start), "actual canvas TWIPS start");
+        assert_eq!(actual.last(), Some(&end), "actual canvas TWIPS release behind status");
+        assert!(actual.iter().any(|line| line == &format!("mouse|move||{x1}|{y1}||0|")), "actual held drag preserved");
+
+        let tree = dux1a_tree(status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]));
+        let (slider_id, _) = status_input_node(&tree, Role::Slider, "Zoom", &surface);
+        let b = tree.nodes.iter().find(|(id, _)| *id == slider_id).and_then(|(_, n)| n.bounds()).unwrap_or_else(|| panic!("actual slider bounds"));
+        let slider = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+        let point = egui::pos2(slider.center().x, slider.bottom() - 1.0);
+        assert!(point.y > dimensions.y - 5.0 && slider.contains(point), "slider in actual bottom resize grip");
+        let moved = point + egui::vec2(15.0, 0.0);
+        let wm = |out: &egui::FullOutput| {
+            out.viewport_output.values().flat_map(|v| v.commands.iter()).any(|command| matches!(command, egui::ViewportCommand::BeginResize(_)))
+        };
+        let press = status_geometry_frame(
+            &ctx,
+            doc,
+            &menu,
+            dimensions,
+            scale,
+            &mut time,
+            vec![egui::Event::PointerMoved(point), status_input_button(point, true)],
+        );
+        let drag = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![egui::Event::PointerMoved(moved)]);
+        let release = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![status_input_button(moved, false)]);
+        assert!(!wm(&press) && !wm(&drag) && !wm(&release), "actual status slider dispatched window resize");
+        assert!((doc.zoom - 1.0).abs() > 0.01, "actual lower-edge zoom drag did not operate");
+        assert_eq!(status_input_trace(&trace), after, "actual lower-edge status drag leaked");
+        if office::has_integrated_frame(&ctx) {
+            let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]);
+            let own = egui::Id::unique(("pho-docs-resize-own", "doc", Some(doc.viewport_id)));
+            let strips = ctx.data(|d| d.get_temp::<Vec<[f32; 4]>>(own)).unwrap_or_else(|| panic!("actual registered resize strips"));
+            let segment = strips
+                .into_iter()
+                .map(|[a, b, c, d]| egui::Rect::from_min_max(egui::pos2(a, b), egui::pos2(c, d)))
+                .find(|r| r.top() == dimensions.y - 5.0 && r.bottom() == dimensions.y && r.width() >= 24.0)
+                .unwrap_or_else(|| panic!("actual blank bottom resize grip"));
+            let p = segment.center();
+            let end = p - egui::vec2(0.0, 18.0);
+            let press = status_geometry_frame(
+                &ctx,
+                doc,
+                &menu,
+                dimensions,
+                scale,
+                &mut time,
+                vec![egui::Event::PointerMoved(p), status_input_button(p, true)],
+            );
+            let drag = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![egui::Event::PointerMoved(end)]);
+            let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![status_input_button(end, false)]);
+            assert!(
+                [&press, &drag]
+                    .into_iter()
+                    .flat_map(|o| o.viewport_output.values())
+                    .flat_map(|v| v.commands.iter())
+                    .any(|c| matches!(c, egui::ViewportCommand::BeginResize(egui::ResizeDirection::South))),
+                "actual blank grip must still request native south resize"
+            );
+            assert_eq!(status_input_trace(&trace), after, "window grip input leaked to document");
+        }
+        assert!(!doc.is_dirty());
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+    }
+
+    #[test]
+    fn status_geometry_more_popup_language_route_stays_available() {
+        use egui::accesskit::{Action, Role};
+        let dir = TestDir::new("status-geometry-menu");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("status-menu.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.0;
+        let before = status_input_trace(&trace);
+        for lang in ["en", "vi"] {
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, 640.0, &mut time);
+            let surface = status_input_surface(&ctx, doc);
+            let (_, more) = status_input_node(&tree, Role::Button, i18n::t("Local status and controls"), &surface);
+            status_input_click(&ctx, doc, &menu, 640.0, &mut time, more);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, 640.0, &mut time);
+            assert!(egui::Popup::is_id_open(&ctx, surface.popup_id), "actual More popup");
+            let label = format!("{}: {}", i18n::t("Language"), if lang == "en" { i18n::t("English") } else { i18n::t("Tiếng Việt") });
+            let target = tree
+                .nodes
+                .iter()
+                .find_map(|(id, n)| (n.role() == Role::Button && n.label() == Some(label.as_str())).then_some(*id))
+                .unwrap_or_else(|| panic!("actual language menu {label}"));
+            let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![dux1a_at(target, Action::Click)]);
+            assert_eq!(i18n::language(), if lang == "en" { "vi" } else { "en" }, "actual localized status action");
+            // AT selection of this legacy menu is retained; close it normally if still open.
+            if egui::Popup::is_id_open(&ctx, surface.popup_id) {
+                let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)]);
+                let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
+            }
+            assert_eq!(status_input_surface(&ctx, doc).rect.height(), 22.0);
+        }
+        assert_eq!(status_input_trace(&trace), before, "status language menu raw input");
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
     }
 
     #[test]
