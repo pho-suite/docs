@@ -1667,8 +1667,10 @@ fn show_status_details(ui: &mut Ui, tokens: theme::Tokens, details: &[StatusMeta
     egui::ScrollArea::vertical().id_salt("status-omitted-details").max_height(height).auto_shrink([false, true]).show(ui, |ui| {
         for item in details {
             if item.kind == StatusMetaKind::Proofing {
-                let response = ui.add_enabled(false, egui::Button::new(&item.label));
-                let _ = office::disabled_tip(response, item.tip.as_deref().unwrap_or_default());
+                let proofing = ui.add_enabled_ui(false, |ui| {
+                    IconButton::new(icons::spec(UiIcon::Spelling)).label(i18n::t("Proofing")).size(ControlSize::Sm).show(ui)
+                });
+                let _ = office::disabled_tip(proofing.response, item.tip.as_deref().unwrap_or_default());
             } else {
                 ui.add(egui::Label::new(RichText::new(&item.label).size(theme::font::CAPTION).color(tokens.text_secondary)).wrap());
             }
@@ -1700,6 +1702,7 @@ struct StatusResponsiveState {
     details: Option<u64>,
     fence_buttons: [bool; egui::NUM_POINTER_BUTTONS],
     fence_keys: Vec<egui::Key>,
+    fenced_frame: Option<u64>,
     restore: Option<StatusFocus>,
     controls: Vec<(StatusFocus, egui::Id)>,
 }
@@ -1736,7 +1739,17 @@ impl StatusResponsiveState {
             }
             ctx.request_repaint();
         }
-        let fenced = state.update_fence(ctx, input, plan, changed);
+        let frame = ctx.cumulative_frame_nr();
+        if state.update_fence(ctx, input, plan, changed) {
+            state.fenced_frame = Some(frame);
+            if !state.fence_buttons.iter().any(|held| *held) && state.fence_keys.is_empty() {
+                ctx.request_repaint();
+            }
+        }
+        // A discard pass is still the same user-input frame, not a fresh
+        // gesture. Keep both transition and matching-up fences for the entire
+        // frame, even if a later pass has no remaining RawInput events.
+        let fenced = state.fenced_frame == Some(frame);
         state.compact = Some(plan.compact);
         state.visible = true;
         state.details = Some(details);
@@ -10112,6 +10125,24 @@ mod tests {
                 "left metadata overlaps right controls: {name} {rect:?} right={right_left}"
             );
         }
+        for (i, (name, rect)) in left.iter().enumerate() {
+            assert!(left[i + 1..].iter().all(|(_, other)| rect.intersect(*other).width() <= 0.05), "overlapping left metadata {name} {rect:?}");
+        }
+    }
+
+    fn status_actual_page_shape(output: &egui::FullOutput, document: &DocumentWindow, tokens: theme::Tokens) -> (egui::Rect, egui::Rect) {
+        let (width, height) = document.rendered_extent_px();
+        let size = egui::vec2(width as f32 * document.zoom, height as f32 * document.zoom);
+        output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect) if rect.fill == tokens.page && (rect.rect.size() - size).length() < 0.05 && rect.rect.top() > 0.0 => {
+                    Some((rect.rect, shape.clip_rect))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("actual document page shape and clip"))
     }
 
     #[test]
@@ -10138,6 +10169,7 @@ mod tests {
             } else {
                 "Long synthetic notice for status layout only.\nSecond line remains available. ".repeat(12)
             };
+            let notice = format!("{notice}\n{}", "W".repeat(256));
             let set = |doc: &mut DocumentWindow| {
                 doc.status = Some(notice.clone());
                 doc.tile_truncated = true;
@@ -10152,6 +10184,7 @@ mod tests {
             set(doc);
             let out = status_geometry_frame(&ctx, doc, &menu, dimensions, 1.25, &mut time, vec![]);
             let _ = status_geometry_measure(&ctx, doc, &out, dimensions, tokens, false);
+            let page_before = status_actual_page_shape(&out, doc, tokens);
             let tree = dux1a_tree(out);
             let surface = status_input_surface(&ctx, doc);
             status_assert_horizontal(&tree, &surface, dimensions.x);
@@ -10232,7 +10265,9 @@ mod tests {
                 let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, 1.25, &mut time, vec![]);
             }
             set(doc);
-            let scrolled = dux1a_tree(status_geometry_frame(&ctx, doc, &menu, dimensions, 1.25, &mut time, vec![]));
+            let scroll_output = status_geometry_frame(&ctx, doc, &menu, dimensions, 1.25, &mut time, vec![]);
+            assert_eq!(status_actual_page_shape(&scroll_output, doc, tokens), page_before, "popup wheel changed real document page rect or clip");
+            let scrolled = dux1a_tree(scroll_output);
             assert!(node_rect(&scrolled, &notice).top() < old_notice.top() - 1.0, "details scroll must actually move the long label");
             assert_eq!(node_rect(&scrolled, i18n::t("Document canvas")), page, "popup wheel moved the underlying document canvas");
             assert_eq!(doc.zoom, 1.0, "popup wheel changed zoom");
@@ -10431,6 +10466,11 @@ mod tests {
             })
             .collect::<Vec<_>>();
         println!("actual pre-resize draft shapes={draft_shapes:?} nodes={draft_nodes:?}");
+        assert!(draft_shapes.iter().any(|(text, _)| *text == "175"), "actual numeric draft must be painted before resize");
+        assert!(
+            draft_nodes.iter().any(|(role, label, value, _)| *role == Role::SpinButton && *label == Some("Zoom") && *value == "175 %"),
+            "actual SpinButton draft value before resize"
+        );
         assert_eq!(doc.zoom, 1.0, "actual unapplied numeric draft must not update zoom yet");
         let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
         let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
@@ -10485,19 +10525,47 @@ mod tests {
         let mut time = 0.0;
         let tree = dux1b_settled_tree(&ctx, doc, &menu, 640.0, &mut time);
         let surface = status_input_surface(&ctx, doc);
-        let (plus, _) = status_input_node(&tree, Role::Button, "Zoom in", &surface);
+        let (_, number) = status_input_node(&tree, Role::SpinButton, "Zoom", &surface);
         let before = status_input_trace(&trace);
-        let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![dux1a_at(plus, Action::Focus)]);
-        let _ = dux1b_settled_tree(&ctx, doc, &menu, 640.0, &mut time);
-        assert!(ctx.memory(|m| m.focused()).is_some_and(|id| id.accesskit_id() == plus), "actual status button focus");
+        status_input_click(&ctx, doc, &menu, 640.0, &mut time, number);
+        assert!(ctx.memory(|m| m.focused()).is_some_and(|focus| status_input_surface(&ctx, doc).contains_focus(&ctx, focus)), "actual numeric focus");
+        let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![status_input_key(egui::Key::A, true, egui::Modifiers::COMMAND)]);
+        let _ = dux1b_frame(
+            &ctx,
+            doc,
+            &menu,
+            640.0,
+            &mut time,
+            vec![status_input_key(egui::Key::A, false, egui::Modifiers::COMMAND), egui::Event::Text("125".to_owned())],
+        );
+        for _ in 0..2 {
+            let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![]);
+        }
         let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+        for _ in 0..2 {
+            let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![]);
+        }
+        assert!((doc.zoom - 1.25).abs() < 0.001, "actual local numeric Enter committed before loss");
         assert!(
             ctx.data(|d| d.get_temp::<StatusInputRoute>(status_input_id(doc))).is_some_and(|r| r.keys.contains(&egui::Key::Enter)),
             "actual held status key tombstone before loss"
         );
         let zoom = doc.zoom;
         let _ = dux1b_frame(&ctx, doc, &menu, 1920.0, &mut time, vec![]);
-        let _ = dux1b_frame(&ctx, doc, &menu, 1920.0, &mut time, vec![egui::Event::WindowFocused(false)]);
+        time += 0.045;
+        let mut lost = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1032.0))),
+                time: Some(time),
+                focused: false,
+                events: vec![egui::Event::WindowFocused(false)],
+                ..Default::default()
+            },
+            |ui| {
+                let _ = show_document(doc, ui, &menu);
+            },
+        );
+        lost.textures_delta.clear();
         let _ = dux1b_frame(&ctx, doc, &menu, 1920.0, &mut time, vec![egui::Event::WindowFocused(true)]);
         let tree = dux1b_settled_tree(&ctx, doc, &menu, 1920.0, &mut time);
         assert!(
@@ -10521,7 +10589,20 @@ mod tests {
         let tree = dux1b_settled_tree(&ctx, doc, &menu, 1920.0, &mut time);
         let (_, hit) = status_input_node(&tree, Role::Button, "Zoom in", &status_input_surface(&ctx, doc));
         let _ = dux1b_frame(&ctx, doc, &menu, 1920.0, &mut time, vec![egui::Event::PointerMoved(hit), status_input_button(hit, true)]);
-        let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![egui::Event::PointerGone, egui::Event::WindowFocused(false)]);
+        time += 0.045;
+        let mut lost = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 480.0))),
+                time: Some(time),
+                focused: false,
+                events: vec![egui::Event::PointerGone, egui::Event::WindowFocused(false)],
+                ..Default::default()
+            },
+            |ui| {
+                let _ = show_document(doc, ui, &menu);
+            },
+        );
+        lost.textures_delta.clear();
         let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![egui::Event::WindowFocused(true)]);
         let tree = dux1b_settled_tree(&ctx, doc, &menu, 640.0, &mut time);
         let (plus, _) = status_input_node(&tree, Role::Button, "Zoom in", &status_input_surface(&ctx, doc));
@@ -10595,6 +10676,41 @@ mod tests {
         assert_eq!(current, plus);
         let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![dux1a_at(current, Action::Click)]);
         assert!((doc.zoom - 1.1).abs() < 0.001, "actual fresh next-frame action");
+        assert_eq!(status_input_trace(&trace), before);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640.0, &mut time);
+        let (_, hit) = status_input_node(&tree, Role::Button, "Zoom in", &status_input_surface(&ctx, doc));
+        let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![egui::Event::PointerMoved(hit), status_input_button(hit, true)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920.0, &mut time, vec![]);
+        let mut release_passes = 0;
+        time += 0.045;
+        let mut release = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1032.0))),
+                time: Some(time),
+                events: vec![status_input_button(hit, false), dux1a_at(old_plus, Action::Click)],
+                ..Default::default()
+            },
+            |ui| {
+                release_passes += 1;
+                let _ = show_document(doc, ui, &menu);
+                if ui.ctx().current_pass_index() == 0 {
+                    ui.ctx().request_discard("actual status held-release discard probe");
+                }
+            },
+        );
+        assert_eq!(release_passes, 2);
+        assert_eq!(release.platform_output.num_completed_passes, 2);
+        release.textures_delta.clear();
+        let tree = dux1a_tree(release);
+        let node = tree.nodes.iter().find(|(id, _)| *id == old_plus).unwrap_or_else(|| panic!("actual original wide ID"));
+        assert!(node.1.is_disabled() && !node.1.supports_action(Action::Click), "matching held release frame must remain fenced through discard");
+        assert!((doc.zoom - 1.1).abs() < 0.001);
+        assert_eq!(status_input_trace(&trace), before);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1920.0, &mut time);
+        let (current, _) = status_input_node(&tree, Role::Button, "Zoom in", &status_input_surface(&ctx, doc));
+        assert_eq!(current, old_plus);
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920.0, &mut time, vec![dux1a_at(current, Action::Click)]);
+        assert!((doc.zoom - 1.2).abs() < 0.001);
         assert_eq!(status_input_trace(&trace), before);
     }
 
