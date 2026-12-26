@@ -1623,7 +1623,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
             });
     }
 
-    // Ribbon body: full-width Word-style strip; rendered from the command registry + truthful placeholder groups.
+    // Ribbon body: inset Word-style card within the fixed band, from the registry + truthful placeholder groups.
     if show_ribbon {
         let saved_spacing = ui.spacing().item_spacing;
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -8216,9 +8216,19 @@ mod tests {
                             );
                             let hit_rects = ctx.interactive_rects_last_pass();
                             let prev = dux1b_named_node(&tree, "Previous ribbon groups");
+                            let card_interior = egui::Rect::from_min_max(
+                                egui::pos2(8.5, theme::size::TOP_BAR + theme::size::TAB_BAR + 0.5),
+                                egui::pos2(width - 8.5, theme::size::TOP_BAR + theme::size::TAB_BAR + theme::size::RIBBON - 0.5),
+                            );
+                            let (_, display_options) =
+                                dux1b_named_node(&tree, "Ribbon Display Options").unwrap_or_else(|| panic!("actual display options"));
+                            assert!(card_interior.contains_rect(display_options), "display options touch or leave card: {display_options:?}");
                             for arrow in [prev, nav].into_iter().flatten() {
                                 let rect = arrow.1;
-                                assert!(rect.width() >= 24.0 && rect.height() >= 24.0 && rect.right() <= width, "bad arrow target {rect:?}");
+                                assert!(
+                                    rect.width() >= 24.0 && rect.height() >= 24.0 && card_interior.contains_rect(rect),
+                                    "bad arrow target {rect:?}"
+                                );
                             }
                             if let (Some((_, previous)), Some((_, next))) = (prev, nav) {
                                 assert!(!previous.intersect(next).is_positive(), "pager targets overlap");
@@ -8252,8 +8262,8 @@ mod tests {
                                     );
                                 }
                                 assert!(
-                                    bounds.left() >= 0.0 && bounds.right() <= width + 0.5,
-                                    "clipped ribbon leaf {label} {bounds:?} at {language}/{theme_name}/{tab:?}/{width}/{scale}, page {:?}",
+                                    card_interior.contains_rect(*bounds),
+                                    "ribbon leaf touches or leaves card {label} {bounds:?} at {language}/{theme_name}/{tab:?}/{width}/{scale}, page {:?}",
                                     page.range
                                 );
                                 if let Some((_, nav)) = nav {

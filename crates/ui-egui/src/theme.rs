@@ -21,6 +21,7 @@ pub(crate) mod radius {
     pub const SM: f32 = 4.0;
     pub const LG: f32 = 8.0;
     pub const PAGE: f32 = 4.0;
+    pub const RIBBON: f32 = 6.0;
 }
 
 /// Typography hierarchy (Inter Regular/SemiBold from craft-ui defaults).
@@ -117,6 +118,7 @@ pub(crate) struct Tokens {
     pub chrome: Color32,
     pub titlebar: Color32,
     pub ribbon: Color32,
+    pub ribbon_card_border: Color32,
     pub status: Color32,
     pub ribbon_accent: Color32,
     pub workspace: Color32,
@@ -155,6 +157,7 @@ const WHITE: Tokens = Tokens {
     chrome: rgb(0xF0F0F0),
     titlebar: rgb(0xF0F0F0),
     ribbon: rgb(0xFFFFFF),
+    ribbon_card_border: rgb(0xD2D2D2),
     status: rgb(0xF5F5F5),
     ribbon_accent: TRANSPARENT,
     workspace: rgb(0xF0F0F0),
@@ -184,6 +187,7 @@ const DARK_GRAY: Tokens = Tokens {
     chrome: rgb(0x333333),
     titlebar: rgb(0x313131),
     ribbon: rgb(0x343434),
+    ribbon_card_border: rgb(0x4C4C4C),
     status: rgb(0x2B2B2B),
     ribbon_accent: TRANSPARENT,
     workspace: rgb(0x202020),
@@ -213,6 +217,7 @@ const BLACK: Tokens = Tokens {
     chrome: rgb(0x0A0A0A),
     titlebar: rgb(0x0A0A0A),
     ribbon: rgb(0x292929),
+    ribbon_card_border: rgb(0x363636),
     status: rgb(0x141414),
     ribbon_accent: TRANSPARENT,
     workspace: rgb(0x0A0A0A),
