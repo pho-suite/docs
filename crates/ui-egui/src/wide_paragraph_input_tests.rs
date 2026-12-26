@@ -1217,13 +1217,31 @@ fn balanced_paragraph_actual_geometry(
         .iter()
         .filter_map(|shape| match &shape.shape {
             egui::Shape::Text(t) if t.galley.text() == caption && surface.rect.contains_rect(t.visual_bounding_rect()) => {
-                Some(t.visual_bounding_rect())
+                Some((t.visual_bounding_rect(), t.galley.size()))
             }
             _ => None,
         })
         .collect::<Vec<_>>();
     assert_eq!(caption_visual.len(), 1, "actual painted single group caption");
-    let caption_rect = caption_visual[0];
+    let (caption_rect, natural_size) = caption_visual[0];
+    let caption_id = surface.balanced_caption.unwrap_or_else(|| panic!("actual caption response ID"));
+    let caption_widget = ctx.widget_rect_last_pass(caption_id).unwrap_or_else(|| panic!("actual caption WidgetRect"));
+    let caption_node =
+        tree.nodes.iter().find(|(id, _)| *id == caption_id.accesskit_id()).unwrap_or_else(|| panic!("actual caption AT node")).1.clone();
+    let bounds = caption_node.bounds().unwrap_or_else(|| panic!("actual caption AT bounds"));
+    let caption_at = egui::Rect::from_min_max(egui::pos2(bounds.x0 as f32, bounds.y0 as f32), egui::pos2(bounds.x1 as f32, bounds.y1 as f32));
+    assert_eq!(caption_node.role(), egui::accesskit::Role::Label);
+    assert_eq!(caption_node.value(), Some(caption));
+    assert!(
+        (caption_widget.rect.size() - natural_size).length() <= 1.0,
+        "natural text hit, not whole lane: {:?} {natural_size:?}",
+        caption_widget.rect
+    );
+    assert_eq!(caption_at, caption_widget.rect, "actual Label bounds correspond to AT");
+    assert!(surface.rect.contains_rect(caption_widget.interact_rect) && !caption_widget.interact_rect.intersects(launch));
+    assert!(
+        (caption_widget.rect.center().x - surface.rect.center().x).abs() <= 1.0 && (caption_widget.rect.center().y - launch.center().y).abs() <= 1.0
+    );
     assert!(
         (caption_rect.center().x - surface.rect.center().x).abs() <= 2.0
             && caption_rect.bottom() <= surface.rect.bottom()
@@ -1410,20 +1428,39 @@ fn balanced_paragraph_screen_reader_caption_retired_focus() {
         old_node.supports_action(egui::accesskit::Action::Focus),
         old_node.supports_action(egui::accesskit::Action::Click)
     );
-    // Pinned egui maps Role::Label widget text to AccessKit value, rather than
-    // label. The actual caption must expose its text and focus, not a click.
+    // Exact baseline5d and candidate comparative probes found the same
+    // inherited selectable Label semantics: focusable text, Click/Drag for
+    // selection, and actual delivered Click never invokes backend actions.
     assert_eq!(old_node.role(), egui::accesskit::Role::Label);
     assert_eq!(old_node.value(), Some("Paragraph"));
     assert!(old_node.supports_action(egui::accesskit::Action::Focus));
-    assert!(!old_node.supports_action(egui::accesskit::Action::Click));
+    assert!(old_node.supports_action(egui::accesskit::Action::Click));
     let old_widget = ctx.widget_rect_last_pass(old).unwrap_or_else(|| panic!("actual caption widget"));
-    assert!(old_widget.sense.is_focusable(), "actual screen reader focusable caption");
-    assert!(!old_widget.sense.interactive(), "caption remains noninteractive");
+    assert!(
+        old_widget.sense.is_focusable() && old_widget.sense.senses_click() && old_widget.sense.senses_drag(),
+        "actual legacy selectable caption sense"
+    );
+    assert!(
+        (old_widget.rect.width() - 53.8).abs() <= 1.0 && (old_widget.rect.height() - 13.0).abs() <= 1.0,
+        "measured EN actual natural hit size, not broad lane: {:?}",
+        old_widget.rect
+    );
     let before = status_input_trace(&trace);
     let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![dux1a_at(old.accesskit_id(), egui::accesskit::Action::Focus)]);
     let (tree, _, _) = wide_para_snapshot(&ctx, doc, &menu, &mut time);
     assert_eq!(tree.focus, old.accesskit_id(), "genuine prior screen-reader caption focus");
     assert_eq!(status_input_trace(&trace), before);
+    time += 0.045;
+    let mut click_receipt = Vec::new();
+    let mut click_out=ctx.run_ui(egui::RawInput {screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1920.,1032.))),time:Some(time),events:vec![dux1a_at(old.accesskit_id(),egui::accesskit::Action::Click)],..Default::default()},|ui|{
+        let actual=ui.input(|i|i.events.iter().any(|e|matches!(e,egui::Event::AccessKitActionRequest(r) if r.target_node==old.accesskit_id()&&r.action==egui::accesskit::Action::Click)));
+        let _=show_document(doc,ui,&menu);
+        click_receipt.push((actual,ui.ctx().read_response(old).is_some_and(|response|response.clicked())));
+    });
+    click_out.textures_delta.clear();
+    assert!(click_receipt.iter().any(|(delivered, clicked)| *delivered && *clicked), "actual inherited selectable caption Click");
+    println!("BALANCED_READER_CAPTION_CLICK {click_receipt:?}");
+    assert_eq!(status_input_trace(&trace), before, "caption selectable click must not send backend input/command");
     let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(old.accesskit_id(), egui::accesskit::Action::Focus)]);
     assert!(wide_para_route(&ctx, doc).surface.is_none());
     status_input_click(&ctx, doc, &menu, 640., &mut time, egui::pos2(320., 300.));

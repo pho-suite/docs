@@ -241,31 +241,27 @@ pub(crate) fn ribbon_group_with_launcher_scoped(
         ui.set_min_height((theme::size::RIBBON - 8.0).max(24.0));
         add(ui);
         let mut group_width = ui.min_rect().width().max(40.0);
-        if balanced_scope.is_some() {
-            // Reserve both sides of the centered actual caption for the real
-            // launcher, and measure the caption with the same font as its label.
+        let caption_galley = balanced_scope.map(|_| {
+            // Use the actual natural text measurement for both layout and the
+            // selectable Label: do not make the whole blank lane a click target.
             let caption = egui::WidgetText::from(RichText::new(label).size(theme::font::CAPTION).color(tokens.text_secondary));
-            let caption_width = caption.into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::FontSelection::Default).size().x;
-            group_width = group_width.max(caption_width + 40.0);
-        }
+            let galley = caption.into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::FontSelection::Default);
+            group_width = group_width.max(galley.size().x + 40.0);
+            galley
+        });
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             ui.allocate_ui_with_layout(egui::vec2(group_width, 16.0), Layout::left_to_right(Align::Center), |ui| {
-                if balanced_scope.is_some() {
+                if let Some(galley) = caption_galley {
                     let rect = ui.available_rect_before_wrap();
                     ui.set_min_size(egui::vec2(group_width, 16.0));
                     let mut caption_ui = ui.new_child(
                         egui::UiBuilder::new()
-                            .max_rect(rect.shrink2(egui::vec2(20.0, 0.0)))
-                            .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
+                            .max_rect(egui::Rect::from_center_size(rect.center(), galley.size()))
+                            .layout(Layout::left_to_right(Align::Center)),
                     );
-                    balanced_caption = Some(
-                        caption_ui
-                            .add(
-                                egui::Label::new(RichText::new(label).size(theme::font::CAPTION).color(tokens.text_secondary))
-                                    .wrap_mode(egui::TextWrapMode::Extend),
-                            )
-                            .id,
-                    );
+                    // Label retains its inherited selectable text and true
+                    // screen-reader focus, with the natural text's own bounds.
+                    balanced_caption = Some(caption_ui.add(egui::Label::new(galley)).id);
                     if let Some((symbol, tooltip)) = launcher {
                         let mut launcher_ui = ui.new_child(
                             egui::UiBuilder::new()
