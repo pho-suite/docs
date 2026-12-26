@@ -1110,3 +1110,263 @@ fn root_ribbon_paste_actual_late_denied_keyboard_focus_owns_only_matching_gestur
         }
     }
 }
+
+// Actual product eligibility proof: independent unfocused child input
+// must never authorize a competing root Clipboard request. Child
+// rendering, raw dispatch and its separate returned output are unchanged.
+#[derive(Debug)]
+struct RootPasteChildCompetitorReceipt {
+    viewport: egui::ViewportId,
+    focused: bool,
+    pointer_down: bool,
+    raw: Vec<egui::Event>,
+    held: Vec<egui::Key>,
+    keyed: bool,
+    textless: bool,
+    actual_leaf: Option<egui::Id>,
+    actual_clicked: bool,
+    actual_accepted: bool,
+    root_requests: usize,
+    child_requests: usize,
+    root_pass_before: u64,
+    root_pass_after: u64,
+}
+
+#[derive(Default)]
+struct RootPasteChildCompetitorFixture {
+    queued: Option<Vec<egui::Event>>,
+    control: Option<(egui::Id, egui::Rect)>,
+    observations: Vec<RootPasteChildCompetitorReceipt>,
+    time: f64,
+}
+
+#[test]
+fn root_ribbon_paste_actual_unfocused_child_competing_input_isolation() {
+    use egui::accesskit::Action;
+    for at in [true, false] {
+        for scenario in ["ATClick", "ATFocus", "Pointer", "Tab", "PointerHeld", "TabHeld", "PassiveMove"] {
+            if !at && matches!(scenario, "ATClick" | "ATFocus") {
+                continue;
+            }
+            root_paste_test_fixture(&format!("root-paste-unfocused-child-{at}-{scenario}"), at, |fixture, dir| {
+                let source = dir.user_doc("synthetic-competing-child.odt", source_bytes());
+                let child = fixture.workspace.open_path_with(&source, false).unwrap_or_else(|e| panic!("{e}"));
+                let child_doc = fixture.workspace.windows.get_mut(child).unwrap_or_else(|| panic!("actual live child"));
+                let child_viewport = child_doc.viewport_id;
+                let route_id = wide_clipboard_input_id(child_doc);
+                assert_ne!(child_viewport, egui::ViewportId::ROOT);
+                let shared = std::rc::Rc::new(std::cell::RefCell::new(RootPasteChildCompetitorFixture::default()));
+                let callback = std::rc::Rc::clone(&shared);
+                fixture.ctx.set_embed_viewports(false);
+                egui::Context::set_immediate_viewport_renderer(move |ctx, mut viewport| {
+                    let root = egui::ViewportId::ROOT;
+                    assert_eq!(viewport.ids.this, child_viewport);
+                    assert_eq!(viewport.ids.parent, root);
+                    let before = ctx.cumulative_pass_nr_for(root);
+                    let (events, time) = {
+                        let mut state = callback.borrow_mut();
+                        state.time += 0.045;
+                        (state.queued.take().unwrap_or_default(), state.time)
+                    };
+                    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920., 1032.));
+                    let mut input = egui::RawInput {
+                        viewport_id: child_viewport,
+                        screen_rect: Some(rect),
+                        time: Some(time),
+                        events,
+                        focused: false,
+                        ..Default::default()
+                    };
+                    input.viewports.insert(
+                        child_viewport,
+                        egui::ViewportInfo {
+                            parent: Some(root),
+                            native_pixels_per_point: Some(1.0),
+                            inner_rect: Some(rect),
+                            monitor_size: Some(rect.size()),
+                            focused: Some(false),
+                            ..Default::default()
+                        },
+                    );
+                    let mut actual = Vec::new();
+                    let mut output = ctx.run_ui(input, |ui| {
+                        assert_eq!(ui.ctx().viewport_id(), child_viewport);
+                        assert!(!ui.input(|i| i.focused), "actual unfocused child, not inferred from parent");
+                        let raw = ui.input(|i| i.events.clone());
+                        let pointer_down = ui.input(|i| i.pointer.any_down());
+                        let held = pho_ui::runtime::keys::held(ctx).into_iter().map(|key| key.to_egui()).collect::<Vec<_>>();
+                        let keyed = pho_ui::runtime::keys::keyed(ctx);
+                        let textless = pho_ui::runtime::keys::textless_paste(ctx);
+                        (viewport.viewport_ui_cb)(ui);
+                        let route = ctx.data(|data| data.get_temp::<WideClipboardRoute>(route_id)).unwrap_or_else(|| panic!("actual child route"));
+                        assert!(route.root_paste_keys.is_empty());
+                        let (leaf, clicked, accepted) = if let Some(surface) = route.surface {
+                            let leaf = surface.leaves.first().copied();
+                            let clicked = leaf.and_then(|id| ctx.read_response(id)).is_some_and(|response| response.clicked());
+                            let accepted = surface
+                                .activated_leaf
+                                .is_some_and(|receipt| Some(receipt.id) == leaf && receipt.accepted == Some(ToolbarAction::Paste));
+                            if let Some(id) = leaf
+                                && let Some((_, rect)) = surface.bounds.into_iter().find(|(actual, _)| *actual == id)
+                            {
+                                callback.borrow_mut().control = Some((id, rect));
+                            }
+                            (leaf, clicked, accepted)
+                        } else {
+                            (None, false, false)
+                        };
+                        actual.push((raw, held, keyed, textless, pointer_down, leaf, clicked, accepted));
+                    });
+                    let after = ctx.cumulative_pass_nr_for(root);
+                    assert_eq!(before, after);
+                    assert_eq!(ctx.viewport_id(), root, "actual child output has popped to root");
+                    let child_requests = root_paste_test_requests(&output, child_viewport);
+                    let root_requests = root_paste_test_requests(&output, root);
+                    assert_eq!(root_requests, 0, "child returned output never grants root request");
+                    for (raw, held, keyed, textless, pointer_down, actual_leaf, actual_clicked, actual_accepted) in actual {
+                        let receipt = RootPasteChildCompetitorReceipt {
+                            viewport: child_viewport,
+                            focused: false,
+                            pointer_down,
+                            raw,
+                            held,
+                            keyed,
+                            textless,
+                            actual_leaf,
+                            actual_clicked,
+                            actual_accepted,
+                            root_requests,
+                            child_requests,
+                            root_pass_before: before,
+                            root_pass_after: after,
+                        };
+                        println!("B3B_UNFOCUSED_CHILD_ACTUAL {receipt:?}");
+                        callback.borrow_mut().observations.push(receipt);
+                    }
+                    output.textures_delta.clear();
+                });
+                let _ = fixture.settle();
+                let (child_leaf, child_rect) = shared.borrow().control.unwrap_or_else(|| panic!("actual current unfocused child Clipboard control"));
+                let (_, root_rect) = fixture.leaf(0);
+                let pos = root_rect.center();
+                fixture.pointer_down(pos);
+                let child_events = match scenario {
+                    "ATClick" => vec![dux1a_at(child_leaf.accesskit_id(), Action::Click)],
+                    "ATFocus" => vec![dux1a_at(child_leaf.accesskit_id(), Action::Focus)],
+                    "Pointer" | "PointerHeld" => vec![egui::Event::PointerMoved(child_rect.center()), status_input_button(child_rect.center(), true)],
+                    "Tab" | "TabHeld" => vec![status_input_key(egui::Key::Tab, true, egui::Modifiers::NONE)],
+                    "PassiveMove" => vec![egui::Event::PointerMoved(child_rect.center())],
+                    _ => panic!("unknown product test scenario"),
+                };
+                shared.borrow_mut().queued = Some(child_events);
+                if matches!(scenario, "PointerHeld" | "TabHeld") {
+                    let start = shared.borrow().observations.len();
+                    let no_root_action = fixture.normal(vec![]);
+                    assert_eq!(no_root_action.requests(), 0);
+                    let state = shared.borrow();
+                    assert!(
+                        state.observations[start..].iter().any(|o| {
+                            if scenario == "PointerHeld" {
+                                o.pointer_down && o.raw.iter().any(|event| matches!(event, egui::Event::PointerButton { pressed: true, .. }))
+                            } else {
+                                o.held.contains(&egui::Key::Tab) && o.keyed
+                            }
+                        }),
+                        "actual separate prior child physical hold"
+                    );
+                }
+                let before = shared.borrow().observations.len();
+                let start = fixture.trace_len();
+                let root = fixture.normal(vec![status_input_button(pos, false)]);
+                let accepted = root
+                    .passes
+                    .iter()
+                    .find(|p| p.accepted && p.raw.iter().any(|e| matches!(e,egui::Event::PointerButton{pos:actual,pressed:false,..}if *actual==pos)))
+                    .unwrap_or_else(|| panic!("genuine root local Paste accepted with matching release"));
+                let state = shared.borrow();
+                let observations = &state.observations[before..];
+                assert!(!observations.is_empty());
+                assert!(
+                    observations
+                        .iter()
+                        .all(|o| o.viewport == child_viewport && !o.focused && o.root_requests == 0 && o.root_pass_before == o.root_pass_after)
+                );
+                let same = observations.iter().filter(|o| o.root_pass_before == accepted.pass).collect::<Vec<_>>();
+                assert_eq!(same.len(), 1, "actual independently returned child run in exact root acceptance pass");
+                let delivered = same.iter().any(|o| match scenario {
+                    "ATClick" => o.raw.iter().any(
+                        |e| matches!(e,egui::Event::AccessKitActionRequest(r)if r.action==Action::Click&&r.target_node==child_leaf.accesskit_id()),
+                    ),
+                    "ATFocus" => o.raw.iter().any(
+                        |e| matches!(e,egui::Event::AccessKitActionRequest(r)if r.action==Action::Focus&&r.target_node==child_leaf.accesskit_id()),
+                    ),
+                    "Pointer" => o.raw.iter().any(|e| matches!(e,egui::Event::PointerButton{pos,pressed:true,..}if *pos==child_rect.center())),
+                    "Tab" => {
+                        o.held.contains(&egui::Key::Tab)
+                            || o.raw.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::Tab, pressed: true, .. }))
+                    }
+                    "PointerHeld" => o.pointer_down && o.raw.iter().all(|e| !matches!(e, egui::Event::PointerButton { .. })),
+                    "TabHeld" => o.held.contains(&egui::Key::Tab) && o.raw.iter().all(|e| !matches!(e, egui::Event::Key { .. })),
+                    "PassiveMove" => {
+                        o.raw.iter().any(|e| matches!(e,egui::Event::PointerMoved(pos)if *pos==child_rect.center()))
+                            && !o.pointer_down
+                            && o.held.is_empty()
+                            && !o.keyed
+                            && !o.textless
+                    }
+                    _ => false,
+                });
+                let child_accepted = same.iter().any(|o| o.actual_accepted);
+                let child_clicked = same.iter().any(|o| o.actual_clicked);
+                let child_keyed = same.iter().any(|o| o.keyed || o.textless);
+                assert!(delivered, "actual same-pass child competitor or passive pointer receipt");
+                assert!(!child_accepted, "exact prior ordinary child local acceptance remains false in this fixture");
+                assert_eq!(child_clicked, scenario == "ATClick");
+                assert!(observations.iter().filter_map(|o| o.actual_leaf).all(|id| id == child_leaf));
+                assert!(observations.iter().all(|o| o.child_requests == 0));
+                println!(
+                    "B3B_UNFOCUSED_CHILD_GUARD_ACTUAL at={at} scenario={scenario} root_pass={} delivered={delivered} clicked={child_clicked} accepted={child_accepted} keyed={child_keyed} root_accepted=true root_seal={} root_requests={} child_observations={observations:?} fake_rows={:?}",
+                    accepted.pass,
+                    accepted.seal,
+                    root.requests(),
+                    &status_input_trace(&fixture.trace)[start..]
+                );
+                let rows = status_input_trace(&fixture.trace)[start..].to_vec();
+                drop(state);
+                if scenario == "Tab" {
+                    // The prior exact child diagnostic observed this genuine
+                    // child backend key. Root eligibility is not a child input
+                    // rewrite; preserve the actual separate existing behavior.
+                    assert_eq!(rows, ["key|key_input||||||1282"]);
+                } else {
+                    assert!(rows.is_empty());
+                }
+                if scenario == "PassiveMove" {
+                    fixture.assert_positive(&root);
+                    fixture.known_response(start);
+                } else {
+                    assert_eq!(root.requests(), 0);
+                    assert!(!accepted.seal && root.ends.iter().all(|end| !end.seal && end.request_count == 0));
+                }
+                // Finish the actual supplied child hold if there was one,
+                // never send known data for a canceled/ambiguous root request.
+                match scenario {
+                    "Pointer" | "PointerHeld" => shared.borrow_mut().queued = Some(vec![status_input_button(child_rect.center(), false)]),
+                    "Tab" | "TabHeld" => shared.borrow_mut().queued = Some(vec![status_input_key(egui::Key::Tab, false, egui::Modifiers::NONE)]),
+                    _ => {}
+                }
+                fixture.assert_no_replay();
+                let actual = fixture.settle().passes.last().and_then(|p| p.canvas).unwrap_or_else(|| panic!("actual root Canvas"));
+                fixture.pointer_down(actual.visible.center());
+                let _ = fixture.normal(vec![status_input_button(actual.visible.center(), false)]);
+                let _ = fixture.settle();
+                let start = fixture.trace_len();
+                let fresh = fixture.pointer_paste(RootPasteTestLate::None, None);
+                fixture.assert_positive(&fresh);
+                fixture.known_response(start);
+                fixture.ctx.set_embed_viewports(true);
+                assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+            });
+        }
+    }
+}
