@@ -1023,6 +1023,45 @@ mod tests {
     }
 
     #[test]
+    fn dux1c_search_parent_and_named_leaf_have_actual_slot_geometry() {
+        let ctx = egui::Context::default();
+        crate::install_runtime(&ctx, crate::decide_frame(), "en");
+        crate::icons::install();
+        crate::theme::install(&ctx);
+        ctx.enable_accesskit();
+        let rect = Rect::from_min_max(egui::pos2(784.0, 8.0), egui::pos2(1152.0, 39.0));
+        let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1920.0, 640.0))), ..Default::default() };
+        let mut ids = None;
+        let mut output = ctx.run_ui(input, |ui| {
+            let mut field = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(Layout::left_to_right(Align::Center)));
+            field.set_clip_rect(rect.intersect(ui.clip_rect()));
+            let parent = field.unique_id();
+            let response = search_box(&mut field, theme::Tokens::from_theme(theme::ThemeChoice::White, true, false), "Search", "Search", true);
+            assert_eq!(response.rect, rect);
+            ids = Some((parent, response.id));
+        });
+        let (parent, leaf) = ids.unwrap_or_else(|| panic!("actual field"));
+        let hit = ctx.widget_rect_last_pass(leaf).unwrap_or_else(|| panic!("actual leaf"));
+        assert_eq!(hit.parent_id, parent);
+        assert_eq!(hit.rect, rect);
+        assert_eq!(hit.interact_rect, rect);
+        let tree = output.platform_output.accesskit_update.take().unwrap_or_else(|| panic!("accessibility tree"));
+        let node = tree.nodes.iter().find(|(id, _)| *id == leaf.accesskit_id()).unwrap_or_else(|| panic!("named leaf"));
+        assert_eq!(node.1.role(), egui::accesskit::Role::Button);
+        assert_eq!(node.1.label(), Some("Search"));
+        let bounds = node.1.bounds().unwrap_or_else(|| panic!("leaf bounds"));
+        assert_eq!([bounds.x0, bounds.y0, bounds.x1, bounds.y1], [784.0, 8.0, 1152.0, 39.0]);
+        let generic = tree.nodes.iter().find(|(id, _)| *id == parent.accesskit_id()).unwrap_or_else(|| panic!("actual container"));
+        assert!(generic.1.children().contains(&leaf.accesskit_id()));
+        assert_eq!(
+            ctx.widget_rect_last_pass(parent).unwrap_or_else(|| panic!("actual parent widget")).rect,
+            rect,
+            "field must retain its parent geometry"
+        );
+        output.textures_delta.clear();
+    }
+
+    #[test]
     fn dux1c_ribbon_card_keeps_band_and_semantic_edge_at_both_scales() {
         for (choice, dark, gutter, fill, edge) in [
             (theme::ThemeChoice::White, false, 0xF0, 0xFF, 0xD2),

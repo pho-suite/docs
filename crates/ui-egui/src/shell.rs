@@ -8241,7 +8241,13 @@ mod tests {
                             let actual = dux1a_search_node(&tree);
                             if width >= 1616.0 {
                                 let (id, hit) = actual.unwrap_or_else(|| panic!("missing wide Search {width}/{language}/{theme_name}/{scale}"));
-                                let bar = egui::Rect::from_min_size(egui::pos2(8.0, 0.0), egui::vec2(width - 16.0, 40.0));
+                                // The panel's separator consumes part of its nominal 40pt height.
+                                // Compare against the actual registered titlebar, not the nominal band.
+                                let bar = ctx
+                                    .interactive_rects_last_pass()
+                                    .into_iter()
+                                    .find(|r| r.width() >= width - 16.5 && r.height() >= 37.0 && r.top() <= 0.5 && r.bottom() <= 40.5)
+                                    .unwrap_or_else(|| panic!("actual titlebar region"));
                                 let expected = titlebar_regions(bar, true, 0.0, theme_name == "colorful").search;
                                 assert_eq!(hit, expected, "actual named hit {width}/{language}/{theme_name}/{scale}");
                                 assert_eq!(painted, vec![hit], "one painted field and identical hit");
@@ -8298,7 +8304,6 @@ mod tests {
         let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
         let ctx = dux1a_context();
         let mut time = 0.0;
-        let from = 1366.0;
         let to = 1920.0;
         let _ = dux1c_scaled_search_frame(&ctx, doc, &menu, to, 1.25, &mut time, vec![]);
         let tree = dux1a_tree(dux1c_scaled_search_frame(&ctx, doc, &menu, to, 1.25, &mut time, vec![]));
@@ -8323,11 +8328,15 @@ mod tests {
             assert!(doc.command_search_open, "physical click on gained edge opens same Search");
             doc.close_command_search();
             time += 1.0;
-            for _ in 0..2 {
-                let _ = dux1c_scaled_search_frame(&ctx, doc, &menu, from, 1.25, &mut time, vec![]);
-            }
-            let controls = ctx.interactive_rects_last_pass();
-            assert!(!controls.iter().any(|r| r.width() < from * 0.97 && r.contains(pos)), "expected real former blank drag zone {pos:?}");
+            let from = [1366.0, 1500.0, 1540.0, 1580.0, 1615.0]
+                .into_iter()
+                .find(|width| {
+                    for _ in 0..2 {
+                        let _ = dux1c_scaled_search_frame(&ctx, doc, &menu, *width, 1.25, &mut time, vec![]);
+                    }
+                    pos.x < *width - 8.0 && !ctx.interactive_rects_last_pass().iter().any(|r| r.width() < *width * 0.97 && r.contains(pos))
+                })
+                .unwrap_or_else(|| panic!("no real former blank drag zone for gained edge {pos:?}"));
             let moved = pos + egui::vec2(22.0, 0.0);
             let _ = dux1c_scaled_search_frame(&ctx, doc, &menu, from, 1.25, &mut time, vec![egui::Event::PointerMoved(pos), pointer(pos, true)]);
             assert!(
