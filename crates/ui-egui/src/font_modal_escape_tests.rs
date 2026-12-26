@@ -27,7 +27,7 @@ fn font_escape_frame(
     run.time += 0.045;
     let mut delivered = vec![false; events.len()];
     let mut input = egui::RawInput { screen_rect: Some(run.viewport), time: Some(run.time), events: events.clone(), focused, ..Default::default() };
-    input.viewports.get_mut(&egui::ViewportId::ROOT).expect("actual root viewport").native_pixels_per_point = Some(run.scale);
+    input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap_or_else(|| panic!("actual root viewport")).native_pixels_per_point = Some(run.scale);
     let ctx = run.ctx;
     let doc = &mut *run.doc;
     let menu = run.menu;
@@ -384,7 +384,7 @@ fn font_escape_current_x(run: &FontModalTest<'_>, shown: &egui::FullOutput) -> M
         if !members.contains(id) || h.role() != ModalAtRole::Heading || h.label() != Some(i18n::t("Font")) {
             continue;
         }
-        let header = font_modal_bounds(h).expect("actual header");
+        let header = font_modal_bounds(h).unwrap_or_else(|| panic!("actual header"));
         for (child, n) in &tree.nodes {
             if h.children().contains(child)
                 && n.role() == ModalAtRole::Button
