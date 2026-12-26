@@ -33,12 +33,15 @@ struct FontPickerReceipt {
     popup_leaves: Vec<egui::Id>,
     popup_rect: Option<egui::Rect>,
     choice: Option<ToolbarAction>,
+    #[cfg(test)]
+    composite_icon_rect: Option<egui::Rect>,
 }
 
 #[derive(Clone)]
 struct WideFontSurface {
     rect: egui::Rect,
     scope: egui::Id,
+    dense_scope: Option<egui::Id>,
     caption: Option<egui::Id>,
     leaves: Vec<egui::Id>,
     bounds: Vec<(egui::Id, egui::Rect)>,
@@ -457,6 +460,29 @@ impl WideFontInputFrame {
         }
     }
 
+    fn retire_dense_focus(&mut self, ctx: &egui::Context, surface: &WideFontSurface) {
+        // A dense scope belongs to one actual layout epoch. Only identities
+        // that will never be reused can be removed from egui's prior-focus
+        // cache. Legacy layout IDs still use the existing transition fence.
+        if surface.dense_scope.is_none() {
+            return;
+        }
+        self.reject_fenced_focus(ctx, surface);
+        ctx.memory_mut(|m| {
+            for id in &surface.leaves {
+                m.ignore_focus(*id);
+            }
+            for picker in &surface.pickers {
+                for id in &picker.popup_leaves {
+                    m.ignore_focus(*id);
+                }
+            }
+            if let Some(caption) = surface.caption {
+                m.ignore_focus(caption);
+            }
+        });
+    }
+
     fn note_actual_focus(ctx: &egui::Context, id: egui::Id, canvas: Option<egui::Id>, blocked: bool) {
         if let Some(mut route) = ctx.data(|d| d.get_temp::<WideFontRoute>(id)) {
             // Record the genuine focus *after* the central canvas gets its
@@ -493,6 +519,10 @@ impl WideFontInputFrame {
             surface.rect.is_positive() && surface.leaves.len() == 16 && surface.bounds.len() == surface.leaves.len() && surface.pickers.len() == 3;
         let transition = changed || moved || retiring || self.popup_dismissal || !complete;
         self.update_action_fence(ctx, Some(surface.rect), transition);
+        let retired = self.route.surface.as_ref().filter(|old| old.dense_scope.is_some() && old.dense_scope != surface.dense_scope).cloned();
+        if let Some(old) = retired.as_ref() {
+            self.retire_dense_focus(ctx, old);
+        }
         let old = self.route.surface.as_ref();
         // Keep only real previously observed popup leaf IDs for the same
         // legacy control during this route. Never register a synthetic ID.
@@ -573,11 +603,13 @@ impl WideFontInputFrame {
         if self.retiring || current.is_none() {
             if let Some(s) = self.route.surface.clone() {
                 self.reject_fenced_focus(ctx, &s);
+                self.retire_dense_focus(ctx, &s);
                 s.close(ctx);
                 self.surrender_entry_focus(ctx);
             }
             if let Some(s) = &current {
                 self.reject_fenced_focus(ctx, s);
+                self.retire_dense_focus(ctx, s);
                 s.close(ctx);
             }
         }
