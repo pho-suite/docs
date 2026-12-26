@@ -154,6 +154,12 @@ impl Workspace {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
         }
         let ctx = ui.ctx().clone();
+        // A sealed request belongs only to the exact previous completed
+        // pass. Even if a custom host never ran our output hook, never replay.
+        ctx.data_mut(|data| data.remove::<RootPasteSeal>(root_paste_key()));
+        let mut root_paste = None;
+        let root_at_entry = self.root_document;
+        let mut root_competing = self.root_dialog.is_some();
         if self.capture_state.is_some() && !self.windows.is_empty() {
             let state = self.capture_state.take().unwrap_or_default();
             let target = self.root_document.or_else(|| self.windows.active()).or_else(|| self.windows.ids().next());
@@ -166,6 +172,7 @@ impl Workspace {
             let mut action = None;
             if let Some(document) = self.windows.get_mut(id) {
                 if std::mem::take(&mut document.activate_once) {
+                    root_competing = true;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 }
@@ -174,16 +181,18 @@ impl Workspace {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
                     document.last_title = Some(title);
                 }
-                action = show_document(document, ui, &menu);
+                action = show_document_with_root_paste(document, ui, &menu, Some(&mut root_paste));
             }
             if let Some(action) = action {
+                root_competing = true;
                 self.apply_doc_action(&ctx, id, action);
             }
         } else {
             self.show_root(ui);
         }
-        self.show_documents(&ctx);
+        root_competing |= self.show_documents(&ctx);
         if let Some(notice) = self.root_dialog.clone() {
+            root_competing = true;
             let output = Alert::new(notice.title, notice.body).show(ui);
             if output.closed.is_some() {
                 self.root_dialog = None;
@@ -191,6 +200,15 @@ impl Workspace {
         }
         if self.root_dialog.is_some() {
             office::modal_titlebar_overlay(ui.ctx(), None, "root");
+        }
+        if !root_competing
+            && !self.exit_requested
+            && self.root_dialog.is_none()
+            && self.root_document == root_at_entry
+            && let (Some(id), Some(candidate)) = (root_at_entry, root_paste)
+            && let Some(document) = self.windows.get_mut(id)
+        {
+            candidate.seal(&ctx, document);
         }
     }
 
@@ -743,9 +761,10 @@ impl Workspace {
         }
     }
 
-    fn show_documents(&mut self, ctx: &egui::Context) {
+    fn show_documents(&mut self, ctx: &egui::Context) -> bool {
         let menu = self.window_menu();
         let mut actions: Vec<(WindowId, DocAction)> = Vec::new();
+        let mut competing = false;
         for (id, document) in self.windows.iter_mut() {
             if self.root_document == Some(id) {
                 continue;
@@ -764,23 +783,30 @@ impl Workspace {
                 .with_clamp_size_to_monitor_size(crate::clamp_window_to_monitor([640.0, 480.0]));
             let mut builder = crate::apply_window_frame(crate::apply_app_icon(builder));
             if document.activate_once {
+                competing = true;
                 builder = builder.with_active(true);
                 document.activate_once = false;
             }
             ctx.show_viewport_immediate(viewport_id, builder, |ui, _class| {
+                // A simultaneously focused child cannot authorize root paste,
+                // even if its own command produces no root viewport output.
+                competing |= ui.input(|input| input.focused);
                 if let Some(action) = show_document(document, ui, &menu) {
                     actions.push((id, action));
                 }
             });
         }
+        competing |= !actions.is_empty();
         for (id, action) in actions {
             self.apply_doc_action(ctx, id, action);
         }
         if self.exit_requested && self.windows.is_empty() {
+            competing = true;
             self.exit_requested = false;
             self.exit_focus_sent = false;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+        competing
     }
 
     fn apply_doc_action(&mut self, ctx: &egui::Context, id: WindowId, action: DocAction) {
@@ -1385,6 +1411,8 @@ struct StatusCanvasInput {
     shortcut_blocked: bool,
     restore_paragraph_canvas_focus: bool,
     actual_canvas: Option<egui::Id>,
+    root_paste_capture: bool,
+    root_paste_canvas: Option<RootPasteCanvas>,
 }
 
 impl StatusCanvasInput {
@@ -2259,6 +2287,7 @@ impl WideParagraphInputFrame {
 
 include!("wide_font_input.rs");
 include!("wide_clipboard_input.rs");
+include!("root_ribbon_paste.rs");
 
 // The existing short SliderField (Sm) and ten 20pt right controls occupy 440pt
 // with twelve 5pt gaps and two egui default 6pt separators. This is the actual
@@ -2688,6 +2717,15 @@ impl StatusResponsiveState {
 }
 
 fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) -> Option<DocAction> {
+    show_document_with_root_paste(document, ui, menu, None)
+}
+
+fn show_document_with_root_paste(
+    document: &mut DocumentWindow,
+    ui: &mut Ui,
+    menu: &WindowMenu,
+    root_paste_out: Option<&mut Option<RootPasteCandidate>>,
+) -> Option<DocAction> {
     let mut status_input = StatusInputFrame::begin(document, ui);
     let font_modal_pointer = FontModalPointerRoute::begin(document, ui.ctx(), &status_input.events);
     let mut wide_paragraph = WideParagraphInputFrame::begin(document, ui, &status_input.events);
@@ -2806,6 +2844,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     }
 
     let mut toolbar: Option<ToolbarAction> = None;
+    let mut root_paste_origin = None;
     let mut find_action: Option<FindAction> = None;
     let mut window_focus: Option<WindowId> = None;
     let mut tab_request: Option<RibbonTab> = None;
@@ -3168,7 +3207,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
             &mut toolbar,
             ribbon_display,
             retiring,
-            (&mut wide_paragraph, &mut wide_font, &mut wide_clipboard),
+            (&mut wide_paragraph, &mut wide_font, &mut wide_clipboard, &mut root_paste_origin),
         ) {
             ribbon_display_change = Some(mode);
         }
@@ -3610,6 +3649,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         document.status = status;
         ui.ctx().request_repaint();
     }
+    let language_competing = language_change.is_some();
     if let Some(language) = language_change {
         let prefs = Arc::clone(&document.prefs);
         let root = document.file_root.clone();
@@ -3626,6 +3666,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
             .frame(egui::Frame::new().fill(tokens.chrome).inner_margin(egui::Margin::symmetric(theme::spacing::MD as i8, theme::spacing::SM as i8)))
             .show(ui, |ui| render_find_pane(document, ui, &mut find_action));
     }
+    let find_competing = find_action.is_some();
     if let Some(action) = find_action {
         apply_find_action(document, action);
         ui.ctx().request_repaint();
@@ -3646,6 +3687,32 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
             .frame(egui::Frame::new().fill(tokens.chrome).inner_margin(egui::Margin::symmetric(theme::spacing::MD as i8, theme::spacing::SM as i8)))
             .show(ui, |ui| render_styles_pane(document, ui, &mut toolbar));
     }
+    // Only the actual root Workspace caller opts into the deferred route.
+    // A final locally accepted wide Clipboard Paste is not the enum alone:
+    // all unrelated callers, compact groups, and overwritten winners retain
+    // their ordinary dispatch. A competing input fails closed locally.
+    let defer_root_paste = root_paste_out.is_some()
+        && document.viewport_id == egui::ViewportId::ROOT
+        && toolbar == Some(ToolbarAction::Paste)
+        && root_paste_origin.is_some();
+    let root_paste_leaf = if defer_root_paste
+        && !find_competing
+        && !top_autosave_toggle
+        && !autosave_toggle
+        && !language_competing
+        && window_focus.is_none()
+        && tab_request.is_none()
+        && ribbon_display_change.is_none()
+        && root_paste_document_available(document)
+        && !wide_clipboard.retiring
+        && !wide_clipboard.fence_transition
+        && wide_clipboard.route.fenced_frame != Some(ui.ctx().cumulative_frame_nr())
+    {
+        root_paste_origin.and_then(|origin| origin.activation(ui.ctx(), &wide_clipboard.events))
+    } else {
+        None
+    };
+    status_canvas.root_paste_capture = root_paste_leaf.is_some();
     let clipboard_id = wide_clipboard.id;
     if let Some((key, _)) = wide_clipboard.pending_craft_activation.filter(|(_, accepted)| Some(*accepted) == toolbar)
         && !wide_clipboard.route.craft_activation.contains(&key)
@@ -3677,7 +3744,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     status_canvas.include_wide_clipboard(wide_clipboard.finish(ui.ctx(), &raw));
     status_canvas.include_font_modal_pointer(font_modal_pointer);
     if let Some(action) = toolbar {
-        let close = apply_toolbar_action(document, action, ui.ctx());
+        let close = if defer_root_paste { None } else { apply_toolbar_action(document, action, ui.ctx()) };
         if paragraph_launcher && document.paragraph_dialog {
             WideParagraphInputFrame::note_actual_launcher(ui.ctx(), paragraph_id);
         }
@@ -3722,6 +3789,18 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     let result = show_overlays(document, ui);
     if document_modal_open(document) {
         office::modal_titlebar_overlay(ui.ctx(), Some(document.viewport_id), "doc");
+    }
+    if result.is_none()
+        && root_paste_document_available(document)
+        && let (Some(out), Some(leaf), Some(canvas)) = (root_paste_out, root_paste_leaf, status_canvas.root_paste_canvas)
+    {
+        *out = Some(RootPasteCandidate {
+            session: document.session_id.clone(),
+            leaf,
+            canvas,
+            frame: ui.ctx().cumulative_frame_nr(),
+            pass: ui.ctx().cumulative_pass_nr(),
+        });
     }
     result
 }
@@ -7084,7 +7163,12 @@ fn render_ribbon(
     action: &mut Option<ToolbarAction>,
     display: RibbonDisplay,
     retiring: bool,
-    (wide_paragraph, wide_font, wide_clipboard): (&mut WideParagraphInputFrame, &mut WideFontInputFrame, &mut WideClipboardInputFrame),
+    (wide_paragraph, wide_font, wide_clipboard, root_paste_origin): (
+        &mut WideParagraphInputFrame,
+        &mut WideFontInputFrame,
+        &mut WideClipboardInputFrame,
+        &mut Option<RootRibbonPasteOrigin>,
+    ),
 ) -> Option<RibbonDisplay> {
     let tokens = theme::tokens(ui);
     let entries = ribbon_entries(tab);
@@ -7154,6 +7238,7 @@ fn render_ribbon(
             }
             ui.ctx().data_mut(|data| data.remove::<Vec<egui::Id>>(ribbon_combo_id(document)));
             let mut ribbon_action = None;
+            let mut local_paste_origin = None;
             let mut nav = [None; 2];
             let mut group_focus = None;
             let mut next_anchor = range.start;
@@ -7176,17 +7261,23 @@ fn render_ribbon(
                                         && group.label == "Clipboard"
                                     {
                                         let mut clipboard_action = None;
-                                        if let Some(surface) = render_observed_clipboard_group(document, ui, group, &mut clipboard_action, true)
-                                            && wide_clipboard.observe(
+                                        if let Some(surface) = render_observed_clipboard_group(document, ui, group, &mut clipboard_action, true) {
+                                            let leaf = surface.activated_leaf.filter(|leaf| surface.leaves.first() == Some(&leaf.id));
+                                            if wide_clipboard.observe(
                                                 ui.ctx(),
                                                 surface,
                                                 changed,
                                                 retiring || (document.find_open && !wide_clipboard.route.find_open),
                                                 clipboard_action,
-                                            )
-                                            && clipboard_action.is_some()
-                                        {
-                                            ribbon_action = clipboard_action;
+                                            ) && clipboard_action.is_some()
+                                            {
+                                                local_paste_origin =
+                                                    (clipboard_action == Some(ToolbarAction::Paste)).then_some(RootRibbonPasteOrigin {
+                                                        leaf,
+                                                        competing_toolbar: action.is_some() || ribbon_action.is_some(),
+                                                    });
+                                                ribbon_action = clipboard_action;
+                                            }
                                         }
                                     } else if let RibbonEntry::Registered(group) = entry
                                         && group.tab == RibbonTab::Home
@@ -7204,6 +7295,7 @@ fn render_ribbon(
                                             )
                                             && font_action.is_some()
                                         {
+                                            local_paste_origin = None;
                                             ribbon_action = font_action;
                                         }
                                     } else if let RibbonEntry::Registered(group) = entry
@@ -7227,10 +7319,18 @@ fn render_ribbon(
                                         {
                                             // Preserve the original group's position in the
                                             // ribbon's normal last-action-wins order.
+                                            local_paste_origin = None;
                                             ribbon_action = paragraph_action;
                                         }
                                     } else {
-                                        render_ribbon_entry(document, ui, entry, &mut ribbon_action);
+                                        // Preserve the original last-action-wins order,
+                                        // including any identical-valued later action.
+                                        let mut entry_action = None;
+                                        render_ribbon_entry(document, ui, entry, &mut entry_action);
+                                        if entry_action.is_some() {
+                                            local_paste_origin = None;
+                                            ribbon_action = entry_action;
+                                        }
                                     }
                                 }
                             });
@@ -7370,6 +7470,7 @@ fn render_ribbon(
                 wide_font.pending_craft_activation = wide_font.pending_craft_activation.filter(|(_, accepted)| Some(*accepted) == ribbon_action);
                 wide_clipboard.pending_craft_activation =
                     wide_clipboard.pending_craft_activation.filter(|(_, accepted)| Some(*accepted) == ribbon_action);
+                *root_paste_origin = local_paste_origin;
                 *action = ribbon_action;
             } else {
                 wide_paragraph.accepted_launcher = false;
@@ -8002,6 +8103,9 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
             if result.is_some() {
                 doc_action = result;
             }
+        }
+        if status.root_paste_capture && !blocked && mini_action.is_none() && menu_action.is_none() && !response.context_menu_opened() {
+            status.root_paste_canvas = RootPasteCanvas::from_response(&ctx, &response, page_rect);
         }
     });
     if let (Some(ruler_rect), Some(canvas_rect)) = (vertical_ruler_rect, canvas_rect_for_ruler) {
