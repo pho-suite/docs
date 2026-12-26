@@ -209,6 +209,7 @@ pub(crate) struct RibbonGroupReceipt {
     pub scope: egui::Id,
     pub rect: egui::Rect,
     pub launcher: Option<egui::Id>,
+    pub balanced_caption: Option<egui::Id>,
 }
 
 /// Ribbon group with an optional bottom-right dialog launcher; returns its existing response.
@@ -235,6 +236,7 @@ pub(crate) fn ribbon_group_with_launcher_scoped(
 ) -> RibbonGroupReceipt {
     let mut clicked = false;
     let mut launcher_id = None;
+    let mut balanced_caption = None;
     let add_group = |ui: &mut Ui| {
         ui.set_min_height((theme::size::RIBBON - 8.0).max(24.0));
         add(ui);
@@ -256,9 +258,13 @@ pub(crate) fn ribbon_group_with_launcher_scoped(
                             .max_rect(rect.shrink2(egui::vec2(20.0, 0.0)))
                             .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
                     );
-                    caption_ui.add(
-                        egui::Label::new(RichText::new(label).size(theme::font::CAPTION).color(tokens.text_secondary))
-                            .wrap_mode(egui::TextWrapMode::Extend),
+                    balanced_caption = Some(
+                        caption_ui
+                            .add(
+                                egui::Label::new(RichText::new(label).size(theme::font::CAPTION).color(tokens.text_secondary))
+                                    .wrap_mode(egui::TextWrapMode::Extend),
+                            )
+                            .id,
                     );
                     if let Some((symbol, tooltip)) = launcher {
                         let mut launcher_ui = ui.new_child(
@@ -289,7 +295,7 @@ pub(crate) fn ribbon_group_with_launcher_scoped(
     } else {
         ui.vertical(add_group)
     };
-    RibbonGroupReceipt { clicked, scope: group.inner, rect: group.response.rect.intersect(ui.clip_rect()), launcher: launcher_id }
+    RibbonGroupReceipt { clicked, scope: group.inner, rect: group.response.rect.intersect(ui.clip_rect()), launcher: launcher_id, balanced_caption }
 }
 
 /// Group launcher arrow (the small dialog launcher in the bottom-right of a ribbon group).

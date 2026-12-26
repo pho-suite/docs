@@ -1488,6 +1488,7 @@ struct WideParagraphSurface {
     rect: egui::Rect,
     scope: egui::Id,
     balanced_scope: Option<egui::Id>,
+    balanced_caption: Option<egui::Id>,
     combo: egui::Id,
     leaves: Vec<egui::Id>,
     popup_leaves: Vec<egui::Id>,
@@ -1859,10 +1860,10 @@ impl WideParagraphInputFrame {
     }
 
     fn reject_fenced_focus(&mut self, ctx: &egui::Context, surface: &WideParagraphSurface) {
-        let Some(focus) = ctx
-            .memory(|m| m.focused())
-            .filter(|id| surface.leaves.contains(id) || (surface.balanced_scope.is_some() && surface.popup_leaves.contains(id)))
-        else {
+        let Some(focus) = ctx.memory(|m| m.focused()).filter(|id| {
+            surface.leaves.contains(id)
+                || (surface.balanced_scope.is_some() && (surface.popup_leaves.contains(id) || surface.balanced_caption == Some(*id)))
+        }) else {
             return;
         };
         // Only this actually registered current leaf (including launcher and
@@ -1912,6 +1913,10 @@ impl WideParagraphInputFrame {
         ctx.memory_mut(|m| {
             for id in surface.leaves.iter().chain(&surface.popup_leaves) {
                 m.ignore_focus(*id);
+            }
+            if let Some(caption) = surface.balanced_caption {
+                // Labels also become genuine focus stops in screen-reader mode.
+                m.ignore_focus(caption);
             }
         });
     }
@@ -6400,6 +6405,7 @@ fn render_ribbon_group(
             rect: group_receipt.rect,
             scope: group_receipt.scope,
             balanced_scope,
+            balanced_caption: group_receipt.balanced_caption,
             combo: line.combo,
             leaves: paragraph_leaves,
             popup_leaves: line.popup_leaves,
