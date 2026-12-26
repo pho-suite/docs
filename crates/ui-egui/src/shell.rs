@@ -1198,6 +1198,7 @@ fn document_modal_open(document: &DocumentWindow) -> bool {
 }
 
 fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) -> Option<DocAction> {
+    document.ribbon_navigation_input = false;
     let tokens = theme::tokens(ui);
     office::resize_zones(ui.ctx(), Some(document.viewport_id), "doc", office::has_integrated_frame(ui.ctx()));
     ui.painter().rect_filled(ui.max_rect(), 0.0, tokens.workspace);
@@ -1611,10 +1612,13 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     if show_ribbon {
         let saved_spacing = ui.spacing().item_spacing;
         ui.spacing_mut().item_spacing.y = 0.0;
-        if let Some(mode) = render_ribbon(document, ui, active_tab, &mut toolbar, ribbon_display) {
+        let retiring = tab_request.is_some_and(|tab| tab != active_tab) || document_modal_open(document);
+        if let Some(mode) = render_ribbon(document, ui, active_tab, &mut toolbar, ribbon_display, retiring) {
             ribbon_display_change = Some(mode);
         }
         ui.spacing_mut().item_spacing = saved_spacing;
+    } else {
+        retire_ribbon_page(document, ui.ctx());
     }
     if let Some(mode) = ribbon_display_change {
         let prefs = Arc::clone(&document.prefs);
@@ -4358,6 +4362,7 @@ fn render_combo_control(document: &DocumentWindow, ui: &mut Ui, id: CommandId, a
                         }
                     });
             });
+            remember_ribbon_combo(document, ui.ctx(), response.inner.response.id);
             let _ = office::tip(response.response, enabled, &tooltip);
         }
         CommandId::FontColor | CommandId::Highlight => {
@@ -4402,6 +4407,7 @@ fn render_combo_control(document: &DocumentWindow, ui: &mut Ui, id: CommandId, a
                 info.current_text_value = Some(i18n::t(current).to_owned());
                 info
             });
+            remember_ribbon_combo(document, ui.ctx(), response.inner.id);
             let _ = office::tip(response.response, enabled, &tooltip);
         }
         CommandId::ParagraphStyle => {
@@ -4417,6 +4423,7 @@ fn render_combo_control(document: &DocumentWindow, ui: &mut Ui, id: CommandId, a
                         }
                     });
             });
+            remember_ribbon_combo(document, ui.ctx(), response.inner.response.id);
             let _ = office::tip(response.response, enabled, &tooltip);
         }
         CommandId::LineSpacing => {
@@ -4432,6 +4439,7 @@ fn render_combo_control(document: &DocumentWindow, ui: &mut Ui, id: CommandId, a
                         }
                     });
             });
+            remember_ribbon_combo(document, ui.ctx(), response.inner.response.id);
             let _ = office::tip(response.response, enabled, &tooltip);
         }
         _ => {}
@@ -4640,6 +4648,7 @@ fn render_font_size_combo(document: &DocumentWindow, ui: &mut Ui) {
         info.current_text_value = Some(font_size_accessible(font_size));
         info
     });
+    remember_ribbon_combo(document, ui.ctx(), shown.inner.id);
     let _ = office::tip(shown.response, enabled, &tooltip);
 }
 
@@ -4658,7 +4667,7 @@ fn font_group_rows(commands: &[CommandId]) -> (Vec<CommandId>, Vec<CommandId>) {
     (row1, row2)
 }
 
-fn render_font_group(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Option<ToolbarAction>, commands: &[CommandId]) {
+fn render_font_group(document: &DocumentWindow, ui: &mut Ui, action: &mut Option<ToolbarAction>, commands: &[CommandId]) {
     let (row1, row2) = font_group_rows(commands);
     ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
     ui.horizontal(|ui| {
@@ -4683,7 +4692,7 @@ fn render_font_group(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Op
     });
 }
 
-fn render_ribbon_group(document: &mut DocumentWindow, ui: &mut Ui, group: &crate::commands::RibbonGroup, action: &mut Option<ToolbarAction>) {
+fn render_ribbon_group(document: &DocumentWindow, ui: &mut Ui, group: &crate::commands::RibbonGroup, action: &mut Option<ToolbarAction>) {
     if group.tab == RibbonTab::Home && group.label == "Clipboard" {
         render_clipboard_group(document, ui, group, action);
         return;
@@ -4783,75 +4792,358 @@ fn render_ribbon_group(document: &mut DocumentWindow, ui: &mut Ui, group: &crate
     }
 }
 
-fn render_home_extra_groups(ui: &mut Ui) {
-    let tokens = theme::tokens(ui);
-    let definitions = [
-        ("Voice", "Dictate", UiIcon::Dictate, "Local dictation is not implemented in this prototype; network dictation is out of scope for v1."),
-        (
-            "Sensitivity",
-            "Sensitivity",
-            UiIcon::Sensitivity,
-            "Sensitivity labels require cloud/tenant services, which are out of scope for this local-first v1.",
-        ),
-        (
-            "Editor",
-            "Editor",
-            UiIcon::Editor,
-            "Editor suggestions require a local proofing backend and are unavailable offline; no cloud editor is used.",
-        ),
-        ("Add-ins", "Add-ins", UiIcon::AddIns, "Add-ins are disabled in this local-first v1 prototype."),
-    ];
-    for (group, label, icon, reason) in definitions {
-        ui.add_space(1.0);
-        ui.separator();
-        ui.add_space(1.0);
-        office::ribbon_group(ui, tokens, i18n::t(group), |ui| {
-            render_disabled_placeholder(ui, label, icon, i18n::t(reason));
+// Include the actual Home-only placeholders, not just the command registry.
+const HOME_EXTRA_GROUPS: [(&str, &str, UiIcon, &str); 4] = [
+    ("Voice", "Dictate", UiIcon::Dictate, "Local dictation is not implemented in this prototype; network dictation is out of scope for v1."),
+    (
+        "Sensitivity",
+        "Sensitivity",
+        UiIcon::Sensitivity,
+        "Sensitivity labels require cloud/tenant services, which are out of scope for this local-first v1.",
+    ),
+    ("Editor", "Editor", UiIcon::Editor, "Editor suggestions require a local proofing backend and are unavailable offline; no cloud editor is used."),
+    ("Add-ins", "Add-ins", UiIcon::AddIns, "Add-ins are disabled in this local-first v1 prototype."),
+];
+
+#[derive(Clone, Copy)]
+enum RibbonEntry {
+    Registered(&'static crate::commands::RibbonGroup),
+    Extra(&'static str, &'static str, UiIcon, &'static str),
+}
+
+impl RibbonEntry {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Registered(group) => group.label,
+            Self::Extra(group, ..) => group,
+        }
+    }
+}
+
+fn ribbon_entries(tab: RibbonTab) -> Vec<RibbonEntry> {
+    let mut groups = ribbon_groups(tab).map(RibbonEntry::Registered).collect::<Vec<_>>();
+    if tab == RibbonTab::Home {
+        groups.extend(HOME_EXTRA_GROUPS.into_iter().map(|(group, label, icon, reason)| RibbonEntry::Extra(group, label, icon, reason)));
+    }
+    groups
+}
+
+fn render_ribbon_entry(document: &DocumentWindow, ui: &mut Ui, entry: RibbonEntry, action: &mut Option<ToolbarAction>) {
+    match entry {
+        RibbonEntry::Registered(group) => render_ribbon_group(document, ui, group, action),
+        RibbonEntry::Extra(group, label, icon, reason) => {
+            let tokens = theme::tokens(ui);
+            office::ribbon_group(ui, tokens, i18n::t(group), |ui| render_disabled_placeholder(ui, label, icon, i18n::t(reason)));
+        }
+    }
+}
+
+fn ribbon_separator(ui: &mut Ui) {
+    ui.add_space(1.0);
+    ui.separator();
+    ui.add_space(1.0);
+}
+
+#[derive(Clone, PartialEq)]
+struct RibbonMeasureKey {
+    tab: RibbonTab,
+    language: String,
+    dark: bool,
+    pixels_per_point: f32,
+    font_name: &'static str,
+    font_size: String,
+    color: &'static str,
+    highlight: &'static str,
+    spacing: LineSpacing,
+}
+
+#[derive(Clone)]
+struct RibbonWidths {
+    key: RibbonMeasureKey,
+    groups: Vec<f32>,
+    separator: f32,
+}
+
+fn measure_ribbon(document: &DocumentWindow, live: &Ui, tab: RibbonTab, entries: &[RibbonEntry]) -> RibbonWidths {
+    let key = RibbonMeasureKey {
+        tab,
+        language: i18n::language().to_owned(),
+        dark: live.visuals().dark_mode,
+        pixels_per_point: live.ctx().pixels_per_point(),
+        font_name: document.format.font_name,
+        font_size: font_size_text(document.format.font_size),
+        color: document.format.text_color,
+        highlight: document.format.highlight,
+        spacing: document.format.line_spacing,
+    };
+    let cache = egui::Id::new(("ribbon-widths", &document.session_id, tab as u8));
+    if let Some(widths) = live.ctx().data(|data| data.get_temp::<RibbonWidths>(cache))
+        && widths.key == key
+    {
+        return widths;
+    }
+
+    // A genuinely separate egui context: no live widget IDs, keyboard/pointer/AT events,
+    // focus, popups, rendering or document actions can escape this measurement pass.
+    // Use the same font definitions and style as the live ribbon, not guessed breakpoints.
+    let ctx = egui::Context::default();
+    crate::install_runtime(&ctx, crate::decide_frame(), &key.language);
+    ctx.set_fonts(live.ctx().fonts(|fonts| fonts.definitions().clone()));
+    ctx.set_pixels_per_point(key.pixels_per_point);
+    ctx.set_style(live.style().clone());
+    ctx.set_theme(if key.dark { egui::ThemePreference::Dark } else { egui::ThemePreference::Light });
+    let mut groups = Vec::new();
+    let mut separator = 0.0;
+    for _ in 0..2 {
+        groups.clear();
+        let input =
+            egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(8192.0, 256.0))), ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| {
+            ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+            ui.allocate_ui_with_layout(egui::vec2(8192.0, theme::size::RIBBON - 8.0), Layout::left_to_right(Align::Min), |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+                    for (index, entry) in entries.iter().copied().enumerate() {
+                        if index > 0 {
+                            let x = ui.cursor().left();
+                            ribbon_separator(ui);
+                            separator = (ui.cursor().left() - x).max(0.0);
+                        }
+                        let x = ui.cursor().left();
+                        let mut never_dispatch = None;
+                        render_ribbon_entry(document, ui, entry, &mut never_dispatch);
+                        debug_assert!(never_dispatch.is_none(), "input-free ribbon measure produced an action");
+                        groups.push((ui.cursor().left() - x).max(1.0));
+                    }
+                });
+            });
+        });
+        output.textures_delta.clear();
+    }
+    let measured = RibbonWidths { key, groups, separator };
+    live.ctx().data_mut(|data| data.insert_temp(cache, measured.clone()));
+    measured
+}
+
+// If everything fits, retain the original wide ribbon. Otherwise pack contiguous whole groups
+// into explicit pages, never duplicate a group or include a clipped trailing hit target.
+fn ribbon_pages(widths: &[f32], gap: f32, row: f32, pager: f32) -> Vec<std::ops::Range<usize>> {
+    if widths.iter().sum::<f32>() + gap * widths.len().saturating_sub(1) as f32 <= row {
+        return std::iter::once(0..widths.len()).collect();
+    }
+    let capacity = (row - pager).max(1.0);
+    let mut pages = Vec::new();
+    let mut start = 0;
+    let mut used = 0.0;
+    for (i, width) in widths.iter().copied().enumerate() {
+        if i > start && used + gap + width > capacity {
+            pages.push(start..i);
+            start = i;
+            used = 0.0;
+        }
+        used += if i == start { width } else { gap + width };
+    }
+    pages.push(start..widths.len());
+    pages
+}
+
+#[derive(Clone)]
+struct RibbonPage {
+    tab: RibbonTab,
+    anchor: usize,
+    range: std::ops::Range<usize>,
+    row: f32,
+    language: String,
+    epoch: u64,
+    nav: [Option<egui::Id>; 2],
+    // The old route's combo identities are retired on navigation, tab switch and layout change.
+    combos: Vec<egui::Id>,
+}
+
+fn ribbon_page_id(document: &DocumentWindow) -> egui::Id {
+    egui::Id::new(("ribbon-page", &document.session_id))
+}
+
+fn ribbon_combo_id(document: &DocumentWindow) -> egui::Id {
+    ribbon_page_id(document).with("combos")
+}
+
+fn remember_ribbon_combo(document: &DocumentWindow, ctx: &egui::Context, id: egui::Id) {
+    ctx.data_mut(|data| {
+        let mut ids = data.get_temp::<Vec<egui::Id>>(ribbon_combo_id(document)).unwrap_or_default();
+        if !ids.contains(&id) {
+            ids.push(id);
+            data.insert_temp(ribbon_combo_id(document), ids);
+        }
+    });
+}
+
+fn dismiss_ribbon_combos(ctx: &egui::Context, ids: &[egui::Id]) -> bool {
+    let mut was_open = false;
+    for id in ids {
+        if egui::ComboBox::is_open(ctx, *id) {
+            was_open = true;
+            egui::Popup::close_id(ctx, id.with("popup"));
+        }
+    }
+    was_open
+}
+
+fn retire_ribbon_page(document: &mut DocumentWindow, ctx: &egui::Context) {
+    if let Some(page) = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))) {
+        document.ribbon_navigation_input |= dismiss_ribbon_combos(ctx, &page.combos);
+        ctx.data_mut(|data| {
+            data.remove::<RibbonPage>(ribbon_page_id(document));
+            data.remove::<Vec<egui::Id>>(ribbon_combo_id(document));
         });
     }
 }
 
+// Compact widths use a labelled inline pager instead of copying individual command handlers
+// into an overflow menu. The original full group is rendered on its selected page.
 fn render_ribbon(
     document: &mut DocumentWindow,
     ui: &mut Ui,
     tab: RibbonTab,
     action: &mut Option<ToolbarAction>,
     display: RibbonDisplay,
+    retiring: bool,
 ) -> Option<RibbonDisplay> {
     let tokens = theme::tokens(ui);
+    let entries = ribbon_entries(tab);
+    let measured = measure_ribbon(document, ui, tab, &entries);
     let mut chosen = None;
     office::ribbon_surface(ui, tokens, |ui| {
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+            ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
             let content_height = (theme::size::RIBBON - 8.0).max(48.0);
-            ui.allocate_ui_with_layout(
-                egui::vec2((ui.available_width() - 24.0).max(120.0), content_height),
-                Layout::left_to_right(Align::Min),
-                |ui| {
+            let row = (ui.available_width() - 24.0).max(120.0);
+            let label_width = ["Previous", "Next"]
+                .into_iter()
+                .map(|label| {
+                    ui.painter()
+                        .layout_no_wrap(i18n::t(label).to_owned(), egui::FontId::proportional(theme::font::LABEL), tokens.text_primary)
+                        .size()
+                        .x
+                })
+                .fold(0.0, f32::max);
+            let pager_width = (label_width + 2.0 * ui.spacing().button_padding.x + 4.0).max(38.0).ceil();
+            let pages = ribbon_pages(&measured.groups, measured.separator, row, pager_width);
+            let adaptive = pages.len() > 1 || measured.groups.iter().any(|w| *w > row);
+            let previous = ui.ctx().data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document)));
+            let anchor = previous.as_ref().filter(|p| p.tab == tab).map_or(0, |p| p.anchor);
+            let page_index = pages.iter().position(|r| r.contains(&anchor)).unwrap_or(0);
+            let range = pages[page_index].clone();
+            let changed = previous
+                .as_ref()
+                .is_some_and(|p| p.tab != tab || p.range != range || p.row != row || p.language != measured.key.language || retiring);
+            let epoch = if changed { previous.as_ref().map_or(1, |p| p.epoch.wrapping_add(1)) } else { previous.as_ref().map_or(0, |p| p.epoch) };
+            let old_nav_focus = previous.as_ref().and_then(|p| p.nav.iter().position(|id| id.is_some_and(|id| ui.memory(|m| m.has_focus(id)))));
+            if changed && let Some(p) = &previous {
+                document.ribbon_navigation_input |= old_nav_focus.is_some() || dismiss_ribbon_combos(ui.ctx(), &p.combos);
+            }
+            ui.ctx().data_mut(|data| data.remove::<Vec<egui::Id>>(ribbon_combo_id(document)));
+            let mut ribbon_action = None;
+            let mut nav = [None; 2];
+            let mut next_anchor = range.start;
+            if !adaptive {
+                // Exact original layout/IDs for full-width, all-fit ribbons.
+                ui.allocate_ui_with_layout(egui::vec2(row, content_height), Layout::left_to_right(Align::Min), |ui| {
                     egui::ScrollArea::horizontal()
                         .id_salt(("pho-docs-ribbon-scroll", &document.session_id))
                         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-                                for (index, group) in ribbon_groups(tab).enumerate() {
+                                ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+                                for (index, entry) in entries.iter().copied().enumerate() {
                                     if index > 0 {
-                                        ui.add_space(1.0);
-                                        ui.separator();
-                                        ui.add_space(1.0);
+                                        ribbon_separator(ui);
                                     }
-                                    render_ribbon_group(document, ui, group, action);
-                                }
-                                if tab == RibbonTab::Home {
-                                    render_home_extra_groups(ui);
+                                    render_ribbon_entry(document, ui, entry, &mut ribbon_action);
                                 }
                             });
                         });
-                },
-            );
+                });
+            } else {
+                let content_width = (row - pager_width).max(1.0);
+                ui.allocate_ui_with_layout(egui::vec2(content_width, content_height), Layout::left_to_right(Align::Min), |ui| {
+                    // Only an unusually oversized single group gets an explicit, visible scrollbar.
+                    // At supported minimum widths, the complete group must fit without scrolling.
+                    let oversized = range.len() == 1 && measured.groups[range.start] > content_width;
+                    let draw_groups = |ui: &mut Ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+                            for (i, entry) in entries[range.clone()].iter().copied().enumerate() {
+                                if i > 0 {
+                                    ribbon_separator(ui);
+                                }
+                                ui.push_id(("ribbon-group-page", tab as u8, entry.label(), epoch), |ui| {
+                                    render_ribbon_entry(document, ui, entry, &mut ribbon_action);
+                                });
+                            }
+                        });
+                    };
+                    if oversized {
+                        egui::ScrollArea::horizontal()
+                            .id_salt(("ribbon-oversized", tab as u8, range.start, epoch))
+                            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                            .auto_shrink([false, false])
+                            .show(ui, draw_groups);
+                    } else {
+                        draw_groups(ui);
+                    }
+                });
+                ui.allocate_ui_with_layout(egui::vec2(pager_width, content_height), Layout::top_down(Align::Center), |ui| {
+                    ui.push_id(("ribbon-pager", &document.session_id, tab as u8, epoch), |ui| {
+                        let mut navigation = None;
+                        for (index, (label, name, enabled)) in
+                            [("Previous", "Previous ribbon groups", page_index > 0), ("Next", "More ribbon groups", page_index + 1 < pages.len())]
+                                .into_iter()
+                                .enumerate()
+                        {
+                            let response = ui.add_enabled(
+                                enabled && !retiring,
+                                egui::Button::new(RichText::new(i18n::t(label)).size(theme::font::LABEL))
+                                    .min_size(egui::vec2(pager_width - 4.0, 24.0)),
+                            );
+                            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled && !retiring, i18n::t(name)));
+                            nav[index] = Some(response.id);
+                            if response.has_focus() || response.clicked() {
+                                document.ribbon_navigation_input = true;
+                            }
+                            if response.clicked() && enabled && !retiring && navigation.is_none() {
+                                navigation = Some(index);
+                            }
+                            if changed && old_nav_focus == Some(index) && enabled {
+                                response.request_focus();
+                            }
+                            response.on_hover_text(i18n::t(name));
+                        }
+                        if let Some(direction) = navigation {
+                            next_anchor = pages[if direction == 0 { page_index - 1 } else { page_index + 1 }].start;
+                            ui.ctx().request_repaint();
+                        }
+                    });
+                });
+            }
+
             ui.with_layout(Layout::right_to_left(Align::Max), |ui| {
                 chosen = ribbon_display_menu(ui, tokens, display);
+            });
+            let combos = ui.ctx().data(|data| data.get_temp::<Vec<egui::Id>>(ribbon_combo_id(document))).unwrap_or_default();
+            if next_anchor != range.start || retiring || chosen.is_some() {
+                document.ribbon_navigation_input |= dismiss_ribbon_combos(ui.ctx(), &combos);
+            } else if !changed && ribbon_action.is_some() {
+                *action = ribbon_action;
+            }
+            // Avoid dispatch of an old ribbon action on the exact navigation/resize frame;
+            // a fresh action from the newly laid out group is available on the next frame.
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(
+                    ribbon_page_id(document),
+                    RibbonPage { tab, anchor: next_anchor, range, row, language: measured.key.language.clone(), epoch, nav, combos },
+                )
             });
         });
     });
@@ -5511,6 +5803,11 @@ fn process_canvas_input(document: &mut DocumentWindow, ui: &mut Ui, rect: egui::
                 ui.ctx().request_repaint();
                 continue;
             }
+        }
+        if document.ribbon_navigation_input
+            && matches!(&event, egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Paste(_) | egui::Event::Key { .. })
+        {
+            continue;
         }
         let result = match event {
             egui::Event::Text(text) if !text.is_empty() => document.insert_text(&text),
