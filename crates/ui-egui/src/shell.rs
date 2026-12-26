@@ -9329,6 +9329,7 @@ mod tests {
         output: &egui::FullOutput,
         dimensions: egui::Vec2,
         tokens: theme::Tokens,
+        long_notice_overflows: bool,
     ) -> (egui::Rect, egui::Rect) {
         let surface = status_input_surface(ctx, document);
         let top = dimensions.y - theme::size::STATUS_BAR;
@@ -9370,11 +9371,28 @@ mod tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(lines, vec![egui::Stroke::new(1.0, tokens.status_separator)], "one actual top edge with reserved width");
-        assert!(
-            output.shapes.iter().any(|shape| matches!(&shape.shape,egui::Shape::LineSegment{points,stroke}
-            if (points[0].x-points[1].x).abs()<0.01 && points[0].y>=top && points[1].y<=dimensions.y+0.01 && stroke.color==tokens.divider)),
-            "original inner status divider style not observed"
-        );
+        let inner_dividers = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::LineSegment { points, stroke }
+                    if (points[0].x - points[1].x).abs() < 0.01
+                        && points[0].y >= top
+                        && points[1].y <= dimensions.y + 0.01
+                        && points[1].y - points[0].y >= 19.9
+                        && points[0].x >= shape.clip_rect.left()
+                        && points[0].x <= shape.clip_rect.right() =>
+                {
+                    Some(*stroke)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert!(inner_dividers.iter().all(|stroke| stroke.color == tokens.divider), "visible inner status dividers retain original style");
+        // The exact merged baseline's single-line notice can exceed the entire
+        // compact viewport, leaving all separators off screen. Only the actual
+        // overflowing notice fixture may exercise that unchanged horizontal route.
+        assert_eq!(inner_dividers.is_empty(), long_notice_overflows, "original visible divider presence");
         let central = output
             .shapes
             .iter()
@@ -9480,7 +9498,7 @@ mod tests {
                         let dimensions = egui::vec2(width, height);
                         let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]);
                         let out = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]);
-                        let (_, page) = status_geometry_measure(&ctx, doc, &out, dimensions, tokens);
+                        let (_, page) = status_geometry_measure(&ctx, doc, &out, dimensions, tokens, false);
                         let extent = doc.rendered_extent_px();
                         assert_eq!(page.size(), egui::vec2(extent.0 as f32, extent.1 as f32));
                         let tree = dux1a_tree(out);
@@ -9529,22 +9547,40 @@ mod tests {
             theme::apply_preference(&ctx, Some("white"), true);
             let tokens = theme::Tokens::from_theme(theme::ThemeChoice::White, true, false);
             let mut time = 0.0;
-            for dimensions in [egui::vec2(640.0, 480.0), egui::vec2(1920.0, 1032.0)] {
-                doc.status = Some(if language == "vi" {
-                    "Thông báo tổng hợp dài, chỉ kiểm tra thanh trạng thái trên tài liệu mẫu. ".repeat(4)
-                } else {
-                    "Long synthetic notice for checking status geometry only. ".repeat(4)
-                });
+            for (dimensions, long) in [(egui::vec2(640.0, 480.0), false), (egui::vec2(640.0, 480.0), true), (egui::vec2(1920.0, 1032.0), true)] {
+                let notice = match (language, long) {
+                    ("vi", true) => "Thông báo tổng hợp dài, chỉ kiểm tra thanh trạng thái trên tài liệu mẫu. ".repeat(4),
+                    (_, true) => "Long synthetic notice for checking status geometry only. ".repeat(4),
+                    ("vi", false) => "Thông báo ngắn".to_owned(),
+                    (_, false) => "Short notice".to_owned(),
+                };
                 doc.page_number = Some(123);
                 doc.word_count = Some(98765);
                 doc.char_count = Some(654321);
-                doc.tile_truncated = true;
-                let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, 1.25, &mut time, vec![]);
+                for _ in 0..2 {
+                    doc.status = Some(notice.clone());
+                    doc.tile_truncated = true;
+                    let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, 1.25, &mut time, vec![]);
+                }
+                doc.status = Some(notice.clone());
                 doc.tile_truncated = true;
                 let out = status_geometry_frame(&ctx, doc, &menu, dimensions, 1.25, &mut time, vec![]);
-                let _ = status_geometry_measure(&ctx, doc, &out, dimensions, tokens);
-                // Horizontal metadata overflow is deliberately not redesigned in this slice.
+                let tree = out.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("actual status accessibility tree"));
+                let bounds = tree
+                    .nodes
+                    .iter()
+                    .find_map(|(_, node)| {
+                        (node.label() == Some(notice.as_str()) || node.value() == Some(notice.as_str())).then(|| node.bounds()).flatten()
+                    })
+                    .unwrap_or_else(|| panic!("actual status notice bounds"));
+                let overflows = bounds.x1 > f64::from(dimensions.x);
+                assert_eq!(overflows, long && dimensions.x == 640.0, "actual single-line notice horizontal overflow: {bounds:?}");
+                assert!(bounds.y0 >= f64::from(dimensions.y - 21.0) && bounds.y1 <= f64::from(dimensions.y), "actual notice vertically clipped");
+                let _ = status_geometry_measure(&ctx, doc, &out, dimensions, tokens, overflows);
                 assert_eq!(status_input_surface(&ctx, doc).rect.height(), 22.0);
+                println!(
+                    "actual dirty/truncated notice {language} {dimensions:?} long={long} horizontal_overflow={overflows} full status and canvas geometry verified"
+                );
             }
         }
         assert!(i18n::set_language("en"));
@@ -9591,7 +9627,7 @@ mod tests {
                 let (target, _) = status_input_node(&tree, Role::Button, label, &status_input_surface(&ctx, doc));
                 let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![dux1a_at(target, Action::Click)]);
                 let output = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]);
-                let (central, _) = status_geometry_measure(&ctx, doc, &output, dimensions, tokens);
+                let (central, _) = status_geometry_measure(&ctx, doc, &output, dimensions, tokens, false);
                 let available = canvas_fit_size(central.size(), rulers, rulers, ctx.global_style().spacing.scroll);
                 let expected = preset_zoom(preset, doc.document_width_px as f32, doc.document_height_px as f32, available.x, available.y);
                 assert_eq!(doc.zoom_preset, Some(preset), "actual status preset action {label}");
@@ -9624,7 +9660,7 @@ mod tests {
             let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![dux1a_at(target, Action::Click)]);
             let output = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]);
             assert_eq!(status_input_surface(&ctx, doc).rect.height(), 22.0);
-            let _ = status_geometry_measure(&ctx, doc, &output, dimensions, tokens);
+            let _ = status_geometry_measure(&ctx, doc, &output, dimensions, tokens, false);
             match label {
                 "Read Mode" => assert!(doc.read_only_view),
                 "Focus" => assert!(doc.focus_mode),
@@ -9656,7 +9692,7 @@ mod tests {
         let mut time = 0.0;
         let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]);
         let out = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]);
-        let (central, page) = status_geometry_measure(&ctx, doc, &out, dimensions, tokens);
+        let (central, page) = status_geometry_measure(&ctx, doc, &out, dimensions, tokens, false);
         let surface = status_input_surface(&ctx, doc);
         let strip = egui::pos2(page.center().x, dimensions.y - 18.0);
         assert!(
