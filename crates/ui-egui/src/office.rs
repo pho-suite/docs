@@ -219,26 +219,76 @@ pub(crate) fn ribbon_group_with_launcher(
     add: impl FnOnce(&mut Ui),
     launcher: Option<(&'static str, &'static str)>,
 ) -> RibbonGroupReceipt {
+    ribbon_group_with_launcher_scoped(ui, tokens, label, add, launcher, None)
+}
+
+/// Balanced wide Paragraph uses a distinct actual group scope with the same
+/// outer parent allocation as the legacy vertical group. Other groups keep
+/// their original IDs and the legacy caption/render path unchanged.
+pub(crate) fn ribbon_group_with_launcher_scoped(
+    ui: &mut Ui,
+    tokens: theme::Tokens,
+    label: &str,
+    add: impl FnOnce(&mut Ui),
+    launcher: Option<(&'static str, &'static str)>,
+    balanced_scope: Option<egui::Id>,
+) -> RibbonGroupReceipt {
     let mut clicked = false;
     let mut launcher_id = None;
-    let group = ui.vertical(|ui| {
+    let add_group = |ui: &mut Ui| {
         ui.set_min_height((theme::size::RIBBON - 8.0).max(24.0));
         add(ui);
-        let group_width = ui.min_rect().width().max(40.0);
+        let mut group_width = ui.min_rect().width().max(40.0);
+        if balanced_scope.is_some() {
+            // Reserve both sides of the centered actual caption for the real
+            // launcher, and measure the caption with the same font as its label.
+            let caption = egui::WidgetText::from(RichText::new(label).size(theme::font::CAPTION).color(tokens.text_secondary));
+            let caption_width = caption.into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::FontSelection::Default).size().x;
+            group_width = group_width.max(caption_width + 40.0);
+        }
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             ui.allocate_ui_with_layout(egui::vec2(group_width, 16.0), Layout::left_to_right(Align::Center), |ui| {
-                ui.label(RichText::new(label).size(theme::font::CAPTION).color(tokens.text_secondary));
-                if let Some((symbol, tooltip)) = launcher {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let (activated, id) = group_launcher(ui, tokens, symbol, tooltip, true);
+                if balanced_scope.is_some() {
+                    let rect = ui.available_rect_before_wrap();
+                    ui.set_min_size(egui::vec2(group_width, 16.0));
+                    let mut caption_ui = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(rect.shrink2(egui::vec2(20.0, 0.0)))
+                            .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
+                    );
+                    caption_ui.add(
+                        egui::Label::new(RichText::new(label).size(theme::font::CAPTION).color(tokens.text_secondary))
+                            .wrap_mode(egui::TextWrapMode::Extend),
+                    );
+                    if let Some((symbol, tooltip)) = launcher {
+                        let mut launcher_ui = ui.new_child(
+                            egui::UiBuilder::new()
+                                .max_rect(egui::Rect::from_min_size(egui::pos2(rect.right() - 16.0, rect.center().y - 8.0), egui::vec2(16.0, 16.0)))
+                                .layout(Layout::left_to_right(Align::Center)),
+                        );
+                        let (activated, id) = group_launcher(&mut launcher_ui, tokens, symbol, tooltip, true);
                         clicked = activated;
                         launcher_id = Some(id);
-                    });
+                    }
+                } else {
+                    ui.label(RichText::new(label).size(theme::font::CAPTION).color(tokens.text_secondary));
+                    if let Some((symbol, tooltip)) = launcher {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let (activated, id) = group_launcher(ui, tokens, symbol, tooltip, true);
+                            clicked = activated;
+                            launcher_id = Some(id);
+                        });
+                    }
                 }
             });
         });
         ui.unique_id()
-    });
+    };
+    let group = if let Some(scope) = balanced_scope {
+        ui.scope_builder(egui::UiBuilder::new().scope_id(scope).layout(Layout::top_down(Align::Min)), add_group)
+    } else {
+        ui.vertical(add_group)
+    };
     RibbonGroupReceipt { clicked, scope: group.inner, rect: group.response.rect.intersect(ui.clip_rect()), launcher: launcher_id }
 }
 
