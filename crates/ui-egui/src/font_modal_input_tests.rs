@@ -27,10 +27,10 @@ fn font_modal_members(tree: &ModalAtTree) -> std::collections::HashSet<ModalAtId
     let mut todo = vec![roots[0].0];
     let mut seen = std::collections::HashSet::new();
     while let Some(id) = todo.pop() {
-        if seen.insert(id) {
-            if let Some((_, node)) = tree.nodes.iter().find(|(nid, _)| *nid == id) {
-                todo.extend(node.children().iter().copied());
-            }
+        if seen.insert(id)
+            && let Some((_, node)) = tree.nodes.iter().find(|(nid, _)| *nid == id)
+        {
+            todo.extend(node.children().iter().copied());
         }
     }
     seen
@@ -314,10 +314,10 @@ fn font_modal_route_ordered_primary_tombstone() {
     let down = status_input_button(pos, true);
     let up = status_input_button(pos, false);
     let mut route = FontModalPointerRoute::default();
-    assert_eq!(route.classify(&[down.clone()], false).events, [false]);
+    assert_eq!(route.classify(std::slice::from_ref(&down), false).events, [false]);
     assert!(!route.classify(&[], true).primary_owned, "a prior real Canvas-origin hold is never adopted");
-    assert_eq!(route.classify(&[up.clone()], true).events, [false]);
-    assert_eq!(route.classify(&[down.clone()], true).events, [true]);
+    assert_eq!(route.classify(std::slice::from_ref(&up), true).events, [false]);
+    assert_eq!(route.classify(std::slice::from_ref(&down), true).events, [true]);
     assert!(route.classify(&[], false).primary_owned);
     assert!(route.classify(&[egui::Event::PointerGone], false).primary_owned);
     let secondary = egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed: false, modifiers: egui::Modifiers::NONE };
@@ -327,7 +327,7 @@ fn font_modal_route_ordered_primary_tombstone() {
     let receipt = route.classify(&[up.clone(), down.clone(), up.clone()], false);
     assert_eq!(receipt.events, [true, false, false], "ordered matching up then fresh Canvas press/up");
     assert!(!receipt.primary_owned);
-    let _ = route.classify(&[down.clone()], true);
+    let _ = route.classify(std::slice::from_ref(&down), true);
     assert_eq!(route.classify(&[down], false).events, [false], "superseding fresh press even if old release missing");
     assert_eq!(route.classify(&[up], false).events, [false]);
 }
