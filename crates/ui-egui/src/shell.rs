@@ -9195,7 +9195,7 @@ mod tests {
         role: egui::accesskit::Role,
         label: &str,
         surface: &StatusSurface,
-    ) -> (egui::Id, egui::Pos2) {
+    ) -> (egui::accesskit::NodeId, egui::Pos2) {
         let (id, hit) = tree
             .nodes
             .iter()
@@ -9205,13 +9205,7 @@ mod tests {
                 (node.role() == role && node.label().or(node.value()) == Some(label) && r.is_positive()).then_some((*id, r))
             })
             .unwrap_or_else(|| panic!("actual {role:?} {label} in {:?}", surface.rect));
-        // Match the registered egui Id, not a new synthetic hash of the AccessKit id.
-        let widget = status_input_widget_id(id);
-        (widget, hit.center())
-    }
-
-    fn status_input_widget_id(id: egui::accesskit::NodeId) -> egui::Id {
-        egui::Id::from_accesskit_id(id)
+        (id, hit.center())
     }
 
     fn status_input_button(pos: egui::Pos2, pressed: bool) -> egui::Event {
@@ -9246,8 +9240,7 @@ mod tests {
                 let surface = status_input_surface(&ctx, document);
                 let (_, plus) = status_input_node(&tree, Role::Button, "Zoom in", &surface);
                 let (_, slider) = status_input_node(&tree, Role::Slider, "Zoom", &surface);
-                let (number_id, number) = status_input_node(&tree, Role::SpinButton, "Zoom", &surface);
-                assert!(surface.contains_focus(&ctx, number_id), "actual number belongs to status scope");
+                let (_, number) = status_input_node(&tree, Role::SpinButton, "Zoom", &surface);
                 if !accesskit {
                     ctx.disable_accesskit();
                 }
@@ -9264,6 +9257,8 @@ mod tests {
                 assert!((document.zoom - 1.1).abs() > 0.01, "actual slider did not change zoom");
                 assert_eq!(status_input_trace(&trace), before, "status-origin drag/release forwarded mouse");
                 status_input_click(&ctx, document, &menu, width, &mut time, number);
+                let focus = ctx.memory(|m| m.focused()).unwrap_or_else(|| panic!("actual numeric focus"));
+                assert!(status_input_surface(&ctx, document).contains_focus(&ctx, focus), "actual numeric focus belongs to status scope");
                 let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![status_input_key(egui::Key::A, true, egui::Modifiers::COMMAND)]);
                 let _ = dux1b_frame(
                     &ctx,
@@ -9276,6 +9271,7 @@ mod tests {
                 let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
                 assert!((document.zoom - 1.25).abs() < 0.001, "actual numeric commit: {} at {width} AT={accesskit}", document.zoom);
                 assert_eq!(status_input_trace(&trace), before, "numeric edit/commit leaked shortcut or text");
+                assert!(!document.is_dirty(), "status actions marked document modified");
                 // The status Enter up is still owned after focus changes to the actual canvas.
                 status_input_click(&ctx, document, &menu, width, &mut time, canvas);
                 let after_click = status_input_trace(&trace);
@@ -9355,6 +9351,142 @@ mod tests {
         let events = &final_trace[after.len()..];
         assert_eq!(events.iter().filter(|line| line.starts_with("mouse|button_down|")).count(), 1);
         assert_eq!(events.iter().filter(|line| line.starts_with("mouse|button_up|")).count(), 1);
+    }
+
+    #[test]
+    fn status_input_resize_and_modal_priority_retire_only_status_ownership() {
+        use egui::accesskit::Role;
+        let dir = TestDir::new("status-input-resize-modal");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("status.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let document = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.0;
+        let tree = dux1b_settled_tree(&ctx, document, &menu, 640.0, &mut time);
+        let surface = status_input_surface(&ctx, document);
+        let (_, old_button) = status_input_node(&tree, Role::Button, "Zoom in", &surface);
+        let before = status_input_trace(&trace);
+        // First expanded frame: previous actual status hit is now in the document's
+        // viewport; the old hit tester may still activate it, so never forward it raw.
+        let _ =
+            dux1b_frame(&ctx, document, &menu, 900.0, &mut time, vec![egui::Event::PointerMoved(old_button), status_input_button(old_button, true)]);
+        assert!(!status_input_surface(&ctx, document).rect.contains(old_button));
+        let _ = dux1b_frame(&ctx, document, &menu, 900.0, &mut time, vec![status_input_button(old_button, false)]);
+        assert_eq!(status_input_trace(&trace), before, "previous status hit leaked across resize");
+        // After the transition the very same now-visible document point is usable.
+        status_input_click(&ctx, document, &menu, 900.0, &mut time, old_button);
+        let after = status_input_trace(&trace);
+        assert!(after.iter().skip(before.len()).any(|l| l.starts_with("mouse|button_down|")));
+        let tree = dux1b_settled_tree(&ctx, document, &menu, 900.0, &mut time);
+        let surface = status_input_surface(&ctx, document);
+        let (_, number) = status_input_node(&tree, Role::SpinButton, "Zoom", &surface);
+        for dialog in ["font", "options", "find"] {
+            status_input_click(&ctx, document, &menu, 900.0, &mut time, number);
+            assert!(ctx.memory(|m| m.focused()).is_some_and(|focus| status_input_surface(&ctx, document).contains_focus(&ctx, focus)));
+            match dialog {
+                "font" => document.font_dialog = true,
+                "options" => document.open_options_dialog(),
+                "find" => document.open_find(false),
+                _ => unreachable!(),
+            }
+            let _ = dux1b_frame(&ctx, document, &menu, 900.0, &mut time, vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)]);
+            let _ = dux1b_frame(&ctx, document, &menu, 900.0, &mut time, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
+            assert!(!document.font_dialog && !document.options_dialog && !document.find_open, "real {dialog} dismissal lost to stale status focus");
+            assert_eq!(status_input_trace(&trace), after, "status/modal transition leaked raw input");
+        }
+    }
+
+    #[test]
+    fn status_input_paste_ime_and_late_key_repeat_after_window_focus_loss() {
+        use egui::accesskit::Role;
+        let dir = TestDir::new("status-input-ime");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("status.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let document = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.0;
+        let tree = dux1b_settled_tree(&ctx, document, &menu, 640.0, &mut time);
+        let surface = status_input_surface(&ctx, document);
+        let (_, number) = status_input_node(&tree, Role::SpinButton, "Zoom", &surface);
+        let before = status_input_trace(&trace);
+        status_input_click(&ctx, document, &menu, 640.0, &mut time, number);
+        let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![status_input_key(egui::Key::A, true, egui::Modifiers::COMMAND)]);
+        let _ = dux1b_frame(
+            &ctx,
+            document,
+            &menu,
+            640.0,
+            &mut time,
+            vec![status_input_key(egui::Key::A, false, egui::Modifiers::COMMAND), egui::Event::Paste("150".to_owned())],
+        );
+        let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+        assert!((document.zoom - 1.5).abs() < 0.001, "local numeric paste did not commit");
+        let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
+        status_input_click(&ctx, document, &menu, 640.0, &mut time, number);
+        let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![status_input_key(egui::Key::A, true, egui::Modifiers::COMMAND)]);
+        let _ = dux1b_frame(
+            &ctx,
+            document,
+            &menu,
+            640.0,
+            &mut time,
+            vec![status_input_key(egui::Key::A, false, egui::Modifiers::COMMAND), egui::Event::Ime(egui::ImeEvent::Commit("175".to_owned()))],
+        );
+        let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+        assert_eq!(status_input_trace(&trace), before, "status paste/IME/commit forwarded");
+        // Simulate operating-system focus loss while a status-owned Enter is held.
+        time += 0.045;
+        let mut lost = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 480.0))),
+                time: Some(time),
+                focused: false,
+                events: vec![egui::Event::WindowFocused(false)],
+                ..Default::default()
+            },
+            |ui| {
+                let _ = show_document(document, ui, &menu);
+            },
+        );
+        lost.textures_delta.clear();
+        let route = ctx.data(|data| data.get_temp::<StatusInputRoute>(status_input_id(document))).unwrap_or_else(|| panic!("status route"));
+        assert!(route.keys.contains(&egui::Key::Enter), "lost focus prematurely dropped status key ownership");
+        let canvas = egui::pos2(320.0, 300.0);
+        let _ = dux1b_frame(
+            &ctx,
+            document,
+            &menu,
+            640.0,
+            &mut time,
+            vec![egui::Event::WindowFocused(true), egui::Event::PointerMoved(canvas), status_input_button(canvas, true)],
+        );
+        let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![status_input_button(canvas, false)]);
+        let after = status_input_trace(&trace);
+        assert!(after.iter().skip(before.len()).any(|l| l.starts_with("mouse|button_down|")));
+        let _ = dux1b_frame(
+            &ctx,
+            document,
+            &menu,
+            640.0,
+            &mut time,
+            vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: true, modifiers: egui::Modifiers::NONE }],
+        );
+        let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
+        assert_eq!(status_input_trace(&trace), after, "late status repeat/key-up leaked");
+        let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
+        assert!(
+            status_input_trace(&trace).iter().skip(after.len()).any(|l| l.starts_with("key|key_input|")),
+            "fresh canvas Enter did not reclassify"
+        );
     }
 
     #[test]
