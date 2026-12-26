@@ -1363,13 +1363,11 @@ impl StatusInputFrame {
                     // Early global keyboard shortcuts run before the bottom panel is laid out.
                     // Egui's prior hit-test and the same visible strip relocated after a resize
                     // cover a status press that accompanies keyboard input in this pass.
-                    || {
-                        events.iter().any(|event| {
-                            matches!(event, egui::Event::PointerButton { pos, pressed: true, .. }
-                    if surface.rect.contains(*pos)
-                        || surface.rect.translate(egui::vec2(0.0, ui.clip_rect().bottom() - surface.rect.bottom())).contains(*pos))
-                        })
-                    }
+                    events.iter().any(|event| {
+                        matches!(event, egui::Event::PointerButton { pos, pressed: true, .. }
+                        if surface.rect.contains(*pos)
+                            || surface.rect.translate(egui::vec2(0.0, ui.clip_rect().bottom() - surface.rect.bottom())).contains(*pos))
+                    })
                 }));
         Self { id, route, events, popup_was_open, dismiss_popup, keyboard_before, escape_from_status_modal: false }
     }
