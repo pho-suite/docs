@@ -396,6 +396,42 @@ pub(crate) fn dialog_shell<R>(ui: &mut Ui, title: &'static str, open: &mut bool,
     result
 }
 
+/// Font-only variant of the current Office modal shell. Keep its layout/theme and
+/// controls unchanged; also return a witness from the actually shown live modal body.
+/// The container's resolved id, not the egui area/layer id, is Craft's modal id.
+pub(crate) struct FontDialogReceipt {
+    pub live: Option<egui::Id>,
+    pub closed: bool,
+}
+
+pub(crate) fn font_dialog_shell(ui: &mut Ui, title: &'static str, open: &mut bool, width: f32, mut body: impl FnMut(&mut Ui)) -> FontDialogReceipt {
+    let mut receipt = FontDialogReceipt { live: None, closed: false };
+    let previous = theme::begin_dialog_theme(ui.ctx());
+    pho_ui::layout_components::Stack::new().theme(ThemeScope::new().theme(theme::dialog_theme())).show(ui, |ui, _cx| {
+        let mut ambient_style = ui.style().as_ref().clone();
+        ambient_style.visuals = egui::Visuals::light();
+        ui.set_style(ambient_style);
+        let shown = Dialog::new(title).pad(Pad::Control).opened(Bind::bound(open)).show(ui, |ui, cx| {
+            let mut style = ui.style().as_ref().clone();
+            style.visuals = egui::Visuals::light();
+            ui.set_style(style);
+            ui.set_min_width(width);
+            ui.set_max_width(width);
+            if !pho_ui::runtime::measure::active(ui.ctx()) && !ui.is_sizing_pass() && cx.is_open() && !cx.is_exiting() {
+                receipt.live = Some(cx.resolved.id);
+            }
+            body(ui);
+            let _ = ui.allocate_space(egui::vec2(1.0, theme::spacing::SM));
+        });
+        receipt.closed = shown.closed.is_some();
+        if receipt.closed || !*open || receipt.live != Some(shown.response.id) {
+            receipt.live = None;
+        }
+    });
+    theme::end_dialog_theme(ui.ctx(), previous);
+    receipt
+}
+
 /// Outcome of the reusable Options dialog footer/close handling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OptionsDialogOutcome {
