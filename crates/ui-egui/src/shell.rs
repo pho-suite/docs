@@ -1320,6 +1320,17 @@ impl StatusCanvasInput {
         self.shortcut_blocked
     }
 
+    fn include_wide_font(&mut self, font: WideFontOwnership) {
+        debug_assert_eq!(self.events.len(), font.events.len());
+        for ((_, owned), font_owned) in self.events.iter_mut().zip(font.events) {
+            *owned |= font_owned;
+        }
+        self.keyboard |= font.keyboard;
+        self.primary_owned |= font.primary_owned;
+        self.shortcut_blocked |= font.popup_shortcuts;
+        self.restore_paragraph_canvas_focus |= font.restore_canvas_focus;
+    }
+
     fn include_wide_paragraph(&mut self, paragraph: WideParagraphOwnership) {
         // Both receipts classify the same ordered raw snapshot. Merge by position,
         // not two mutable owns() lookups that could skip one deque on a short circuit.
@@ -2135,6 +2146,8 @@ impl WideParagraphInputFrame {
     }
 }
 
+include!("wide_font_input.rs");
+
 // The existing short SliderField (Sm) and ten 20pt right controls occupy 440pt
 // with twelve 5pt gaps and two egui default 6pt separators. This is the actual
 // group width in all measured themes/locales/DPI, not a second render of widgets.
@@ -2565,6 +2578,7 @@ impl StatusResponsiveState {
 fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) -> Option<DocAction> {
     let mut status_input = StatusInputFrame::begin(document, ui);
     let mut wide_paragraph = WideParagraphInputFrame::begin(document, ui, &status_input.events);
+    let mut wide_font = WideFontInputFrame::begin(document, ui, &status_input.events);
     let owned_popup = adaptive_ribbon_popup_open(document, ui.ctx());
     let pager_had_focus = ui.ctx().data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).is_some_and(|page| {
         page.nav.into_iter().flatten().chain(page.group_focus).any(|id| ui.memory(|memory| memory.has_focus(id) || memory.had_focus_last_frame(id)))
@@ -2590,6 +2604,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         } else {
             retire_ribbon_page(document, ui.ctx());
             wide_paragraph.retire(ui.ctx(), &status_input.events);
+            wide_font.retire(ui.ctx(), &status_input.events);
             status_input.retire(ui.ctx());
             return Some(DocAction::Close);
         }
@@ -2598,6 +2613,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     if document.text_fallback {
         retire_ribbon_page(document, ui.ctx());
         wide_paragraph.retire(ui.ctx(), &status_input.events);
+        wide_font.retire(ui.ctx(), &status_input.events);
         status_input.retire(ui.ctx());
         return show_text_fallback(document, ui, menu);
     }
@@ -2605,6 +2621,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     if let Some(page) = document.backstage {
         retire_ribbon_page(document, ui.ctx());
         wide_paragraph.retire(ui.ctx(), &status_input.events);
+        wide_font.retire(ui.ctx(), &status_input.events);
         status_input.retire(ui.ctx());
         let action = show_backstage(document, page, ui, menu);
         run_autosave_if_due(document, ui);
@@ -2617,6 +2634,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
 
     if !status_input.keyboard_before
         && !wide_paragraph.keyboard_before
+        && !wide_font.keyboard_before
         && (document.options_dialog || document.replace_dialog || document.font_dialog || document.paragraph_dialog || document.find_open)
         && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
     {
@@ -2626,6 +2644,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         } else if document.replace_dialog {
             document.close_find();
         } else if document.font_dialog {
+            wide_font.note_modal_escape();
             document.font_dialog = false;
         } else if document.paragraph_dialog {
             wide_paragraph.note_modal_escape();
@@ -2638,6 +2657,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
 
     if !status_input.keyboard_before
         && !wide_paragraph.keyboard_before
+        && !wide_font.keyboard_before
         && (document.read_only_view || document.focus_mode || document.outline_view || document.draft_view)
         && !auxiliary_exit_blocked(document)
         && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
@@ -2646,7 +2666,11 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         ui.ctx().request_repaint();
     }
 
-    if !status_input.keyboard_before && !wide_paragraph.popup_shortcuts_before && !document_shortcuts_blocked(document) {
+    if !status_input.keyboard_before
+        && !wide_paragraph.popup_shortcuts_before
+        && !wide_font.popup_shortcuts_before
+        && !document_shortcuts_blocked(document)
+    {
         let open_find = ui.input_mut(|input| consume_shortcut(input, CommandId::Find));
         let open_replace = ui.input_mut(|input| consume_shortcut(input, CommandId::Replace));
         if open_find || open_replace {
@@ -2924,7 +2948,10 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         && ribbon_visible(
             ribbon_display,
             document.ribbon_collapsed,
-            pointer_over_top || owned_popup || (wide_paragraph.popup_was_open && !wide_paragraph.retiring),
+            pointer_over_top
+                || owned_popup
+                || (wide_paragraph.popup_was_open && !wide_paragraph.retiring)
+                || (wide_font.popup_was_open && !wide_font.retiring),
             document.ribbon_reveal,
         );
     if !compact_chrome && ribbon_display == RibbonDisplay::AutoHide && !show_ribbon {
@@ -3017,7 +3044,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
             || document.command_search_open
             || backstage_request.is_some()
             || ribbon_display_change.is_some();
-        if let Some(mode) = render_ribbon(document, ui, active_tab, &mut toolbar, ribbon_display, retiring, &mut wide_paragraph) {
+        if let Some(mode) = render_ribbon(document, ui, active_tab, &mut toolbar, ribbon_display, retiring, (&mut wide_paragraph, &mut wide_font)) {
             ribbon_display_change = Some(mode);
         }
         ui.spacing_mut().item_spacing = saved_spacing;
@@ -3127,6 +3154,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
             } else {
                 if let Some(close) = apply_toolbar_action(document, action, ui.ctx()) {
                     wide_paragraph.retire(ui.ctx(), &status_input.events);
+                    wide_font.retire(ui.ctx(), &status_input.events);
                     status_input.retire(ui.ctx());
                     return Some(close);
                 }
@@ -3145,6 +3173,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         document.open_backstage(page);
         ui.ctx().request_repaint();
         wide_paragraph.retire(ui.ctx(), &status_input.events);
+        wide_font.retire(ui.ctx(), &status_input.events);
         status_input.retire(ui.ctx());
         return None;
     }
@@ -3152,6 +3181,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         retire_ribbon_page(document, ui.ctx());
         ui.ctx().request_repaint();
         wide_paragraph.retire(ui.ctx(), &status_input.events);
+        wide_font.retire(ui.ctx(), &status_input.events);
         status_input.retire(ui.ctx());
         return None;
     }
@@ -3488,6 +3518,14 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
             .frame(egui::Frame::new().fill(tokens.chrome).inner_margin(egui::Margin::symmetric(theme::spacing::MD as i8, theme::spacing::SM as i8)))
             .show(ui, |ui| render_styles_pane(document, ui, &mut toolbar));
     }
+    let font_launcher = wide_font.accepted_launcher && toolbar == Some(ToolbarAction::OpenFontDialog) && !document.font_dialog;
+    let font_id = wide_font.id;
+    if let Some((key, _)) = wide_font.pending_craft_activation.filter(|(_, accepted)| Some(*accepted) == toolbar)
+        && !wide_font.route.craft_activation.contains(&key)
+    {
+        wide_font.route.craft_activation.push(key);
+    }
+    wide_font.route.find_open = document.find_open;
     let paragraph_launcher = wide_paragraph.accepted_launcher && toolbar == Some(ToolbarAction::OpenParagraphDialog) && !document.paragraph_dialog;
     let paragraph_id = wide_paragraph.id;
     if let Some((key, _)) = wide_paragraph.pending_craft_activation.filter(|(_, accepted)| Some(*accepted) == toolbar)
@@ -3500,10 +3538,14 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     // Join the two ownership decisions exactly once, before raw canvas routing.
     let raw = status_canvas.events.iter().map(|(event, _)| event.clone()).collect::<Vec<_>>();
     status_canvas.include_wide_paragraph(wide_paragraph.finish(ui.ctx(), &raw));
+    status_canvas.include_wide_font(wide_font.finish(ui.ctx(), &raw));
     if let Some(action) = toolbar {
         let close = apply_toolbar_action(document, action, ui.ctx());
         if paragraph_launcher && document.paragraph_dialog {
             WideParagraphInputFrame::note_actual_launcher(ui.ctx(), paragraph_id);
+        }
+        if font_launcher && document.font_dialog {
+            WideFontInputFrame::note_actual_launcher(ui.ctx(), font_id);
         }
         if let Some(close) = close {
             return Some(close);
@@ -3527,6 +3569,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     });
 
     WideParagraphInputFrame::note_actual_focus(ui.ctx(), paragraph_id, status_canvas.actual_canvas, canvas_input_blocked(document));
+    WideFontInputFrame::note_actual_focus(ui.ctx(), font_id, status_canvas.actual_canvas, canvas_input_blocked(document));
     if document.repaint_requested {
         document.repaint_requested = false;
         ui.ctx().request_repaint();
@@ -5890,63 +5933,8 @@ fn render_combo_control_observed(
     let width = combo_width(id);
     let selected = |text: &str| RichText::new(text.to_owned()).size(theme::font::LABEL);
     match id {
-        CommandId::FontFamily => {
-            let response = ui.add_enabled_ui(enabled, |ui| {
-                let combo = egui::ComboBox::from_id_salt(("pho-docs-font-family", &document.session_id))
-                    .width(width)
-                    .selected_text(selected(document.format.font_name))
-                    .show_ui(ui, |ui| {
-                        for font in FONT_FAMILIES {
-                            if ui.selectable_label(document.format.font_name == font, font).clicked() {
-                                *action = Some(ToolbarAction::FontName(font));
-                            }
-                        }
-                    });
-                remember_ribbon_combo(document, ui.ctx(), combo.response.id);
-            });
-            let _ = office::tip(response.response, enabled, &tooltip);
-        }
-        CommandId::FontColor | CommandId::Highlight => {
-            let is_color = id == CommandId::FontColor;
-            let (current, values, icon) = if is_color {
-                (document.format.text_color, &TEXT_COLORS[..], UiIcon::FontColor)
-            } else {
-                (document.format.highlight, &HIGHLIGHTS[..], UiIcon::Highlight)
-            };
-            let current_value = values.iter().find(|(label, _)| *label == current).map(|(_, value)| *value).unwrap_or(-1);
-            let tokens = theme::tokens(ui);
-            let response = ui.add_enabled_ui(enabled, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    let icon_response = Icon::new(icons::spec(icon)).show(ui);
-                    let rect = icon_response.rect;
-                    let swatch = if current_value < 0 { tokens.sunken } else { theme::palette_color(current_value) };
-                    ui.painter().rect_filled(
-                        egui::Rect::from_min_size(egui::pos2(rect.left() + 2.0, rect.bottom() - 3.5), egui::vec2((rect.width() - 4.0).max(2.0), 2.5)),
-                        1.0,
-                        swatch,
-                    );
-                    let salt = if is_color { "pho-docs-text-color" } else { "pho-docs-highlight" };
-                    let combo = egui::ComboBox::from_id_salt((salt, &document.session_id)).width(18.0).selected_text("").show_ui(ui, |ui| {
-                        for &(label, value) in values {
-                            if ui.selectable_label(current == label, i18n::t(label)).clicked() {
-                                *action =
-                                    Some(if is_color { ToolbarAction::FontColor(label, value) } else { ToolbarAction::Highlight(label, value) });
-                            }
-                        }
-                    });
-                    remember_ribbon_combo(document, ui.ctx(), combo.response.id);
-                    combo.response
-                })
-                .inner
-            });
-            let field = if is_color { i18n::t("Font color") } else { i18n::t("Highlight color") };
-            response.inner.widget_info(|| {
-                let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, field);
-                info.current_text_value = Some(i18n::t(current).to_owned());
-                info
-            });
-            let _ = office::tip(response.response, enabled, &tooltip);
+        CommandId::FontFamily | CommandId::FontColor | CommandId::Highlight => {
+            let _ = render_font_picker(document, ui, id, action);
         }
         CommandId::ParagraphStyle => {
             let response = ui.add_enabled_ui(enabled, |ui| {
@@ -5990,6 +5978,96 @@ fn render_combo_control_observed(
         _ => {}
     }
     None
+}
+
+// The existing Font controls retain their drawing and action order. These
+// receipts name the actual picker and option widgets, never derived guesses.
+fn render_font_picker(document: &DocumentWindow, ui: &mut Ui, id: CommandId, action: &mut Option<ToolbarAction>) -> FontPickerReceipt {
+    let state = CommandState::for_document(document);
+    let enabled = matches!(command_availability(id, state), Availability::Enabled);
+    let tooltip = command_tooltip(id, state);
+    let selected = |text: &str| RichText::new(text.to_owned()).size(theme::font::LABEL);
+    let mut popup_scope = None;
+    let mut popup_leaves = Vec::new();
+    let mut choice = None;
+    let kind = match id {
+        CommandId::FontFamily => FontPickerKind::Family,
+        CommandId::FontColor => FontPickerKind::Color,
+        CommandId::Highlight => FontPickerKind::Highlight,
+        _ => unreachable!("registered Font picker"),
+    };
+    let combo = if kind == FontPickerKind::Family {
+        let response = ui.add_enabled_ui(enabled, |ui| {
+            let combo = egui::ComboBox::from_id_salt(("pho-docs-font-family", &document.session_id))
+                .width(combo_width(id))
+                .selected_text(selected(document.format.font_name))
+                .show_ui(ui, |ui| {
+                    popup_scope = Some(ui.unique_id());
+                    for font in FONT_FAMILIES {
+                        let option = ui.selectable_label(document.format.font_name == font, font);
+                        popup_leaves.push(option.id);
+                        if option.clicked() {
+                            let selected = ToolbarAction::FontName(font);
+                            *action = Some(selected);
+                            choice = Some(selected);
+                        }
+                    }
+                });
+            remember_ribbon_combo(document, ui.ctx(), combo.response.id);
+            combo.response.id
+        });
+        let _ = office::tip(response.response, enabled, &tooltip);
+        response.inner
+    } else {
+        let is_color = id == CommandId::FontColor;
+        let (current, values, icon) = if is_color {
+            (document.format.text_color, &TEXT_COLORS[..], UiIcon::FontColor)
+        } else {
+            (document.format.highlight, &HIGHLIGHTS[..], UiIcon::Highlight)
+        };
+        let current_value = values.iter().find(|(label, _)| *label == current).map(|(_, value)| *value).unwrap_or(-1);
+        let tokens = theme::tokens(ui);
+        let response = ui.add_enabled_ui(enabled, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                let icon_response = Icon::new(icons::spec(icon)).show(ui);
+                let rect = icon_response.rect;
+                let swatch = if current_value < 0 { tokens.sunken } else { theme::palette_color(current_value) };
+                ui.painter().rect_filled(
+                    egui::Rect::from_min_size(egui::pos2(rect.left() + 2.0, rect.bottom() - 3.5), egui::vec2((rect.width() - 4.0).max(2.0), 2.5)),
+                    1.0,
+                    swatch,
+                );
+                let salt = if is_color { "pho-docs-text-color" } else { "pho-docs-highlight" };
+                let combo = egui::ComboBox::from_id_salt((salt, &document.session_id)).width(18.0).selected_text("").show_ui(ui, |ui| {
+                    popup_scope = Some(ui.unique_id());
+                    for &(label, value) in values {
+                        let option = ui.selectable_label(current == label, i18n::t(label));
+                        popup_leaves.push(option.id);
+                        if option.clicked() {
+                            let selected = if is_color { ToolbarAction::FontColor(label, value) } else { ToolbarAction::Highlight(label, value) };
+                            *action = Some(selected);
+                            choice = Some(selected);
+                        }
+                    }
+                });
+                remember_ribbon_combo(document, ui.ctx(), combo.response.id);
+                combo.response
+            })
+            .inner
+        });
+        let field = if is_color { i18n::t("Font color") } else { i18n::t("Highlight color") };
+        response.inner.widget_info(|| {
+            let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, field);
+            info.current_text_value = Some(i18n::t(current).to_owned());
+            info
+        });
+        let combo = response.inner.id;
+        let _ = office::tip(response.response, enabled, &tooltip);
+        combo
+    };
+    let popup_rect = popup_scope.and_then(|_| ui.memory(|m| m.area_rect(combo.with("popup"))));
+    FontPickerReceipt { identity: FontPickerIdentity { kind, combo }, popup_scope, popup_leaves, popup_rect, choice }
 }
 
 #[derive(Clone, Copy)]
@@ -6200,7 +6278,7 @@ fn text_mode_menu_label(in_text_mode: bool) -> &'static str {
     if in_text_mode { i18n::t("Leave text mode") } else { i18n::t("Enter text mode") }
 }
 
-fn render_font_size_combo(document: &DocumentWindow, ui: &mut Ui) {
+fn render_font_size_combo(document: &DocumentWindow, ui: &mut Ui) -> egui::Id {
     let state = CommandState::for_document(document);
     let enabled = matches!(command_availability(CommandId::FontSize, state), Availability::Enabled);
     let tooltip = command_tooltip(CommandId::FontSize, state);
@@ -6218,7 +6296,9 @@ fn render_font_size_combo(document: &DocumentWindow, ui: &mut Ui) {
         info.current_text_value = Some(font_size_accessible(font_size));
         info
     });
+    let id = shown.inner.id;
     let _ = office::tip(shown.response, enabled, &tooltip);
+    id
 }
 
 fn font_group_rows(commands: &[CommandId]) -> (Vec<CommandId>, Vec<CommandId>) {
@@ -6236,16 +6316,39 @@ fn font_group_rows(commands: &[CommandId]) -> (Vec<CommandId>, Vec<CommandId>) {
     (row1, row2)
 }
 
-fn render_font_group(document: &DocumentWindow, ui: &mut Ui, action: &mut Option<ToolbarAction>, commands: &[CommandId]) {
+#[derive(Default)]
+struct FontGroupControls {
+    leaves: Vec<egui::Id>,
+    pickers: Vec<FontPickerReceipt>,
+    activated_leaf: Option<ParagraphLeafReceipt>,
+}
+
+impl FontGroupControls {
+    fn leaf(&mut self, receipt: Option<ParagraphLeafReceipt>) {
+        if let Some(receipt) = receipt {
+            self.leaves.push(receipt.id);
+            if receipt.accepted.is_some() {
+                self.activated_leaf = Some(receipt);
+            }
+        }
+    }
+    fn picker(&mut self, receipt: FontPickerReceipt) {
+        self.leaves.push(receipt.identity.combo);
+        self.pickers.push(receipt);
+    }
+}
+
+fn render_font_group(document: &DocumentWindow, ui: &mut Ui, action: &mut Option<ToolbarAction>, commands: &[CommandId]) -> FontGroupControls {
     let (row1, row2) = font_group_rows(commands);
+    let mut controls = FontGroupControls::default();
     ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
         for id in row1 {
             match id {
-                CommandId::FontFamily => render_combo_control(document, ui, id, action),
-                CommandId::FontSize => render_font_size_combo(document, ui),
-                _ => render_compact_command(document, ui, id, action),
+                CommandId::FontFamily => controls.picker(render_font_picker(document, ui, id, action)),
+                CommandId::FontSize => controls.leaves.push(render_font_size_combo(document, ui)),
+                _ => controls.leaf(render_compact_command_observed(document, ui, id, action)),
             }
         }
     });
@@ -6253,12 +6356,53 @@ fn render_font_group(document: &DocumentWindow, ui: &mut Ui, action: &mut Option
         ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, 2.0);
         for id in row2 {
             if matches!(id, CommandId::FontColor | CommandId::Highlight) {
-                render_combo_control(document, ui, id, action);
+                controls.picker(render_font_picker(document, ui, id, action));
             } else {
-                render_compact_command(document, ui, id, action);
+                controls.leaf(render_compact_command_observed(document, ui, id, action));
             }
         }
     });
+    controls
+}
+
+fn render_observed_font_group(
+    document: &DocumentWindow,
+    ui: &mut Ui,
+    group: &crate::commands::RibbonGroup,
+    action: &mut Option<ToolbarAction>,
+    observe: bool,
+) -> Option<WideFontSurface> {
+    let tokens = theme::tokens(ui);
+    let mut controls = FontGroupControls::default();
+    let receipt = office::ribbon_group_with_launcher(
+        ui,
+        tokens,
+        i18n::t(group.label),
+        |ui| controls = render_font_group(document, ui, action, group.commands),
+        Some(("▾", i18n::t("Font dialog launcher"))),
+    );
+    if receipt.clicked {
+        *action = Some(ToolbarAction::OpenFontDialog);
+    }
+    if !observe {
+        return None;
+    }
+    if let Some(id) = receipt.launcher {
+        controls.leaves.push(id);
+    }
+    // Each ID is from the actual just-rendered response. Use its current
+    // bounds only for detecting a changed interaction layout.
+    let bounds = controls.leaves.iter().filter_map(|id| ui.ctx().read_response(*id).map(|r| (*id, r.rect))).collect::<Vec<_>>();
+    Some(WideFontSurface {
+        rect: receipt.rect,
+        scope: receipt.scope,
+        caption: receipt.legacy_caption,
+        leaves: controls.leaves,
+        bounds,
+        pickers: controls.pickers,
+        activated_leaf: controls.activated_leaf,
+        focus: None,
+    })
 }
 
 fn render_ribbon_group(
@@ -6291,17 +6435,7 @@ fn render_ribbon_group(
         return;
     }
     if group.tab == RibbonTab::Home && group.label == "Font" {
-        let tokens = theme::tokens(ui);
-        let launcher_clicked = office::ribbon_group_with_launcher(
-            ui,
-            tokens,
-            i18n::t(group.label),
-            |ui| render_font_group(document, ui, action, group.commands),
-            Some(("▾", i18n::t("Font dialog launcher"))),
-        );
-        if launcher_clicked.clicked {
-            *action = Some(ToolbarAction::OpenFontDialog);
-        }
+        let _ = render_observed_font_group(document, ui, group, action, false);
         return;
     }
     let tokens = theme::tokens(ui);
@@ -6688,7 +6822,7 @@ fn render_ribbon(
     action: &mut Option<ToolbarAction>,
     display: RibbonDisplay,
     retiring: bool,
-    wide_paragraph: &mut WideParagraphInputFrame,
+    (wide_paragraph, wide_font): (&mut WideParagraphInputFrame, &mut WideFontInputFrame),
 ) -> Option<RibbonDisplay> {
     let tokens = theme::tokens(ui);
     let entries = ribbon_entries(tab);
@@ -6773,6 +6907,23 @@ fn render_ribbon(
                                         ribbon_separator(ui);
                                     }
                                     if let RibbonEntry::Registered(group) = entry
+                                        && group.tab == RibbonTab::Home
+                                        && group.label == "Font"
+                                    {
+                                        let mut font_action = None;
+                                        if let Some(surface) = render_observed_font_group(document, ui, group, &mut font_action, true)
+                                            && wide_font.observe(
+                                                ui.ctx(),
+                                                surface,
+                                                changed,
+                                                retiring || (document.find_open && !wide_font.route.find_open),
+                                                font_action,
+                                            )
+                                            && font_action.is_some()
+                                        {
+                                            ribbon_action = font_action;
+                                        }
+                                    } else if let RibbonEntry::Registered(group) = entry
                                         && group.tab == RibbonTab::Home
                                         && group.label == "Paragraph"
                                     {
@@ -6914,8 +7065,11 @@ fn render_ribbon(
             if next_anchor != range.start || retiring || chosen.is_some() || popup_dismissal {
                 wide_paragraph.accepted_launcher = false;
                 wide_paragraph.pending_craft_activation = None;
+                wide_font.accepted_launcher = false;
+                wide_font.pending_craft_activation = None;
                 if chosen.is_some() || retiring {
                     wide_paragraph.retiring = true;
+                    wide_font.retiring = true;
                 }
                 document.ribbon_navigation_input |= dismiss_ribbon_combos(ui.ctx(), &combos);
             } else if !changed && ribbon_action.is_some() {
@@ -6927,10 +7081,14 @@ fn render_ribbon(
                 wide_paragraph.accepted_launcher &= ribbon_action == Some(ToolbarAction::OpenParagraphDialog);
                 wide_paragraph.pending_craft_activation =
                     wide_paragraph.pending_craft_activation.filter(|(_, accepted)| Some(*accepted) == ribbon_action);
+                wide_font.accepted_launcher &= ribbon_action == Some(ToolbarAction::OpenFontDialog);
+                wide_font.pending_craft_activation = wide_font.pending_craft_activation.filter(|(_, accepted)| Some(*accepted) == ribbon_action);
                 *action = ribbon_action;
             } else {
                 wide_paragraph.accepted_launcher = false;
                 wide_paragraph.pending_craft_activation = None;
+                wide_font.accepted_launcher = false;
+                wide_font.pending_craft_activation = None;
             }
             // Avoid dispatch of an old ribbon action on the exact navigation/resize frame;
             // a fresh action from the newly laid out group is available on the next frame.
@@ -10600,6 +10758,7 @@ mod tests {
     }
 
     include!("wide_paragraph_input_tests.rs");
+    include!("wide_font_input_tests.rs");
 
     fn status_input_trace_config(dir: &TestDir) -> (EngineConfig, PathBuf) {
         let config = dir.config();
