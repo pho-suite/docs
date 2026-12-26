@@ -1327,10 +1327,19 @@ struct FontModalLive {
     pass: u64,
 }
 
+#[derive(Clone, Copy)]
+struct FontModalDismissal {
+    id: egui::Id,
+    frame: u64,
+}
+
 #[derive(Clone, Default)]
 struct FontModalPointerRoute {
     live: Option<FontModalLive>,
     primary_owned: bool,
+    escape_owned: bool,
+    escape_held: bool,
+    dismissal: Option<FontModalDismissal>,
 }
 
 struct FontModalPointerOwnership {
@@ -1350,16 +1359,10 @@ impl FontModalPointerRoute {
         ctx.data_mut(|data| data.insert_temp(id, route));
     }
 
-    fn begin(document: &DocumentWindow, ctx: &egui::Context, events: &[egui::Event]) -> FontModalPointerOwnership {
-        let id = font_modal_pointer_id(document);
-        let mut route = ctx.data(|data| data.get_temp::<Self>(id)).unwrap_or_default();
-        // Freshness checks both real frame and last completed pass. An unshown flag,
-        // measure-only layer, or an older pass of a discarded layout cannot confer
-        // pointer origin. The public Craft predicate checks the actual top modal.
-        // The runtime predicate checks all live viewports. Keep this authority
-        // scoped to the current document/root viewport and reject any competing
-        // local modal or command-search overlay, even if a Font flag also survives.
-        let exclusive_font = document.font_dialog
+    fn exclusive(document: &DocumentWindow, ctx: &egui::Context) -> bool {
+        // Craft's top-modal predicate searches all live viewports. Limit the
+        // prior real layer's authority to this document and reject competitors.
+        document.font_dialog
             && ctx.viewport_id() == document.viewport_id
             && !document.close_dialog
             && !document.recovery_dialog
@@ -1370,16 +1373,59 @@ impl FontModalPointerRoute {
             && !document.replace_dialog
             && !document.paragraph_dialog
             && !document.word_count_dialog
-            && !document.command_search_open;
-        let live_before = exclusive_font
-            && route.live.is_some_and(|live| {
-                live.frame.checked_add(1) == Some(ctx.cumulative_frame_nr())
-                    && live.pass.checked_add(1) == Some(ctx.cumulative_pass_nr())
-                    && pho_ui::runtime::overlay::is_top_modal(ctx, live.id)
-            });
-        let ownership = route.classify(events, live_before);
-        // Persist even on a show_document early return or an empty input pass; a
-        // modal-origin release can arrive after focus loss, PointerGone, or dismissal.
+            && !document.command_search_open
+    }
+
+    fn dismissal_id(document: &DocumentWindow, ctx: &egui::Context) -> Option<egui::Id> {
+        if !Self::exclusive(document, ctx) {
+            return None;
+        }
+        ctx.data(|data| data.get_temp::<Self>(font_modal_pointer_id(document)))
+            .and_then(|route| route.dismissal)
+            .filter(|dismissal| dismissal.frame == ctx.cumulative_frame_nr())
+            .map(|dismissal| dismissal.id)
+    }
+
+    fn begin(document: &DocumentWindow, ctx: &egui::Context, events: &[egui::Event]) -> FontModalPointerOwnership {
+        let id = font_modal_pointer_id(document);
+        let mut route = ctx.data(|data| data.get_temp::<Self>(id)).unwrap_or_default();
+        // Freshness checks both the previous real frame and last completed pass.
+        // An unshown flag, measure-only layer or discarded old layout is not authority.
+        let exclusive_font = Self::exclusive(document, ctx);
+        let live_before = route.live.filter(|live| {
+            exclusive_font
+                && live.frame.checked_add(1) == Some(ctx.cumulative_frame_nr())
+                && live.pass.checked_add(1) == Some(ctx.cumulative_pass_nr())
+                && pho_ui::runtime::overlay::is_top_modal(ctx, live.id)
+        });
+        if !exclusive_font || route.dismissal.is_some_and(|dismissal| dismissal.frame != ctx.cumulative_frame_nr()) {
+            route.dismissal = None;
+        }
+        let craft_held = pho_ui::runtime::keys::held(ctx).iter().any(|key| key.to_egui() == egui::Key::Escape);
+        let egui_held = ctx.input(|input| input.key_down(egui::Key::Escape));
+        // A Craft Cancel is not merely keyed() plus a held Escape: the latter
+        // can also be a genuine Canvas-held key and an unrelated key/AT click.
+        // The observed stripped, fresh, plain Escape has Craft's actual Cancel
+        // receipt and public held state, but no egui press. The held provenance
+        // also excludes a carried window Cancel without a fresh physical hold.
+        let stripped_escape = !route.escape_held
+            && craft_held
+            && !egui_held
+            && pho_ui::runtime::keys::keyed(ctx)
+            && pho_ui::runtime::keys::escape_mods(ctx).is_some_and(|mods| mods.is_none())
+            && !events.iter().any(|event| matches!(event, egui::Event::Key { key: egui::Key::Escape, pressed: true, .. }));
+        let ownership = route.classify(events, live_before.is_some());
+        if stripped_escape {
+            // With a new held key, any raw up before this stripped press belongs
+            // to the previous generation; classify the ordered raw edges first.
+            route.escape_owned = live_before.is_some();
+            if let Some(live) = live_before {
+                route.dismissal = Some(FontModalDismissal { id: live.id, frame: ctx.cumulative_frame_nr() });
+            }
+        }
+        route.escape_held = craft_held || egui_held;
+        // Persist on early returns/empty passes. Neither focus loss nor an absent
+        // held key proves that its delayed raw matching up has been delivered.
         ctx.data_mut(|data| data.insert_temp(id, route));
         ownership
     }
@@ -1397,6 +1443,27 @@ impl FontModalPointerRoute {
                     } else {
                         std::mem::take(&mut self.primary_owned)
                     }
+                }
+                egui::Event::Key { key: egui::Key::Escape, pressed, repeat, modifiers, .. } => {
+                    if *pressed {
+                        // A fresh raw generation supersedes an abandoned one.
+                        // Do not adopt a repeat/continuing Canvas-origin hold
+                        // just because Font is now visible.
+                        if !*repeat && !self.escape_held {
+                            self.escape_owned = live_before && *modifiers == egui::Modifiers::NONE;
+                        }
+                        self.escape_held = true;
+                        self.escape_owned
+                    } else {
+                        self.escape_held = false;
+                        std::mem::take(&mut self.escape_owned)
+                    }
+                }
+                egui::Event::WindowFocused(false) => {
+                    // Explicit platform loss ends physical continuity but retains
+                    // the old owned release until its up or a new fresh press.
+                    self.escape_held = false;
+                    false
                 }
                 _ => false,
             })
@@ -5167,7 +5234,8 @@ fn show_font_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAct
     let mut close = false;
     let mut pending: Vec<ToolbarAction> = Vec::new();
     let effect_reason = i18n::t("This text effect is not exposed by pinned LibreOfficeKit in this prototype.");
-    let receipt = office::font_dialog_shell(ui, i18n::t("Font"), &mut open, 560.0, |ui| {
+    let dismiss_id = FontModalPointerRoute::dismissal_id(document, ui.ctx());
+    let receipt = office::font_dialog_shell(ui, i18n::t("Font"), &mut open, 560.0, dismiss_id, |ui| {
         ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::MD, 4.0);
         ui.horizontal(|ui| {
             let active = ui.add(egui::Button::new(RichText::new(i18n::t("Font")).size(theme::font::LABEL).color(tokens.accent_text)).frame(false));
@@ -5349,6 +5417,13 @@ fn show_font_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAct
         return None;
     }
     FontModalPointerRoute::note_shown(document, ui.ctx(), receipt.live);
+    if receipt.dismiss_requested {
+        // The same real Font body accepted our scoped Escape close. Even if the
+        // bound open flag settles on a later discarded pass, a competing AT edit
+        // from this pass must not be applied. Earlier live edits are unchanged.
+        ui.ctx().request_repaint();
+        return None;
+    }
     for action in pending {
         if let Some(close_doc) = apply_toolbar_action(document, action, ui.ctx()) {
             return Some(close_doc);
@@ -11180,6 +11255,7 @@ mod tests {
     include!("wide_clipboard_input_tests.rs");
     include!("font_modal_input_tests.rs");
     include!("root_ribbon_paste_tests.rs");
+    include!("font_modal_escape_tests.rs");
 
     fn status_input_trace_config(dir: &TestDir) -> (EngineConfig, PathBuf) {
         let config = dir.config();
