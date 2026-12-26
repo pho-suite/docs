@@ -8368,6 +8368,9 @@ mod tests {
             let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, events);
             let _ = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
             assert_eq!(document.format.font_name, chosen, "Escape + old result must not change formatting");
+            if !escape {
+                assert!(!egui::ComboBox::is_open(&ctx, combo), "accepted AT Font choice changed format but adaptive popup remained open");
+            }
         }
         assert_eq!(std::fs::read(source).unwrap_or_else(|e| panic!("source: {e}")), source_bytes());
     }
