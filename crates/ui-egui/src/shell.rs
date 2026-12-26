@@ -1455,7 +1455,330 @@ impl StatusInputFrame {
     }
 
     fn retire(self, ctx: &egui::Context) {
+        StatusResponsiveState::retire(ctx, self.id);
         let _ = self.finish(ctx, None);
+    }
+}
+
+// The existing short SliderField (Sm) and ten 20pt right controls occupy 440pt
+// with twelve 5pt gaps and two egui default 6pt separators. This is the actual
+// group width in all measured themes/locales/DPI, not a second render of widgets.
+const STATUS_CONTROL_WIDTH: f32 = 20.0;
+const STATUS_SLIDER_WIDTH: f32 = 168.0;
+const STATUS_ITEM_GAP: f32 = theme::spacing::XS + 1.0;
+const STATUS_SEPARATOR_WIDTH: f32 = 6.0;
+const STATUS_RIGHT_WIDTH: f32 = STATUS_SLIDER_WIDTH + 10.0 * STATUS_CONTROL_WIDTH + 12.0 * STATUS_ITEM_GAP + 2.0 * STATUS_SEPARATOR_WIDTH;
+const STATUS_GROUP_GAP: f32 = STATUS_ITEM_GAP;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum StatusMetaKind {
+    Notice,
+    Page,
+    Words,
+    Proofing,
+    Predictions,
+    Accessibility,
+    TileLimit,
+    Alert,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct StatusMeta {
+    kind: StatusMetaKind,
+    label: String,
+    tip: Option<String>,
+}
+
+impl StatusMeta {
+    fn new(kind: StatusMetaKind, label: impl Into<String>, tip: Option<String>) -> Self {
+        Self { kind, label: label.into(), tip }
+    }
+
+    fn natural(&self, ui: &Ui, tokens: theme::Tokens) -> egui::Vec2 {
+        if self.kind == StatusMetaKind::Proofing {
+            return egui::vec2(STATUS_CONTROL_WIDTH, STATUS_CONTROL_WIDTH);
+        }
+        let text = egui::WidgetText::from(RichText::new(&self.label).size(theme::font::CAPTION).color(tokens.text_secondary));
+        text.into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::FontSelection::Default).size()
+    }
+
+    fn separated(&self) -> bool {
+        matches!(
+            self.kind,
+            StatusMetaKind::Page | StatusMetaKind::Words | StatusMetaKind::Proofing | StatusMetaKind::TileLimit | StatusMetaKind::Alert
+        )
+    }
+}
+
+fn status_metadata(document: &DocumentWindow, proofing_reason: &str, predictions_reason: &str, accessibility_reason: &str) -> Vec<StatusMeta> {
+    let mut items = Vec::new();
+    if let Some(status) = &document.status {
+        items.push(StatusMeta::new(StatusMetaKind::Notice, status, None));
+    }
+    let page = document.page_number.map_or_else(|| "—".to_owned(), |page| page.to_string());
+    items.push(StatusMeta::new(
+        StatusMetaKind::Page,
+        i18n::tf("Page {page}", &[("page", &page)]),
+        Some(i18n::t("Current page reported by the local document core").to_owned()),
+    ));
+    let words = document.word_count.map_or_else(|| i18n::t("Words: —").to_owned(), |n| i18n::tf("{count} words", &[("count", &n.to_string())]));
+    let chars = document.char_count.map(|n| i18n::tf("Characters: {count}", &[("count", &n.to_string())]));
+    items.push(StatusMeta::new(StatusMetaKind::Words, words, chars));
+    items.push(StatusMeta::new(StatusMetaKind::Proofing, i18n::t("Proofing"), Some(proofing_reason.to_owned())));
+    items.push(StatusMeta::new(StatusMetaKind::Predictions, i18n::t("Text Predictions: Off"), Some(predictions_reason.to_owned())));
+    items.push(StatusMeta::new(StatusMetaKind::Accessibility, i18n::t("Accessibility: Unavailable"), Some(accessibility_reason.to_owned())));
+    if document.tile_truncated {
+        items.push(StatusMeta::new(StatusMetaKind::TileLimit, i18n::t("Only part of the document is rendered (tile limit)."), None));
+    }
+    items
+}
+
+#[derive(Clone)]
+struct StatusMetaSlot {
+    item: StatusMeta,
+    width: f32,
+    separated: bool,
+}
+
+struct StatusLayoutPlan {
+    compact: bool,
+    left: egui::Rect,
+    right: egui::Rect,
+    slots: Vec<StatusMetaSlot>,
+    details: Vec<StatusMeta>,
+}
+
+fn status_gap(separated: bool) -> f32 {
+    STATUS_ITEM_GAP + if separated { STATUS_ITEM_GAP + STATUS_SEPARATOR_WIDTH } else { 0.0 }
+}
+
+fn status_layout_plan(ui: &Ui, tokens: theme::Tokens, items: &[StatusMeta]) -> StatusLayoutPlan {
+    let row = ui.available_rect_before_wrap();
+    let right = egui::Rect::from_min_max(egui::pos2((row.right() - STATUS_RIGHT_WIDTH).max(row.left()), row.top()), row.max);
+    let left = egui::Rect::from_min_max(row.min, egui::pos2((right.left() - STATUS_GROUP_GAP).max(row.left()), row.bottom()));
+    let natural = items.iter().map(|item| item.natural(ui, tokens)).collect::<Vec<_>>();
+    let full_width =
+        items.iter().zip(&natural).enumerate().map(|(i, (item, size))| size.x + if i == 0 { 0.0 } else { status_gap(item.separated()) }).sum::<f32>();
+    let compact = full_width > left.width() + 0.01
+        || natural.iter().any(|size| size.y > row.height() + 0.01)
+        || items.iter().any(|item| item.label.contains(['\n', '\r']));
+    if !compact {
+        return StatusLayoutPlan { compact, left, right, slots: Vec::new(), details: Vec::new() };
+    }
+
+    let lookup = |kind| items.iter().find(|item| item.kind == kind).cloned();
+    let mut primary = [StatusMetaKind::Page, StatusMetaKind::Words].into_iter().filter_map(lookup).collect::<Vec<_>>();
+    // A single bounded alert keeps the render-limit warning visible even when an
+    // arbitrary status message is also present. More retains the original strings.
+    let alerts = [StatusMetaKind::TileLimit, StatusMetaKind::Notice].into_iter().filter_map(lookup).collect::<Vec<_>>();
+    if let Some(alert) = alerts.first() {
+        primary.push(if alerts.len() > 1 {
+            StatusMeta::new(StatusMetaKind::Alert, alerts.iter().map(|item| item.label.as_str()).collect::<Vec<_>>().join(" · "), None)
+        } else {
+            alert.clone()
+        });
+    }
+    // Prioritize both counts and a visible notice instead of letting a long
+    // message consume the entire row. Every elided value remains in More.
+    let wanted = primary.iter().map(|item| item.natural(ui, tokens).x).collect::<Vec<_>>();
+    let gaps = status_gap(true) * primary.len().saturating_sub(1) as f32;
+    let available = (left.width() - gaps).max(0.0);
+    let mut widths = wanted.iter().enumerate().map(|(i, width)| width.min([32.0, 40.0, 36.0][i])).collect::<Vec<_>>();
+    let minima = widths.iter().sum::<f32>();
+    if minima > available && minima > 0.0 {
+        for width in &mut widths {
+            *width *= available / minima;
+        }
+    }
+    let mut remaining = (available - widths.iter().sum::<f32>()).max(0.0);
+    for (width, want) in widths.iter_mut().zip(&wanted) {
+        let extra = (want - *width).min(remaining).max(0.0);
+        *width += extra;
+        remaining -= extra;
+    }
+    let mut slots = Vec::new();
+    let mut details = Vec::new();
+    for (i, ((item, width), want)) in primary.into_iter().zip(widths).zip(wanted).enumerate() {
+        if item.kind == StatusMetaKind::Alert {
+            details.extend(alerts.iter().cloned());
+        } else if width + 0.01 < want || item.label.contains(['\n', '\r']) {
+            details.push(item.clone());
+        }
+        if width >= 16.0 {
+            slots.push(StatusMetaSlot { item, width, separated: i != 0 });
+        } else if item.kind != StatusMetaKind::Alert && !details.contains(&item) {
+            details.push(item);
+        }
+    }
+    for kind in [StatusMetaKind::Proofing, StatusMetaKind::Predictions, StatusMetaKind::Accessibility] {
+        let Some(item) = lookup(kind) else { continue };
+        let width = item.natural(ui, tokens).x;
+        let separated = item.separated();
+        let gap = if slots.is_empty() { 0.0 } else { status_gap(separated) };
+        if width + gap <= remaining + 0.01 {
+            remaining = (remaining - width - gap).max(0.0);
+            slots.push(StatusMetaSlot { item, width, separated });
+        } else {
+            details.push(item);
+        }
+    }
+    StatusLayoutPlan { compact, left, right, slots, details }
+}
+
+fn show_compact_status_left(ui: &mut Ui, tokens: theme::Tokens, plan: &StatusLayoutPlan) {
+    for (i, slot) in plan.slots.iter().enumerate() {
+        if i != 0 && slot.separated {
+            ui.add(egui::Separator::default().spacing(STATUS_SEPARATOR_WIDTH));
+        }
+        if slot.item.kind == StatusMetaKind::Proofing {
+            let proofing = ui
+                .add_enabled_ui(false, |ui| IconButton::new(icons::spec(UiIcon::Spelling)).label(i18n::t("Proofing")).size(ControlSize::Sm).show(ui));
+            let _ = office::disabled_tip(proofing.response, slot.item.tip.as_deref().unwrap_or_default());
+            continue;
+        }
+        ui.allocate_ui_with_layout(egui::vec2(slot.width, plan.left.height()), Layout::left_to_right(Align::Center), |ui| {
+            ui.set_min_width(slot.width);
+            let label = egui::Label::new(RichText::new(&slot.item.label).size(theme::font::CAPTION).color(tokens.text_secondary)).truncate();
+            let response = ui.add(label);
+            if let Some(tip) = &slot.item.tip {
+                response.on_hover_text(format!("{}\n{tip}", slot.item.label));
+            }
+        });
+    }
+}
+
+fn show_status_details(ui: &mut Ui, tokens: theme::Tokens, details: &[StatusMeta], height: f32) {
+    if details.is_empty() {
+        return;
+    }
+    ui.separator();
+    // Original actions above are not renumbered when a read-only detail changes.
+    // The bounded details area can scroll without expanding the status strip or
+    // placing a long error message outside the menu's viewport.
+    egui::ScrollArea::vertical().id_salt("status-omitted-details").max_height(height).auto_shrink([false, true]).show(ui, |ui| {
+        for item in details {
+            if item.kind == StatusMetaKind::Proofing {
+                let response = ui.add_enabled(false, egui::Button::new(&item.label));
+                let _ = office::disabled_tip(response, item.tip.as_deref().unwrap_or_default());
+            } else {
+                ui.add(egui::Label::new(RichText::new(&item.label).size(theme::font::CAPTION).color(tokens.text_secondary)).wrap());
+            }
+            if let Some(tip) = &item.tip {
+                ui.add(egui::Label::new(RichText::new(tip).size(theme::font::CAPTION).color(tokens.text_secondary)).wrap());
+            }
+        }
+    });
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StatusFocus {
+    More,
+    ZoomIn,
+    ZoomOut,
+    PageWidth,
+    FitPage,
+    ResetZoom,
+    Print,
+    Read,
+    Focus,
+}
+
+#[derive(Clone, Default)]
+struct StatusResponsiveState {
+    compact: Option<bool>,
+    visible: bool,
+    epoch: u64,
+    details: Option<u64>,
+    fencing: bool,
+    restore: Option<StatusFocus>,
+    controls: Vec<(StatusFocus, egui::Id)>,
+}
+
+fn status_responsive_id(input_id: egui::Id) -> egui::Id {
+    input_id.with("responsive")
+}
+
+impl StatusResponsiveState {
+    fn begin(ctx: &egui::Context, input: &StatusInputFrame, plan: &StatusLayoutPlan) -> (Self, bool) {
+        let id = status_responsive_id(input.id);
+        let mut state = ctx.data(|data| data.get_temp::<Self>(id)).unwrap_or_default();
+        let details =
+            std::hash::BuildHasher::hash_one(&std::hash::BuildHasherDefault::<std::collections::hash_map::DefaultHasher>::default(), &plan.details);
+        let route_changed = state.compact.is_some() && (!state.visible || state.compact != Some(plan.compact));
+        let details_changed = state.visible && plan.compact && state.details != Some(details) && input.popup_was_open;
+        let changed = route_changed || details_changed;
+        if plan.compact && (!state.visible || state.compact != Some(true)) {
+            state.epoch = state.epoch.wrapping_add(1);
+        }
+        if changed {
+            if let Some(surface) = &input.route.surface {
+                egui::Popup::close_id(ctx, surface.popup_id);
+                if let Some(focus) = ctx.memory(|m| m.focused()).filter(|focus| surface.contains_focus(ctx, *focus)) {
+                    state.restore = Some(
+                        state
+                            .controls
+                            .iter()
+                            .find_map(|(kind, id)| (*id == focus || status_scope_contains(ctx, *id, focus)).then_some(*kind))
+                            .unwrap_or(StatusFocus::More),
+                    );
+                    ctx.memory_mut(|m| m.surrender_focus(focus));
+                }
+            }
+            ctx.request_repaint();
+        }
+        let held = input.route.buttons.iter().any(|owned| *owned) || !input.route.keys.is_empty();
+        let fenced = changed || (state.fencing && held);
+        state.fencing = fenced;
+        state.compact = Some(plan.compact);
+        state.visible = true;
+        state.details = Some(details);
+        state.controls.clear();
+        (state, fenced)
+    }
+
+    fn remember(&mut self, target: StatusFocus, id: egui::Id) {
+        self.controls.push((target, id));
+    }
+
+    fn finish(mut self, ctx: &egui::Context, input: &StatusInputFrame, document: &DocumentWindow, fenced: bool) {
+        let other_focus = ctx.memory(|memory| memory.focused()).is_some();
+        let external_press = input.events.iter().any(|event| match event {
+            egui::Event::PointerButton { pos, pressed: true, .. } => !input
+                .route
+                .surface
+                .as_ref()
+                .is_some_and(|surface| surface.rect.contains(*pos) || surface.popup_rect.is_some_and(|rect| rect.contains(*pos))),
+            egui::Event::AccessKitActionRequest(request) => request.action == egui::accesskit::Action::Focus,
+            _ => false,
+        });
+        if other_focus || external_press || canvas_input_blocked(document) || (document.find_open && document.find_text_focused) {
+            self.restore = None;
+        }
+        if !fenced
+            && let Some(target) = self.restore.take()
+            && !other_focus
+            && !external_press
+            && let Some(id) = self
+                .controls
+                .iter()
+                .find(|(kind, _)| *kind == target)
+                .or_else(|| self.controls.iter().find(|(kind, _)| *kind == StatusFocus::More))
+                .map(|(_, id)| *id)
+        {
+            ctx.memory_mut(|memory| memory.request_focus(id));
+            ctx.request_repaint();
+        }
+        ctx.data_mut(|data| data.insert_temp(status_responsive_id(input.id), self));
+    }
+
+    fn retire(ctx: &egui::Context, input_id: egui::Id) {
+        let id = status_responsive_id(input_id);
+        if let Some(mut state) = ctx.data(|data| data.get_temp::<Self>(id)) {
+            state.visible = false;
+            state.restore = None;
+            state.controls.clear();
+            ctx.data_mut(|data| data.insert_temp(id, state));
+        }
     }
 }
 
@@ -2070,37 +2393,57 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
             status_scope = Some(ui.unique_id());
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = theme::spacing::XS + 1.0;
-                if let Some(status) = &document.status {
-                    let _ = office::status_label(ui, tokens, status, None);
-                    ui.separator();
-                }
-                let page = document.page_number.map_or_else(|| "—".to_owned(), |page| page.to_string());
-                let _ = office::status_label(
-                    ui,
-                    tokens,
-                    &i18n::tf("Page {page}", &[("page", &page)]),
-                    Some(i18n::t("Current page reported by the local document core")),
-                );
-                ui.separator();
-                let words_label = match document.word_count {
-                    Some(words) => {
-                        let count = words.to_string();
-                        i18n::tf("{count} words", &[("count", &count)])
+                let items = status_metadata(document, proofing_reason, predictions_reason, accessibility_reason);
+                let plan = status_layout_plan(ui, tokens, &items);
+                let (mut responsive, status_fenced) = StatusResponsiveState::begin(ui.ctx(), &status_input, &plan);
+                let dismiss_status_popup = dismiss_status_popup || status_fenced;
+                let compact_scope = status_responsive_id(status_input.id).with(responsive.epoch);
+                if plan.compact {
+                    let mut left = ui.new_child(
+                        egui::UiBuilder::new().scope_id(compact_scope.with("left")).max_rect(plan.left).layout(Layout::left_to_right(Align::Center)),
+                    );
+                    left.set_clip_rect(plan.left.intersect(ui.clip_rect()));
+                    if status_fenced {
+                        left.disable();
                     }
-                    None => i18n::t("Words: —").to_owned(),
-                };
-                let words_response = ui.label(RichText::new(words_label).size(theme::font::CAPTION).color(tokens.text_secondary));
-                if let Some(chars) = document.char_count {
-                    let text = chars.to_string();
-                    words_response.on_hover_text(i18n::tf("Characters: {count}", &[("count", &text)]));
+                    show_compact_status_left(&mut left, tokens, &plan);
+                } else {
+                    if let Some(status) = &document.status {
+                        let _ = office::status_label(ui, tokens, status, None);
+                        ui.separator();
+                    }
+                    let page = document.page_number.map_or_else(|| "—".to_owned(), |page| page.to_string());
+                    let _ = office::status_label(
+                        ui,
+                        tokens,
+                        &i18n::tf("Page {page}", &[("page", &page)]),
+                        Some(i18n::t("Current page reported by the local document core")),
+                    );
+                    ui.separator();
+                    let words_label = match document.word_count {
+                        Some(words) => {
+                            let count = words.to_string();
+                            i18n::tf("{count} words", &[("count", &count)])
+                        }
+                        None => i18n::t("Words: —").to_owned(),
+                    };
+                    let words_response = ui.label(RichText::new(words_label).size(theme::font::CAPTION).color(tokens.text_secondary));
+                    if let Some(chars) = document.char_count {
+                        let text = chars.to_string();
+                        words_response.on_hover_text(i18n::tf("Characters: {count}", &[("count", &text)]));
+                    }
+                    ui.separator();
+                    let proofing = ui.add_enabled_ui(false, |ui| {
+                        IconButton::new(icons::spec(UiIcon::Spelling)).label(i18n::t("Proofing")).size(ControlSize::Sm).show(ui)
+                    });
+                    let _ = office::disabled_tip(proofing.response, proofing_reason);
+                    let _ = office::status_label(ui, tokens, i18n::t("Text Predictions: Off"), Some(predictions_reason));
+                    let _ = office::status_label(ui, tokens, i18n::t("Accessibility: Unavailable"), Some(accessibility_reason));
+                    if document.tile_truncated {
+                        ui.separator();
+                        let _ = office::status_label(ui, tokens, i18n::t("Only part of the document is rendered (tile limit)."), None);
+                    }
                 }
-                ui.separator();
-                let proofing = ui.add_enabled_ui(false, |ui| {
-                    IconButton::new(icons::spec(UiIcon::Spelling)).label(i18n::t("Proofing")).size(ControlSize::Sm).show(ui)
-                });
-                let _ = office::disabled_tip(proofing.response, proofing_reason);
-                let _ = office::status_label(ui, tokens, i18n::t("Text Predictions: Off"), Some(predictions_reason));
-                let _ = office::status_label(ui, tokens, i18n::t("Accessibility: Unavailable"), Some(accessibility_reason));
                 let (state_label, state_detail) = if document.is_dirty() {
                     let detail = if document.recovery_draft_present {
                         i18n::t("Modified — recovery draft saved")
@@ -2113,11 +2456,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                 } else {
                     (i18n::t("Saved"), i18n::t("Saved"))
                 };
-                if document.tile_truncated {
-                    ui.separator();
-                    let _ = office::status_label(ui, tokens, i18n::t("Only part of the document is rendered (tile limit)."), None);
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let mut draw_right = |ui: &mut Ui| {
                     ui.spacing_mut().item_spacing.x = theme::spacing::XS + 1.0;
                     let zoom_field = pho_ui::form::SliderField::new(i18n::t("Zoom"), Bind::given(f64::from(document.zoom) * 100.0), 50.0..=300.0)
                         .size(ControlSize::Sm)
@@ -2127,7 +2466,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                         .short(true)
                         .id_salt(("pho-docs-zoom", &document.session_id))
                         .show(ui);
-                    if let Some(next) = zoom_field.value().copied() {
+                    if !status_fenced && let Some(next) = zoom_field.value().copied() {
                         let next = (next / 100.0).clamp(0.5, 3.0) as f32;
                         if (next - document.zoom).abs() > 0.0005 {
                             document.zoom = next;
@@ -2136,13 +2475,15 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                         }
                     }
                     let zoom_in = IconButton::new(icons::spec(UiIcon::ZoomIn)).label(i18n::t("Zoom in")).size(ControlSize::Sm).show(ui);
-                    let zoom_in_clicked = zoom_in.clicked();
+                    responsive.remember(StatusFocus::ZoomIn, zoom_in.response.id);
+                    let zoom_in_clicked = !status_fenced && zoom_in.clicked();
                     zoom_in.response.on_hover_text(i18n::t("Zoom in"));
                     if zoom_in_clicked {
                         toolbar = Some(ToolbarAction::ZoomIn);
                     }
                     let zoom_out = IconButton::new(icons::spec(UiIcon::ZoomOut)).label(i18n::t("Zoom out")).size(ControlSize::Sm).show(ui);
-                    let zoom_out_clicked = zoom_out.clicked();
+                    responsive.remember(StatusFocus::ZoomOut, zoom_out.response.id);
+                    let zoom_out_clicked = !status_fenced && zoom_out.clicked();
                     zoom_out.response.on_hover_text(i18n::t("Zoom out"));
                     if zoom_out_clicked {
                         toolbar = Some(ToolbarAction::ZoomOut);
@@ -2158,7 +2499,15 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                         ("100%", None, document.zoom_preset.is_none() && (document.zoom - 1.0).abs() < 0.001, UiIcon::ZoomReset),
                     ] {
                         let response = IconButton::new(icons::spec(icon)).label(label).size(ControlSize::Sm).selected(active).show(ui);
-                        let clicked = response.clicked();
+                        responsive.remember(
+                            match preset {
+                                Some(ZoomPreset::PageWidth) => StatusFocus::PageWidth,
+                                Some(ZoomPreset::WholePage) => StatusFocus::FitPage,
+                                None => StatusFocus::ResetZoom,
+                            },
+                            response.response.id,
+                        );
+                        let clicked = !status_fenced && response.clicked();
                         response.response.on_hover_text(label);
                         if clicked {
                             match preset {
@@ -2179,7 +2528,8 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                         .size(ControlSize::Sm)
                         .selected(print_layout_active)
                         .show(ui);
-                    let print_clicked = print_layout.clicked();
+                    responsive.remember(StatusFocus::Print, print_layout.response.id);
+                    let print_clicked = !status_fenced && print_layout.clicked();
                     print_layout.response.on_hover_text(i18n::t("Print Layout"));
                     if print_clicked {
                         let _ = document.exit_auxiliary_views();
@@ -2192,7 +2542,8 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                         .size(ControlSize::Sm)
                         .selected(document.read_only_view)
                         .show(ui);
-                    let read_clicked = read_mode.clicked();
+                    responsive.remember(StatusFocus::Read, read_mode.response.id);
+                    let read_clicked = !status_fenced && read_mode.clicked();
                     read_mode.response.on_hover_text(i18n::t("Read Mode"));
                     if read_clicked {
                         toolbar = Some(ToolbarAction::ToggleReadMode);
@@ -2202,7 +2553,8 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                         .size(ControlSize::Sm)
                         .selected(document.focus_mode)
                         .show(ui);
-                    let focus_clicked = focus.clicked();
+                    responsive.remember(StatusFocus::Focus, focus.response.id);
+                    let focus_clicked = !status_fenced && focus.clicked();
                     focus.response.on_hover_text(i18n::t("Focus"));
                     if focus_clicked {
                         toolbar = Some(ToolbarAction::ToggleFocusMode);
@@ -2212,6 +2564,9 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                         egui::containers::menu::MenuButton::from_button(egui::Button::new("").small().min_size(egui::vec2(20.0, 20.0)).frame(false))
                             .ui(ui, |ui| {
                                 status_popup_scope = Some(ui.unique_id());
+                                if plan.compact {
+                                    ui.set_width(260.0_f32.min((status_clip.width() - 16.0).max(0.0)));
+                                }
                                 let state_response = ui.label(RichText::new(state_label).size(theme::font::CAPTION).color(if document.is_dirty() {
                                     tokens.accent_text
                                 } else {
@@ -2236,7 +2591,11 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                                 if ui.button(autosave_label).clicked() && !dismiss_status_popup {
                                     autosave_toggle = true;
                                 }
+                                if plan.compact {
+                                    show_status_details(ui, tokens, &plan.details, (status_clip.height() * 0.45).clamp(60.0, 180.0));
+                                }
                             });
+                    responsive.remember(StatusFocus::More, more.id);
                     let popup_id = egui::Popup::default_response_id(&more);
                     if dismiss_status_popup {
                         egui::Popup::close_id(ui.ctx(), popup_id);
@@ -2245,9 +2604,31 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                     let mut icon_ui = ui.new_child(egui::UiBuilder::new().max_rect(more.rect));
                     icon_ui.set_clip_rect(more.rect.intersect(ui.clip_rect()));
                     let _ = Icon::new(icons::spec(UiIcon::More)).show(&mut icon_ui);
-                    more.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::t("Local status and controls")));
+                    more.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !status_fenced, i18n::t("Local status and controls")));
                     more.on_hover_text(i18n::t("Local status and controls"));
-                });
+                };
+                if plan.compact {
+                    let mut right = ui.new_child(
+                        egui::UiBuilder::new()
+                            .scope_id(compact_scope.with("right"))
+                            .max_rect(plan.right)
+                            .layout(Layout::right_to_left(Align::Center)),
+                    );
+                    right.set_clip_rect(plan.right.intersect(ui.clip_rect()));
+                    if status_fenced {
+                        right.disable();
+                    }
+                    draw_right(&mut right);
+                    ui.expand_to_include_rect(plan.left.union(plan.right));
+                } else {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if status_fenced {
+                            ui.disable();
+                        }
+                        draw_right(ui);
+                    });
+                }
+                responsive.finish(ui.ctx(), &status_input, document, status_fenced);
             });
         });
     ui.set_style(status_parent_style);
