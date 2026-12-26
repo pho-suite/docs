@@ -10239,6 +10239,8 @@ mod tests {
         assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
     }
 
+    include!("wide_paragraph_input_tests.rs");
+
     fn status_input_trace_config(dir: &TestDir) -> (EngineConfig, PathBuf) {
         let config = dir.config();
         let bridge = dir.path().join("fake_bridge.py");
