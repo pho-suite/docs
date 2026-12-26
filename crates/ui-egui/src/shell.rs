@@ -1293,6 +1293,7 @@ struct StatusInputFrame {
 struct StatusCanvasInput {
     events: std::collections::VecDeque<(egui::Event, bool)>,
     keyboard: bool,
+    clipboard_keyboard: bool,
     primary_owned: bool,
     shortcut_blocked: bool,
     restore_paragraph_canvas_focus: bool,
@@ -1307,7 +1308,9 @@ impl StatusCanvasInput {
             self.events.drain(..index);
             return self.events.pop_front().is_some_and(|(_, owned)| owned);
         }
-        self.keyboard && matches!(event, egui::Event::Key { pressed: true, .. } | egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Paste(_))
+        (self.keyboard
+            && matches!(event, egui::Event::Key { pressed: true, .. } | egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Paste(_)))
+            || (self.clipboard_keyboard && matches!(event, egui::Event::Key { pressed: true, .. } | egui::Event::Text(_) | egui::Event::Ime(_)))
     }
 
     fn has_canvas_press(&self, rect: egui::Rect) -> bool {
@@ -1329,6 +1332,17 @@ impl StatusCanvasInput {
         self.primary_owned |= font.primary_owned;
         self.shortcut_blocked |= font.popup_shortcuts;
         self.restore_paragraph_canvas_focus |= font.restore_canvas_focus;
+    }
+
+    fn include_wide_clipboard(&mut self, clipboard: WideClipboardOwnership) {
+        debug_assert_eq!(self.events.len(), clipboard.events.len());
+        for ((_, owned), clipboard_owned) in self.events.iter_mut().zip(clipboard.events) {
+            *owned |= clipboard_owned;
+        }
+        // Preserve the original group's Paste fallback and shortcut policy.
+        self.clipboard_keyboard |= clipboard.keyboard;
+        self.primary_owned |= clipboard.primary_owned;
+        self.restore_paragraph_canvas_focus |= clipboard.restore_canvas_focus;
     }
 
     fn include_wide_paragraph(&mut self, paragraph: WideParagraphOwnership) {
@@ -2147,6 +2161,7 @@ impl WideParagraphInputFrame {
 }
 
 include!("wide_font_input.rs");
+include!("wide_clipboard_input.rs");
 
 // The existing short SliderField (Sm) and ten 20pt right controls occupy 440pt
 // with twelve 5pt gaps and two egui default 6pt separators. This is the actual
@@ -2579,6 +2594,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     let mut status_input = StatusInputFrame::begin(document, ui);
     let mut wide_paragraph = WideParagraphInputFrame::begin(document, ui, &status_input.events);
     let mut wide_font = WideFontInputFrame::begin(document, ui, &status_input.events);
+    let mut wide_clipboard = WideClipboardInputFrame::begin(document, ui, &status_input.events);
     let owned_popup = adaptive_ribbon_popup_open(document, ui.ctx());
     let pager_had_focus = ui.ctx().data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).is_some_and(|page| {
         page.nav.into_iter().flatten().chain(page.group_focus).any(|id| ui.memory(|memory| memory.has_focus(id) || memory.had_focus_last_frame(id)))
@@ -2605,6 +2621,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
             retire_ribbon_page(document, ui.ctx());
             wide_paragraph.retire(ui.ctx(), &status_input.events);
             wide_font.retire(ui.ctx(), &status_input.events);
+            wide_clipboard.retire(ui.ctx(), &status_input.events);
             status_input.retire(ui.ctx());
             return Some(DocAction::Close);
         }
@@ -2614,6 +2631,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         retire_ribbon_page(document, ui.ctx());
         wide_paragraph.retire(ui.ctx(), &status_input.events);
         wide_font.retire(ui.ctx(), &status_input.events);
+        wide_clipboard.retire(ui.ctx(), &status_input.events);
         status_input.retire(ui.ctx());
         return show_text_fallback(document, ui, menu);
     }
@@ -2622,6 +2640,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         retire_ribbon_page(document, ui.ctx());
         wide_paragraph.retire(ui.ctx(), &status_input.events);
         wide_font.retire(ui.ctx(), &status_input.events);
+        wide_clipboard.retire(ui.ctx(), &status_input.events);
         status_input.retire(ui.ctx());
         let action = show_backstage(document, page, ui, menu);
         run_autosave_if_due(document, ui);
@@ -3044,7 +3063,15 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
             || document.command_search_open
             || backstage_request.is_some()
             || ribbon_display_change.is_some();
-        if let Some(mode) = render_ribbon(document, ui, active_tab, &mut toolbar, ribbon_display, retiring, (&mut wide_paragraph, &mut wide_font)) {
+        if let Some(mode) = render_ribbon(
+            document,
+            ui,
+            active_tab,
+            &mut toolbar,
+            ribbon_display,
+            retiring,
+            (&mut wide_paragraph, &mut wide_font, &mut wide_clipboard),
+        ) {
             ribbon_display_change = Some(mode);
         }
         ui.spacing_mut().item_spacing = saved_spacing;
@@ -3155,6 +3182,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                 if let Some(close) = apply_toolbar_action(document, action, ui.ctx()) {
                     wide_paragraph.retire(ui.ctx(), &status_input.events);
                     wide_font.retire(ui.ctx(), &status_input.events);
+                    wide_clipboard.retire(ui.ctx(), &status_input.events);
                     status_input.retire(ui.ctx());
                     return Some(close);
                 }
@@ -3174,6 +3202,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         ui.ctx().request_repaint();
         wide_paragraph.retire(ui.ctx(), &status_input.events);
         wide_font.retire(ui.ctx(), &status_input.events);
+        wide_clipboard.retire(ui.ctx(), &status_input.events);
         status_input.retire(ui.ctx());
         return None;
     }
@@ -3182,6 +3211,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
         ui.ctx().request_repaint();
         wide_paragraph.retire(ui.ctx(), &status_input.events);
         wide_font.retire(ui.ctx(), &status_input.events);
+        wide_clipboard.retire(ui.ctx(), &status_input.events);
         status_input.retire(ui.ctx());
         return None;
     }
@@ -3518,6 +3548,13 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
             .frame(egui::Frame::new().fill(tokens.chrome).inner_margin(egui::Margin::symmetric(theme::spacing::MD as i8, theme::spacing::SM as i8)))
             .show(ui, |ui| render_styles_pane(document, ui, &mut toolbar));
     }
+    let clipboard_id = wide_clipboard.id;
+    if let Some((key, _)) = wide_clipboard.pending_craft_activation.filter(|(_, accepted)| Some(*accepted) == toolbar)
+        && !wide_clipboard.route.craft_activation.contains(&key)
+    {
+        wide_clipboard.route.craft_activation.push(key);
+    }
+    wide_clipboard.route.find_open = document.find_open;
     let font_launcher = wide_font.accepted_launcher && toolbar == Some(ToolbarAction::OpenFontDialog) && !document.font_dialog;
     let font_id = wide_font.id;
     if let Some((key, _)) = wide_font.pending_craft_activation.filter(|(_, accepted)| Some(*accepted) == toolbar)
@@ -3535,10 +3572,11 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     }
     wide_paragraph.route.find_open = document.find_open;
     // status_canvas still holds the identical ordered snapshot from begin().
-    // Join the two ownership decisions exactly once, before raw canvas routing.
+    // Join each scoped ownership decision exactly once before raw canvas routing.
     let raw = status_canvas.events.iter().map(|(event, _)| event.clone()).collect::<Vec<_>>();
     status_canvas.include_wide_paragraph(wide_paragraph.finish(ui.ctx(), &raw));
     status_canvas.include_wide_font(wide_font.finish(ui.ctx(), &raw));
+    status_canvas.include_wide_clipboard(wide_clipboard.finish(ui.ctx(), &raw));
     if let Some(action) = toolbar {
         let close = apply_toolbar_action(document, action, ui.ctx());
         if paragraph_launcher && document.paragraph_dialog {
@@ -3570,6 +3608,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
 
     WideParagraphInputFrame::note_actual_focus(ui.ctx(), paragraph_id, status_canvas.actual_canvas, canvas_input_blocked(document));
     WideFontInputFrame::note_actual_focus(ui.ctx(), font_id, status_canvas.actual_canvas, canvas_input_blocked(document));
+    WideClipboardInputFrame::note_actual_focus(ui.ctx(), clipboard_id, status_canvas.actual_canvas, canvas_input_blocked(document));
     if document.repaint_requested {
         document.repaint_requested = false;
         ui.ctx().request_repaint();
@@ -6129,7 +6168,7 @@ fn render_compact_command_observed(
     Some(ParagraphLeafReceipt { id: leaf_id, accepted, focused_nonpointer })
 }
 
-fn render_stacked_command(document: &DocumentWindow, ui: &mut Ui, id: CommandId, action: &mut Option<ToolbarAction>) {
+fn render_stacked_command(document: &DocumentWindow, ui: &mut Ui, id: CommandId, action: &mut Option<ToolbarAction>) -> ClipboardLeafReceipt {
     let state = CommandState::for_document(document);
     let availability = command_availability(id, state);
     let enabled = matches!(availability, Availability::Enabled);
@@ -6141,13 +6180,18 @@ fn render_stacked_command(document: &DocumentWindow, ui: &mut Ui, id: CommandId,
     let shown = ui.add_enabled_ui(enabled, |ui| {
         Button::new(label).icon(icons::spec(icon)).variant(variant).size(ControlSize::Sm).arrangement(Arrangement::Stacked).show(ui)
     });
+    let leaf_id = shown.inner.response.id;
+    let focused_nonpointer = shown.inner.response.has_focus() && !shown.inner.held && !shown.inner.response.clicked_by(egui::PointerButton::Primary);
     let _ = office::tip(shown.response, enabled, &tooltip);
+    let mut accepted = None;
     if shown.inner.clicked()
         && enabled
         && let Some(command) = toolbar_action_for_command(id)
     {
         *action = Some(command);
+        accepted = Some(command);
     }
+    ClipboardLeafReceipt { id: leaf_id, accepted, focused_nonpointer }
 }
 
 fn render_disabled_placeholder(ui: &mut Ui, label: &'static str, icon: UiIcon, tooltip: &str) {
@@ -6159,7 +6203,7 @@ fn render_disabled_placeholder(ui: &mut Ui, label: &'static str, icon: UiIcon, t
     let _ = tokens;
 }
 
-fn render_horizontal_command(document: &DocumentWindow, ui: &mut Ui, id: CommandId, action: &mut Option<ToolbarAction>) {
+fn render_horizontal_command(document: &DocumentWindow, ui: &mut Ui, id: CommandId, action: &mut Option<ToolbarAction>) -> ClipboardLeafReceipt {
     let state = CommandState::for_document(document);
     let availability = command_availability(id, state);
     let enabled = matches!(availability, Availability::Enabled);
@@ -6169,13 +6213,18 @@ fn render_horizontal_command(document: &DocumentWindow, ui: &mut Ui, id: Command
     let icon = icons::for_command_active(id, active);
     let variant = if active { Variant::PRIMARY } else { Variant::GHOST };
     let shown = ui.add_enabled_ui(enabled, |ui| Button::new(label).icon(icons::spec(icon)).variant(variant).size(ControlSize::Md).show(ui));
+    let leaf_id = shown.inner.response.id;
+    let focused_nonpointer = shown.inner.response.has_focus() && !shown.inner.held && !shown.inner.response.clicked_by(egui::PointerButton::Primary);
     let _ = office::tip(shown.response, enabled, &tooltip);
+    let mut accepted = None;
     if shown.inner.clicked()
         && enabled
         && let Some(command) = toolbar_action_for_command(id)
     {
         *action = Some(command);
+        accepted = Some(command);
     }
+    ClipboardLeafReceipt { id: leaf_id, accepted, focused_nonpointer }
 }
 
 fn render_style_gallery(document: &DocumentWindow, ui: &mut Ui, action: &mut Option<ToolbarAction>) {
@@ -6247,22 +6296,61 @@ fn render_style_gallery(document: &DocumentWindow, ui: &mut Ui, action: &mut Opt
 }
 
 fn render_clipboard_group(document: &DocumentWindow, ui: &mut Ui, group: &crate::commands::RibbonGroup, action: &mut Option<ToolbarAction>) {
+    let _ = render_observed_clipboard_group(document, ui, group, action, false);
+}
+
+fn render_observed_clipboard_group(
+    document: &DocumentWindow,
+    ui: &mut Ui,
+    group: &crate::commands::RibbonGroup,
+    action: &mut Option<ToolbarAction>,
+    observe: bool,
+) -> Option<WideClipboardSurface> {
     let tokens = theme::tokens(ui);
-    office::ribbon_group(ui, tokens, i18n::t(group.label), |ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
-            if let Some(paste) = group.commands.first() {
-                render_stacked_command(document, ui, *paste, action);
+    let mut leaves = Vec::new();
+    let mut activated_leaf = None;
+    let mut record = |leaf: ClipboardLeafReceipt| {
+        if observe {
+            leaves.push(leaf.id);
+            if leaf.accepted.is_some() {
+                activated_leaf = Some(leaf);
             }
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, 2.0);
-                for command in group.commands.iter().skip(1) {
-                    render_horizontal_command(document, ui, *command, action);
+        }
+    };
+    let receipt = office::ribbon_group_with_launcher(
+        ui,
+        tokens,
+        i18n::t(group.label),
+        |ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
+                if let Some(paste) = group.commands.first() {
+                    record(render_stacked_command(document, ui, *paste, action));
                 }
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, 2.0);
+                    for command in group.commands.iter().skip(1) {
+                        record(render_horizontal_command(document, ui, *command, action));
+                    }
+                });
             });
-        });
-    });
+        },
+        None,
+    );
+    if !observe {
+        return None;
+    }
+    let bounds = leaves.iter().filter_map(|id| ui.ctx().read_response(*id).map(|r| (*id, r.rect))).collect::<Vec<_>>();
+    Some(WideClipboardSurface {
+        rect: receipt.rect,
+        scope: receipt.scope,
+        caption: receipt.legacy_caption,
+        leaves,
+        bounds,
+        activated_leaf,
+        focus: None,
+    })
 }
 
 fn font_size_text(size: crate::document::FontSizeState) -> String {
@@ -6891,7 +6979,7 @@ fn render_ribbon(
     action: &mut Option<ToolbarAction>,
     display: RibbonDisplay,
     retiring: bool,
-    (wide_paragraph, wide_font): (&mut WideParagraphInputFrame, &mut WideFontInputFrame),
+    (wide_paragraph, wide_font, wide_clipboard): (&mut WideParagraphInputFrame, &mut WideFontInputFrame, &mut WideClipboardInputFrame),
 ) -> Option<RibbonDisplay> {
     let tokens = theme::tokens(ui);
     let entries = ribbon_entries(tab);
@@ -6979,6 +7067,23 @@ fn render_ribbon(
                                         ribbon_separator(ui);
                                     }
                                     if let RibbonEntry::Registered(group) = entry
+                                        && group.tab == RibbonTab::Home
+                                        && group.label == "Clipboard"
+                                    {
+                                        let mut clipboard_action = None;
+                                        if let Some(surface) = render_observed_clipboard_group(document, ui, group, &mut clipboard_action, true)
+                                            && wide_clipboard.observe(
+                                                ui.ctx(),
+                                                surface,
+                                                changed,
+                                                retiring || (document.find_open && !wide_clipboard.route.find_open),
+                                                clipboard_action,
+                                            )
+                                            && clipboard_action.is_some()
+                                        {
+                                            ribbon_action = clipboard_action;
+                                        }
+                                    } else if let RibbonEntry::Registered(group) = entry
                                         && group.tab == RibbonTab::Home
                                         && group.label == "Font"
                                     {
@@ -7140,9 +7245,11 @@ fn render_ribbon(
                 wide_paragraph.pending_craft_activation = None;
                 wide_font.accepted_launcher = false;
                 wide_font.pending_craft_activation = None;
+                wide_clipboard.pending_craft_activation = None;
                 if chosen.is_some() || retiring {
                     wide_paragraph.retiring = true;
                     wide_font.retiring = true;
+                    wide_clipboard.retiring = true;
                 }
                 document.ribbon_navigation_input |= dismiss_ribbon_combos(ui.ctx(), &combos);
             } else if !changed && ribbon_action.is_some() {
@@ -7156,12 +7263,15 @@ fn render_ribbon(
                     wide_paragraph.pending_craft_activation.filter(|(_, accepted)| Some(*accepted) == ribbon_action);
                 wide_font.accepted_launcher &= ribbon_action == Some(ToolbarAction::OpenFontDialog);
                 wide_font.pending_craft_activation = wide_font.pending_craft_activation.filter(|(_, accepted)| Some(*accepted) == ribbon_action);
+                wide_clipboard.pending_craft_activation =
+                    wide_clipboard.pending_craft_activation.filter(|(_, accepted)| Some(*accepted) == ribbon_action);
                 *action = ribbon_action;
             } else {
                 wide_paragraph.accepted_launcher = false;
                 wide_paragraph.pending_craft_activation = None;
                 wide_font.accepted_launcher = false;
                 wide_font.pending_craft_activation = None;
+                wide_clipboard.pending_craft_activation = None;
             }
             // Avoid dispatch of an old ribbon action on the exact navigation/resize frame;
             // a fresh action from the newly laid out group is available on the next frame.
@@ -8023,6 +8133,17 @@ fn mouse_modifiers(modifiers: egui::Modifiers) -> i32 {
 }
 
 fn write_clipboard_text(ctx: &egui::Context, text: &str) -> Result<(), String> {
+    // Synthetic regression only: the actual UI route must not cut if its
+    // clipboard offer fails. This never executes in a production build.
+    #[cfg(test)]
+    if ctx.data_mut(|data| {
+        let id = egui::Id::unique("clipboard-probe-one-shot-offer-error");
+        let fail = data.get_temp::<bool>(id).unwrap_or(false);
+        data.remove::<bool>(id);
+        fail
+    }) {
+        return Err("synthetic clipboard offer failure".into());
+    }
     let clipboard = pho_ui::runtime::commands::ClipboardHandle::of(ctx);
     clipboard.offer(&[pho_ui::runtime::commands::ClipItem::Text(std::sync::Arc::from(text))]).map(|_| ()).map_err(|error| error.to_string())
 }
@@ -10833,6 +10954,7 @@ mod tests {
 
     include!("wide_paragraph_input_tests.rs");
     include!("wide_font_input_tests.rs");
+    include!("wide_clipboard_input_tests.rs");
 
     fn status_input_trace_config(dir: &TestDir) -> (EngineConfig, PathBuf) {
         let config = dir.config();
