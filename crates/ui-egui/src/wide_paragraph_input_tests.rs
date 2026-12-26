@@ -1350,7 +1350,7 @@ fn balanced_paragraph_retired_popup_epoch_stale_actions() {
         },
     );
     out.textures_delta.clear();
-    assert!(delivered.iter().any(|count| *count == 2), "actual retired option Focus+Click delivered together");
+    assert!(delivered.contains(&2), "actual retired option Focus+Click delivered together");
     assert_eq!(doc.format.line_spacing, LineSpacing::Single);
     assert!(!egui::ComboBox::is_open(&ctx, old_combo));
     assert!(wide_para_route(&ctx, doc).surface.is_none());
