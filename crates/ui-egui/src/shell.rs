@@ -1466,7 +1466,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                 wide_trigger
             } else if let Some((slot, covered_separator)) = compact_search_slot(rect, left_ui.min_rect().right(), right_ui.min_rect().left())
                 .map(|r| (r, false))
-                .or_else(|| fit_search_slot(rect, after_qat, before_title.min(right_ui.min_rect().left()), 24.0, 2.0).map(|r| (r, true)))
+                .or_else(|| fit_search_slot(rect, after_qat, before_title.min(right_ui.min_rect().left()), 24.0, 1.0).map(|r| (r, true)))
             {
                 // Last resort: replace the decorative separator in its existing measured gap. Do not
                 // reallocate the title, dirty state, QAT or window buttons to manufacture a slot.
@@ -7511,8 +7511,25 @@ mod tests {
                 let mut time = 0.0;
                 let mut frame = |document: &mut DocumentWindow, events| dux1a_frame(&ctx, document, &menu, width, &mut time, events);
                 let _ = frame(document, vec![]);
-                let (search, rect) =
-                    dux1a_search_node(&dux1a_tree(frame(document, vec![]))).unwrap_or_else(|| panic!("missing title Search at {width} / {language}"));
+                let tree = dux1a_tree(frame(document, vec![]));
+                let (search, rect) = dux1a_search_node(&tree).unwrap_or_else(|| panic!("missing title Search at {width} / {language}"));
+                assert!(rect.width() >= 24.0 && rect.height() >= 24.0, "undersized Search: {rect:?}");
+                for (id, node) in &tree.nodes {
+                    if *id == search {
+                        continue;
+                    }
+                    let relevant = node.role() == egui::accesskit::Role::Button
+                        || [Some(i18n::t("Saved")), Some(i18n::t("Modified")), Some(document.name.as_str())].contains(&node.label());
+                    if relevant
+                        && let Some(b) = node.bounds()
+                        && b.y0 < 40.0
+                        && b.y1 > b.y0
+                        && b.x1 > b.x0
+                    {
+                        let other = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+                        assert!(!other.intersects(rect), "default Search overlaps {:?}, {other:?}, {rect:?} at {width} / {language}", node.label());
+                    }
+                }
                 let pos = rect.center();
                 let _ = frame(document, vec![dux1a_at(search, egui::accesskit::Action::Click)]);
                 assert!(document.command_search_open, "AT opens the palette at {width} / {language}");
@@ -7751,7 +7768,9 @@ mod tests {
             let mut t = 0.;
             let _ = dux1a_frame(&ctx, doc, &menu, width, &mut t, vec![]);
             let tree = dux1a_tree(dux1a_frame(&ctx, doc, &menu, width, &mut t, vec![]));
-            if let Some((search, r)) = dux1a_search_node(&tree) {
+            let measured = dux1a_search_node(&tree);
+            eprintln!("12-QAT VI {width}pt pointer Search={} Alt+Q exercised", measured.is_some());
+            if let Some((search, r)) = measured {
                 for (id, n) in &tree.nodes {
                     if *id == search || n.label().is_none() {
                         continue;
