@@ -142,22 +142,16 @@ pub(crate) fn auto_save_pill(ui: &mut Ui, tokens: theme::Tokens, enabled: bool) 
     clicked
 }
 
-/// Centered rounded command-search box in the title row.
-pub(crate) fn search_box(ui: &mut Ui, tokens: theme::Tokens, width: f32, label: &str, tooltip: &str, enabled: bool) -> egui::Response {
-    let width = width.clamp(150.0, 370.0);
-    let frame = egui::Frame::new()
-        .fill(tokens.sunken)
-        .stroke(egui::Stroke::new(1.0, tokens.border))
-        .corner_radius(theme::radius::LG + 6.0)
-        .inner_margin(egui::Margin::symmetric(theme::spacing::MD as i8, theme::spacing::XS as i8));
-    let shown = frame.show(ui, |ui| {
-        ui.set_width(width - 2.0 * theme::spacing::MD);
-        ui.horizontal_centered(|ui| {
-            let _ = Icon::new(crate::icons::spec(UiIcon::Search)).show(ui);
-            ui.label(RichText::new(label).size(theme::font::LABEL).color(tokens.text_secondary));
-        });
-    });
-    let rect = shown.response.rect;
+/// Wide, fixed-slot command Search in the title row. Paint and interact with the same rectangle.
+pub(crate) fn search_box(ui: &mut Ui, tokens: theme::Tokens, label: &str, tooltip: &str, enabled: bool) -> egui::Response {
+    let rect = ui.max_rect();
+    ui.painter().rect(rect, theme::radius::TITLE_SEARCH, tokens.sunken, egui::Stroke::new(1.0, tokens.title_search_border), egui::StrokeKind::Inside);
+    let mut contents = ui.new_child(
+        egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(theme::spacing::MD - 1.0, 0.0))).layout(Layout::left_to_right(Align::Center)),
+    );
+    contents.spacing_mut().item_spacing.x = theme::spacing::MD;
+    let _ = Icon::new(crate::icons::spec(UiIcon::Search)).show(&mut contents);
+    contents.label(RichText::new(label).size(theme::font::LABEL).color(tokens.text_secondary));
     let sense = if enabled { egui::Sense::click() } else { egui::Sense::click_and_drag() };
     let response = ui.interact(rect, ui.make_persistent_id("pho-docs-top-search"), sense);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label.to_owned()));

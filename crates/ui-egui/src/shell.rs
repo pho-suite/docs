@@ -1153,18 +1153,22 @@ struct TitlebarRegions {
 
 /// Titlebar split: hidden/shrunk centered search, a non-clipped left region and a right region wide enough for
 /// profile/caption buttons and any macOS lights inset.
-fn titlebar_regions(rect: egui::Rect, has_captions: bool, right_inset: f32) -> TitlebarRegions {
+fn titlebar_regions(rect: egui::Rect, has_captions: bool, right_inset: f32, has_colorful_accent: bool) -> TitlebarRegions {
     let show_search = rect.width() >= 1600.0;
-    let search_width = (rect.width() * 0.195).clamp(190.0, 370.0);
+    // Preserve the legacy centered budget for neighbouring QAT, title and dirty state.
+    let reserved_search_width = (rect.width() * 0.195).clamp(190.0, 370.0);
     let search = if show_search {
-        egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.center().y), egui::vec2(search_width, 28.0))
+        let height = 31.0;
+        let bottom = rect.bottom() - if has_colorful_accent { 3.0 } else { 0.0 };
+        let center_y = (rect.center().y + 3.5).min(bottom - height / 2.0);
+        egui::Rect::from_center_size(egui::pos2(rect.center().x + 8.0, center_y), egui::vec2(reserved_search_width - 2.0, height))
     } else {
         egui::Rect::NOTHING
     };
     let gap = theme::spacing::SM;
     let right_width = (if has_captions { 290.0 } else { 220.0 } + right_inset).min(rect.width() * 0.42);
     let right = egui::Rect::from_min_max(egui::pos2((rect.right() - right_width).max(rect.left()), rect.top()), rect.max);
-    let left_end = if show_search { search.left() - gap } else { right.left() - gap };
+    let left_end = if show_search { rect.center().x - reserved_search_width / 2.0 - gap } else { right.left() - gap };
     let left = egui::Rect::from_min_max(rect.min, egui::pos2(left_end.max(rect.left()), rect.bottom()));
     TitlebarRegions { show_search, search, left, right }
 }
@@ -1322,7 +1326,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
             let (left_inset, right_inset) = office::titlebar_insets(ui.ctx());
             let maximized = ui.input(|input| input.viewport().maximized.unwrap_or(false));
             let TitlebarRegions { show_search, search: search_rect, left: left_rect, right: right_rect } =
-                titlebar_regions(rect, captions.is_some(), right_inset);
+                titlebar_regions(rect, captions.is_some(), right_inset, tokens.ribbon_accent.a() > 0);
             let mut left_ui = ui.new_child(egui::UiBuilder::new().max_rect(left_rect).layout(Layout::left_to_right(Align::Center)));
             left_ui.spacing_mut().item_spacing.x = 6.0;
             if let Some((caps, plan)) = &captions
@@ -1442,8 +1446,7 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
                 if command_search_blocked {
                     search_ui.disable();
                 }
-                let response =
-                    office::search_box(&mut search_ui, tokens, search_rect.width(), i18n::t("Search"), search_tooltip, !command_search_blocked);
+                let response = office::search_box(&mut search_ui, tokens, i18n::t("Search"), search_tooltip, !command_search_blocked);
                 Some((response.clicked(), response))
             } else {
                 None
@@ -8881,19 +8884,19 @@ mod tests {
 
     #[test]
     fn titlebar_regions_center_search_and_leave_room_at_1100() {
-        let small = titlebar_regions(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1100.0, 40.0)), true, 0.0);
+        let small = titlebar_regions(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1100.0, 40.0)), true, 0.0, false);
         assert!(!small.show_search);
         assert!(small.left.width() >= 700.0);
         assert!(small.left.right() < small.right.left());
-        let wide = titlebar_regions(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1920.0, 40.0)), true, 0.0);
+        let wide = titlebar_regions(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1920.0, 40.0)), true, 0.0, false);
         assert!(wide.show_search);
-        assert_eq!(wide.search.width(), 370.0);
-        assert!((wide.search.center().x - 960.0).abs() < 0.01);
+        assert_eq!(wide.search, egui::Rect::from_min_max(egui::pos2(784.0, 8.0), egui::pos2(1152.0, 39.0)));
+        assert_eq!(wide.left.right(), 767.0);
         assert!(wide.left.right() < wide.search.left());
         assert!(wide.search.right() < wide.right.left());
-        let mac = titlebar_regions(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1920.0, 40.0)), false, 24.0);
+        let mac = titlebar_regions(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1920.0, 40.0)), false, 24.0, false);
         assert!(mac.right.width() >= 244.0);
-        let left_only = titlebar_regions(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1200.0, 40.0)), false, 78.0);
+        let left_only = titlebar_regions(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1200.0, 40.0)), false, 78.0, false);
         assert!((left_only.right.width() - 298.0).abs() < 0.01);
     }
 
