@@ -373,10 +373,18 @@ fn wide_font_input_launcher_shortcuts_and_modal() {
         let _ = wide_para_snapshot(ctx, doc, menu, time);
         assert!(!doc.font_dialog, "actual Font modal Escape");
         let _ = font_probe_trace(trace, before, "Font-launcher-Escape");
+        let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
+        let (current_launcher, _, _) = font_probe_node(&tree, "Font dialog launcher");
+        assert_ne!(current_launcher, launcher, "retired dense Font scope after the pointer-launched modal");
         let before = status_input_trace(trace).len();
         let _ = font_probe_delivery(ctx, doc, menu, time, 1920., (launcher, Action::Click), vec![dux1a_at(launcher, Action::Click)]);
+        let _ = wide_para_snapshot(ctx, doc, menu, time);
+        assert!(!doc.font_dialog, "actual retired Font launcher cannot reopen a modal");
+        assert!(font_probe_trace(trace, before, "Font-retired-AT-launcher").is_empty());
+        let before = status_input_trace(trace).len();
+        let _ = font_probe_delivery(ctx, doc, menu, time, 1920., (current_launcher, Action::Click), vec![dux1a_at(current_launcher, Action::Click)]);
         let _ = dux1b_settled_tree(ctx, doc, menu, 1920., time);
-        assert!(doc.font_dialog, "actual AT launcher opens Font dialog");
+        assert!(doc.font_dialog, "actual fresh AT launcher opens Font dialog");
         let _ = font_probe_trace(trace, before, "Font-launcher-AT-open");
         let before = status_input_trace(trace).len();
         wide_para_key_action(ctx, doc, menu, time, egui::Key::Escape);
@@ -585,8 +593,9 @@ fn wide_font_input_resize_stale_old_picker_and_focus() {
         let actual_canvas =
             tree.nodes.iter().find(|(_, n)| n.label() == Some("Document canvas")).unwrap_or_else(|| panic!("actual reentered canvas"));
         println!("FONT_RESIZE wide_focus={:?} old_bold={bold:?} current_actual_canvas={:?}", tree.focus, actual_canvas.0);
-        assert_eq!(tree.focus, actual_canvas.0, "stale same-ID Font AT Focus cannot steal genuine current canvas focus");
+        assert_eq!(tree.focus, actual_canvas.0, "retired Font AT Focus cannot steal genuine current canvas focus");
         let (current, _, _) = font_probe_node(&tree, "Bold");
+        assert_ne!(current, bold, "the dense Font epoch after the compact route is a genuinely distinct ID");
         font_probe_focus(ctx, doc, menu, time, current);
         let before = status_input_trace(trace).len();
         wide_para_key_action(ctx, doc, menu, time, egui::Key::Enter);
@@ -625,6 +634,7 @@ fn wide_font_input_native_and_craft_held_activation_across_resize() {
             let (current_combo, _) = FontProbePicker::Family.combo(ctx, doc, &tree);
             let (current_bold, _, _) = font_probe_node(&tree, "Bold");
             let current = if leaf { current_bold } else { current_combo.accesskit_id() };
+            assert_ne!(current, target, "held activation's retired dense ID differs from the current actual ID");
             assert!(pho_ui::runtime::keys::held(ctx).into_iter().any(|k| k.to_egui() == egui::Key::Enter), "actual hold survives resize");
             let before = status_input_trace(trace).len();
             *time += 0.045;
@@ -971,8 +981,8 @@ fn wide_font_input_abandoned_pointer_and_competing_fresh_canvas() {
         first.textures_delta.clear();
         assert!(geometry(&first, doc).contains(canvas), "actual first wide canvas hit");
         assert!(
-            receipts.iter().any(|(stale, press, prior, after)| *stale && *press && *prior == Some(old) && *after != Some(old)),
-            "actual same-pass stale Focus is rejected while competing press is delivered"
+            receipts.iter().any(|(stale, press, prior, after)| *stale && *press && *prior != Some(old) && *after != Some(old)),
+            "actual retired dense Font Focus cache cannot acquire or keep focus while the competing press is delivered"
         );
         let _ = dux1b_frame(ctx, doc, menu, 1920., time, vec![status_input_button(canvas, false)]);
         let clicked = ctx.interaction_snapshot(|snapshot| snapshot.clicked).unwrap_or_else(|| panic!("actual previously hit canvas release clicked"));
@@ -982,6 +992,7 @@ fn wide_font_input_abandoned_pointer_and_competing_fresh_canvas() {
         let canvas_id = tree.nodes.iter().find(|(_, n)| n.label() == Some("Document canvas")).unwrap_or_else(|| panic!("actual canvas")).0;
         assert_eq!(tree.focus, canvas_id, "actual fresh competing canvas gesture can focus canvas");
         assert_eq!(clicked.accesskit_id(), canvas_id, "actual matching release clicked the real canvas, not another widget");
+        assert_ne!(font_probe_node(&tree, "Bold").0, old, "old dense ID was not reused on this actual first-wide transition");
         println!(
             "FONT_COMPETING_CANVAS actual_overlap={overlap:?} point={canvas:?} actual_receipts={receipts:?} release_hit={:?}",
             response.interact_rect
@@ -1172,7 +1183,7 @@ fn wide_font_input_competing_fresh_other_at_during_matching_release() {
             let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
             assert_eq!(tree.focus, canvas, "real prior canvas focus while held Font release pending");
             let (bold, _, _) = font_probe_node(&tree, "Bold");
-            assert_eq!(bold, old_bold, "existing same wide ID");
+            assert_ne!(bold, old_bold, "new actual dense epoch, distinct from the held old Font leaf");
             assert!(current_font_route(ctx, doc).fence_buttons[0]);
             let target = if paragraph {
                 font_probe_node(&tree, "Center").0
@@ -1188,11 +1199,18 @@ fn wide_font_input_competing_fresh_other_at_during_matching_release() {
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920., 1032.))),
                     time: Some(*time),
-                    events: vec![dux1a_at(bold, Action::Focus), dux1a_at(target, Action::Click), status_input_button(pos, false)],
+                    events: vec![
+                        dux1a_at(old_bold, Action::Focus),
+                        dux1a_at(bold, Action::Focus),
+                        dux1a_at(target, Action::Click),
+                        status_input_button(pos, false),
+                    ],
                     ..Default::default()
                 },
                 |ui| {
                     let actual = ui.input(|i| i.events.clone());
+                    let old_stale =
+                        actual.iter().any(|e| matches!(e,egui::Event::AccessKitActionRequest(r) if r.target_node==old_bold&&r.action==Action::Focus));
                     let stale =
                         actual.iter().any(|e| matches!(e,egui::Event::AccessKitActionRequest(r) if r.target_node==bold&&r.action==Action::Focus));
                     let live =
@@ -1200,13 +1218,13 @@ fn wide_font_input_competing_fresh_other_at_during_matching_release() {
                     let up =
                         actual.iter().any(|e| matches!(e, egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed: false, .. }));
                     let _ = show_document(doc, ui, menu);
-                    observations.push((stale, live, up, ctx.memory(|m| m.focused())));
+                    observations.push((old_stale, stale, live, up, ctx.memory(|m| m.focused())));
                 },
             );
             out.textures_delta.clear();
             assert!(
-                observations.iter().any(|(stale, live, up, _)| *stale && *live && *up),
-                "actual stale Focus/current other AT/matching up same pass"
+                observations.iter().any(|(old_stale, stale, live, up, _)| *old_stale && *stale && *live && *up),
+                "actual old dense and current fenced Focus/current other AT/matching up same pass"
             );
             let rows = font_probe_trace(
                 trace,
@@ -1221,9 +1239,14 @@ fn wide_font_input_competing_fresh_other_at_during_matching_release() {
                 assert!((doc.zoom - (old_zoom - 0.1)).abs() < 0.001);
             }
             let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
-            assert_ne!(tree.focus, bold, "delivered stale Font Focus rejected");
+            assert_ne!(tree.focus, bold, "delivered current fenced Font Focus rejected");
+            assert_ne!(tree.focus, old_bold, "delivered retired Font Focus rejected");
             assert!(
-                observations.iter().any(|(stale, live, up, focus)| *stale && *live && *up && focus.is_none_or(|id| id.accesskit_id() != canvas)),
+                observations.iter().any(|(old_stale, stale, live, up, focus)| *old_stale
+                    && *stale
+                    && *live
+                    && *up
+                    && focus.is_none_or(|id| id.accesskit_id() != canvas)),
                 "competing current AT action must not synthesize historical Canvas restore"
             );
             println!("FONT_COMPETING_CURRENT_AT paragraph={paragraph} observations={observations:?} actual_focus={:?}", tree.focus);
@@ -1268,5 +1291,714 @@ fn wide_font_input_interleaved_cross_button_ownership() {
         let rows = font_probe_trace(trace, before, "fresh-canv-click-and-text");
         assert_eq!(rows.iter().filter(|r| r.as_str() == "ext_text_input|input||||x||").count(), 1);
         assert_eq!(rows.iter().filter(|r| r.as_str() == "ext_text_input|end||||||").count(), 1);
+    });
+}
+
+// B2 is an actual measured Font-only alternate; the prior width vector and
+// whole-group page threshold remain unchanged.
+#[test]
+fn font_density_selection_fallback_keeps_original_and_b1() {
+    let mut measured = RibbonWidths {
+        key: RibbonMeasureKey {
+            tab: RibbonTab::Home,
+            language: "en".into(),
+            dark: false,
+            pixels_per_point: 1.,
+            font_name: "Noto Sans",
+            font_size: "12".into(),
+            color: "Black",
+            highlight: "None",
+            spacing: LineSpacing::Single,
+        },
+        groups: vec![201., 320., 332., 542.],
+        separator: 8.,
+        balanced_paragraph: Some((2, 248.)),
+        dense_font: Some((1, 304.)),
+    };
+    let original = measured.groups.iter().sum::<f32>() + measured.separator * 3.;
+    assert_eq!(selected_dense_font(&measured, original, false, Some(248.)), Some(304.));
+    assert_eq!(selected_dense_font(&measured, original - 1., false, Some(248.)), None, "never promote original nonfit");
+    assert_eq!(selected_dense_font(&measured, original + 100., true, Some(248.)), None, "never alter adaptive page");
+    assert_eq!(selected_dense_font(&measured, original + 100., false, None), None, "do not substitute Font when B1 was not selected");
+    assert_eq!(selected_dense_font(&measured, original, false, Some(original)), None, "combined measured alternate must fit");
+    for invalid in [0., f32::NAN, f32::INFINITY, 320., 321.] {
+        measured.dense_font = Some((1, invalid));
+        assert_eq!(selected_dense_font(&measured, original + 100., false, Some(248.)), None, "invalid/no-gain dense measurement {invalid}");
+    }
+    measured.dense_font = None;
+    assert_eq!(selected_dense_font(&measured, original + 100., false, Some(248.)), None);
+    assert_eq!(measured.balanced_paragraph, Some((2, 248.)), "optional Font never mutates prior measured B1");
+}
+
+fn font_density_actual_geometry(
+    ctx: &egui::Context,
+    doc: &DocumentWindow,
+    out: &egui::FullOutput,
+    dimensions: egui::Vec2,
+    scale: f32,
+    theme_name: &str,
+    default_format: bool,
+) -> (bool, f32, f32) {
+    use egui::accesskit::{Action, Role};
+    let (balanced, total, offset) = balanced_paragraph_actual_geometry(ctx, doc, out, dimensions.x, dimensions.y, scale, theme_name);
+    let page = ctx.data(|d| d.get_temp::<RibbonPage>(ribbon_page_id(doc))).unwrap_or_else(|| panic!("actual current RibbonPage"));
+    let measured = ctx
+        .data(|d| d.get_temp::<RibbonWidths>(egui::Id::unique(("ribbon-widths", &doc.session_id, RibbonTab::Home as u8))))
+        .unwrap_or_else(|| panic!("actual measured original and alternate"));
+    assert_eq!(page.widths, measured.groups);
+    assert_eq!(page.gap, measured.separator);
+    assert_eq!(page.dense_font, selected_dense_font(&measured, page.row, page.adaptive, page.balanced_paragraph));
+    let font_index = ribbon_entries(RibbonTab::Home).iter().position(|e| e.label() == "Font").unwrap_or_else(|| panic!("original Font index"));
+    let original = measured.groups[font_index];
+    let font_measure = measured.dense_font.unwrap_or_else(|| panic!("actual finite independent Font alternate"));
+    assert_eq!(font_measure.0, font_index);
+    if page.adaptive {
+        assert!(!balanced && page.dense_font.is_none() && current_font_route(ctx, doc).surface.is_none(), "original adaptive path unchanged");
+        println!(
+            "FONT_DENSITY_VECTOR|{}|{}|{scale}|{}|row={}|gap={}|widths={:?}|adaptive=true|original_font={original}|alternate={}",
+            i18n::language(),
+            theme_name,
+            dimensions.x,
+            page.row,
+            page.gap,
+            page.widths,
+            font_measure.1
+        );
+        return (false, total, offset);
+    }
+    assert!(balanced && page.balanced_paragraph.is_some(), "prior B1 selected first");
+    let surface = current_font_route(ctx, doc).surface.unwrap_or_else(|| panic!("actual all-fit Font scope"));
+    let dense = page.dense_font.is_some();
+    assert_eq!(surface.dense_scope, dense.then_some(surface.scope));
+    let selected = page.dense_font.unwrap_or(original);
+    assert!((surface.rect.width() - selected).abs() <= 1., "actual group rect {:?} / selected measured {selected}", surface.rect);
+    if default_format {
+        assert!(dense, "default supported fixture all-fit has actual narrower alternate");
+        assert!((original - selected - 16.).abs() <= 0.5, "actual eight 2pt gap savings, measured {original}→{selected}");
+        if i18n::language() == "en" {
+            assert!((selected + page.gap - 312.).abs() <= 2., "measured Word Font divider span ~312, actual {}", selected + page.gap);
+        }
+    }
+    let tree = out.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("actual AT tree"));
+    let group = ribbon_groups(RibbonTab::Home).find(|g| g.label == "Font").unwrap_or_else(|| panic!("actual registered Font group"));
+    let (row1, row2) = font_group_rows(group.commands);
+    assert_eq!((row1.len(), row2.len()), (6, 9));
+    assert_eq!(surface.leaves.len(), 16);
+    let leaves = surface
+        .leaves
+        .iter()
+        .take(15)
+        .zip(row1.iter().chain(&row2))
+        .map(|(id, command)| {
+            let node =
+                &tree.nodes.iter().find(|(node_id, _)| *node_id == id.accesskit_id()).unwrap_or_else(|| panic!("actual Font node {command:?}")).1;
+            let widget = ctx.widget_rect_last_pass(*id).unwrap_or_else(|| panic!("actual Font widget {command:?}"));
+            assert!(
+                surface.rect.contains_rect(widget.interact_rect) && widget.interact_rect.is_positive(),
+                "complete actual Font hit {command:?} {:?}",
+                widget.interact_rect
+            );
+            let enabled = matches!(command_availability(*command, CommandState::for_document(doc)), Availability::Enabled);
+            assert_eq!(node.is_disabled(), !enabled, "actual availability {command:?}");
+            if enabled {
+                assert!(node.supports_action(Action::Click), "actual actionable control {command:?}");
+            }
+            match command {
+                CommandId::FontFamily => {
+                    assert_eq!(node.role(), Role::ComboBox);
+                    assert_eq!(node.value(), Some(doc.format.font_name));
+                }
+                CommandId::FontSize => {
+                    assert_eq!(node.role(), Role::ComboBox);
+                    assert_eq!(node.label(), Some(i18n::t("Font size")));
+                }
+                CommandId::FontColor | CommandId::Highlight => {
+                    assert_eq!(node.role(), Role::ComboBox);
+                    assert_eq!(node.label(), Some(i18n::t(if *command == CommandId::FontColor { "Font color" } else { "Highlight color" })));
+                    let picker = surface.pickers.iter().find(|p| p.identity.combo == *id).unwrap_or_else(|| panic!("actual typed Font picker"));
+                    let icon = picker.composite_icon_rect.unwrap_or_else(|| panic!("actual existing nested swatch icon rect"));
+                    assert!(surface.rect.contains_rect(icon) && icon.is_positive());
+                    assert!(
+                        (widget.rect.left() - icon.right() - 2.).abs() <= 0.25,
+                        "actual nested swatch/chooser gap remains 2pt: {icon:?} {:?}",
+                        widget.rect
+                    );
+                    return icon.union(widget.rect);
+                }
+                _ => {
+                    assert_eq!(node.role(), Role::Button);
+                    assert_eq!(node.label(), Some(i18n::t(command_spec(*command).label)));
+                    assert!(
+                        widget.interact_rect.width() >= 24.0 - 0.05 && widget.interact_rect.height() >= 24.0 - 0.05,
+                        "unchanged 24pt icon hit {command:?}"
+                    );
+                }
+            }
+            widget.rect
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(leaves.len(), 15);
+    for pair in leaves[..6].windows(2) {
+        assert!((pair[1].left() - pair[0].right() - 4.).abs() <= 0.25, "unchanged actual top-row gap {pair:?}");
+    }
+    for pair in leaves[6..].windows(2) {
+        let expected = if dense { 2. } else { 4. };
+        assert!((pair[1].left() - pair[0].right() - expected).abs() <= 0.25, "actual eight lower gaps {expected}pt {pair:?}");
+    }
+    assert!(leaves[..6].iter().all(|r| r.bottom() <= leaves[6].top()));
+    assert!(
+        leaves.iter().enumerate().all(|(i, r)| leaves.iter().enumerate().all(|(j, other)| i == j || !r.intersects(*other))),
+        "actual Font controls disjoint"
+    );
+    let launcher = *surface.leaves.last().unwrap_or_else(|| panic!("actual Font launcher"));
+    let launch = ctx.widget_rect_last_pass(launcher).unwrap_or_else(|| panic!("actual launcher rect")).interact_rect;
+    let caption_id = surface.caption.unwrap_or_else(|| panic!("actual legacy left caption"));
+    let caption = ctx.widget_rect_last_pass(caption_id).unwrap_or_else(|| panic!("actual Font caption"));
+    assert!(surface.rect.contains_rect(launch) && (launch.width() - 16.).abs() <= 0.05 && (launch.height() - 16.).abs() <= 0.05);
+    assert!(
+        (caption.rect.left() - surface.rect.left()).abs() <= 1.0
+            && surface.rect.contains_rect(caption.interact_rect)
+            && !caption.interact_rect.intersects(launch),
+        "legacy left natural caption and launcher {caption:?} {launch:?}"
+    );
+    let node = &tree.nodes.iter().find(|(id, _)| *id == caption_id.accesskit_id()).unwrap_or_else(|| panic!("actual caption node")).1;
+    assert_eq!(node.role(), Role::Label);
+    assert_eq!(node.value(), Some(i18n::t("Font")));
+    let painted = out
+        .shapes
+        .iter()
+        .filter_map(|cs| match &cs.shape {
+            egui::Shape::Text(t) if t.galley.text() == i18n::t("Font") && surface.rect.contains_rect(t.visual_bounding_rect()) => {
+                Some(t.galley.size())
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(painted.len(), 1);
+    assert!((caption.rect.size() - painted[0]).length() <= 1., "actual natural legacy caption hit");
+    assert!(leaves.iter().all(|r| !r.intersects(launch) && !r.intersects(caption.rect)));
+    println!(
+        "FONT_DENSITY_VECTOR|{}|{}|{scale}|{}|row={}|gap={}|widths={:?}|adaptive=false|original_font={original}|alternate={}|dense={dense}|selected={selected}|actual={:?}|caption={:?}|launcher={launch:?}|row2_actual={:?}",
+        i18n::language(),
+        theme_name,
+        dimensions.x,
+        page.row,
+        page.gap,
+        page.widths,
+        font_measure.1,
+        surface.rect,
+        caption.rect,
+        &leaves[6..]
+    );
+    (dense, total, offset)
+}
+
+#[test]
+fn font_density_geometry_threshold_and_dynamic_format_matrix() {
+    let dir = TestDir::new("dense-font-geometry-matrix");
+    let (config, trace) = status_input_trace_config(&dir);
+    let mut ws = Workspace::new(None, Some(config));
+    let source = dir.user_doc("synthetic-font-density.odt", source_bytes());
+    let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+    let menu = ws.window_menu();
+    let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("actual doc"));
+    doc.zoom_preset = None;
+    doc.zoom = 1.;
+    let before = status_input_trace(&trace);
+    let original_format = doc.format.clone();
+    let mut profiles = 0;
+    let mut dynamic = 0;
+    for lang in ["en", "vi"] {
+        for theme_name in ["white", "black"] {
+            for scale in [1., 1.25] {
+                assert!(i18n::set_language(lang));
+                let ctx = dux1a_context();
+                theme::apply_preference(&ctx, Some(theme_name), true);
+                let mut time = 0.;
+                let wide = balanced_paragraph_matrix_frame(&ctx, doc, &menu, &mut time, 3200., 1032., scale);
+                let (dense, total, offset) = font_density_actual_geometry(&ctx, doc, &wide, egui::vec2(3200., 1032.), scale, theme_name, true);
+                assert!(dense);
+                profiles += 1;
+                let threshold = total + offset;
+                for (width, height) in [
+                    (640., 480.),
+                    (900., 600.),
+                    (1100., 800.),
+                    (1366., 768.),
+                    (1920., 1032.),
+                    ((threshold - 2.).floor(), 1032.),
+                    ((threshold + 2.).ceil(), 1032.),
+                ] {
+                    let out = balanced_paragraph_matrix_frame(&ctx, doc, &menu, &mut time, width, height, scale);
+                    let (actual, t, off) = font_density_actual_geometry(&ctx, doc, &out, egui::vec2(width, height), scale, theme_name, true);
+                    assert!((t - total).abs() <= 0.05 && (off - offset).abs() <= 0.05, "original threshold independent of alternate and width");
+                    assert_eq!(actual, width > threshold);
+                    if lang == "vi" && width == 1920. {
+                        assert!(!actual, "1920 VI remains original adaptive");
+                    }
+                    profiles += 1;
+                }
+                // Long supported family and real typed size state: choose from actual
+                // measured alternate only; do not require a fixed saving if row1 dominates.
+                doc.format.font_name = FONT_FAMILIES[3];
+                doc.format.font_size = crate::document::FontSizeState::Points(96.);
+                let out = balanced_paragraph_matrix_frame(&ctx, doc, &menu, &mut time, 3200., 1032., scale);
+                assert_eq!(doc.format.font_name, FONT_FAMILIES[3]);
+                assert_eq!(doc.format.font_size, crate::document::FontSizeState::Points(96.));
+                let _ = font_density_actual_geometry(&ctx, doc, &out, egui::vec2(3200., 1032.), scale, theme_name, false);
+                dynamic += 1;
+                doc.format = original_format.clone();
+            }
+        }
+    }
+    assert_eq!((profiles, dynamic), (64, 8));
+    assert_eq!(status_input_trace(&trace), before, "actual isolated measurement and layout never dispatch fake bridge input");
+    assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+    println!("FONT_DENSITY_MATRIX actual profiles={profiles} dynamic_format={dynamic}");
+}
+
+fn font_density_focus_visible_canvas(
+    ctx: &egui::Context,
+    doc: &mut DocumentWindow,
+    menu: &WindowMenu,
+    time: &mut f64,
+    width: f32,
+) -> egui::accesskit::NodeId {
+    let _ = dux1b_settled_tree(ctx, doc, menu, width, time);
+    let out = dux1b_frame(ctx, doc, menu, width, time, vec![]);
+    let (w, h) = doc.rendered_extent_px();
+    let size = egui::vec2(w as f32 * doc.zoom, h as f32 * doc.zoom);
+    let tokens = theme::Tokens::from_theme(theme::ThemeChoice::White, true, false);
+    let rect = out
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.fill == tokens.page && (r.rect.size() - size).length() < 0.05 => Some(r.rect.intersect(s.clip_rect)),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("actual visible canvas"));
+    assert!(rect.is_positive());
+    status_input_click(ctx, doc, menu, width, time, rect.center());
+    let tree = dux1b_settled_tree(ctx, doc, menu, width, time);
+    let canvas = tree.nodes.iter().find(|(_, n)| n.label() == Some("Document canvas")).unwrap_or_else(|| panic!("actual current canvas")).0;
+    assert_eq!(tree.focus, canvas);
+    canvas
+}
+
+#[test]
+fn font_density_retired_pickers_never_reuse_actual_option_ids() {
+    use egui::accesskit::Action;
+    for picker in [FontProbePicker::Family, FontProbePicker::Color, FontProbePicker::Highlight] {
+        font_probe_fixture(&format!("font-density-retired-{picker:?}"), |ctx, doc, menu, trace, time| {
+            let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
+            let old = current_font_route(ctx, doc).surface.unwrap_or_else(|| panic!("actual dense Font surface"));
+            assert!(old.dense_scope.is_some());
+            let (combo, _) = picker.combo(ctx, doc, &tree);
+            let original = picker.current(doc);
+            let before = status_input_trace(trace);
+            let _ = font_probe_delivery(
+                ctx,
+                doc,
+                menu,
+                time,
+                1920.,
+                (combo.accesskit_id(), Action::Click),
+                vec![dux1a_at(combo.accesskit_id(), Action::Click)],
+            );
+            let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
+            let (old_option, _, _) = wide_para_popup_node(ctx, combo, &tree, picker.choice());
+            assert_eq!(status_input_trace(trace), before);
+            let offered = current_font_route(ctx, doc).surface.unwrap_or_else(|| panic!("actual prior offered Font picker"));
+            assert!(
+                offered.pickers.iter().any(|p| p.identity.combo == combo && p.popup_leaves.iter().any(|id| id.accesskit_id() == old_option)),
+                "exact prior real typed chooser recorded the old option"
+            );
+            let _ = font_density_stale_picker_frame(ctx, doc, menu, time, (egui::vec2(640., 480.), 1.), old_option);
+            let _ = dux1b_settled_tree(ctx, doc, menu, 640., time);
+            assert!(current_font_route(ctx, doc).surface.is_none());
+            assert!(!egui::ComboBox::is_open(ctx, combo));
+            assert_eq!(picker.current(doc), original);
+            assert_eq!(status_input_trace(trace), before, "retiring old picker cannot select or leak");
+            let canvas = font_density_focus_visible_canvas(ctx, doc, menu, time, 640.);
+            let before = status_input_trace(trace);
+            let _ = font_probe_delivery(ctx, doc, menu, time, 1920., (old_option, Action::Focus), vec![dux1a_at(old_option, Action::Focus)]);
+            let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
+            assert_eq!(tree.focus, canvas, "retired exact old picker Focus cache cannot steal real canvas");
+            assert_eq!(status_input_trace(trace), before);
+            let fresh = current_font_route(ctx, doc).surface.unwrap_or_else(|| panic!("actual fresh dense Font surface"));
+            assert_ne!(old.dense_scope, fresh.dense_scope);
+            assert!(old.leaves.iter().all(|id| !fresh.leaves.contains(id)), "all actual Font controls have a fresh dense epoch");
+            let (new_combo, _) = picker.combo(ctx, doc, &tree);
+            assert_ne!(new_combo, combo);
+            let _ = font_probe_delivery(
+                ctx,
+                doc,
+                menu,
+                time,
+                1920.,
+                (new_combo.accesskit_id(), Action::Click),
+                vec![dux1a_at(new_combo.accesskit_id(), Action::Click)],
+            );
+            let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
+            let (new_option, _, _) = wide_para_popup_node(ctx, new_combo, &tree, picker.choice());
+            assert_ne!(new_option, old_option);
+            let _ = font_probe_delivery(ctx, doc, menu, time, 1920., (old_option, Action::Click), vec![dux1a_at(old_option, Action::Click)]);
+            let _ = wide_para_snapshot(ctx, doc, menu, time);
+            assert_eq!(picker.current(doc), original);
+            assert_eq!(status_input_trace(trace), before, "old option cannot choose inside a new actual popup");
+            if !egui::ComboBox::is_open(ctx, new_combo) {
+                let _ = dux1b_frame(ctx, doc, menu, 1920., time, vec![dux1a_at(new_combo.accesskit_id(), Action::Click)]);
+            }
+            let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
+            let (new_option, _, _) = wide_para_popup_node(ctx, new_combo, &tree, picker.choice());
+            let before = status_input_trace(trace).len();
+            let _ = font_probe_delivery(ctx, doc, menu, time, 1920., (new_option, Action::Click), vec![dux1a_at(new_option, Action::Click)]);
+            let _ = wide_para_snapshot(ctx, doc, menu, time);
+            let rows = wide_para_trace_observe(trace, before, "density-fresh-real-picker-positive");
+            assert_eq!(rows.len(), 1);
+            assert_eq!(wide_para_command_count(&rows, picker.command()), 1);
+            assert_eq!(picker.current(doc), picker.choice());
+            assert!(!egui::ComboBox::is_open(ctx, new_combo));
+            println!(
+                "FONT_DENSITY_RETIRED_PICKER {picker:?} old_scope={:?} new_scope={:?} old_option={old_option:?} new_option={new_option:?}",
+                old.dense_scope, fresh.dense_scope
+            );
+        });
+    }
+}
+
+#[test]
+fn font_density_retired_legacy_left_caption_screen_reader_focus() {
+    use egui::accesskit::{Action, Role};
+    font_probe_fixture("font-density-reader-caption", |ctx, doc, menu, trace, time| {
+        ctx.options_mut(|o| o.screen_reader = true);
+        let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
+        let surface = current_font_route(ctx, doc).surface.unwrap_or_else(|| panic!("actual Font surface"));
+        let old = surface.caption.unwrap_or_else(|| panic!("actual legacy Font left caption"));
+        let node = &tree.nodes.iter().find(|(id, _)| *id == old.accesskit_id()).unwrap_or_else(|| panic!("real caption AT node")).1;
+        assert_eq!(node.role(), Role::Label);
+        assert_eq!(node.value(), Some("Font"));
+        assert!(node.supports_action(Action::Focus) && node.supports_action(Action::Click));
+        let widget = ctx.widget_rect_last_pass(old).unwrap_or_else(|| panic!("real caption rect/sense"));
+        assert!(widget.sense.is_focusable() && widget.sense.senses_click() && widget.sense.senses_drag());
+        assert!((widget.rect.left() - surface.rect.left()).abs() <= 1.0);
+        let before = status_input_trace(trace);
+        font_probe_focus(ctx, doc, menu, time, old.accesskit_id());
+        assert_eq!(status_input_trace(trace), before);
+        *time += 0.045;
+        let mut click_receipts = Vec::new();
+        let mut click_out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920., 1032.))),
+                time: Some(*time),
+                events: vec![dux1a_at(old.accesskit_id(), Action::Click)],
+                ..Default::default()
+            },
+            |ui| {
+                let delivered = ui.input(|i| {
+                    i.events
+                        .iter()
+                        .any(|e| matches!(e,egui::Event::AccessKitActionRequest(r) if r.target_node==old.accesskit_id()&&r.action==Action::Click))
+                });
+                let _ = show_document(doc, ui, menu);
+                click_receipts.push((delivered, ui.ctx().read_response(old).is_some_and(|response| response.clicked())));
+            },
+        );
+        click_out.textures_delta.clear();
+        assert!(click_receipts.contains(&(true, true)), "actual inherited legacy caption selectable click");
+        let _ = wide_para_snapshot(ctx, doc, menu, time);
+        assert_eq!(status_input_trace(trace), before, "legacy selectable caption no command/input");
+        let _ =
+            font_probe_delivery(ctx, doc, menu, time, 640., (old.accesskit_id(), Action::Focus), vec![dux1a_at(old.accesskit_id(), Action::Focus)]);
+        let _ = dux1b_settled_tree(ctx, doc, menu, 640., time);
+        let canvas = font_density_focus_visible_canvas(ctx, doc, menu, time, 640.);
+        let before = status_input_trace(trace);
+        let _ =
+            font_probe_delivery(ctx, doc, menu, time, 1920., (old.accesskit_id(), Action::Focus), vec![dux1a_at(old.accesskit_id(), Action::Focus)]);
+        let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
+        assert_eq!(tree.focus, canvas, "retired dense caption cache cannot steal actual canvas focus");
+        let fresh = current_font_route(ctx, doc)
+            .surface
+            .unwrap_or_else(|| panic!("actual fresh Font scope"))
+            .caption
+            .unwrap_or_else(|| panic!("fresh Font caption"));
+        assert_ne!(fresh, old);
+        font_probe_focus(ctx, doc, menu, time, fresh.accesskit_id());
+        assert_eq!(status_input_trace(trace), before, "fresh actual legacy caption remains focusable without backend");
+        println!("FONT_DENSITY_CAPTION old={old:?} fresh={fresh:?} retained_legacy_caption_sense");
+    });
+}
+
+#[test]
+fn font_density_cross_paragraph_retired_hold_and_current_font_action() {
+    use egui::accesskit::Action;
+    font_probe_fixture("font-density-cross-paragraph-held", |ctx, doc, menu, trace, time| {
+        let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
+        let (old_center, hit, _) = font_probe_node(&tree, "Center");
+        let old_para = wide_para_route(ctx, doc).surface.unwrap_or_else(|| panic!("actual prior Paragraph surface"));
+        let before = status_input_trace(trace);
+        let _ = dux1b_frame(ctx, doc, menu, 1920., time, vec![egui::Event::PointerMoved(hit.center()), status_input_button(hit.center(), true)]);
+        assert!(wide_para_route(ctx, doc).buttons[0]);
+        let _ = dux1b_settled_tree(ctx, doc, menu, 640., time);
+        let (tree, page, clip) = wide_para_snapshot(ctx, doc, menu, time);
+        let (new_center, _, _) = font_probe_node(&tree, "Center");
+        let new_para = wide_para_route(ctx, doc).surface.unwrap_or_else(|| panic!("fresh actual Paragraph"));
+        assert_ne!(new_center, old_center);
+        assert_ne!(new_para.balanced_scope, old_para.balanced_scope);
+        assert!(wide_para_route(ctx, doc).fence_buttons[0]);
+        let (italic, _, _) = font_probe_node(&tree, "Italic");
+        let pos = page.intersect(clip).center();
+        let old_alignment = doc.format.alignment;
+        *time += 0.045;
+        let mut receipts = Vec::new();
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920., 1032.))),
+                time: Some(*time),
+                events: vec![
+                    dux1a_at(old_center, Action::Click),
+                    dux1a_at(new_center, Action::Click),
+                    dux1a_at(italic, Action::Click),
+                    status_input_button(pos, false),
+                ],
+                ..Default::default()
+            },
+            |ui| {
+                let raw = ui.input(|i| i.events.clone());
+                let has = |id| raw.iter().any(|e| matches!(e,egui::Event::AccessKitActionRequest(r) if r.target_node==id&&r.action==Action::Click));
+                let up = raw.iter().any(|e| matches!(e, egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed: false, .. }));
+                let _ = show_document(doc, ui, menu);
+                receipts.push((has(old_center), has(new_center), has(italic), up));
+            },
+        );
+        out.textures_delta.clear();
+        assert!(
+            receipts.contains(&(true, true, true, true)),
+            "actual old/current moved Paragraph stale plus real current Font and matching up same pass"
+        );
+        let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
+        let rows = wide_para_trace_observe(trace, before.len(), "density-cross-retired-Paragraph-current-Font");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(wide_para_command_count(&rows, ".uno:Italic"), 1);
+        assert_eq!(doc.format.alignment, old_alignment);
+        assert!(!wide_para_route(ctx, doc).buttons[0]);
+        let (right, _, _) = font_probe_node(&tree, "Right");
+        let before = status_input_trace(trace).len();
+        let _ = font_probe_delivery(ctx, doc, menu, time, 1920., (right, Action::Click), vec![dux1a_at(right, Action::Click)]);
+        let (tree, page, clip) = wide_para_snapshot(ctx, doc, menu, time);
+        let rows = wide_para_trace_observe(trace, before, "density-cross-fresh-Paragraph-positive");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(wide_para_command_count(&rows, Alignment::Right.command()), 1);
+        let (_, font_hit, _) = font_probe_node(&tree, "Bold");
+        let canvas = page.intersect(clip).center();
+        let before = status_input_trace(trace).len();
+        let _ = dux1b_frame(ctx, doc, menu, 1920., time, vec![egui::Event::PointerMoved(canvas), status_input_button(canvas, true)]);
+        let _ = dux1b_frame(ctx, doc, menu, 1920., time, vec![egui::Event::PointerMoved(font_hit.center())]);
+        let _ = dux1b_frame(ctx, doc, menu, 1920., time, vec![status_input_button(font_hit.center(), false)]);
+        let _ = wide_para_snapshot(ctx, doc, menu, time);
+        let rows = wide_para_trace_observe(trace, before, "density-cross-real-canvas-matching-release");
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows.iter().filter(|r| r.starts_with("mouse|button_down|")).count(), 1);
+        assert_eq!(rows.iter().filter(|r| r.starts_with("mouse|button_up|")).count(), 1);
+        assert_eq!(rows.iter().filter(|r| r.starts_with("command|")).count(), 0);
+    });
+}
+
+fn font_density_stale_picker_frame(
+    ctx: &egui::Context,
+    doc: &mut DocumentWindow,
+    menu: &WindowMenu,
+    time: &mut f64,
+    (dimensions, scale): (egui::Vec2, f32),
+    target: egui::accesskit::NodeId,
+) -> egui::FullOutput {
+    use egui::accesskit::Action;
+    *time += 0.045;
+    let mut input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, dimensions)),
+        time: Some(*time),
+        events: vec![dux1a_at(target, Action::Click), dux1a_at(target, Action::Focus)],
+        ..Default::default()
+    };
+    input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap_or_else(|| panic!("actual root viewport")).native_pixels_per_point = Some(scale);
+    let mut receipts = Vec::new();
+    let mut out = ctx.run_ui(input, |ui| {
+        let raw = ui.input(|i| i.events.clone());
+        let delivered = |action| raw.iter().any(|e| matches!(e,egui::Event::AccessKitActionRequest(r) if r.target_node==target&&r.action==action));
+        let click = delivered(Action::Click);
+        let focus = delivered(Action::Focus);
+        let _ = show_document(doc, ui, menu);
+        receipts.push((click, focus, ui.ctx().memory(|m| m.focused()).map(|id| id.accesskit_id())));
+    });
+    out.textures_delta.clear();
+    assert_eq!(out.pixels_per_point, scale);
+    assert!(
+        receipts.iter().any(|(click, focus, after)| *click && *focus && *after != Some(target)),
+        "actual same-pass retired picker Click+Focus and no stale acquired focus {receipts:?}"
+    );
+    println!("FONT_DENSITY_RETIRED_ACTUAL_DELIVERY target={target:?} dims={dimensions:?} scale={scale} receipts={receipts:?}");
+    out
+}
+
+fn font_density_actual_at_frame(
+    ctx: &egui::Context,
+    doc: &mut DocumentWindow,
+    menu: &WindowMenu,
+    time: &mut f64,
+    (dimensions, scale): (egui::Vec2, f32),
+    (target, action): (egui::accesskit::NodeId, egui::accesskit::Action),
+) -> egui::FullOutput {
+    *time += 0.045;
+    let mut input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, dimensions)),
+        time: Some(*time),
+        events: vec![dux1a_at(target, action)],
+        ..Default::default()
+    };
+    input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap_or_else(|| panic!("actual root viewport")).native_pixels_per_point = Some(scale);
+    let mut delivered = false;
+    let mut out = ctx.run_ui(input, |ui| {
+        delivered |=
+            ui.input(|i| i.events.iter().any(|e| matches!(e,egui::Event::AccessKitActionRequest(r) if r.target_node==target&&r.action==action)));
+        let _ = show_document(doc, ui, menu);
+    });
+    out.textures_delta.clear();
+    assert_eq!(out.pixels_per_point, scale);
+    assert!(delivered, "actual localized AT {action:?} delivered {target:?}");
+    out
+}
+
+#[test]
+fn font_density_persistent_dpi_locale_and_no_gain_epoch() {
+    use egui::accesskit::{Action, Role};
+    font_probe_fixture("font-density-in-place-actual-variant", |ctx, doc, menu, trace, time| {
+        let dims = egui::vec2(3200., 1032.);
+        let mut scale = 1.;
+        let original_font = doc.format.font_name;
+        let original_size = doc.format.font_size;
+        for step in ["native-dpi", "locale", "no-gain", "dense-again"] {
+            let before_frame = balanced_paragraph_matrix_frame(ctx, doc, menu, time, dims.x, dims.y, scale);
+            assert_eq!(before_frame.pixels_per_point, scale);
+            let tree = dux1a_tree(before_frame);
+            let old = current_font_route(ctx, doc).surface.unwrap_or_else(|| panic!("actual prior Font surface"));
+            let old_para = wide_para_route(ctx, doc).surface.unwrap_or_else(|| panic!("actual prior balanced Paragraph"));
+            assert_eq!(old.dense_scope.is_some(), step != "dense-again");
+            let old_combo = old
+                .pickers
+                .iter()
+                .find(|p| p.identity.kind == FontPickerKind::Color)
+                .unwrap_or_else(|| panic!("actual prior typed FontColor"))
+                .identity
+                .combo;
+            let color_node =
+                &tree.nodes.iter().find(|(id, _)| *id == old_combo.accesskit_id()).unwrap_or_else(|| panic!("actual prior localized chooser")).1;
+            assert_eq!(color_node.role(), Role::ComboBox);
+            assert_eq!(color_node.label(), Some(i18n::t("Font color")));
+            assert!(!color_node.is_disabled());
+            let wanted = if doc.format.text_color == "Black" { "Red" } else { "Black" };
+            let original_color = doc.format.text_color;
+            let before = status_input_trace(trace);
+            let _ = font_density_actual_at_frame(ctx, doc, menu, time, (dims, scale), (old_combo.accesskit_id(), Action::Click));
+            let out = balanced_paragraph_matrix_frame(ctx, doc, menu, time, dims.x, dims.y, scale);
+            let tree = dux1a_tree(out);
+            let (old_option, _, _) = wide_para_popup_node(ctx, old_combo, &tree, i18n::t(wanted));
+            let offering = current_font_route(ctx, doc).surface.unwrap_or_else(|| panic!("actual typed receipt"));
+            assert!(
+                offering.pickers.iter().any(|p| p.identity.combo == old_combo && p.popup_leaves.iter().any(|id| id.accesskit_id() == old_option))
+            );
+            assert_eq!(status_input_trace(trace), before);
+            match step {
+                "native-dpi" => scale = 1.25,
+                "locale" => assert!(i18n::set_language("vi")),
+                "no-gain" => {
+                    doc.format.font_name = FONT_FAMILIES[3];
+                    doc.format.font_size = crate::document::FontSizeState::Points(96.);
+                }
+                "dense-again" => {
+                    doc.format.font_name = original_font;
+                    doc.format.font_size = original_size;
+                }
+                _ => unreachable!("fixed variant test sequence"),
+            }
+            let _ = font_density_stale_picker_frame(ctx, doc, menu, time, (dims, scale), old_option);
+            let out = balanced_paragraph_matrix_frame(ctx, doc, menu, time, dims.x, dims.y, scale);
+            assert_eq!(out.pixels_per_point, scale);
+            let tree = dux1a_tree(out);
+            let page = ctx.data(|d| d.get_temp::<RibbonPage>(ribbon_page_id(doc))).unwrap_or_else(|| panic!("actual measured page after change"));
+            assert!(!page.adaptive && page.balanced_paragraph.is_some());
+            assert_eq!(page.scale, scale);
+            assert_eq!(page.language, i18n::language());
+            let current = current_font_route(ctx, doc).surface.unwrap_or_else(|| panic!("actual current Font group"));
+            let current_para = wide_para_route(ctx, doc).surface.unwrap_or_else(|| panic!("actual current Paragraph group"));
+            assert_eq!(current.dense_scope.is_some(), step != "no-gain");
+            assert_eq!(page.dense_font.is_some(), step != "no-gain");
+            assert_ne!(current.scope, old.scope);
+            assert_ne!(current_para.balanced_scope, old_para.balanced_scope, "actual B1 shared scope epoch retired on this moved route");
+            assert!(old.leaves.iter().all(|id| !current.leaves.contains(id)));
+            assert!(!egui::ComboBox::is_open(ctx, old_combo));
+            assert_eq!(doc.format.text_color, original_color);
+            assert_eq!(status_input_trace(trace), before, "actual stale option did not mutate or leak backend at in-place transition");
+            let font_index =
+                ribbon_entries(RibbonTab::Home).iter().position(|e| e.label() == "Font").unwrap_or_else(|| panic!("actual Font registry"));
+            let measured = ctx
+                .data(|d| d.get_temp::<RibbonWidths>(egui::Id::unique(("ribbon-widths", &doc.session_id, RibbonTab::Home as u8))))
+                .unwrap_or_else(|| panic!("actual measured vectors"));
+            if step == "no-gain" {
+                assert_eq!(measured.dense_font.unwrap_or_else(|| panic!("actual alternate measure")).1, page.widths[font_index]);
+                assert!((current.rect.width() - page.widths[font_index]).abs() <= 1.);
+            }
+            if matches!(step, "no-gain" | "dense-again") {
+                assert!((current.rect.left() - old.rect.left()).abs() <= 0.05);
+                assert!(
+                    ((current_para.rect.left() - old_para.rect.left()) - (current.rect.width() - old.rect.width())).abs() <= 0.05,
+                    "actual downstream Paragraph moves by measured Font width change"
+                );
+            }
+            // No open popup now: genuine actual visible canvas Focus is kept
+            // against later retired dense options. Old legacy IDs deliberately
+            // retain only their previous live-transition guarantee.
+            let canvas =
+                tree.nodes.iter().find(|(_, n)| n.label() == Some(i18n::t("Document canvas"))).unwrap_or_else(|| panic!("actual localized Canvas")).0;
+            let _ = font_density_actual_at_frame(ctx, doc, menu, time, (dims, scale), (canvas, Action::Focus));
+            let tree = dux1a_tree(balanced_paragraph_matrix_frame(ctx, doc, menu, time, dims.x, dims.y, scale));
+            assert_eq!(tree.focus, canvas);
+            let before = status_input_trace(trace);
+            if old.dense_scope.is_some() {
+                let _ = font_density_actual_at_frame(ctx, doc, menu, time, (dims, scale), (old_option, Action::Focus));
+                let tree = dux1a_tree(balanced_paragraph_matrix_frame(ctx, doc, menu, time, dims.x, dims.y, scale));
+                assert_eq!(tree.focus, canvas, "retired dense option cache cannot steal actual prior Canvas focus");
+                assert_eq!(status_input_trace(trace), before);
+            }
+            let current_combo = current
+                .pickers
+                .iter()
+                .find(|p| p.identity.kind == FontPickerKind::Color)
+                .unwrap_or_else(|| panic!("actual new typed chooser"))
+                .identity
+                .combo;
+            assert_ne!(current_combo, old_combo);
+            let _ = font_density_actual_at_frame(ctx, doc, menu, time, (dims, scale), (current_combo.accesskit_id(), Action::Click));
+            let tree = dux1a_tree(balanced_paragraph_matrix_frame(ctx, doc, menu, time, dims.x, dims.y, scale));
+            let (new_option, _, _) = wide_para_popup_node(ctx, current_combo, &tree, i18n::t(wanted));
+            assert_ne!(new_option, old_option);
+            assert_eq!(status_input_trace(trace), before);
+            let _ = font_density_actual_at_frame(ctx, doc, menu, time, (dims, scale), (new_option, Action::Click));
+            let _ = balanced_paragraph_matrix_frame(ctx, doc, menu, time, dims.x, dims.y, scale);
+            let rows = wide_para_trace_observe(trace, before.len(), "density-persistent-current-localized-picker-positive");
+            assert_eq!(rows.len(), 1);
+            assert_eq!(wide_para_command_count(&rows, ".uno:FontColor"), 1);
+            assert_eq!(doc.format.text_color, wanted);
+            assert!(!egui::ComboBox::is_open(ctx, current_combo));
+            println!(
+                "FONT_DENSITY_PERSISTENT_EPOCH {step} actual_scale={scale} lang={} old_scope={:?} current_scope={:?} old_font_width={} current_font_width={} old_para={:?} new_para={:?}",
+                page.language,
+                old.dense_scope,
+                current.dense_scope,
+                old.rect.width(),
+                current.rect.width(),
+                old_para.rect,
+                current_para.rect
+            );
+        }
     });
 }

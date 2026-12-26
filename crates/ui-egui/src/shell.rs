@@ -5990,6 +5990,8 @@ fn render_font_picker(document: &DocumentWindow, ui: &mut Ui, id: CommandId, act
     let mut popup_scope = None;
     let mut popup_leaves = Vec::new();
     let mut choice = None;
+    #[cfg(test)]
+    let mut composite_icon_rect = None;
     let kind = match id {
         CommandId::FontFamily => FontPickerKind::Family,
         CommandId::FontColor => FontPickerKind::Color,
@@ -6032,6 +6034,10 @@ fn render_font_picker(document: &DocumentWindow, ui: &mut Ui, id: CommandId, act
                 ui.spacing_mut().item_spacing.x = 2.0;
                 let icon_response = Icon::new(icons::spec(icon)).show(ui);
                 let rect = icon_response.rect;
+                #[cfg(test)]
+                {
+                    composite_icon_rect = Some(rect);
+                }
                 let swatch = if current_value < 0 { tokens.sunken } else { theme::palette_color(current_value) };
                 ui.painter().rect_filled(
                     egui::Rect::from_min_size(egui::pos2(rect.left() + 2.0, rect.bottom() - 3.5), egui::vec2((rect.width() - 4.0).max(2.0), 2.5)),
@@ -6067,7 +6073,15 @@ fn render_font_picker(document: &DocumentWindow, ui: &mut Ui, id: CommandId, act
         combo
     };
     let popup_rect = popup_scope.and_then(|_| ui.memory(|m| m.area_rect(combo.with("popup"))));
-    FontPickerReceipt { identity: FontPickerIdentity { kind, combo }, popup_scope, popup_leaves, popup_rect, choice }
+    FontPickerReceipt {
+        identity: FontPickerIdentity { kind, combo },
+        popup_scope,
+        popup_leaves,
+        popup_rect,
+        choice,
+        #[cfg(test)]
+        composite_icon_rect,
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -6338,7 +6352,13 @@ impl FontGroupControls {
     }
 }
 
-fn render_font_group(document: &DocumentWindow, ui: &mut Ui, action: &mut Option<ToolbarAction>, commands: &[CommandId]) -> FontGroupControls {
+fn render_font_group(
+    document: &DocumentWindow,
+    ui: &mut Ui,
+    action: &mut Option<ToolbarAction>,
+    commands: &[CommandId],
+    dense: bool,
+) -> FontGroupControls {
     let (row1, row2) = font_group_rows(commands);
     let mut controls = FontGroupControls::default();
     ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
@@ -6353,7 +6373,9 @@ fn render_font_group(document: &DocumentWindow, ui: &mut Ui, action: &mut Option
         }
     });
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, 2.0);
+        // Only the eight outer gaps of the existing lower Font row change.
+        // The actual color/highlight composite still owns its original inner gap.
+        ui.spacing_mut().item_spacing = egui::vec2(if dense { 2.0 } else { theme::spacing::XS }, 2.0);
         for id in row2 {
             if matches!(id, CommandId::FontColor | CommandId::Highlight) {
                 controls.picker(render_font_picker(document, ui, id, action));
@@ -6371,16 +6393,17 @@ fn render_observed_font_group(
     group: &crate::commands::RibbonGroup,
     action: &mut Option<ToolbarAction>,
     observe: bool,
+    dense_scope: Option<egui::Id>,
 ) -> Option<WideFontSurface> {
     let tokens = theme::tokens(ui);
     let mut controls = FontGroupControls::default();
-    let receipt = office::ribbon_group_with_launcher(
-        ui,
-        tokens,
-        i18n::t(group.label),
-        |ui| controls = render_font_group(document, ui, action, group.commands),
-        Some(("▾", i18n::t("Font dialog launcher"))),
-    );
+    let add = |ui: &mut Ui| controls = render_font_group(document, ui, action, group.commands, dense_scope.is_some());
+    let launcher = Some(("▾", i18n::t("Font dialog launcher")));
+    let receipt = if let Some(scope) = dense_scope {
+        office::ribbon_group_with_launcher_dense_font(ui, tokens, i18n::t(group.label), add, launcher, scope)
+    } else {
+        office::ribbon_group_with_launcher(ui, tokens, i18n::t(group.label), add, launcher)
+    };
     if receipt.clicked {
         *action = Some(ToolbarAction::OpenFontDialog);
     }
@@ -6396,6 +6419,7 @@ fn render_observed_font_group(
     Some(WideFontSurface {
         rect: receipt.rect,
         scope: receipt.scope,
+        dense_scope,
         caption: receipt.legacy_caption,
         leaves: controls.leaves,
         bounds,
@@ -6435,7 +6459,7 @@ fn render_ribbon_group(
         return;
     }
     if group.tab == RibbonTab::Home && group.label == "Font" {
-        let _ = render_observed_font_group(document, ui, group, action, false);
+        let _ = render_observed_font_group(document, ui, group, action, false, None);
         return;
     }
     let tokens = theme::tokens(ui);
@@ -6622,6 +6646,7 @@ struct RibbonWidths {
     groups: Vec<f32>,
     separator: f32,
     balanced_paragraph: Option<(usize, f32)>,
+    dense_font: Option<(usize, f32)>,
 }
 
 fn measure_ribbon(document: &DocumentWindow, live: &Ui, tab: RibbonTab, entries: &[RibbonEntry]) -> RibbonWidths {
@@ -6655,6 +6680,7 @@ fn measure_ribbon(document: &DocumentWindow, live: &Ui, tab: RibbonTab, entries:
     let mut groups = Vec::new();
     let mut separator = 0.0;
     let mut balanced_paragraph = None;
+    let mut dense_font = None;
     for _ in 0..2 {
         groups.clear();
         let input =
@@ -6703,12 +6729,54 @@ fn measure_ribbon(document: &DocumentWindow, live: &Ui, tab: RibbonTab, entries:
                     });
                 });
             }
+            if tab == RibbonTab::Home
+                && let Some((index, RibbonEntry::Registered(group))) = entries.iter().copied().enumerate().find(|(_, e)| e.label() == "Font")
+            {
+                ui.allocate_ui_with_layout(egui::vec2(8192.0, theme::size::RIBBON - 8.0), Layout::left_to_right(Align::Min), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+                        let x = ui.cursor().left();
+                        let mut never_dispatch = None;
+                        let _ = render_observed_font_group(
+                            document,
+                            ui,
+                            group,
+                            &mut never_dispatch,
+                            false,
+                            Some(egui::Id::unique(("measure-dense-font", &document.session_id))),
+                        );
+                        debug_assert!(never_dispatch.is_none(), "input-free dense Font measure produced an action");
+                        let width = ui.cursor().left() - x;
+                        dense_font = (width.is_finite() && width > 0.0).then_some((index, width));
+                    });
+                });
+            }
         });
         output.textures_delta.clear();
     }
-    let measured = RibbonWidths { key, groups, separator, balanced_paragraph };
+    let measured = RibbonWidths { key, groups, separator, balanced_paragraph, dense_font };
     live.ctx().data_mut(|data| data.insert_temp(cache, measured.clone()));
     measured
+}
+
+// Font is an optional substitution after the original page packing and prior
+// B1 selection. Never promote a compact page or replace an already selected
+// Paragraph layout just to make the new alternate fit.
+fn selected_dense_font(measured: &RibbonWidths, row: f32, adaptive: bool, balanced_paragraph: Option<f32>) -> Option<f32> {
+    if adaptive {
+        return None;
+    }
+    let (font_index, width) = measured.dense_font?;
+    let (paragraph_index, _) = measured.balanced_paragraph?;
+    let balanced = balanced_paragraph?;
+    let original_font = *measured.groups.get(font_index)?;
+    let original_paragraph = *measured.groups.get(paragraph_index)?;
+    if font_index == paragraph_index || !width.is_finite() || width <= 0.0 || width >= original_font {
+        return None;
+    }
+    let total = measured.groups.iter().sum::<f32>() + measured.separator * measured.groups.len().saturating_sub(1) as f32;
+    let combined = total - original_paragraph + balanced - original_font + width;
+    (total <= row && combined <= row).then_some(width)
 }
 
 // If everything fits, retain the original wide ribbon. Otherwise pack contiguous whole groups
@@ -6743,6 +6811,7 @@ struct RibbonPage {
     // Only the independently measured all-fit alternate is selected. Original
     // widths/ranges remain the source of the compact threshold and pager.
     balanced_paragraph: Option<f32>,
+    dense_font: Option<f32>,
     row: f32,
     scale: f32,
     widths: Vec<f32>,
@@ -6841,6 +6910,7 @@ fn render_ribbon(
                 let total = measured.groups.iter().sum::<f32>() + measured.separator * measured.groups.len().saturating_sub(1) as f32;
                 (total - measured.groups[index] + width <= row).then_some(width)
             });
+            let dense_font = selected_dense_font(&measured, row, adaptive, balanced_paragraph);
             let previous = ui.ctx().data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document)));
             let anchor = previous.as_ref().filter(|p| p.tab == tab && p.visible).map_or(0, |p| p.anchor);
             let page_index = pages.iter().position(|r| r.contains(&anchor)).unwrap_or(0);
@@ -6850,7 +6920,9 @@ fn render_ribbon(
                     || !p.visible
                     || p.adaptive != adaptive
                     || p.balanced_paragraph != balanced_paragraph
+                    || p.dense_font != dense_font
                     || (balanced_paragraph.is_some() && (p.scale != measured.key.pixels_per_point || wide_paragraph.route.surface.is_none()))
+                    || (dense_font.is_some() && (p.scale != measured.key.pixels_per_point || wide_font.route.surface.is_none()))
                     || p.range != range
                     || p.language != measured.key.language
                     || (adaptive
@@ -6911,7 +6983,8 @@ fn render_ribbon(
                                         && group.label == "Font"
                                     {
                                         let mut font_action = None;
-                                        if let Some(surface) = render_observed_font_group(document, ui, group, &mut font_action, true)
+                                        let dense_scope = dense_font.map(|_| egui::Id::unique(("pho-docs-dense-font", &document.session_id, epoch)));
+                                        if let Some(surface) = render_observed_font_group(document, ui, group, &mut font_action, true, dense_scope)
                                             && wide_font.observe(
                                                 ui.ctx(),
                                                 surface,
@@ -7102,6 +7175,7 @@ fn render_ribbon(
                         visible: !retiring,
                         adaptive,
                         balanced_paragraph,
+                        dense_font,
                         row,
                         scale: measured.key.pixels_per_point,
                         widths: measured.groups.clone(),

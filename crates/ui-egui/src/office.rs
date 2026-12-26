@@ -235,6 +235,36 @@ pub(crate) fn ribbon_group_with_launcher_scoped(
     launcher: Option<(&'static str, &'static str)>,
     balanced_scope: Option<egui::Id>,
 ) -> RibbonGroupReceipt {
+    ribbon_group_with_launcher_layout(ui, tokens, label, add, launcher, balanced_scope.map(RibbonGroupLayout::BalancedParagraph))
+}
+
+// Font uses its own never-reused measured scope, but keeps the original left
+// caption and launcher layout. Do not inherit Paragraph's centered caption.
+pub(crate) fn ribbon_group_with_launcher_dense_font(
+    ui: &mut Ui,
+    tokens: theme::Tokens,
+    label: &str,
+    add: impl FnOnce(&mut Ui),
+    launcher: Option<(&'static str, &'static str)>,
+    scope: egui::Id,
+) -> RibbonGroupReceipt {
+    ribbon_group_with_launcher_layout(ui, tokens, label, add, launcher, Some(RibbonGroupLayout::DenseFont(scope)))
+}
+
+#[derive(Clone, Copy)]
+enum RibbonGroupLayout {
+    BalancedParagraph(egui::Id),
+    DenseFont(egui::Id),
+}
+
+fn ribbon_group_with_launcher_layout(
+    ui: &mut Ui,
+    tokens: theme::Tokens,
+    label: &str,
+    add: impl FnOnce(&mut Ui),
+    launcher: Option<(&'static str, &'static str)>,
+    scoped_layout: Option<RibbonGroupLayout>,
+) -> RibbonGroupReceipt {
     let mut clicked = false;
     let mut launcher_id = None;
     let mut balanced_caption = None;
@@ -243,7 +273,7 @@ pub(crate) fn ribbon_group_with_launcher_scoped(
         ui.set_min_height((theme::size::RIBBON - 8.0).max(24.0));
         add(ui);
         let mut group_width = ui.min_rect().width().max(40.0);
-        let caption_galley = balanced_scope.map(|_| {
+        let caption_galley = matches!(scoped_layout, Some(RibbonGroupLayout::BalancedParagraph(_))).then(|| {
             // Use the actual natural text measurement for both layout and the
             // selectable Label: do not make the whole blank lane a click target.
             let caption = egui::WidgetText::from(RichText::new(label).size(theme::font::CAPTION).color(tokens.text_secondary));
@@ -288,7 +318,7 @@ pub(crate) fn ribbon_group_with_launcher_scoped(
         });
         ui.unique_id()
     };
-    let group = if let Some(scope) = balanced_scope {
+    let group = if let Some(RibbonGroupLayout::BalancedParagraph(scope) | RibbonGroupLayout::DenseFont(scope)) = scoped_layout {
         ui.scope_builder(egui::UiBuilder::new().scope_id(scope).layout(Layout::top_down(Align::Min)), add_group)
     } else {
         ui.vertical(add_group)
