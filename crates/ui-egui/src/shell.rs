@@ -3709,7 +3709,9 @@ fn show_document_with_root_paste(
     {
         // The existing observe() granted this action before stamping its
         // same-real-frame repeat fence. Do not reject that granted action.
-        root_paste_origin.and_then(|origin| origin.activation(ui.ctx(), &wide_clipboard.events, wide_clipboard.pending_craft_activation))
+        root_paste_origin.and_then(|origin| {
+            origin.activation(ui.ctx(), &wide_clipboard.events, wide_clipboard.entry_focus, wide_clipboard.pending_craft_activation)
+        })
     } else {
         None
     };

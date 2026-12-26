@@ -9,7 +9,13 @@ struct RootRibbonPasteOrigin {
 }
 
 impl RootRibbonPasteOrigin {
-    fn activation(self, ctx: &egui::Context, events: &[egui::Event], fresh_craft: Option<(egui::Key, ToolbarAction)>) -> Option<egui::Id> {
+    fn activation(
+        self,
+        ctx: &egui::Context,
+        events: &[egui::Event],
+        entry_focus: Option<egui::Id>,
+        fresh_craft: Option<(egui::Key, ToolbarAction)>,
+    ) -> Option<egui::Id> {
         let leaf = self.leaf.filter(|leaf| leaf.accepted == Some(ToolbarAction::Paste))?;
         let response = ctx.read_response(leaf.id)?;
         if self.competing_toolbar
@@ -50,7 +56,7 @@ impl RootRibbonPasteOrigin {
         {
             return Some(leaf.id);
         }
-        if !leaf.focused_nonpointer || !ctx.memory(|m| m.has_focus(leaf.id)) {
+        if !leaf.focused_nonpointer || entry_focus != Some(leaf.id) || !ctx.memory(|m| m.has_focus(leaf.id) && m.had_focus_last_frame(leaf.id)) {
             return None;
         }
         let raw_keys = events
