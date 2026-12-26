@@ -1153,8 +1153,11 @@ fn balanced_paragraph_actual_geometry(
     assert_eq!(surface.leaves.len(), 16, "one existing combo, 14 icons, one launcher");
     let group = ctx.widget_rect_last_pass(surface.scope).unwrap_or_else(|| panic!("actual group scope"));
     assert!(surface.rect.is_positive() && group.rect.contains_rect(surface.rect));
-    let measured = page.balanced_paragraph.unwrap();
-    let para_idx = ribbon_entries(RibbonTab::Home).iter().position(|e| e.label() == "Paragraph").unwrap();
+    let measured = page.balanced_paragraph.unwrap_or_else(|| panic!("actual required geometry/focus fixture"));
+    let para_idx = ribbon_entries(RibbonTab::Home)
+        .iter()
+        .position(|e| e.label() == "Paragraph")
+        .unwrap_or_else(|| panic!("actual required geometry/focus fixture"));
     assert!(measured < page.widths[para_idx] - 55.0, "real width recovered without shrinking controls: {measured} vs {}", page.widths[para_idx]);
     assert!(
         (surface.rect.width() - measured).abs() <= 1.0,
@@ -1164,7 +1167,8 @@ fn balanced_paragraph_actual_geometry(
     assert!(surface.rect.width() >= 245.0 && surface.rect.width() <= 280.0, "target Word ~251pt, actual balanced width {:?}", surface.rect);
     let (combo, combo_rect) = wide_para_combo(ctx, doc, tree);
     assert_eq!(combo, surface.combo);
-    let declaration = ribbon_groups(RibbonTab::Home).find(|g| g.label == "Paragraph").unwrap();
+    let declaration =
+        ribbon_groups(RibbonTab::Home).find(|g| g.label == "Paragraph").unwrap_or_else(|| panic!("actual required geometry/focus fixture"));
     let commands = declaration.commands.iter().copied().filter(|id| !is_combo_command(*id)).collect::<Vec<_>>();
     assert_eq!(commands.len(), 14);
     let rects = surface.leaves[..14]
@@ -1183,10 +1187,16 @@ fn balanced_paragraph_actual_geometry(
             hit
         })
         .collect::<Vec<_>>();
-    let launcher = *surface.leaves.last().unwrap();
+    let launcher = *surface.leaves.last().unwrap_or_else(|| panic!("actual required geometry/focus fixture"));
     let launch = ctx.widget_rect_last_pass(launcher).unwrap_or_else(|| panic!("actual launcher widget")).interact_rect;
     assert!(surface.rect.contains_rect(launch) && (launch.width() - 16.0).abs() <= 0.05 && (launch.height() - 16.0).abs() <= 0.05);
-    let launch_node = tree.nodes.iter().find(|(id, _)| *id == launcher.accesskit_id()).unwrap().1.clone();
+    let launch_node = tree
+        .nodes
+        .iter()
+        .find(|(id, _)| *id == launcher.accesskit_id())
+        .unwrap_or_else(|| panic!("actual required geometry/focus fixture"))
+        .1
+        .clone();
     assert_eq!(launch_node.label(), Some(i18n::t("Paragraph dialog launcher")));
     for rect in &rects[..5] {
         assert!((rect.center().y - combo_rect.center().y).abs() <= 2.0, "top combo+5 actual row {rect:?} {combo_rect:?}");
@@ -1237,7 +1247,7 @@ fn balanced_paragraph_geometry_threshold_all_fit_matrix() {
     let source = dir.user_doc("synthetic-balanced.odt", source_bytes());
     let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
     let menu = ws.window_menu();
-    let doc = ws.windows.get_mut(id).unwrap();
+    let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("actual required geometry/focus fixture"));
     doc.zoom_preset = None;
     doc.zoom = 1.0;
     let before = status_input_trace(&trace);
@@ -1279,7 +1289,7 @@ fn balanced_paragraph_geometry_threshold_all_fit_matrix() {
     }
     assert_eq!(profiles, 64);
     assert_eq!(status_input_trace(&trace), before, "inert measure/layout cannot dispatch fake backend actions");
-    assert_eq!(fs::read(source).unwrap(), source_bytes());
+    assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
     println!("BALANCED_PARAGRAPH actual geometry/threshold profiles={profiles}");
 }
 
@@ -1291,7 +1301,7 @@ fn balanced_paragraph_retired_popup_epoch_stale_actions() {
     let source = dir.user_doc("synthetic-balanced.odt", source_bytes());
     let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
     let menu = ws.window_menu();
-    let doc = ws.windows.get_mut(id).unwrap();
+    let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("actual required geometry/focus fixture"));
     assert!(i18n::set_language("en"));
     let ctx = dux1a_context();
     theme::apply_preference(&ctx, Some("white"), true);
@@ -1301,7 +1311,7 @@ fn balanced_paragraph_retired_popup_epoch_stale_actions() {
     let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![dux1a_at(old_combo.accesskit_id(), egui::accesskit::Action::Click)]);
     let (tree, _, _) = wide_para_snapshot(&ctx, doc, &menu, &mut time);
     let (old_option, _, _) = wide_para_popup_node(&ctx, old_combo, &tree, "Double");
-    let old_surface = wide_para_route(&ctx, doc).surface.unwrap();
+    let old_surface = wide_para_route(&ctx, doc).surface.unwrap_or_else(|| panic!("actual required geometry/focus fixture"));
     assert!(old_surface.balanced_scope.is_some() && old_surface.popup_leaves.iter().any(|id| id.accesskit_id() == old_option));
     let before = status_input_trace(&trace);
     // Old actual option Focus and Click on the retiring frame. Verify delivery
@@ -1329,7 +1339,8 @@ fn balanced_paragraph_retired_popup_epoch_stale_actions() {
     assert_eq!(status_input_trace(&trace), before);
     status_input_click(&ctx, doc, &menu, 640., &mut time, egui::pos2(320., 300.));
     let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
-    let canvas = tree.nodes.iter().find(|(_, n)| n.label() == Some("Document canvas")).unwrap();
+    let canvas =
+        tree.nodes.iter().find(|(_, n)| n.label() == Some("Document canvas")).unwrap_or_else(|| panic!("actual required geometry/focus fixture"));
     assert_eq!(tree.focus, canvas.0, "actual fresh canvas focus after retirement");
     let before = status_input_trace(&trace);
     let _ = dux1b_frame(
@@ -1346,10 +1357,11 @@ fn balanced_paragraph_retired_popup_epoch_stale_actions() {
     );
     let (tree, _, _) = wide_para_snapshot(&ctx, doc, &menu, &mut time);
     let (new_combo, _) = wide_para_combo(&ctx, doc, &tree);
-    let current = wide_para_route(&ctx, doc).surface.unwrap();
+    let current = wide_para_route(&ctx, doc).surface.unwrap_or_else(|| panic!("actual required geometry/focus fixture"));
     assert_ne!(current.balanced_scope, old_surface.balanced_scope);
     assert_ne!(new_combo, old_combo);
-    let canvas = tree.nodes.iter().find(|(_, n)| n.label() == Some("Document canvas")).unwrap();
+    let canvas =
+        tree.nodes.iter().find(|(_, n)| n.label() == Some("Document canvas")).unwrap_or_else(|| panic!("actual required geometry/focus fixture"));
     assert_eq!(tree.focus, canvas.0, "stale retired popup/chooser cannot steal actual canvas focus");
     assert!(!egui::ComboBox::is_open(&ctx, new_combo));
     assert_eq!(doc.format.line_spacing, LineSpacing::Single);
@@ -1365,7 +1377,7 @@ fn balanced_paragraph_retired_popup_epoch_stale_actions() {
     let rows = wide_para_trace_observe(&trace, before.len(), "balanced-fresh-new-epoch-picker");
     assert_eq!(wide_para_command_count(&rows, LineSpacing::Double.command()), 1);
     assert_eq!(rows.len(), 1);
-    assert_eq!(fs::read(source).unwrap(), source_bytes());
+    assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
 }
 
 #[test]
@@ -1376,17 +1388,22 @@ fn balanced_paragraph_screen_reader_caption_retired_focus() {
     let source = dir.user_doc("synthetic-balanced.odt", source_bytes());
     let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
     let menu = ws.window_menu();
-    let doc = ws.windows.get_mut(id).unwrap();
+    let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("actual required geometry/focus fixture"));
     assert!(i18n::set_language("en"));
     let ctx = dux1a_context();
     theme::apply_preference(&ctx, Some("white"), true);
     ctx.options_mut(|o| o.screen_reader = true);
     let mut time = 0.;
     let (tree, _, _) = wide_para_snapshot(&ctx, doc, &menu, &mut time);
-    let old = wide_para_route(&ctx, doc).surface.unwrap().balanced_caption.expect("actual balanced caption ID");
-    let old_node = tree.nodes.iter().find(|(id, _)| *id == old.accesskit_id()).unwrap().1.clone();
+    let old = wide_para_route(&ctx, doc)
+        .surface
+        .unwrap_or_else(|| panic!("actual required geometry/focus fixture"))
+        .balanced_caption
+        .unwrap_or_else(|| panic!("actual balanced caption ID"));
+    let old_node =
+        tree.nodes.iter().find(|(id, _)| *id == old.accesskit_id()).unwrap_or_else(|| panic!("actual required geometry/focus fixture")).1.clone();
     assert_eq!(old_node.label(), Some("Paragraph"));
-    let old_widget = ctx.widget_rect_last_pass(old).expect("actual caption widget");
+    let old_widget = ctx.widget_rect_last_pass(old).unwrap_or_else(|| panic!("actual caption widget"));
     assert!(old_widget.sense.is_focusable(), "actual screen reader focusable caption");
     assert!(!old_widget.sense.interactive(), "caption remains noninteractive");
     let before = status_input_trace(&trace);
@@ -1398,7 +1415,8 @@ fn balanced_paragraph_screen_reader_caption_retired_focus() {
     assert!(wide_para_route(&ctx, doc).surface.is_none());
     status_input_click(&ctx, doc, &menu, 640., &mut time, egui::pos2(320., 300.));
     let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
-    let canvas = tree.nodes.iter().find(|(_, n)| n.label() == Some("Document canvas")).unwrap();
+    let canvas =
+        tree.nodes.iter().find(|(_, n)| n.label() == Some("Document canvas")).unwrap_or_else(|| panic!("actual required geometry/focus fixture"));
     assert_eq!(tree.focus, canvas.0);
     let before = status_input_trace(&trace);
     time += 0.045;
@@ -1410,13 +1428,18 @@ fn balanced_paragraph_screen_reader_caption_retired_focus() {
     out.textures_delta.clear();
     assert!(delivered, "actual retired caption Focus request delivered");
     let (tree, _, _) = wide_para_snapshot(&ctx, doc, &menu, &mut time);
-    let canvas = tree.nodes.iter().find(|(_, n)| n.label() == Some("Document canvas")).unwrap();
+    let canvas =
+        tree.nodes.iter().find(|(_, n)| n.label() == Some("Document canvas")).unwrap_or_else(|| panic!("actual required geometry/focus fixture"));
     assert_eq!(tree.focus, canvas.0, "old caption cannot steal current real canvas focus");
-    let fresh = wide_para_route(&ctx, doc).surface.unwrap().balanced_caption.unwrap();
+    let fresh = wide_para_route(&ctx, doc)
+        .surface
+        .unwrap_or_else(|| panic!("actual required geometry/focus fixture"))
+        .balanced_caption
+        .unwrap_or_else(|| panic!("actual required geometry/focus fixture"));
     assert_ne!(fresh, old, "never reuse retired balanced caption epoch");
     let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![dux1a_at(fresh.accesskit_id(), egui::accesskit::Action::Focus)]);
     let (tree, _, _) = wide_para_snapshot(&ctx, doc, &menu, &mut time);
     assert_eq!(tree.focus, fresh.accesskit_id(), "valid current caption remains screen-reader focusable");
     assert_eq!(status_input_trace(&trace), before, "caption focus never invokes document action");
-    assert_eq!(fs::read(source).unwrap(), source_bytes());
+    assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
 }
