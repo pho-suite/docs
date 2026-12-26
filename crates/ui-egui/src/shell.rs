@@ -1627,7 +1627,10 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     if show_ribbon {
         let saved_spacing = ui.spacing().item_spacing;
         ui.spacing_mut().item_spacing.y = 0.0;
-        let retiring = tab_request.is_some_and(|tab| tab != active_tab)
+        let switching_key_tip = document.key_tips && ui.input(|input| input.events.iter().any(|event| matches!(event,
+            egui::Event::Key { key: egui::Key::F | egui::Key::H | egui::Key::I | egui::Key::W | egui::Key::G | egui::Key::L | egui::Key::R | egui::Key::M | egui::Key::E | egui::Key::V | egui::Key::Y,
+             modifiers, pressed: true, .. } if modifiers.alt)));
+        let retiring = switching_key_tip || tab_request.is_some_and(|tab| tab != active_tab)
             || modal_overlay_open(document)
             || document.command_search_open
             || backstage_request.is_some()
@@ -5095,7 +5098,7 @@ fn render_ribbon(
                     ui.input(|input| {
                         input.key_pressed(egui::Key::Escape)
                             || input.events.iter().any(
-                                |event| matches!(event, egui::Event::PointerButton {pos, ..} if popup_rect.is_some_and(|rect| !rect.contains(*pos))),
+                                |event| matches!(event, egui::Event::PointerButton {pos, ..} if popup_rect.is_none_or(|rect| !rect.contains(*pos))),
                             )
                     })
                 })
@@ -5219,7 +5222,7 @@ fn render_ribbon(
                             if changed && focus_target == Some(index) && enabled && !retiring {
                                 response.request_focus();
                             }
-                            response.on_hover_text(i18n::t(name));
+                            let _ = office::tip(response, enabled && !retiring, i18n::t(name));
                         }
                         if let Some(direction) = navigation {
                             next_anchor = pages[if direction == 0 { page_index - 1 } else { page_index + 1 }].start;
@@ -8161,7 +8164,21 @@ mod tests {
                                 .unwrap_or_else(|| panic!("missing actual ribbon state or named target"));
                             let nav = dux1b_named_node(&tree, "More ribbon groups");
                             let nodes = dux1b_leaf_nodes(&tree);
-                            for (_, label, bounds) in &nodes {
+                            let group_width = page.widths[page.range.clone()].iter().sum::<f32>() + page.gap * page.range.len().saturating_sub(1) as f32;
+                            assert!(group_width <= page.row - if page.adaptive {32.0} else {0.0} + 0.5, "oversized group at supported width {language}/{theme_name}/{scale}/{tab:?}/{width}: {:?}, {group_width}",page.range);
+                            let hit_rects = ctx.interactive_rects_last_pass();
+                            let prev = dux1b_named_node(&tree, "Previous ribbon groups");
+                            for arrow in [prev, nav].into_iter().flatten() {
+                                let rect = arrow.1;
+                                assert!(rect.width() >= 24.0 && rect.height() >= 24.0 && rect.right() <= width, "bad arrow target {rect:?}");
+                            }
+                            if let (Some((_, previous)),Some((_, next))) = (prev,nav) { assert!(!previous.intersects(next), "pager targets overlap"); }
+                            for (node_id, label, bounds) in &nodes {
+                                assert!(bounds.bottom() <= theme::size::TOP_BAR + theme::size::TAB_BAR + theme::size::RIBBON + 1.0, "vertical ribbon overflow {label}: {bounds:?}");
+                                let node = tree.nodes.iter().find(|(id, _)| id == node_id).map(|(_, n)| n).unwrap_or_else(|| panic!("missing node"));
+                                if !node.is_disabled() && node.supports_action(egui::accesskit::Action::Click) {
+                                    assert!(hit_rects.iter().any(|hit| hit.expand(1.0).contains_rect(*bounds)), "partially clipped or absent actual hit rect {label}: {bounds:?}");
+                                }
                                 assert!(
                                     bounds.left() >= 0.0 && bounds.right() <= width + 0.5,
                                     "clipped ribbon leaf {label} {bounds:?} at {language}/{theme_name}/{tab:?}/{width}/{scale}, page {:?}",
@@ -8283,7 +8300,7 @@ mod tests {
             let page = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).unwrap_or_else(|| panic!("page"));
             assert!(page.range.contains(&1) && page.adaptive);
             let combo = *page.combos.first().unwrap_or_else(|| panic!("Font family combo"));
-            assert!(tree.nodes.iter().any(|(id, _)| *id == combo.accesskit_id()), "Font family combo must be accessible");
+            assert!(tree.nodes.iter().any(|(id, node)| *id == combo.accesskit_id() && node.role() == egui::accesskit::Role::ComboBox && node.supports_action(egui::accesskit::Action::Click)), "Font family combo must be accessible");
             let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![dux1a_at(combo.accesskit_id(), egui::accesskit::Action::Click)]);
             let tree = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
             assert!(egui::ComboBox::is_open(&ctx, combo), "actual Font family popup did not open");
@@ -8302,6 +8319,92 @@ mod tests {
             assert_eq!(document.format.font_name, chosen, "Escape + old result must not change formatting");
         }
         assert_eq!(std::fs::read(source).unwrap_or_else(|e| panic!("source: {e}")), source_bytes());
+    }
+
+
+    fn dux1b_trace_counts(path: &Path) -> [usize; 3] {
+        let log = fs::read_to_string(path).unwrap_or_else(|e| panic!("trace: {e}"));
+        [log.lines().filter(|l| *l == "command\t.uno:Bold").count(),
+         log.lines().filter(|l| l.starts_with("key\t")).count(),
+         log.lines().filter(|l| l.starts_with("ext_text_input\t")).count()]
+    }
+
+    fn dux1b_font_page(ctx: &egui::Context, document: &mut DocumentWindow, menu: &WindowMenu, time: &mut f64) -> egui::accesskit::TreeUpdate {
+        document.active_tab = RibbonTab::Home;
+        for _ in 0..ribbon_entries(RibbonTab::Home).len() {
+            let tree = dux1b_settled_tree(ctx, document, menu, 640.0, time);
+            let page = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).unwrap_or_else(|| panic!("page"));
+            if page.range.contains(&1) { return tree; }
+            let (next, _) = dux1b_named_node(&tree, "More ribbon groups").unwrap_or_else(|| panic!("Font route"));
+            let _ = dux1b_frame(ctx, document, menu, 640.0, time, vec![dux1a_at(next, egui::accesskit::Action::Click)]);
+        }
+        panic!("no Font group");
+    }
+
+    #[test]
+    fn dux1b_adaptive_leaf_keyboard_dispatch_once_and_stale_routes_do_not_dispatch() {
+        let dir = TestDir::new("dux1b-trace");
+        let config = dir.config();
+        let bridge = dir.path().join("fake_bridge.py");
+        let trace = dir.path().join("requests.log");
+        let script = fs::read_to_string(&bridge).unwrap_or_else(|e| panic!("{e}"));
+        let marker = "    message = json.loads(payload)\n";
+        assert_eq!(script.matches(marker).count(),1);
+        // Instrument just the local synthetic fixture; never capture real document data.
+        let replacement = format!("{marker}    with open({:?}, 'a', encoding='utf-8') as trace:\n        trace.write(str(message.get('type', '')) + '\t' + str(message.get('command', '')) + '\n')\n", trace.to_string_lossy());
+        fs::write(&bridge,script.replace(marker,&replacement)).unwrap_or_else(|e| panic!("{e}"));
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("ribbon.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let document = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context(); let mut time = 0.0;
+        let tree = dux1b_font_page(&ctx,document,&menu,&mut time);
+        let (bold,_) = dux1b_named_node(&tree,"Bold").unwrap_or_else(|| panic!("actual Bold"));
+        let _ = dux1b_frame(&ctx,document,&menu,640.0,&mut time,vec![dux1a_at(bold,egui::accesskit::Action::Focus)]);
+        let tree = dux1b_settled_tree(&ctx,document,&menu,640.0,&mut time);
+        assert_eq!(tree.focus,bold,"actual keyboard focus");
+        let before = dux1b_trace_counts(&trace);
+        for (idx,key) in [egui::Key::Enter,egui::Key::Space].into_iter().enumerate() {
+            let mut events = vec![dux1a_key(key,egui::Modifiers::NONE)];
+            if key == egui::Key::Space {events.push(egui::Event::Text(" ".to_owned()));}
+            let _ = dux1b_frame(&ctx,document,&menu,640.0,&mut time,events);
+            let _ = dux1b_frame(&ctx,document,&menu,640.0,&mut time,vec![egui::Event::Key {key,physical_key:None, pressed:false,repeat:false,modifiers:egui::Modifiers::NONE}]);
+            assert_eq!(dux1b_trace_counts(&trace),[before[0]+idx+1,before[1],before[2]],"keyboard activation leaked or dispatched more than once");
+        }
+        let settled = dux1b_settled_tree(&ctx,document,&menu,640.0,&mut time);
+        let (bold,_) = dux1b_named_node(&settled,"Bold").unwrap_or_else(|| panic!("Bold"));
+        let (next,_) = dux1b_named_node(&settled,"More ribbon groups").unwrap_or_else(|| panic!("More"));
+        let expected = dux1b_trace_counts(&trace);
+        let _ = dux1b_frame(&ctx,document,&menu,640.0,&mut time,vec![dux1a_at(bold,egui::accesskit::Action::Click),dux1a_at(next,egui::accesskit::Action::Click)]);
+        let _ = dux1b_settled_tree(&ctx,document,&menu,640.0,&mut time);
+        assert_eq!(dux1b_trace_counts(&trace),expected,"retired leaf dispatched with pager");
+        assert!(!ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).unwrap_or_else(||panic!("page")).range.contains(&1));
+        retire_ribbon_page(document,&ctx);
+        let tree = dux1b_font_page(&ctx,document,&menu,&mut time);
+        let (bold2,_) = dux1b_named_node(&tree,"Bold").unwrap_or_else(|| panic!("Bold"));
+        assert_ne!(bold,bold2);
+        let (insert,_) = dux1b_named_node(&tree,"Insert").unwrap_or_else(|| panic!("Insert tab"));
+        let _ = dux1b_frame(&ctx,document,&menu,640.0,&mut time,vec![dux1a_at(bold2,egui::accesskit::Action::Click),dux1a_at(insert,egui::accesskit::Action::Click)]);
+        assert_eq!(document.active_tab,RibbonTab::Insert);
+        assert_eq!(dux1b_trace_counts(&trace),expected,"retired leaf dispatched with tab");
+        retire_ribbon_page(document,&ctx);
+        let tree = dux1b_font_page(&ctx,document,&menu,&mut time);
+        let (bold3,_) = dux1b_named_node(&tree,"Bold").unwrap_or_else(|| panic!("Bold"));
+        document.ribbon_collapsed = true;
+        let _ = dux1b_frame(&ctx,document,&menu,640.0,&mut time,vec![dux1a_at(bold3,egui::accesskit::Action::Click)]);
+        assert_eq!(dux1b_trace_counts(&trace),expected,"collapsed ribbon dispatched stale leaf");
+        document.ribbon_collapsed = false;
+        let _ = dux1b_settled_tree(&ctx,document,&menu,640.0,&mut time);
+        // Positive control: normal pointer interaction with the actual document canvas resumes typing.
+        let pos=egui::pos2(320.0,300.0);
+        let click=|pressed|egui::Event::PointerButton {pos,button:egui::PointerButton::Primary,pressed,modifiers:egui::Modifiers::NONE};
+        let _ = dux1b_frame(&ctx,document,&menu,640.0,&mut time,vec![egui::Event::PointerMoved(pos),click(true)]);
+        let _ = dux1b_frame(&ctx,document,&menu,640.0,&mut time,vec![click(false)]);
+        let _ = dux1b_frame(&ctx,document,&menu,640.0,&mut time,vec![egui::Event::Text("x".to_owned())]);
+        assert!(dux1b_trace_counts(&trace)[2]>expected[2],"normal typing did not resume");
+        assert_eq!(fs::read(source).unwrap_or_else(|e|panic!("{e}")),source_bytes());
     }
 
     #[test]
