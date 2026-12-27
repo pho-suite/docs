@@ -402,10 +402,18 @@ pub(crate) fn dialog_shell<R>(ui: &mut Ui, title: &'static str, open: &mut bool,
 pub(crate) struct FontDialogReceipt {
     pub live: Option<egui::Id>,
     pub closed: bool,
+    pub dismiss_requested: bool,
 }
 
-pub(crate) fn font_dialog_shell(ui: &mut Ui, title: &'static str, open: &mut bool, width: f32, mut body: impl FnMut(&mut Ui)) -> FontDialogReceipt {
-    let mut receipt = FontDialogReceipt { live: None, closed: false };
+pub(crate) fn font_dialog_shell(
+    ui: &mut Ui,
+    title: &'static str,
+    open: &mut bool,
+    width: f32,
+    dismiss_id: Option<egui::Id>,
+    mut body: impl FnMut(&mut Ui),
+) -> FontDialogReceipt {
+    let mut receipt = FontDialogReceipt { live: None, closed: false, dismiss_requested: false };
     let previous = theme::begin_dialog_theme(ui.ctx());
     pho_ui::layout_components::Stack::new().theme(ThemeScope::new().theme(theme::dialog_theme())).show(ui, |ui, _cx| {
         let mut ambient_style = ui.style().as_ref().clone();
@@ -419,11 +427,18 @@ pub(crate) fn font_dialog_shell(ui: &mut Ui, title: &'static str, open: &mut boo
             ui.set_max_width(width);
             if !pho_ui::runtime::measure::active(ui.ctx()) && !ui.is_sizing_pass() && cx.is_open() && !cx.is_exiting() {
                 receipt.live = Some(cx.resolved.id);
+                if dismiss_id == receipt.live {
+                    // The current real body's resolved id is the same actual
+                    // scoped modal that received Escape, not an inferred flag.
+                    cx.request_close_as(pho_ui::runtime::overlay::CloseReason::Escape);
+                    receipt.dismiss_requested = true;
+                }
             }
             body(ui);
             let _ = ui.allocate_space(egui::vec2(1.0, theme::spacing::SM));
         });
         receipt.closed = shown.closed.is_some();
+        receipt.dismiss_requested &= dismiss_id == Some(shown.response.id);
         if receipt.closed || !*open || receipt.live != Some(shown.response.id) {
             receipt.live = None;
         }
