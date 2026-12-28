@@ -316,6 +316,25 @@ pub(crate) fn dialog_theme() -> Arc<ThemeDef> {
     Arc::clone(built_def(ThemeChoice::White))
 }
 
+/// Font dialog's neutral Word-style panel and border, without changing other dialogs.
+pub(crate) fn font_dialog_tokens() -> Tokens {
+    Tokens { border: rgb(0xC8C8C8), sunken: rgb(0xF9F9F9), ..WHITE }
+}
+
+pub(crate) fn font_dialog_theme() -> Arc<ThemeDef> {
+    static FONT_DIALOG_DEF: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| {
+        let mut def = built_def(ThemeChoice::White).as_ref().clone();
+        let tokens = font_dialog_tokens();
+        for pins in [&mut def.pins.light, &mut def.pins.dark] {
+            // Leave raised control surfaces, accents, focus rings and all other pins as-is.
+            pin(pins, "surface.panel", tokens.frame);
+            pin(pins, "line.border", tokens.border);
+        }
+        Arc::new(def)
+    });
+    Arc::clone(&FONT_DIALOG_DEF)
+}
+
 /// Tint that leaves bridge-rendered tile pixels unmodified (page recolor transforms tiles explicitly).
 pub(crate) const fn image_tint() -> Color32 {
     Color32::WHITE

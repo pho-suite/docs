@@ -396,9 +396,9 @@ pub(crate) fn dialog_shell<R>(ui: &mut Ui, title: &'static str, open: &mut bool,
     result
 }
 
-/// Font-only variant of the current Office modal shell. Keep its layout/theme and
-/// controls unchanged; also return a witness from the actually shown live modal body.
+/// Font-only Office modal shell; return a witness from the actually shown live modal body.
 /// The container's resolved id, not the egui area/layer id, is Craft's modal id.
+/// The body has its own bounded scroller and the actual footer stands outside it.
 pub(crate) struct FontDialogReceipt {
     pub live: Option<egui::Id>,
     pub closed: bool,
@@ -411,32 +411,53 @@ pub(crate) fn font_dialog_shell(
     open: &mut bool,
     width: f32,
     dismiss_id: Option<egui::Id>,
-    mut body: impl FnMut(&mut Ui),
+    mut body: impl FnMut(&mut Ui, egui::Rect),
+    mut footer: impl FnMut(&mut Ui) -> bool,
 ) -> FontDialogReceipt {
     let mut receipt = FontDialogReceipt { live: None, closed: false, dismiss_requested: false };
     let previous = theme::begin_dialog_theme(ui.ctx());
-    pho_ui::layout_components::Stack::new().theme(ThemeScope::new().theme(theme::dialog_theme())).show(ui, |ui, _cx| {
+    pho_ui::layout_components::Stack::new().theme(ThemeScope::new().theme(theme::font_dialog_theme())).show(ui, |ui, _cx| {
         let mut ambient_style = ui.style().as_ref().clone();
         ambient_style.visuals = egui::Visuals::light();
         ui.set_style(ambient_style);
-        let shown = Dialog::new(title).pad(Pad::Control).opened(Bind::bound(open)).show(ui, |ui, cx| {
-            let mut style = ui.style().as_ref().clone();
-            style.visuals = egui::Visuals::light();
-            ui.set_style(style);
-            ui.set_min_width(width);
-            ui.set_max_width(width);
-            if !pho_ui::runtime::measure::active(ui.ctx()) && !ui.is_sizing_pass() && cx.is_open() && !cx.is_exiting() {
-                receipt.live = Some(cx.resolved.id);
-                if dismiss_id == receipt.live {
-                    // The current real body's resolved id is the same actual
-                    // scoped modal that received Escape, not an inferred flag.
-                    cx.request_close_as(pho_ui::runtime::overlay::CloseReason::Escape);
-                    receipt.dismiss_requested = true;
+        let shown = Dialog::new(title)
+            .pad(Pad::Control)
+            .opened(Bind::bound(open))
+            .overlay(|overlay| overlay.body_scroll(false))
+            .footer(|ui, cx| {
+                let mut style = ui.style().as_ref().clone();
+                style.visuals = egui::Visuals::light();
+                ui.set_style(style);
+                // The footer must not measure the whole viewport merely because its Close
+                // is right-aligned. Share the same local width target, within its real offer.
+                let offered = ui.available_width();
+                let footer_width = if offered.is_finite() { width.min(offered.max(0.0)) } else { width };
+                ui.set_min_width(footer_width);
+                ui.set_max_width(footer_width);
+                // This is a real Close (immediate edits), not an OK/Cancel transaction.
+                if footer(ui) {
+                    cx.request_close();
                 }
-            }
-            body(ui);
-            let _ = ui.allocate_space(egui::vec2(1.0, theme::spacing::SM));
-        });
+            })
+            .show(ui, |ui, cx| {
+                let mut style = ui.style().as_ref().clone();
+                style.visuals = egui::Visuals::light();
+                ui.set_style(style);
+                let offered = cx.rect.width();
+                let body_width = if offered.is_finite() { width.min(offered.max(0.0)) } else { width };
+                ui.set_min_width(body_width);
+                ui.set_max_width(body_width);
+                if !pho_ui::runtime::measure::active(ui.ctx()) && !ui.is_sizing_pass() && cx.is_open() && !cx.is_exiting() {
+                    receipt.live = Some(cx.resolved.id);
+                    if dismiss_id == receipt.live {
+                        // The current real body's resolved id is the same actual
+                        // scoped modal that received Escape, not an inferred flag.
+                        cx.request_close_as(pho_ui::runtime::overlay::CloseReason::Escape);
+                        receipt.dismiss_requested = true;
+                    }
+                }
+                body(ui, cx.rect);
+            });
         receipt.closed = shown.closed.is_some();
         receipt.dismiss_requested &= dismiss_id == Some(shown.response.id);
         if receipt.closed || !*open || receipt.live != Some(shown.response.id) {
