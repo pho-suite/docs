@@ -165,6 +165,9 @@ impl Workspace {
             let target = self.root_document.or_else(|| self.windows.active()).or_else(|| self.windows.ids().next());
             if let Some(document) = target.and_then(|id| self.windows.get_mut(id)) {
                 apply_capture_state(document, &state);
+                if state == "insert-table-grid" {
+                    ctx.data_mut(|data| data.insert_temp(insert_table_menu_id(document).with("capture-open"), true));
+                }
             }
         }
         if let Some(id) = self.root_document {
@@ -939,6 +942,7 @@ enum ToolbarAction {
     ClearFormatting,
     FormattingMarks,
     InsertTableDialog,
+    InsertTableSize { columns: u32, rows: u32 },
     InsertPictureDialog,
     Orientation(PageOrientation),
     PageSize(PageSize),
@@ -1171,6 +1175,7 @@ fn apply_capture_state(document: &mut DocumentWindow, state: &str) {
         "paragraph" => document.paragraph_dialog = true,
         "layout" => document.active_tab = RibbonTab::Layout,
         "view" => document.active_tab = RibbonTab::View,
+        "insert" | "insert-table-grid" => document.active_tab = RibbonTab::Insert,
         _ => {}
     }
 }
@@ -3121,7 +3126,12 @@ fn show_document_with_root_paste(
     let mut wide_font = WideFontInputFrame::begin(document, ui, &status_input.events);
     let mut wide_clipboard = WideClipboardInputFrame::begin(document, ui, &status_input.events);
     let tab_popup_open = compact_tab_popup_open(document, ui.ctx());
-    ui.ctx().data_mut(|d| d.insert_temp(compact_tab_input_id(document), tab_popup_open));
+    let insert_popup_open = insert_table_popup_open(document, ui.ctx());
+    let insert_owned = insert_popup_open || document.ribbon_pointer_capture && document.active_tab == RibbonTab::Insert;
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(compact_tab_input_id(document), tab_popup_open);
+        d.insert_temp(insert_table_menu_id(document).with("owned-input"), insert_owned);
+    });
     let tab_had_focus = compact_tab_had_focus(document, ui.ctx());
     let owned_popup = adaptive_ribbon_popup_open(document, ui.ctx()) || tab_popup_open;
     let pager_had_focus = ui.ctx().data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).is_some_and(|page| {
@@ -3129,7 +3139,7 @@ fn show_document_with_root_paste(
             .into_iter()
             .flatten()
             .chain(page.group_focus)
-            .chain(page.combos.into_iter().filter(|_| page.tab == RibbonTab::Layout))
+            .chain(page.combos.into_iter().filter(|_| matches!(page.tab, RibbonTab::Layout | RibbonTab::Insert)))
             .any(|id| ui.memory(|memory| memory.has_focus(id) || memory.had_focus_last_frame(id)))
     });
     let navigation_key = |key: egui::Key| matches!(key, egui::Key::Enter | egui::Key::Space | egui::Key::Tab | egui::Key::Escape);
@@ -3188,6 +3198,7 @@ fn show_document_with_root_paste(
     }
 
     if !tab_popup_open
+        && !insert_popup_open
         && !status_input.keyboard_before
         && !wide_paragraph.keyboard_before
         && !wide_font.keyboard_before
@@ -3212,6 +3223,7 @@ fn show_document_with_root_paste(
     }
 
     if !tab_popup_open
+        && !insert_popup_open
         && !status_input.keyboard_before
         && !wide_paragraph.keyboard_before
         && !wide_font.keyboard_before
@@ -3224,6 +3236,7 @@ fn show_document_with_root_paste(
     }
 
     if !tab_popup_open
+        && !insert_popup_open
         && !status_input.keyboard_before
         && !wide_paragraph.popup_shortcuts_before
         && !wide_font.popup_shortcuts_before
@@ -6336,6 +6349,7 @@ fn apply_toolbar_action(document: &mut DocumentWindow, action: ToolbarAction, ct
             document.open_insert_table();
             ctx.request_repaint();
         }
+        ToolbarAction::InsertTableSize { columns, rows } => after_format(document, |d| d.insert_table(columns, rows)),
         ToolbarAction::InsertPictureDialog => {
             document.open_insert_picture();
             ctx.request_repaint();
@@ -7321,6 +7335,254 @@ fn render_page_setup(document: &DocumentWindow, ui: &mut Ui, action: &mut Option
     });
 }
 
+// Insert keeps the actual registry and engine capabilities. The quick table
+// grid is only a second UI entry to the existing validated insert_table path.
+const TABLE_GRID_COLUMNS: u32 = 10;
+const TABLE_GRID_ROWS: u32 = 8;
+const TABLE_GRID_CELL: f32 = 22.0;
+
+#[derive(Clone, Copy)]
+struct InsertTableMenuState {
+    trigger: egui::Id,
+    epoch: u64,
+}
+
+fn insert_table_menu_id(document: &DocumentWindow) -> egui::Id {
+    egui::Id::unique(("insert-table-menu", &document.session_id))
+}
+
+fn insert_table_popup_open(document: &DocumentWindow, ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<InsertTableMenuState>(insert_table_menu_id(document))).is_some_and(|state| egui::ComboBox::is_open(ctx, state.trigger))
+}
+
+fn insert_table_input_owned(document: &DocumentWindow, ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(insert_table_menu_id(document).with("owned-input"))).unwrap_or(false)
+}
+
+fn table_dimension_label(columns: u32, rows: u32) -> String {
+    i18n::tf("Insert table: {columns} columns, {rows} rows", &[("columns", &columns.to_string()), ("rows", &rows.to_string())])
+}
+
+fn table_preview_label(columns: u32, rows: u32) -> String {
+    i18n::tf("{columns} × {rows} Table", &[("columns", &columns.to_string()), ("rows", &rows.to_string())])
+}
+
+fn render_table_grid(ui: &mut Ui, keyboard_open: bool, action: &mut Option<ToolbarAction>) {
+    let tokens = theme::tokens(ui);
+    let width = TABLE_GRID_COLUMNS as f32 * TABLE_GRID_CELL;
+    let height = TABLE_GRID_ROWS as f32 * TABLE_GRID_CELL;
+    let (heading_rect, heading_response) = ui.allocate_exact_size(egui::vec2(width, 22.0), egui::Sense::hover());
+    let (grid, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+    let cell_id = |columns, rows| ui.make_persistent_id(("table-grid-cell", columns, rows));
+    let focused = (1..=TABLE_GRID_ROWS)
+        .find_map(|rows| (1..=TABLE_GRID_COLUMNS).find_map(|columns| ui.memory(|m| m.has_focus(cell_id(columns, rows))).then_some((columns, rows))));
+    let direction = ui.input_mut(|input| {
+        [egui::Key::ArrowLeft, egui::Key::ArrowRight, egui::Key::ArrowUp, egui::Key::ArrowDown]
+            .into_iter()
+            .find(|key| input.consume_key(egui::Modifiers::NONE, *key))
+    });
+    let tab_to_dialog = focused.is_some() && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Tab));
+    let keyboard_target = if let Some(direction) = direction {
+        let (columns, rows) = focused.unwrap_or((1, 1));
+        Some(match direction {
+            egui::Key::ArrowLeft => (columns.saturating_sub(1).max(1), rows),
+            egui::Key::ArrowRight => ((columns + 1).min(TABLE_GRID_COLUMNS), rows),
+            egui::Key::ArrowUp => (columns, rows.saturating_sub(1).max(1)),
+            egui::Key::ArrowDown => (columns, (rows + 1).min(TABLE_GRID_ROWS)),
+            _ => (columns, rows),
+        })
+    } else if keyboard_open {
+        Some((1, 1))
+    } else {
+        None
+    };
+    if direction.is_some() || tab_to_dialog {
+        // Consume the menu navigation once, not again in egui's end-pass focus move.
+        ui.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+    }
+    let hover = ui.input(|input| input.pointer.hover_pos()).filter(|pos| grid.contains(*pos)).map(|pos| {
+        (
+            (((pos.x - grid.left()) / TABLE_GRID_CELL).floor() as u32 + 1).min(TABLE_GRID_COLUMNS),
+            (((pos.y - grid.top()) / TABLE_GRID_CELL).floor() as u32 + 1).min(TABLE_GRID_ROWS),
+        )
+    });
+    // A stationary mouse must not override a keyboard/AT dimension after
+    // the arrow event has ended. Switch preview modality only on new input.
+    let preview_id = ui.scope_id().with("table-grid-keyboard-preview");
+    let keyboard_focus_event = ui.input(|input| {
+        input
+            .events
+            .iter()
+            .any(|event| matches!(event, egui::Event::AccessKitActionRequest(request) if request.action == egui::accesskit::Action::Focus))
+    }) && focused.is_some();
+    let pointer_moved =
+        ui.input(|input| input.events.iter().any(|event| matches!(event, egui::Event::PointerMoved(_) | egui::Event::PointerButton { .. })));
+    let keyboard_preview = ui.ctx().data_mut(|data| {
+        let previous = data.get_temp::<bool>(preview_id).unwrap_or(false);
+        let current = if keyboard_target.is_some() || keyboard_focus_event {
+            true
+        } else if pointer_moved {
+            false
+        } else {
+            previous
+        };
+        data.insert_temp(preview_id, current);
+        current
+    });
+    let preview = if keyboard_preview { keyboard_target.or(focused).or(hover) } else { hover.or(focused) };
+    let heading = preview.map_or_else(|| i18n::t("Insert Table").to_owned(), |(columns, rows)| table_preview_label(columns, rows));
+    ui.painter().text(
+        heading_rect.left_center(),
+        egui::Align2::LEFT_CENTER,
+        &heading,
+        egui::FontId::proportional(theme::font::LABEL),
+        tokens.text_primary,
+    );
+    heading_response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &heading));
+    for rows in 1..=TABLE_GRID_ROWS {
+        for columns in 1..=TABLE_GRID_COLUMNS {
+            let origin = grid.min + egui::vec2((columns - 1) as f32 * TABLE_GRID_CELL, (rows - 1) as f32 * TABLE_GRID_CELL);
+            let rect = egui::Rect::from_min_size(origin, egui::vec2(TABLE_GRID_CELL, TABLE_GRID_CELL));
+            let response = ui.interact(rect, cell_id(columns, rows), egui::Sense::click());
+            let label = table_dimension_label(columns, rows);
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &label));
+            if keyboard_target == Some((columns, rows)) {
+                response.request_focus();
+            }
+            let selected = preview.is_some_and(|(c, r)| columns <= c && rows <= r);
+            let fill = if selected { tokens.selected } else { tokens.raised };
+            let line = if response.has_focus() {
+                tokens.focus_ring
+            } else if selected {
+                tokens.accent_border
+            } else {
+                tokens.border
+            };
+            ui.painter().rect(
+                rect.shrink(1.5),
+                1.0,
+                fill,
+                egui::Stroke::new(if response.has_focus() { 1.5 } else { 1.0 }, line),
+                egui::StrokeKind::Inside,
+            );
+            if response.clicked() && action.is_none() {
+                *action = Some(ToolbarAction::InsertTableSize { columns, rows });
+                ui.close();
+            }
+        }
+    }
+    ui.separator();
+    let dialog = ui.button(i18n::t("Insert Table…"));
+    if tab_to_dialog {
+        dialog.request_focus();
+    }
+    if dialog.clicked() && action.is_none() {
+        *action = Some(ToolbarAction::InsertTableDialog);
+        ui.close();
+    }
+}
+
+fn render_insert_table_menu(document: &DocumentWindow, ui: &mut Ui, action: &mut Option<ToolbarAction>) {
+    let state = CommandState::for_document(document);
+    let enabled = matches!(command_availability(CommandId::InsertTable, state), Availability::Enabled);
+    let id = insert_table_menu_id(document);
+    let old = ui.ctx().data(|d| d.get_temp::<InsertTableMenuState>(id));
+    let expanded = old.is_some_and(|s| egui::ComboBox::is_open(ui.ctx(), s.trigger));
+    let shown = with_ribbon_glyphs(ui, |ui| {
+        Button::new(i18n::t("Table"))
+            .icon(icons::spec(icons::for_command(CommandId::InsertTable)))
+            .trailing_icon(icons::spec(UiIcon::ChevronDown))
+            .variant(Variant::GHOST)
+            .size(ControlSize::Sm)
+            .enabled(enabled)
+            .arrangement(Arrangement::Stacked)
+            .popup(PopupKind::Menu)
+            .expanded(expanded)
+            .show(ui)
+    });
+    let activated = shown.clicked();
+    let response = shown.response;
+    remember_ribbon_combo(document, ui.ctx(), response.id);
+    if !enabled {
+        egui::Popup::close_id(ui.ctx(), response.id.with("popup"));
+        let _ = office::disabled_tip(response, &command_tooltip(CommandId::InsertTable, state));
+        return;
+    }
+    let capture = ui.ctx().data_mut(|d| {
+        let key = id.with("capture-open");
+        let capture = d.get_temp::<bool>(key).unwrap_or(false);
+        d.remove::<bool>(key);
+        capture
+    });
+    let was_open = egui::ComboBox::is_open(ui.ctx(), response.id);
+    let escape = ui.input(|input| input.key_pressed(egui::Key::Escape));
+    let epoch = old.map_or(0, |s| s.epoch).wrapping_add(u64::from((activated || capture) && !was_open));
+    ui.ctx().data_mut(|d| d.insert_temp(id, InsertTableMenuState { trigger: response.id, epoch }));
+    if escape {
+        egui::Popup::close_id(ui.ctx(), response.id.with("popup"));
+        if was_open {
+            response.request_focus();
+        }
+    } else {
+        let keyboard_open = activated && !was_open && !response.clicked_by(egui::PointerButton::Primary);
+        let command = if capture { Some(egui::SetOpenCommand::Bool(true)) } else { activated.then_some(egui::SetOpenCommand::Toggle) };
+        egui::Popup::menu(&response).open_memory(command).width(TABLE_GRID_COLUMNS as f32 * TABLE_GRID_CELL).show(|ui| {
+            ui.push_id(("table-grid", epoch), |ui| render_table_grid(ui, keyboard_open, action));
+        });
+    }
+    if action.is_some() {
+        egui::Popup::close_id(ui.ctx(), response.id.with("popup"));
+    }
+    if was_open || activated || capture || egui::ComboBox::is_open(ui.ctx(), response.id) {
+        ui.ctx().data_mut(|d| d.insert_temp(id.with("owned-input"), true));
+    }
+    let _ = office::tip(response, true, &command_tooltip(CommandId::InsertTable, state));
+}
+
+fn render_insert_tool(document: &DocumentWindow, ui: &mut Ui, id: CommandId, action: &mut Option<ToolbarAction>) {
+    let state = CommandState::for_document(document);
+    let enabled = matches!(command_availability(id, state), Availability::Enabled);
+    let label = i18n::t(command_spec(id).label);
+    let shown = with_ribbon_glyphs(ui, |ui| {
+        let mut button = Button::new(label)
+            .icon(icons::spec(icons::for_command(id)))
+            .variant(Variant::GHOST)
+            .size(ControlSize::Sm)
+            .arrangement(Arrangement::Stacked)
+            .enabled(enabled);
+        if matches!(id, CommandId::InsertCoverPage | CommandId::InsertBlankPage | CommandId::InsertPagebreak)
+            && let Some((first, rest)) = label.split_once(' ')
+        {
+            button = button.painted(format!("{first}\n{rest}"));
+        } else if id == CommandId::InsertPicture {
+            // One real local source; do not advertise a fake source dropdown.
+            button = button.painted(i18n::t("Pictures"));
+        }
+        button.show(ui)
+    });
+    // A popup's click-away gesture must never choose a different Insert tool.
+    if shown.clicked() && enabled && !insert_table_input_owned(document, ui.ctx()) {
+        *action = toolbar_action_for_command(id);
+    }
+    let _ = office::tip(shown.response, enabled, &command_tooltip(id, state));
+}
+
+fn render_insert_group(document: &DocumentWindow, ui: &mut Ui, group: &crate::commands::RibbonGroup, action: &mut Option<ToolbarAction>) {
+    let tokens = theme::tokens(ui);
+    office::ribbon_group_centered(ui, tokens, i18n::t(group.label), |ui| {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, 2.0);
+            for id in group.commands.iter().copied() {
+                if id == CommandId::InsertTable {
+                    render_insert_table_menu(document, ui, action);
+                } else {
+                    render_insert_tool(document, ui, id, action);
+                }
+            }
+        });
+    });
+}
+
 // View uses the command registry as its only source of truth. A labelled
 // large or inline button still dispatches precisely the existing command.
 fn render_view_tool(document: &DocumentWindow, ui: &mut Ui, id: CommandId, arrangement: Arrangement, action: &mut Option<ToolbarAction>) {
@@ -7440,6 +7702,10 @@ fn render_ribbon_group(
     observe_paragraph: Option<&mut Option<WideParagraphSurface>>,
     balanced_scope: Option<egui::Id>,
 ) {
+    if group.tab == RibbonTab::Insert {
+        render_insert_group(document, ui, group, action);
+        return;
+    }
     if group.tab == RibbonTab::View {
         render_view_group(document, ui, group, action);
         return;
@@ -7866,7 +8132,9 @@ fn dismiss_ribbon_combos(ctx: &egui::Context, ids: &[egui::Id]) -> bool {
 
 fn adaptive_ribbon_popup_open(document: &DocumentWindow, ctx: &egui::Context) -> bool {
     ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).is_some_and(|page| {
-        page.visible && (page.adaptive || page.tab == RibbonTab::Layout) && page.combos.iter().any(|id| egui::ComboBox::is_open(ctx, *id))
+        page.visible
+            && (page.adaptive || matches!(page.tab, RibbonTab::Layout | RibbonTab::Insert))
+            && page.combos.iter().any(|id| egui::ComboBox::is_open(ctx, *id))
     })
 }
 
@@ -7950,20 +8218,21 @@ fn render_ribbon(
             let old_nav_focus = previous
                 .as_ref()
                 .and_then(|p| p.nav.iter().position(|id| id.is_some_and(|id| ui.memory(|m| m.has_focus(id) || m.had_focus_last_frame(id)))));
-            let popup_dismissal = previous.as_ref().filter(|p| p.adaptive || p.tab == RibbonTab::Layout).is_some_and(|p| {
-                p.combos.iter().any(|id| {
-                    if !egui::ComboBox::is_open(ui.ctx(), *id) {
-                        return false;
-                    }
-                    let popup_rect = ui.memory(|m| m.area_rect(id.with("popup")));
-                    ui.input(|input| {
-                        input.key_pressed(egui::Key::Escape)
+            let popup_dismissal =
+                previous.as_ref().filter(|p| p.adaptive || matches!(p.tab, RibbonTab::Layout | RibbonTab::Insert)).is_some_and(|p| {
+                    p.combos.iter().any(|id| {
+                        if !egui::ComboBox::is_open(ui.ctx(), *id) {
+                            return false;
+                        }
+                        let popup_rect = ui.memory(|m| m.area_rect(id.with("popup")));
+                        ui.input(|input| {
+                            input.key_pressed(egui::Key::Escape)
                             || input.events.iter().any(
                                 |event| matches!(event, egui::Event::PointerButton {pos, ..} if popup_rect.is_none_or(|rect| !rect.contains(*pos))),
                             )
+                        })
                     })
-                })
-            });
+                });
             if changed && let Some(p) = &previous {
                 let closed_popup = dismiss_ribbon_combos(ui.ctx(), &p.combos);
                 document.ribbon_navigation_input |= old_nav_focus.is_some() || closed_popup || p.group_focus.is_some();
@@ -8076,9 +8345,9 @@ fn render_ribbon(
                             });
                         });
                 });
-                // View's newly labelled focusable switches own their navigation
-                // keys in an all-fit ribbon just as they do on an adaptive page.
-                if tab == RibbonTab::View {
+                // View and Insert focusable controls own navigation keys in
+                // the all-fit ribbon just as on an adaptive page.
+                if matches!(tab, RibbonTab::View | RibbonTab::Insert) {
                     group_focus = ui.memory(|memory| memory.focused()).filter(|id| {
                         ui.ctx().read_response(*id).is_some_and(|response| {
                             response.layer_id == ui.layer_id()
@@ -8197,7 +8466,7 @@ fn render_ribbon(
                 chosen = ribbon_display_menu(ui, tokens, display);
             });
             let combos = ui.ctx().data(|data| data.get_temp::<Vec<egui::Id>>(ribbon_combo_id(document))).unwrap_or_default();
-            if (adaptive || tab == RibbonTab::Layout) && combos.iter().any(|id| egui::ComboBox::is_open(ui.ctx(), *id)) {
+            if (adaptive || matches!(tab, RibbonTab::Layout | RibbonTab::Insert)) && combos.iter().any(|id| egui::ComboBox::is_open(ui.ctx(), *id)) {
                 document.ribbon_navigation_input = true;
                 document.ribbon_pointer_input = true;
                 document.ribbon_pointer_capture = ui.input(|input| input.pointer.any_down());
@@ -8217,7 +8486,7 @@ fn render_ribbon(
             } else if !changed && ribbon_action.is_some() {
                 // Egui's native CloseOnClick only sees pointer clicks. An accessibility/keyboard
                 // choice must retire the exact compact ribbon picker before dispatch as well.
-                if adaptive || tab == RibbonTab::Layout {
+                if adaptive || matches!(tab, RibbonTab::Layout | RibbonTab::Insert) {
                     document.ribbon_navigation_input |= dismiss_ribbon_combos(ui.ctx(), &combos);
                 }
                 wide_paragraph.accepted_launcher &= ribbon_action == Some(ToolbarAction::OpenParagraphDialog);
@@ -8947,7 +9216,7 @@ fn process_canvas_input(
     let outside_press_id = egui::Id::unique(("pho-docs-canvas-outside-press", &document.session_id));
     let mut outside_press = ui.ctx().data(|data| data.get_temp::<[bool; 5]>(outside_press_id)).unwrap_or_default();
     let tab_popup_owned = ui.ctx().data(|d| d.get_temp::<bool>(compact_tab_input_id(document))).unwrap_or(false);
-    let shortcut = if status.blocks_shortcuts() || tab_popup_owned {
+    let shortcut = if status.blocks_shortcuts() || tab_popup_owned || insert_table_input_owned(document, ui.ctx()) {
         None
     } else {
         ui.input_mut(|input| {
@@ -11866,7 +12135,7 @@ mod tests {
         assert_eq!(script.matches(marker).count(), 1);
         // Instrument just the local synthetic fixture; never capture real document data.
         let replacement = format!(
-            "{marker}    with open({:?}, 'a', encoding='utf-8') as trace:\n        print(message.get('type', ''), message.get('command', ''), sep='|', file=trace)\n",
+            "{marker}    with open({:?}, 'a', encoding='utf-8') as trace:\n        print(message.get('type', ''), message.get('command', ''), sep='|', file=trace)\n        if message.get('command') == '.uno:InsertTable': print('table-args|', message.get('args', ''), sep='', file=trace)\n",
             trace.to_string_lossy()
         );
         fs::write(&bridge, script.replace(marker, &replacement)).unwrap_or_else(|e| panic!("{e}"));
@@ -12404,6 +12673,225 @@ mod tests {
         assert_eq!(doc.active_tab, RibbonTab::References);
         assert_eq!(dux1b_trace_counts(&trace), before, "top tab menu leaked raw editor input");
         assert!(!doc.is_dirty());
+    }
+
+    #[test]
+    fn insert_ribbon_registry_and_large_roles_match_supported_tools() {
+        let commands: Vec<_> = ribbon_groups(RibbonTab::Insert).flat_map(|group| group.commands.iter().copied()).collect();
+        assert_eq!(
+            commands,
+            vec![
+                CommandId::InsertCoverPage,
+                CommandId::InsertBlankPage,
+                CommandId::InsertPagebreak,
+                CommandId::InsertTable,
+                CommandId::InsertPicture,
+                CommandId::InsertLink
+            ]
+        );
+        let dir = TestDir::new("insert-role-geometry");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("insert.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        doc.active_tab = RibbonTab::Insert;
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for (theme_name, scale) in [("white", 1.0), ("black", 1.25)] {
+                let ctx = dux1a_context();
+                theme::apply_preference(&ctx, Some(theme_name), false);
+                ctx.set_pixels_per_point(scale);
+                let mut time = 0.;
+                for width in [640., 1100., 1920.] {
+                    let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                    let mut bounds = Vec::new();
+                    for (label, disabled) in
+                        [("Cover Page", true), ("Blank Page", true), ("Page Break", false), ("Table", false), ("Picture", false), ("Link", true)]
+                    {
+                        let (node_id, rect) = dux1b_named_node(&tree, label).unwrap_or_else(|| panic!("{label}/{lang}/{width}"));
+                        let node = &tree.nodes.iter().find(|(id, _)| *id == node_id).unwrap_or_else(|| panic!("node")).1;
+                        assert_eq!(node.is_disabled(), disabled, "{label}");
+                        assert!(
+                            rect.width() >= 32.
+                                && rect.height() >= 58.
+                                && rect.bottom() <= theme::size::TOP_BAR + theme::size::TAB_BAR + theme::size::RIBBON - 2.0,
+                            "{label} {rect:?}"
+                        );
+                        bounds.push(rect);
+                    }
+                    assert!(bounds.windows(2).all(|pair| pair[0].right() <= pair[1].left() && (pair[0].top() - pair[1].top()).abs() < 1.0));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn insert_table_grid_actual_keyboard_pointer_at_dialog_and_dismissal() {
+        let dir = TestDir::new("insert-grid");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("insert.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        doc.active_tab = RibbonTab::Insert;
+        let args = || {
+            fs::read_to_string(&trace)
+                .unwrap_or_else(|e| panic!("{e}"))
+                .lines()
+                .filter_map(|line| line.strip_prefix("table-args|"))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let before = dux1b_trace_counts(&trace);
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        let release = |key| egui::Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers: egui::Modifiers::NONE };
+        let press = |key| dux1a_key(key, egui::Modifiers::NONE);
+        let click =
+            |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let open = |ctx: &egui::Context, doc: &mut DocumentWindow, width: f32, time: &mut f64| {
+            let tree = dux1b_settled_tree(ctx, doc, &menu, width, time);
+            let (table, _) = dux1b_named_node(&tree, "Table").unwrap_or_else(|| panic!("Table"));
+            let _ = dux1b_frame(ctx, doc, &menu, width, time, vec![dux1a_at(table, egui::accesskit::Action::Click)]);
+            let tree = dux1b_settled_tree(ctx, doc, &menu, width, time);
+            assert!(insert_table_popup_open(doc, ctx), "table popup at {width}");
+            tree
+        };
+        let cell = |tree: &egui::accesskit::TreeUpdate, columns: u32, rows: u32| {
+            let label = table_dimension_label(columns, rows);
+            let (id, node) = tree
+                .nodes
+                .iter()
+                .find(|(_, node)| node.label() == Some(&label) && node.supports_action(egui::accesskit::Action::Click))
+                .unwrap_or_else(|| panic!("{label}"));
+            let b = node.bounds().unwrap_or_else(|| panic!("cell bounds"));
+            (*id, egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)))
+        };
+        let mut expected = Vec::new();
+        let breaks = || fs::read_to_string(&trace).unwrap_or_default().lines().filter(|line| *line == "command|.uno:InsertPagebreak").count();
+        let mut expected_breaks = 0;
+        for width in [1920., 640.] {
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let (table, _) = dux1b_named_node(&tree, "Table").unwrap_or_else(|| panic!("Table"));
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(table, egui::accesskit::Action::Focus)]);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![press(egui::Key::Space), egui::Event::Text(" ".to_owned())]);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![release(egui::Key::Space)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert!(insert_table_popup_open(doc, &ctx), "keyboard opens Table");
+            let first = cell(&tree, 1, 1);
+            assert_eq!(tree.focus, first.0, "keyboard opens to first dimension");
+            let mut cells = Vec::new();
+            for rows in 1..=TABLE_GRID_ROWS {
+                for columns in 1..=TABLE_GRID_COLUMNS {
+                    let (_, rect) = cell(&tree, columns, rows);
+                    assert_eq!((rect.width(), rect.height()), (TABLE_GRID_CELL, TABLE_GRID_CELL));
+                    let height = if width == 640. { 480. } else { 1032. };
+                    assert!(rect.left() >= 0. && rect.right() <= width && rect.top() >= 0. && rect.bottom() <= height);
+                    assert!(ctx.interactive_rects_last_pass().iter().any(|hit| hit.expand(1.).contains_rect(rect)), "grid hit clipped {rect:?}");
+                    cells.push(rect);
+                }
+            }
+            assert_eq!(cells.len(), 80);
+            assert!(cells.iter().enumerate().all(|(i, rect)| cells.iter().skip(i + 1).all(|other| !rect.intersect(*other).is_positive())));
+            let hover_pos = cell(&tree, 5, 4).1.center();
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(hover_pos)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert!(tree.nodes.iter().any(|(_, node)| node.value() == Some(&table_preview_label(5, 4))), "pointer preview");
+            for key in [egui::Key::ArrowRight, egui::Key::ArrowRight, egui::Key::ArrowDown] {
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![press(key)]);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![release(key)]);
+            }
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(tree.focus, cell(&tree, 3, 2).0, "focus 3×2");
+            assert!(
+                tree.nodes.iter().any(|(_, node)| node.value() == Some(&table_preview_label(3, 2))),
+                "stationary pointer must not override keyboard preview"
+            );
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![press(egui::Key::Enter)]);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![release(egui::Key::Enter)]);
+            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            expected.push(crate::document::table_args(3, 2));
+            assert_eq!(args(), expected);
+            assert!(!insert_table_popup_open(doc, &ctx));
+            let tree = open(&ctx, doc, width, &mut time);
+            let (_, rect) = cell(&tree, 5, 4);
+            let pos = rect.center();
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(pos), click(pos, true)]);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![click(pos, false)]);
+            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            expected.push(crate::document::table_args(5, 4));
+            assert_eq!(args(), expected, "pointer 5×4");
+            let tree = open(&ctx, doc, width, &mut time);
+            let at = cell(&tree, 2, 3).0;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(at, egui::accesskit::Action::Click)]);
+            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            expected.push(crate::document::table_args(2, 3));
+            assert_eq!(args(), expected, "AT 2×3");
+            let tree = open(&ctx, doc, width, &mut time);
+            let stale = cell(&tree, 10, 8).0;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![press(egui::Key::Escape), dux1a_at(stale, egui::accesskit::Action::Click)]);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![release(egui::Key::Escape)]);
+            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(args(), expected);
+            assert!(!insert_table_popup_open(doc, &ctx));
+            let tree = open(&ctx, doc, width, &mut time);
+            let current = cell(&tree, 10, 8).0;
+            assert_ne!(stale, current, "reopened grid must not recycle menu cell IDs");
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(stale, egui::accesskit::Action::Click)]);
+            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(args(), expected);
+            // Outside a grid click is consumed and can't edit the canvas.
+            let pos = egui::pos2(width / 2., 370.);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(pos), click(pos, true)]);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![click(pos, false)]);
+            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert!(!insert_table_popup_open(doc, &ctx));
+            assert_eq!(args(), expected);
+            let tree = open(&ctx, doc, width, &mut time);
+            // Clicking Page Break to dismiss does not insert a break underneath.
+            let (_, break_rect) = dux1b_named_node(&tree, "Page Break").unwrap_or_else(|| panic!("Page Break"));
+            let pos = break_rect.center();
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(pos), click(pos, true)]);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![click(pos, false)]);
+            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert!(!insert_table_popup_open(doc, &ctx));
+            assert_eq!(breaks(), expected_breaks, "click-away must not dispatch Page Break");
+            let tree = open(&ctx, doc, width, &mut time);
+            let (dialog, _) = dux1b_named_node(&tree, "Insert Table…").unwrap_or_else(|| panic!("advanced table dialog"));
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![press(egui::Key::Tab)]);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![release(egui::Key::Tab)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(tree.focus, dialog, "Tab jumps from matrix to advanced dialog, not through 80 cells");
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![press(egui::Key::Enter)]);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![release(egui::Key::Enter)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert!(matches!(&doc.insert_panel,Some(InsertPanel::Table{rows,columns}) if rows=="2" && columns=="3"));
+            assert!(!insert_table_popup_open(doc, &ctx));
+            let (cancel, _) = dux1b_named_node(&tree, "Cancel").unwrap_or_else(|| panic!("Cancel"));
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(cancel, egui::accesskit::Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert!(doc.insert_panel.is_none());
+            let (picture, _) = dux1b_named_node(&tree, "Picture").unwrap_or_else(|| panic!("Picture"));
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(picture, egui::accesskit::Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert!(matches!(&doc.insert_panel,Some(InsertPanel::Picture{path}) if path.is_empty()));
+            let (cancel, _) = dux1b_named_node(&tree, "Cancel").unwrap_or_else(|| panic!("Cancel"));
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(cancel, egui::accesskit::Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert!(doc.insert_panel.is_none());
+            let (page_break, _) = dux1b_named_node(&tree, "Page Break").unwrap_or_else(|| panic!("fresh Page Break"));
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(page_break, egui::accesskit::Action::Click)]);
+            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            expected_breaks += 1;
+            assert_eq!(breaks(), expected_breaks, "fresh Page Break still dispatches");
+        }
+        assert_eq!(args(), expected);
+        assert_eq!(dux1b_trace_counts(&trace), before, "table interactions leaked raw canvas input");
+        assert!(doc.is_dirty(), "actual quick table insertion edits the session");
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
     }
 
     #[test]

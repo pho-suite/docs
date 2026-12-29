@@ -596,7 +596,7 @@ pub(crate) const RIBBON_GROUPS: &[RibbonGroup] = &[
     RibbonGroup {
         tab: RibbonTab::Insert,
         label: "Pages",
-        commands: &[CommandId::InsertPagebreak, CommandId::InsertCoverPage, CommandId::InsertBlankPage],
+        commands: &[CommandId::InsertCoverPage, CommandId::InsertBlankPage, CommandId::InsertPagebreak],
     },
     RibbonGroup { tab: RibbonTab::Insert, label: "Tables", commands: &[CommandId::InsertTable] },
     RibbonGroup { tab: RibbonTab::Insert, label: "Illustrations", commands: &[CommandId::InsertPicture] },

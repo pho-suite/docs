@@ -187,6 +187,10 @@
 	Hyperlink insertion is disabled: pinned LibreOfficeKit exposes only an interactive dialog, with no non-interactive insert schema.	Chèn siêu liên kết bị tắt: LibreOfficeKit ghim chỉ có hộp thoại tương tác, không có schema chèn phi tương tác.
 	Insert Picture	Chèn ảnh
 	Insert Table	Chèn bảng
+	Insert Table…	Chèn bảng…
+	{columns} × {rows} Table	Bảng {columns} × {rows}
+	Insert table: {columns} columns, {rows} rows	Chèn bảng: {columns} cột, {rows} hàng
+	Pictures	Ảnh
 	Landscape orientation applied	Đã áp dụng hướng ngang
 	Local image path (PNG/JPEG/GIF/BMP, absolute, <=10 MiB)	Đường dẫn ảnh local (PNG/JPEG/GIF/BMP, tuyệt đối, <=10 MiB)
 	Page margins are disabled: pinned LibreOfficeKit exposes margin controls only through an interactive dialog.	Lề trang bị tắt: LibreOfficeKit ghim chỉ có điều khiển lề qua hộp thoại tương tác.
