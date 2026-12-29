@@ -612,6 +612,7 @@ pub(crate) const RIBBON_GROUPS: &[RibbonGroup] = &[
             CommandId::PageSizeLetter,
             CommandId::PageSizeA5,
             CommandId::PageSizeLegal,
+            CommandId::InsertPagebreak,
         ],
     },
     RibbonGroup { tab: RibbonTab::References, label: "References", commands: &[CommandId::InsertToc, CommandId::InsertFootnote] },

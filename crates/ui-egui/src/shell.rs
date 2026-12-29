@@ -10,7 +10,7 @@ use pho_docs_engine::{EngineConfig, EngineError};
 use pho_docs_protocol::{KeyEventKind, MouseEventKind};
 use pho_theme::ControlSize;
 use pho_ui::buttons::{Arrangement, Button, IconButton};
-use pho_ui::contract::{Bind, Pad, Props as _, Show as _, ShowContainer as _};
+use pho_ui::contract::{Bind, Pad, PopupKind, Props as _, Show as _, ShowContainer as _};
 use pho_ui::dialog::{Alert, Dialog};
 use pho_ui::display::Icon;
 use pho_ui::shell::embed::CloseDecision;
@@ -1169,6 +1169,7 @@ fn apply_capture_state(document: &mut DocumentWindow, state: &str) {
         "replace" => document.open_find(true),
         "font" => document.font_dialog = true,
         "paragraph" => document.paragraph_dialog = true,
+        "layout" => document.active_tab = RibbonTab::Layout,
         _ => {}
     }
 }
@@ -2803,7 +2804,12 @@ fn show_document_with_root_paste(
     let mut wide_clipboard = WideClipboardInputFrame::begin(document, ui, &status_input.events);
     let owned_popup = adaptive_ribbon_popup_open(document, ui.ctx());
     let pager_had_focus = ui.ctx().data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).is_some_and(|page| {
-        page.nav.into_iter().flatten().chain(page.group_focus).any(|id| ui.memory(|memory| memory.has_focus(id) || memory.had_focus_last_frame(id)))
+        page.nav
+            .into_iter()
+            .flatten()
+            .chain(page.group_focus)
+            .chain(page.combos.into_iter().filter(|_| page.tab == RibbonTab::Layout))
+            .any(|id| ui.memory(|memory| memory.has_focus(id) || memory.had_focus_last_frame(id)))
     });
     let navigation_key = |key: egui::Key| matches!(key, egui::Key::Enter | egui::Key::Space | egui::Key::Tab | egui::Key::Escape);
     let navigation_key_event =
@@ -6850,6 +6856,93 @@ fn render_observed_font_group(
     })
 }
 
+// The registry remains the source of availability and dispatch for every
+// Layout command. The ribbon consolidates the native page sizes and orientations
+// into their own labelled, accessible drop-downs rather than seven tiny glyphs.
+const LAYOUT_MARGIN_COMMANDS: &[CommandId] = &[CommandId::PageMargins];
+const LAYOUT_ORIENTATION_COMMANDS: &[CommandId] = &[CommandId::OrientationPortrait, CommandId::OrientationLandscape];
+const LAYOUT_SIZE_COMMANDS: &[CommandId] = &[CommandId::PageSizeLetter, CommandId::PageSizeLegal, CommandId::PageSizeA4, CommandId::PageSizeA5];
+const LAYOUT_BREAK_COMMANDS: &[CommandId] = &[CommandId::InsertPagebreak];
+
+fn layout_choice_selected(document: &DocumentWindow, command: CommandId) -> bool {
+    match toolbar_action_for_command(command) {
+        Some(ToolbarAction::Orientation(value)) => document.page_orientation == value,
+        Some(ToolbarAction::PageSize(value)) => document.page_size == Some(value),
+        _ => false,
+    }
+}
+
+fn render_layout_menu(
+    document: &DocumentWindow,
+    ui: &mut Ui,
+    label: &'static str,
+    icon: UiIcon,
+    commands: &[CommandId],
+    action: &mut Option<ToolbarAction>,
+) {
+    let state = CommandState::for_document(document);
+    let enabled = commands.iter().any(|id| matches!(command_availability(*id, state), Availability::Enabled));
+    let menu_memory_id = ui.scope_id().with(("layout-popup", label));
+    let previous_id = ui.ctx().data(|d| d.get_temp::<egui::Id>(menu_memory_id));
+    let expanded = previous_id.is_some_and(|id| egui::ComboBox::is_open(ui.ctx(), id));
+    let shown = ui.add_enabled_ui(enabled, |ui| {
+        Button::new(i18n::t(label))
+            .icon(icons::spec(icon))
+            .trailing_icon(icons::spec(UiIcon::ChevronDown))
+            .variant(Variant::GHOST)
+            .size(ControlSize::Md)
+            .arrangement(Arrangement::Stacked)
+            .popup(PopupKind::Menu)
+            .expanded(expanded)
+            .show(ui)
+    });
+    let activated = shown.inner.clicked();
+    let response = shown.inner.response;
+    remember_ribbon_combo(document, ui.ctx(), response.id);
+    ui.ctx().data_mut(|d| d.insert_temp(menu_memory_id, response.id));
+    if !enabled {
+        egui::Popup::close_id(ui.ctx(), response.id.with("popup"));
+        if let Some(command) = commands.first() {
+            let _ = office::disabled_tip(shown.response, &command_tooltip(*command, state));
+        }
+        return;
+    }
+    let mut picked = false;
+    egui::Popup::menu(&response).open_memory(activated.then_some(egui::SetOpenCommand::Toggle)).width(150.0).show(|ui| {
+        for command in commands {
+            let available = matches!(command_availability(*command, state), Availability::Enabled);
+            let selected = layout_choice_selected(document, *command);
+            let item = ui.add_enabled_ui(available, |ui| ui.selectable_label(selected, i18n::t(command_spec(*command).label)));
+            if item.inner.clicked() && available {
+                *action = toolbar_action_for_command(*command);
+                picked = true;
+                ui.close();
+            }
+            let _ = office::tip(item.response, available, &command_tooltip(*command, state));
+        }
+    });
+    if picked {
+        egui::Popup::close_id(ui.ctx(), response.id.with("popup"));
+    }
+}
+
+fn render_page_setup(document: &DocumentWindow, ui: &mut Ui, action: &mut Option<ToolbarAction>) {
+    let tokens = theme::tokens(ui);
+    office::ribbon_group(ui, tokens, i18n::t("Page Setup"), |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
+            // The disabled Margins affordance has the same labelled dropdown
+            // treatment, with its existing truthful backend reason.
+            render_layout_menu(document, ui, "Margins", UiIcon::PageMargins, LAYOUT_MARGIN_COMMANDS, action);
+            // The menu's pictogram is stable across document state. A portrait
+            // page learned from document extent is selected in the menu itself.
+            render_layout_menu(document, ui, "Orientation", UiIcon::Portrait, LAYOUT_ORIENTATION_COMMANDS, action);
+            render_layout_menu(document, ui, "Size", UiIcon::PageSize, LAYOUT_SIZE_COMMANDS, action);
+            render_layout_menu(document, ui, "Breaks", UiIcon::PageBreak, LAYOUT_BREAK_COMMANDS, action);
+        });
+    });
+}
+
 fn render_ribbon_group(
     document: &DocumentWindow,
     ui: &mut Ui,
@@ -6858,6 +6951,10 @@ fn render_ribbon_group(
     observe_paragraph: Option<&mut Option<WideParagraphSurface>>,
     balanced_scope: Option<egui::Id>,
 ) {
+    if group.tab == RibbonTab::Layout && group.label == "Page Setup" {
+        render_page_setup(document, ui, action);
+        return;
+    }
     if group.tab == RibbonTab::Home && group.label == "Clipboard" {
         render_clipboard_group(document, ui, group, action);
         return;
@@ -7275,8 +7372,9 @@ fn dismiss_ribbon_combos(ctx: &egui::Context, ids: &[egui::Id]) -> bool {
 }
 
 fn adaptive_ribbon_popup_open(document: &DocumentWindow, ctx: &egui::Context) -> bool {
-    ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document)))
-        .is_some_and(|page| page.visible && page.adaptive && page.combos.iter().any(|id| egui::ComboBox::is_open(ctx, *id)))
+    ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).is_some_and(|page| {
+        page.visible && (page.adaptive || page.tab == RibbonTab::Layout) && page.combos.iter().any(|id| egui::ComboBox::is_open(ctx, *id))
+    })
 }
 
 fn retire_ribbon_page(document: &mut DocumentWindow, ctx: &egui::Context) {
@@ -7359,7 +7457,7 @@ fn render_ribbon(
             let old_nav_focus = previous
                 .as_ref()
                 .and_then(|p| p.nav.iter().position(|id| id.is_some_and(|id| ui.memory(|m| m.has_focus(id) || m.had_focus_last_frame(id)))));
-            let popup_dismissal = previous.as_ref().filter(|p| p.adaptive).is_some_and(|p| {
+            let popup_dismissal = previous.as_ref().filter(|p| p.adaptive || p.tab == RibbonTab::Layout).is_some_and(|p| {
                 p.combos.iter().any(|id| {
                     if !egui::ComboBox::is_open(ui.ctx(), *id) {
                         return false;
@@ -7589,7 +7687,7 @@ fn render_ribbon(
                 chosen = ribbon_display_menu(ui, tokens, display);
             });
             let combos = ui.ctx().data(|data| data.get_temp::<Vec<egui::Id>>(ribbon_combo_id(document))).unwrap_or_default();
-            if adaptive && combos.iter().any(|id| egui::ComboBox::is_open(ui.ctx(), *id)) {
+            if (adaptive || tab == RibbonTab::Layout) && combos.iter().any(|id| egui::ComboBox::is_open(ui.ctx(), *id)) {
                 document.ribbon_navigation_input = true;
                 document.ribbon_pointer_input = true;
                 document.ribbon_pointer_capture = ui.input(|input| input.pointer.any_down());
@@ -7609,7 +7707,7 @@ fn render_ribbon(
             } else if !changed && ribbon_action.is_some() {
                 // Egui's native CloseOnClick only sees pointer clicks. An accessibility/keyboard
                 // choice must retire the exact compact ribbon picker before dispatch as well.
-                if adaptive {
+                if adaptive || tab == RibbonTab::Layout {
                     document.ribbon_navigation_input |= dismiss_ribbon_combos(ui.ctx(), &combos);
                 }
                 wide_paragraph.accepted_launcher &= ribbon_action == Some(ToolbarAction::OpenParagraphDialog);
@@ -11474,6 +11572,164 @@ mod tests {
         let after = dux1b_trace_counts(&trace);
         assert!(after[2] > before[2] && after[3] > before[3], "fresh canvas pointer/text positive control");
         assert_eq!(after[4], before[4]);
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+    }
+
+    #[test]
+    fn page_setup_registry_commands_have_truthful_menu_selection() {
+        let groups: Vec<_> = ribbon_groups(RibbonTab::Layout).flat_map(|group| group.commands.iter().copied()).collect();
+        let presented: Vec<_> = LAYOUT_MARGIN_COMMANDS
+            .iter()
+            .copied()
+            .chain(LAYOUT_ORIENTATION_COMMANDS.iter().copied())
+            .chain(LAYOUT_SIZE_COMMANDS.iter().copied())
+            .chain(LAYOUT_BREAK_COMMANDS.iter().copied())
+            .collect();
+        assert_eq!(presented.len(), groups.len());
+        assert!(groups.iter().all(|id| presented.contains(id)), "Layout renderer dropped a registry command");
+        let dir = TestDir::new("layout-labels");
+        let mut workspace = Workspace::new(None, Some(dir.config()));
+        let path = dir.user_doc("layout.odt", source_bytes());
+        let id = workspace.open_path(&path).unwrap_or_else(|error| panic!("open: {error}"));
+        let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        document.page_size = None;
+        assert!(!LAYOUT_SIZE_COMMANDS.iter().any(|id| layout_choice_selected(document, *id)), "no fabricated initial paper size");
+        document.page_size = Some(PageSize::Letter);
+        document.page_orientation = PageOrientation::Landscape;
+        assert!(layout_choice_selected(document, CommandId::PageSizeLetter));
+        assert!(layout_choice_selected(document, CommandId::OrientationLandscape));
+        assert!(!layout_choice_selected(document, CommandId::InsertPagebreak));
+    }
+
+    #[test]
+    fn page_setup_actual_menus_dispatch_and_dismiss_without_canvas_input() {
+        let dir = TestDir::new("layout-menus");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("ribbon.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.0;
+        doc.active_tab = RibbonTab::Layout;
+        for (width, orientation, size, orientation_label, size_label, accesskit) in [
+            (1920.0, PageOrientation::Landscape, PageSize::Letter, "Landscape", "Letter", true),
+            (640.0, PageOrientation::Portrait, PageSize::A4, "Portrait", "A4", false),
+            (640.0, PageOrientation::Landscape, PageSize::Legal, "Landscape", "Legal", true),
+        ] {
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let (margins, _) = dux1b_named_node(&tree, "Margins").unwrap_or_else(|| panic!("Margins"));
+            assert!(tree.nodes.iter().find(|(id, _)| *id == margins).unwrap_or_else(|| panic!("Margins node")).1.is_disabled());
+            let before = dux1b_trace_counts(&trace);
+            for (label, option) in [("Orientation", orientation_label), ("Size", size_label)] {
+                let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                let (button, _) = dux1b_named_node(&tree, label).unwrap_or_else(|| panic!("{label}"));
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(button, egui::accesskit::Action::Click)]);
+                let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                let (target, option_node) = tree
+                    .nodes
+                    .iter()
+                    .find(|(_, node)| node.label() == Some(option) && node.bounds().is_some() && node.supports_action(egui::accesskit::Action::Click))
+                    .unwrap_or_else(|| {
+                        panic!("popup choice {option}; nodes: {:?}", tree.nodes.iter().filter_map(|(_, n)| n.label()).collect::<Vec<_>>())
+                    });
+                assert!(!option_node.is_disabled(), "disabled {option}");
+                if accesskit {
+                    let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(*target, egui::accesskit::Action::Click)]);
+                } else {
+                    let b = option_node.bounds().unwrap_or_else(|| panic!("bounds for {option}"));
+                    let pos = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+                    let click =
+                        |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+                    let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(pos), click(true)]);
+                    let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![click(false)]);
+                }
+                let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                assert!(
+                    !ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(doc)))
+                        .unwrap_or_else(|| panic!("page"))
+                        .combos
+                        .iter()
+                        .any(|id| egui::ComboBox::is_open(&ctx, *id)),
+                    "{label} / {option} at {width} remains open; orientation {:?}, size {:?}",
+                    doc.page_orientation,
+                    doc.page_size
+                );
+            }
+            assert_eq!(doc.page_orientation, orientation);
+            assert_eq!(doc.page_size, Some(size));
+            let after = dux1b_trace_counts(&trace);
+            // Each existing page-format action collapses the fake bridge's selection
+            // with one documented key down/up pair. No extra pointer/text or key
+            // events may enter the document from the popup itself.
+            assert_eq!(after[1] - before[1], 4);
+            assert_eq!(after[2..4], before[2..4], "page setup activation leaked raw document input");
+
+            // Clicking outside an open menu on the actual canvas dismisses it
+            // and must not turn the dismissal click/release into a document edit.
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let (size_button, _) = dux1b_named_node(&tree, "Size").unwrap_or_else(|| panic!("Size"));
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(size_button, egui::accesskit::Action::Click)]);
+            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let pos = egui::pos2(width / 2.0, 370.0);
+            let click = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(pos), click(true)]);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![click(false)]);
+            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(doc.page_size, Some(size));
+            assert_eq!(dux1b_trace_counts(&trace), after, "click-away leaked document input");
+            // Escape must dismiss without reading the page as raw keyboard input.
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let (orientation_button, _) = dux1b_named_node(&tree, "Orientation").unwrap_or_else(|| panic!("Orientation"));
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(orientation_button, egui::accesskit::Action::Click)]);
+            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_key(egui::Key::Escape, egui::Modifiers::NONE)]);
+            let _ = dux1b_frame(
+                &ctx,
+                doc,
+                &menu,
+                width,
+                &mut time,
+                vec![egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: false,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(doc.page_orientation, orientation);
+            assert_eq!(dux1b_trace_counts(&trace), after, "Escape leaked document input");
+        }
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1920.0, &mut time);
+        let before_break = dux1b_trace_counts(&trace);
+        let (breaks, rect) = dux1b_named_node(&tree, "Breaks").unwrap_or_else(|| panic!("Breaks"));
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920.0, &mut time, vec![dux1a_at(breaks, egui::accesskit::Action::Focus)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920.0, &mut time, vec![dux1a_key(egui::Key::Enter, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(
+            &ctx,
+            doc,
+            &menu,
+            1920.0,
+            &mut time,
+            vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: false, repeat: false, modifiers: egui::Modifiers::NONE }],
+        );
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1920.0, &mut time);
+        let option = tree
+            .nodes
+            .iter()
+            .find_map(|(id, node)| {
+                let b = node.bounds()?;
+                (node.label() == Some("Page Break") && b.y0 >= rect.bottom() as f64 - 2.0).then_some(*id)
+            })
+            .unwrap_or_else(|| panic!("keyboard opened Breaks"));
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920.0, &mut time, vec![dux1a_at(option, egui::accesskit::Action::Click)]);
+        let log = fs::read_to_string(trace).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(log.lines().filter(|l| *l == "command|.uno:InsertPagebreak").count(), 1);
+        assert_eq!(log.lines().filter(|l| l.starts_with("key|")).count(), before_break[1], "keyboard menu activation leaked into canvas");
         assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
     }
 
