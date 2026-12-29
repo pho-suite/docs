@@ -59,6 +59,90 @@ fn source_bytes() -> &'static [u8] {
 }
 
 #[test]
+fn worker_serializes_ipc_and_bounds_unread_and_abandoned_paints() {
+    use pho_docs_engine::{PaintRequest, SessionWorker, WorkerError};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    let dir = TestDir::new("session-worker");
+    let session =
+        Session::open(dir.config(), "sess-worker", &dir.user_doc("worker.odt", source_bytes())).unwrap_or_else(|error| panic!("open: {error}"));
+    let session_dir = session.session_dir().to_path_buf();
+    let worker = SessionWorker::start(session).unwrap_or_else(|error| panic!("worker: {error}"));
+    let request = PaintRequest { generation: 42, width: 8, height: 8, x_twips: 0, y_twips: 0 };
+    let (entered, entered_rx) = mpsc::channel();
+    let (release, release_rx) = mpsc::channel();
+    let mut gate = worker
+        .try_submit(move |_| {
+            let _ = entered.send(());
+            release_rx.recv_timeout(Duration::from_secs(3)).is_ok()
+        })
+        .unwrap_or_else(|error| panic!("gate: {error}"));
+    entered_rx.recv_timeout(Duration::from_secs(2)).unwrap_or_else(|error| panic!("enter: {error}"));
+    let mut paint = worker.try_paint(request).unwrap_or_else(|error| panic!("paint: {error}"));
+    assert_eq!(paint.request, request);
+    assert!(matches!(paint.try_take(), Ok(None)), "polling must not wait for the blocked owner");
+    assert_eq!(worker.try_paint(request).err(), Some(WorkerError::Busy));
+    assert_eq!(worker.try_submit(|_| ()).err(), Some(WorkerError::Busy));
+    release.send(()).unwrap_or_else(|error| panic!("release: {error}"));
+
+    let until = Instant::now() + Duration::from_secs(3);
+    loop {
+        if let Some(true) = gate.try_take().unwrap_or_else(|error| panic!("gate reply: {error}")) {
+            break;
+        }
+        assert!(Instant::now() < until, "gate never completed");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    // The lease remains busy until the caller consumes the reply, even after paint finishes.
+    assert_eq!(worker.try_paint(request).err(), Some(WorkerError::Busy));
+    let reply = loop {
+        if let Some(reply) = paint.try_take().unwrap_or_else(|error| panic!("paint poll: {error}")) {
+            break reply;
+        }
+        assert!(Instant::now() < until, "paint never completed");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    .unwrap_or_else(|error| panic!("paint reply: {error}"));
+    assert_eq!(reply.tile.map(|tile| tile.pixels.len()), Some(256));
+    assert!(matches!(paint.try_take(), Err(WorkerError::Completed)));
+
+    let (entered, entered_rx) = mpsc::channel();
+    let (release, release_rx) = mpsc::channel();
+    let _gate = worker
+        .try_submit(move |_| {
+            let _ = entered.send(());
+            let _ = release_rx.recv_timeout(Duration::from_secs(3));
+        })
+        .unwrap_or_else(|error| panic!("second gate: {error}"));
+    entered_rx.recv_timeout(Duration::from_secs(2)).unwrap_or_else(|error| panic!("enter second: {error}"));
+    let abandoned = worker.try_paint(request).unwrap_or_else(|error| panic!("abandoned: {error}"));
+    drop(abandoned);
+    assert_eq!(worker.try_paint(request).err(), Some(WorkerError::Busy), "abandoned work still owns its lease");
+    release.send(()).unwrap_or_else(|error| panic!("release second: {error}"));
+
+    let until = Instant::now() + Duration::from_secs(3);
+    let mut next = loop {
+        match worker.try_paint(PaintRequest { generation: 43, ..request }) {
+            Ok(ticket) => break ticket,
+            Err(WorkerError::Busy) if Instant::now() < until => std::thread::sleep(Duration::from_millis(2)),
+            Err(error) => panic!("next paint: {error}"),
+        }
+    };
+    assert_eq!(next.request.generation, 43);
+    loop {
+        if let Some(reply) = next.try_take().unwrap_or_else(|error| panic!("next poll: {error}")) {
+            assert!(reply.is_ok());
+            break;
+        }
+        assert!(Instant::now() < until, "second paint never completed");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    drop(worker);
+    assert!(!session_dir.exists(), "worker shutdown must clean session state");
+}
+
+#[test]
 fn open_save_save_as_export_pdf_and_tile_relay() {
     let dir = TestDir::new("lifecycle");
     let config = dir.config();

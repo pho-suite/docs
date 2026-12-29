@@ -103,6 +103,13 @@ liệu); `.uno:Paste` vẫn bị cấm — không chuyển thẳng clipboard OS 
 giàu định dạng đã lọc (bỏ tham chiếu ngoài/`file://`, trần kích thước/ảnh) để sau khi có backend
 clipboard R3 được duyệt.
 
+**Nền tảng session bất đồng bộ (chỉ engine).** `SessionWorker` sở hữu một `Session` đã mở trên
+một luồng riêng. API gửi job không chờ có một slot đợi, và lease render chỉ cho phép một tile
+đang đợi/đang chạy/chưa đọc kết quả trong mỗi session, kể cả khi caller bỏ ticket. IPC vẫn tuần tự
+và yêu cầu tile mang generation do caller quản lý. Hủy worker đợi các job đã nhận rồi đóng session;
+UI không được join worker trên đường xử lý nhạy độ trễ. Bước tích hợp tiếp theo cần giữ thứ tự
+callback/lệnh, loại tile generation cũ và poll kết quả giữa các frame. UI hiện vẫn gọi IPC đồng bộ.
+
 ### 3.3. Lưu và khôi phục
 `pho-docs-core` chỉ xuất tài liệu vào thư mục session riêng
 `<state>/pho-docs/session/<id>/` (0700) hoặc stream qua IPC — **không ghi vào thư mục người

@@ -107,6 +107,14 @@ HTML/RTF markup enters the document); `.uno:Paste` remains disallowed — the ra
 never forwarded directly to `.uno:Paste`. A sanitized rich clipboard path (strip external
 refs/`file://`, size/image caps) is deferred until an R3 clipboard backend is approved.
 
+**Async session foundation (engine only).** `SessionWorker` owns one already-open `Session`
+on a dedicated thread. Its nonblocking submission API has one waiting slot, and the paint lease
+allows only one queued/running/unread tile response per session, including after the caller abandons
+a ticket. The IPC stream remains strictly serialized and a paint request carries caller-owned generation
+metadata. Dropping the worker drains accepted jobs and closes the session; UI close must not join it
+on a latency-critical path. The next integration must preserve callback/command order, invalidate
+stale paint generations and poll results across UI frames. The current UI still uses synchronous IPC.
+
 ### 3.3. Saving and recovery
 `pho-docs-core` exports only into the per-session directory `<state>/pho-docs/session/<id>/`
 (0700) or streams over IPC — **it never writes into the user's folder**. Rust records the baseline

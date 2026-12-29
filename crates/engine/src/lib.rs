@@ -9,6 +9,7 @@ mod handoff;
 mod hash;
 mod recovery;
 mod session;
+mod worker;
 
 pub use commands::{Command, CommandResult};
 pub use fs_safe::{Baseline, FileIdentity, baseline_for_path, open_nofollow, verify_baseline};
@@ -19,3 +20,5 @@ pub use session::{
     BridgeReply, DocumentInfo, EngineConfig, EngineError, Overwrite, Session, TileData, create_blank_document, create_template_document,
     resolve_state_root,
 };
+
+pub use worker::{PaintRequest, Pending, PendingPaint, SessionWorker, WorkerError};
