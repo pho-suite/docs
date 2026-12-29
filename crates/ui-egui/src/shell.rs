@@ -14,7 +14,7 @@ use pho_ui::contract::{Bind, Pad, Props as _, Show as _, ShowContainer as _};
 use pho_ui::dialog::{Alert, Dialog};
 use pho_ui::display::Icon;
 use pho_ui::shell::embed::CloseDecision;
-use pho_ui::style::Variant;
+use pho_ui::style::{GlyphRole, Variant};
 use pho_window::{Document, WindowId, WindowList, WindowMenu};
 
 use crate::commands::{
@@ -6422,7 +6422,11 @@ fn render_compact_command_observed(
     let active = command_active(document, id);
     let label = i18n::t(command_spec(id).label);
     let icon = icons::for_command_active(id, active);
-    let shown = ui.add_enabled_ui(enabled, |ui| IconButton::new(icons::spec(icon)).label(label).size(ControlSize::Md).selected(active).show(ui));
+    // A ribbon command is a tool, not a tiny glyph beside a caption. The
+    // tool role increases its icon only; the Md control and hit ID stay put.
+    let shown = ui.add_enabled_ui(enabled, |ui| {
+        IconButton::new(icons::spec(icon)).label(label).size(ControlSize::Md).glyphs(GlyphRole::Tool).selected(active).show(ui)
+    });
     let leaf_id = shown.inner.response.id;
     // The pointer-hover click flag is sticky across the pointer's stay. Use
     // this pass's actual button click/hold, not a previous pointer activation.
@@ -6500,6 +6504,11 @@ fn render_horizontal_command(document: &DocumentWindow, ui: &mut Ui, id: Command
 
 fn render_style_gallery(document: &DocumentWindow, ui: &mut Ui, action: &mut Option<ToolbarAction>) {
     let tokens = theme::tokens(ui);
+    // In the Word Black reference the style samples preview white paper,
+    // even though the chrome and the More Styles button are dark. Honor the
+    // explicit dark-page preference rather than assuming dark chrome means
+    // dark document content.
+    let preview = if tokens.page_recolor { tokens } else { theme::dialog_tokens() };
     let state = CommandState::for_document(document);
     let style_enabled = matches!(command_availability(CommandId::ParagraphStyle, state), Availability::Enabled);
     let no_spacing_reason = i18n::t("The No Spacing paragraph style is not available in the pinned LibreOfficeKit style set.");
@@ -6531,22 +6540,22 @@ fn render_style_gallery(document: &DocumentWindow, ui: &mut Ui, action: &mut Opt
             // distinct heading/title typography and show an outline on the
             // actually enabled selected card, hover, press and keyboard focus.
             let fill = if !enabled {
-                tokens.frame
+                preview.frame
             } else if response.is_pointer_button_down_on() {
-                tokens.pressed
+                preview.pressed
             } else if response.hovered() {
-                tokens.hover
+                preview.hover
             } else {
-                tokens.raised
+                preview.raised
             };
             let stroke = if !enabled {
-                tokens.divider
+                preview.divider
             } else if response.has_focus() {
-                tokens.focus_ring
+                preview.focus_ring
             } else if active || response.hovered() {
-                tokens.text_secondary
+                preview.text_secondary
             } else {
-                tokens.border
+                preview.border
             };
             ui.painter().rect_filled(rect, theme::radius::SM, fill);
             ui.painter().rect_stroke(
@@ -6556,11 +6565,11 @@ fn render_style_gallery(document: &DocumentWindow, ui: &mut Ui, action: &mut Opt
                 egui::StrokeKind::Inside,
             );
             let text_color = if !enabled || style == Some(ParagraphStyle::Subtitle) {
-                tokens.text_secondary
+                preview.text_secondary
             } else if matches!(style, Some(ParagraphStyle::Heading1 | ParagraphStyle::Heading2)) {
-                tokens.accent_text
+                preview.accent_text
             } else {
-                tokens.text_primary
+                preview.text_primary
             };
             // A translated sample must never bleed into the neighbouring
             // hit target. The full style name is retained in the tooltip and
@@ -10563,6 +10572,29 @@ mod tests {
             assert_eq!(after, expected);
         }
         assert!(!document.is_dirty());
+    }
+
+    #[test]
+    fn word_styles_preview_uses_paper_preference_in_dark_chrome() {
+        let dir = TestDir::new("word-dark-style-gallery");
+        let mut workspace = Workspace::new(None, Some(dir.config()));
+        let path = dir.user_doc("styles.odt", source_bytes());
+        let id = workspace.open_path(&path).unwrap_or_else(|error| panic!("open: {error}"));
+        let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        let ctx = dux1a_context();
+        for never_change_page_color in [true, false] {
+            theme::apply_preference(&ctx, Some("black"), never_change_page_color);
+            let mut action = None;
+            let mut output = ctx.run_ui(
+                egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 160.0))), ..Default::default() },
+                |ui| render_style_gallery(document, ui, &mut action),
+            );
+            let palette =
+                if never_change_page_color { theme::dialog_tokens() } else { theme::Tokens::from_theme(theme::ThemeChoice::Black, false, true) };
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(rect) if (rect.rect.size() - egui::vec2(88.0,58.0)).length() < 0.1 && rect.fill == palette.raised)), "wrong paper preview at preference {never_change_page_color}");
+            output.textures_delta.clear();
+            assert_eq!(action, None);
+        }
     }
 
     fn dux1b_frame(
