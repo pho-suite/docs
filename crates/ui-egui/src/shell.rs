@@ -3139,6 +3139,7 @@ fn show_document_with_root_paste(
     });
     let tab_had_focus = compact_tab_had_focus(document, ui.ctx());
     let word_count_open_before = document.word_count_dialog;
+    let backstage_open_before = document.backstage.is_some();
     let owned_popup = adaptive_ribbon_popup_open(document, ui.ctx()) || tab_popup_open;
     let pager_had_focus = ui.ctx().data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).is_some_and(|page| {
         page.nav
@@ -3151,11 +3152,15 @@ fn show_document_with_root_paste(
     let navigation_key = |key: egui::Key| matches!(key, egui::Key::Enter | egui::Key::Space | egui::Key::Tab | egui::Key::Escape);
     let navigation_key_event =
         ui.input(|input| input.events.iter().any(|event| matches!(event, egui::Event::Key { key, .. } if navigation_key(*key))));
-    document.ribbon_navigation_input =
-        owned_popup || pager_had_focus || tab_had_focus || word_count_open_before || (document.ribbon_keyboard_capture && navigation_key_event);
+    document.ribbon_navigation_input = owned_popup
+        || pager_had_focus
+        || tab_had_focus
+        || word_count_open_before
+        || backstage_open_before
+        || (document.ribbon_keyboard_capture && navigation_key_event);
     document.ribbon_keyboard_capture = document.ribbon_navigation_input
         && ui.input(|input| [egui::Key::Enter, egui::Key::Space, egui::Key::Tab, egui::Key::Escape].into_iter().any(|key| input.key_down(key)));
-    document.ribbon_pointer_input = owned_popup || word_count_open_before || document.ribbon_pointer_capture;
+    document.ribbon_pointer_input = owned_popup || word_count_open_before || backstage_open_before || document.ribbon_pointer_capture;
     document.ribbon_pointer_capture = document.ribbon_pointer_input && ui.input(|input| input.pointer.any_down());
     let tokens = theme::tokens(ui);
     office::resize_zones(ui.ctx(), Some(document.viewport_id), "doc", office::has_integrated_frame(ui.ctx()));
@@ -4454,9 +4459,7 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
                 if left_inset > 0.0 {
                     ui.add_space(left_inset);
                 }
-                if icon_text_button(ui, i18n::t("Back"), UiIcon::Back, Variant::GHOST) {
-                    leave = true;
-                }
+                let _ = Icon::new(icons::spec(UiIcon::AppMark)).show(ui);
                 ui.separator();
                 ui.label(RichText::new(i18n::t("File")).strong().size(theme::font::TITLE).color(tokens.text_primary));
                 ui.add(egui::Label::new(RichText::new(&document.name).size(theme::font::LABEL).color(tokens.text_secondary)).truncate());
@@ -4482,48 +4485,98 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
                 );
             }
         });
-    if leave {
-        document.leave_backstage();
-        return None;
+    // File Back remains the same local editor return action. Escape is
+    // scoped to Backstage; open modals own their own Escape.
+    if !document_modal_open(document) {
+        let raw_escape = ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        let retained_escape = pho_ui::runtime::keys::escape_mods(ui.ctx()).is_some_and(|mods| mods.is_none())
+            && pho_ui::runtime::keys::with_window_intents(ui.ctx(), false, |intents| intents.take(pho_ui::runtime::keys::Intent::Cancel));
+        leave = raw_escape || retained_escape;
     }
-
+    let rail_page_id = egui::Id::unique(("backstage-rail-active-page", &document.session_id));
+    let page_changed = ui.ctx().data_mut(|d| {
+        let changed = d.get_temp::<BackstagePage>(rail_page_id) != Some(page);
+        d.insert_temp(rail_page_id, page);
+        changed
+    });
     egui::Panel::left(("pho-docs-backstage-nav", &document.session_id))
         .exact_size(theme::size::BACKSTAGE_NAV)
         .resizable(false)
         .show_separator_line(true)
-        .frame(egui::Frame::new().fill(tokens.chrome).inner_margin(egui::Margin::symmetric(theme::spacing::SM as i8, theme::spacing::SM as i8)))
+        .frame(egui::Frame::new().fill(tokens.chrome))
         .show(ui, |ui| {
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                let state = CommandState::for_document(document);
-                for entry in BackstagePage::ALL.into_iter().filter(|entry| *entry != BackstagePage::Options) {
-                    let availability = backstage_availability(entry, state);
-                    let enabled = matches!(availability, Availability::Enabled);
-                    let tooltip = match availability {
-                        Availability::Disabled(reason) => reason.to_owned(),
-                        Availability::Enabled => entry.label().to_owned(),
-                    };
-                    if office::rail_item(ui, tokens, entry.label(), icons::for_backstage(entry), entry == page, enabled, tooltip.as_str()) {
-                        new_page = Some(entry);
+            ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+            if office::rail_item(ui, tokens, i18n::t("Back"), UiIcon::Back, false, true, i18n::t("Back")).clicked() {
+                leave = true;
+            }
+            ui.add_space(6.0);
+            let state = CommandState::for_document(document);
+            // Back and footer stay reachable at compact heights. Only the
+            // destination list scrolls when the full 40-point rows don't fit.
+            let footer_space = 2.0 * theme::size::BACKSTAGE_ROW + 16.0 + 8.0;
+            let main_height = (ui.available_height() - footer_space).max(1.0);
+            // A persistent narrow thumb makes omitted destinations discoverable
+            // without painting a fade that can look like a disabled command.
+            let mut scroll = egui::style::ScrollStyle::solid();
+            scroll.bar_inner_margin = 2.0;
+            scroll.bar_outer_margin = 2.0;
+            scroll.foreground_color = true;
+            scroll.fade.strength = 0.0;
+            ui.spacing_mut().scroll = scroll;
+            egui::ScrollArea::vertical()
+                .id_salt(("pho-docs-backstage-rail-scroll", &document.session_id))
+                .max_height(main_height)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for entry in BackstagePage::ALL.into_iter().filter(|entry| *entry != BackstagePage::Options) {
+                        if entry == BackstagePage::Info {
+                            office::backstage_rail_separator(ui, tokens, 16.0);
+                        }
+                        let availability = backstage_availability(entry, state);
+                        let enabled = matches!(availability, Availability::Enabled);
+                        let tooltip = match availability {
+                            Availability::Disabled(reason) => reason.to_owned(),
+                            Availability::Enabled => entry.label().to_owned(),
+                        };
+                        let response =
+                            office::rail_item(ui, tokens, entry.label(), icons::for_backstage(entry), entry == page, enabled, tooltip.as_str());
+                        if page_changed
+                            && entry == page
+                            && (response.rect.top() < ui.clip_rect().top() + 2.0 || response.rect.bottom() > ui.clip_rect().bottom() - 2.0)
+                        {
+                            response.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
+                        }
+                        if response.clicked() && enabled {
+                            new_page = Some(entry);
+                        }
                     }
-                }
-                ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                    if office::rail_item(ui, tokens, i18n::t("Options"), UiIcon::Options, false, true, i18n::t("Options")) {
-                        new_page = Some(BackstagePage::Options);
-                    }
-                    let _ = office::rail_item(
-                        ui,
-                        tokens,
-                        i18n::t("Account"),
-                        UiIcon::Account,
-                        false,
-                        false,
-                        i18n::t("Local profile placeholder (no account or cloud)"),
-                    );
+                    // Keep the last outline clear of the scroll area's clip margin.
+                    ui.add_space(4.0);
                 });
-            });
+            office::backstage_rail_separator(ui, tokens, 16.0);
+            let _ = office::rail_item(
+                ui,
+                tokens,
+                i18n::t("Account"),
+                UiIcon::Account,
+                false,
+                false,
+                i18n::t("Local profile placeholder (no account or cloud)"),
+            );
+            if office::rail_item(ui, tokens, i18n::t("Options"), UiIcon::Options, false, true, i18n::t("Options")).clicked() {
+                new_page = Some(BackstagePage::Options);
+            }
+            ui.add_space(8.0);
         });
+    if leave {
+        ui.ctx().data_mut(|d| d.remove::<BackstagePage>(rail_page_id));
+        document.leave_backstage();
+        return None;
+    }
     if let Some(next) = new_page {
+        if next == BackstagePage::Options {
+            ui.ctx().data_mut(|d| d.remove::<BackstagePage>(rail_page_id));
+        }
         document.open_backstage(next);
         ui.ctx().request_repaint();
         return None;
@@ -4547,7 +4600,7 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
 
     egui::CentralPanel::default().frame(egui::Frame::new().fill(tokens.frame)).show(ui, |ui| {
         egui::ScrollArea::vertical().id_salt(("pho-docs-backstage-scroll", &document.session_id)).auto_shrink([false, false]).show(ui, |ui| {
-        egui::Frame::new().inner_margin(egui::Margin::symmetric(theme::spacing::XL as i8, 0)).show(ui, |ui| {
+        egui::Frame::new().inner_margin(egui::Margin::symmetric((theme::spacing::XL + theme::spacing::SM) as i8, 0)).show(ui, |ui| {
         ui.add_space(theme::spacing::XL);
         let heading = if page == BackstagePage::Home { i18n::t("New") } else { page.label() };
         page_heading(ui, tokens, heading);
@@ -12868,6 +12921,209 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn backstage_rail_nodes(tree: &egui::accesskit::TreeUpdate) -> Vec<(egui::accesskit::NodeId, String, egui::Rect, bool, bool)> {
+        tree.nodes
+            .iter()
+            .filter_map(|(id, node)| {
+                let label = node.label()?;
+                let b = node.bounds()?;
+                let rect = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+                (node.role() == egui::accesskit::Role::Button && rect.left() < theme::size::BACKSTAGE_NAV && rect.top() >= theme::size::TOP_BAR - 1.)
+                    .then_some((*id, label.to_owned(), rect, node.is_disabled(), node.toggled() == Some(egui::accesskit::Toggled::True)))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn backstage_rail_full_width_rows_selected_disabled_and_compact_pins() {
+        let dir = TestDir::new("backstage-rail-geometry");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("rail.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for (theme_name, scale) in [("white", 1.), ("black", 1.25)] {
+                let ctx = dux1a_context();
+                theme::apply_preference(&ctx, Some(theme_name), false);
+                ctx.set_pixels_per_point(scale);
+                let mut time = 0.;
+                doc.open_backstage(BackstagePage::Info);
+                for width in [640., 1100., 1920.] {
+                    let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                    let nodes = backstage_rail_nodes(&tree);
+                    let item = |label| {
+                        nodes.iter().find(|(_, name, ..)| name == i18n::t(label)).unwrap_or_else(|| panic!("missing {label}: {nodes:?}")).clone()
+                    };
+                    assert_eq!(nodes.len(), BackstagePage::ALL.len() + 2, "one node per actual destination + Back/Account");
+                    let (_, _, back, back_disabled, _) = item("Back");
+                    let (_, _, account, account_disabled, _) = item("Account");
+                    let (_, _, options, options_disabled, _) = item("Options");
+                    let height = if width == 640. {
+                        480.
+                    } else if width == 1100. {
+                        800.
+                    } else {
+                        1032.
+                    };
+                    assert!(!back_disabled && account_disabled && !options_disabled);
+                    assert_eq!(back.height(), theme::size::BACKSTAGE_BACK);
+                    assert!(back.top() >= theme::size::TOP_BAR - 1. && back.bottom() <= height);
+                    assert_eq!(account.height(), theme::size::BACKSTAGE_ROW);
+                    assert_eq!(options.height(), theme::size::BACKSTAGE_ROW);
+                    assert!(
+                        account.bottom() <= options.top() && options.bottom() <= height && options.bottom() >= height - 12.,
+                        "{account:?}/{options:?}"
+                    );
+                    for entry in BackstagePage::ALL {
+                        let (_, _, rect, disabled, selected) =
+                            nodes.iter().find(|(_, name, ..)| name == entry.label()).unwrap_or_else(|| panic!("missing {entry:?}"));
+                        assert_eq!(rect.height(), theme::size::BACKSTAGE_ROW);
+                        assert!(
+                            rect.width() >= theme::size::BACKSTAGE_NAV - 12. && rect.right() <= theme::size::BACKSTAGE_NAV + 1.,
+                            "{entry:?} {rect:?}"
+                        );
+                        assert!(!disabled);
+                        assert_eq!(*selected, entry == BackstagePage::Info);
+                    }
+                    if width >= 1100. {
+                        let (_, _, home, _, _) = item("Home");
+                        let (_, _, new, _, _) = item("New");
+                        let (_, _, recent, _, _) = item("Recent");
+                        let (_, _, info, _, _) = item("Info");
+                        let (_, _, export, _, _) = item("Export PDF");
+                        assert!((home.top() - 94.).abs() <= 2.);
+                        assert_eq!(new.top(), home.bottom());
+                        assert!((info.top() - recent.bottom() - 16.).abs() <= 1.);
+                        assert!(export.bottom() < account.top());
+                    }
+                    let hit = ctx.interactive_rects_last_pass();
+                    for rect in [back, options] {
+                        assert!(hit.iter().any(|h| h.expand(1.).contains_rect(rect)), "pinned target clipped {rect:?}");
+                    }
+                }
+                doc.core_crashed = true;
+                let tree = dux1b_settled_tree(&ctx, doc, &menu, 1100., &mut time);
+                for entry in [BackstagePage::Save, BackstagePage::SaveAs, BackstagePage::Print, BackstagePage::ExportPdf] {
+                    assert!(
+                        backstage_rail_nodes(&tree).iter().any(|(_, label, _, disabled, _)| label == entry.label() && *disabled),
+                        "crashed {entry:?}"
+                    );
+                }
+                doc.core_crashed = false;
+            }
+        }
+        assert!(!doc.is_dirty());
+        assert_eq!(fs::read(source).unwrap_or_default(), source_bytes());
+    }
+
+    #[test]
+    fn backstage_rail_actual_pointer_keyboard_scroll_at_and_back_release() {
+        let dir = TestDir::new("backstage-rail-actions");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("rail.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        let before = dux1b_trace_counts(&trace);
+        let key = |key| dux1a_key(key, egui::Modifiers::NONE);
+        let release = |key| egui::Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers: egui::Modifiers::NONE };
+        let click =
+            |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let node = |tree: &egui::accesskit::TreeUpdate, name: &'static str| {
+            let (id, _, rect, _, _) =
+                backstage_rail_nodes(tree).into_iter().find(|(_, label, ..)| label == i18n::t(name)).unwrap_or_else(|| panic!("rail target {name}"));
+            (id, rect)
+        };
+        doc.open_backstage(BackstagePage::Home);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1100., &mut time);
+        let (_, info) = node(&tree, "Info");
+        // Click the trailing empty space of the row, not the text or icon.
+        let pos = egui::pos2(info.right() - 8., info.center().y);
+        let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![egui::Event::PointerMoved(pos), click(pos, true)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![click(pos, false)]);
+        assert_eq!(doc.backstage, Some(BackstagePage::Info));
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1100., &mut time);
+        let (home, _) = node(&tree, "Home");
+        let (new, _) = node(&tree, "New");
+        let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![dux1a_at(home, egui::accesskit::Action::Focus)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![key(egui::Key::Tab)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![release(egui::Key::Tab)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1100., &mut time);
+        assert_eq!(tree.focus, new, "Tab moves between destinations");
+        let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![key(egui::Key::Space), egui::Event::Text(" ".to_owned())]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![release(egui::Key::Space)]);
+        assert_eq!(doc.backstage, Some(BackstagePage::New));
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let (export, initial) = node(&tree, "Export PDF");
+        let (_, account) = node(&tree, "Account");
+        assert!(initial.bottom() > account.top() - 16., "compact list must require scrolling: {initial:?}/{account:?}");
+        // Physical wheel scroll reaches the last destination without moving the footer.
+        let wheel = |delta| egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0., delta),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for _ in 0..3 {
+            let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![egui::Event::PointerMoved(egui::pos2(80., 280.)), wheel(-90.)]);
+        }
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let (_, visible) = node(&tree, "Export PDF");
+        assert!(visible.bottom() <= account.top() - 16. + 1. && visible.top() >= theme::size::TOP_BAR, "visible after wheel {visible:?}");
+        let pinned = node(&tree, "Account").1;
+        assert_eq!((pinned.top(), pinned.bottom()), (account.top(), account.bottom()), "footer pinned vertically");
+        assert!((pinned.right() - account.right()).abs() <= 0.5, "footer width stable despite scroll-bar animation");
+        // Return rail to top, then focus an offscreen destination by AT:
+        // real focus must also scroll it into the visible hit region.
+        for _ in 0..4 {
+            let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![wheel(180.)]);
+        }
+        let _ = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(export, egui::accesskit::Action::Focus)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let (_, rect) = node(&tree, "Export PDF");
+        assert_eq!(tree.focus, export);
+        assert!(rect.bottom() <= account.top() - 16. + 1. && rect.top() >= theme::size::TOP_BAR, "focus reveals offscreen row: {rect:?}");
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![key(egui::Key::Enter)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![release(egui::Key::Enter)]);
+        assert_eq!(doc.backstage, Some(BackstagePage::ExportPdf));
+        assert!(matches!(&doc.action_panel,Some(panel) if panel.kind==PathPanelKind::ExportPdf));
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let (account, _) = node(&tree, "Account");
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(account, egui::accesskit::Action::Click)]);
+        assert_eq!(doc.backstage, Some(BackstagePage::ExportPdf));
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let (options, _) = node(&tree, "Options");
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(options, egui::accesskit::Action::Click)]);
+        assert!(doc.options_dialog && doc.backstage.is_none());
+        let _ = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![key(egui::Key::Escape)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![release(egui::Key::Escape)]);
+        assert!(!doc.options_dialog);
+        doc.open_backstage(BackstagePage::Home);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let (back, _) = node(&tree, "Back");
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(back, egui::accesskit::Action::Focus)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![key(egui::Key::Space), egui::Event::Text(" ".to_owned())]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![release(egui::Key::Space)]);
+        assert!(doc.backstage.is_none(), "Back Space returns to the editor");
+        doc.open_backstage(BackstagePage::Info);
+        let _ = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![key(egui::Key::Escape)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![release(egui::Key::Escape)]);
+        assert!(doc.backstage.is_none(), "File Escape returns to the editor");
+        assert_eq!(dux1b_trace_counts(&trace), before, "File navigation must not type in the canvas");
+        assert!(!doc.is_dirty());
+        assert_eq!(fs::read(source).unwrap_or_default(), source_bytes());
     }
 
     #[test]

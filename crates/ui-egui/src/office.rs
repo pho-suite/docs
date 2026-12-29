@@ -383,14 +383,77 @@ pub(crate) fn ribbon_tab(ui: &mut Ui, tokens: theme::Tokens, label: &str, active
     response.clicked()
 }
 
-/// A Backstage/Start left-rail item (icon + label, selected accent strip).
-pub(crate) fn rail_item(ui: &mut Ui, tokens: theme::Tokens, label: &'static str, icon: UiIcon, selected: bool, enabled: bool, tooltip: &str) -> bool {
-    let variant = if selected { Variant::PRIMARY } else { Variant::GHOST };
-    let shown = ui.add_enabled_ui(enabled, |ui| Button::new(label).icon(crate::icons::spec(icon)).variant(variant).size(ControlSize::Sm).show(ui));
-    let clicked = shown.inner.clicked();
-    let _ = tip(shown.response, enabled, tooltip);
-    let _ = tokens;
-    clicked
+/// The File rail uses Word-like 40-point full-width rows. Selection and
+/// keyboard focus are distinct; the actual hit and accessibility rect is
+/// exactly the painted row, not a small label-sized pill.
+pub(crate) fn rail_item(
+    ui: &mut Ui,
+    tokens: theme::Tokens,
+    label: &'static str,
+    icon: UiIcon,
+    selected: bool,
+    enabled: bool,
+    tooltip: &str,
+) -> egui::Response {
+    let shown = ui.add_enabled_ui(enabled, |ui| {
+        let back = icon == UiIcon::Back;
+        let height = if back { theme::size::BACKSTAGE_BACK } else { theme::size::BACKSTAGE_ROW };
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::click());
+        response.widget_info(|| {
+            if back {
+                egui::WidgetInfo::labeled(egui::Role::Button, enabled, label)
+            } else {
+                egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, label)
+            }
+        });
+        let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+        let ink = if enabled { tokens.text_primary } else { tokens.text_secondary.gamma_multiply(0.6) };
+        if enabled && (response.hovered() || response.is_pointer_button_down_on()) {
+            painter.rect_filled(rect, 0.0, if response.is_pointer_button_down_on() { tokens.pressed } else { tokens.hover });
+        }
+        if selected {
+            painter.rect_stroke(rect.shrink(1.0), 0.0, egui::Stroke::new(2.0, tokens.text_primary), egui::StrokeKind::Inside);
+            painter.rect_filled(
+                egui::Rect::from_min_max(egui::pos2(rect.left() + 3.0, rect.top() + 4.0), egui::pos2(rect.left() + 5.0, rect.bottom() - 4.0)),
+                0.0,
+                tokens.accent,
+            );
+        }
+        if enabled && response.has_focus() {
+            painter.rect_stroke(rect.shrink(1.0), 0.0, egui::Stroke::new(2.0, tokens.focus_ring), egui::StrokeKind::Inside);
+        }
+        let icon_center = egui::pos2(rect.left() + 25.0, rect.center().y);
+        if back {
+            painter.circle_stroke(icon_center, 10.0, egui::Stroke::new(1.0, ink));
+        }
+        let icon_side = if back { 14.0 } else { 16.0 };
+        let icon_rect = egui::Rect::from_center_size(icon_center, egui::vec2(icon_side, icon_side));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(icon_rect).layout(Layout::centered_and_justified(egui::Direction::LeftToRight)));
+        child.set_clip_rect(icon_rect.intersect(ui.clip_rect()));
+        let _ = Icon::new(crate::icons::spec(icon)).size(if back { ControlSize::Sm } else { ControlSize::Md }).show(&mut child);
+        if !back {
+            painter.text(
+                egui::pos2(rect.left() + 43.0, rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                label,
+                egui::FontId::proportional(theme::font::LABEL),
+                ink,
+            );
+        }
+        if response.gained_focus() && (rect.top() < ui.clip_rect().top() + 2.0 || rect.bottom() > ui.clip_rect().bottom() - 2.0) {
+            response.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
+        }
+        response
+    });
+    tip(shown.inner, enabled, tooltip)
+}
+
+pub(crate) fn backstage_rail_separator(ui: &mut Ui, tokens: theme::Tokens, height: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::hover());
+    ui.painter().line_segment(
+        [egui::pos2(rect.left() + 20.0, rect.center().y), egui::pos2(rect.right() - 20.0, rect.center().y)],
+        egui::Stroke::new(1.0, tokens.divider),
+    );
 }
 
 /// Modal Office dialog frame (craft-ui focus trap + Escape/close handling), with a body width.

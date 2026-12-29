@@ -40,7 +40,9 @@ pub(crate) mod size {
     pub const STATUS_BAR: f32 = 22.0;
     pub const RULER: f32 = 20.0;
     pub const NAV: f32 = 270.0;
-    pub const BACKSTAGE_NAV: f32 = 168.0;
+    pub const BACKSTAGE_NAV: f32 = 160.0;
+    pub const BACKSTAGE_ROW: f32 = 40.0;
+    pub const BACKSTAGE_BACK: f32 = 48.0;
     pub const START_NAV: f32 = 112.0;
     pub const CONTROL: f32 = 28.0;
     pub const PAGE_MARGIN_X: f32 = 28.0;
