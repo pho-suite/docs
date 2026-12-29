@@ -415,6 +415,25 @@ pub(crate) fn dialog_shell<R>(ui: &mut Ui, title: &'static str, open: &mut bool,
     result
 }
 
+/// Compact, read-only statistics modal. Craft owns focus and title/Escape dismissal.
+pub(crate) fn statistics_dialog_shell(ui: &mut Ui, title: &'static str, open: &mut bool, mut body: impl FnMut(&mut Ui)) {
+    let previous = theme::begin_dialog_theme(ui.ctx());
+    pho_ui::layout_components::Stack::new().theme(ThemeScope::new().theme(theme::dialog_theme())).show(ui, |ui, _cx| {
+        let mut style = ui.style().as_ref().clone();
+        style.visuals = egui::Visuals::light();
+        ui.set_style(style);
+        Dialog::new(title).pad(Pad::Control).least_width(pho_ui::contract::LeastWidth::Popup).opened(Bind::bound(open)).show(ui, |ui, _cx| {
+            let mut style = ui.style().as_ref().clone();
+            style.visuals = egui::Visuals::light();
+            ui.set_style(style);
+            ui.set_min_width(244.0);
+            ui.set_max_width(244.0);
+            body(ui);
+        });
+    });
+    theme::end_dialog_theme(ui.ctx(), previous);
+}
+
 /// Font-only variant of the current Office modal shell. Keep its layout/theme and
 /// controls unchanged; also return a witness from the actually shown live modal body.
 /// The container's resolved id, not the egui area/layer id, is Craft's modal id.

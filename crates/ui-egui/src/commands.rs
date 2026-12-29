@@ -616,11 +616,9 @@ pub(crate) const RIBBON_GROUPS: &[RibbonGroup] = &[
         ],
     },
     RibbonGroup { tab: RibbonTab::References, label: "References", commands: &[CommandId::InsertToc, CommandId::InsertFootnote] },
-    RibbonGroup {
-        tab: RibbonTab::Review,
-        label: "Review",
-        commands: &[CommandId::ReviewComments, CommandId::ReviewTrackChanges, CommandId::Spelling, CommandId::WordCountDialog],
-    },
+    RibbonGroup { tab: RibbonTab::Review, label: "Proofing", commands: &[CommandId::Spelling, CommandId::WordCountDialog] },
+    RibbonGroup { tab: RibbonTab::Review, label: "Comments", commands: &[CommandId::ReviewComments] },
+    RibbonGroup { tab: RibbonTab::Review, label: "Tracking", commands: &[CommandId::ReviewTrackChanges] },
     RibbonGroup {
         tab: RibbonTab::View,
         label: "Views",

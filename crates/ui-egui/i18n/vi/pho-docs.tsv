@@ -333,7 +333,15 @@
 	Version snapshot created, but cleanup failed: {detail}	Đã tạo ảnh chụp phiên bản nhưng dọn dẹp thất bại: {detail}
 	The file on disk changed after it was opened, or the destination changed before writing. Overwriting is blocked to protect external changes. Use Save As to keep your work in a new file; local AutoSave is off, so no recovery draft was written.	Tệp trên đĩa đã đổi sau khi mở, hoặc đích đã đổi trước khi ghi. Ghi đè bị chặn để bảo vệ thay đổi bên ngoài. Dùng Lưu thành để giữ công việc trong tệp mới; Tự lưu cục bộ đang tắt nên không có bản nháp khôi phục nào được ghi.
 	Saved; version snapshot skipped: file is larger than the 64 MiB snapshot cap.	Đã lưu; bỏ qua ảnh chụp phiên bản: tệp lớn hơn giới hạn ảnh chụp 64 MiB.
-	Current page: {value}	Trang hiện tại: {value}
+	Statistics:	Thống kê:
+	Total pages	Tổng số trang
+	Current page	Trang hiện tại
+	Words	Từ
+	Characters	Ký tự
+	Paragraphs	Đoạn văn
+	Lines	Dòng
+	Character breakdown and inclusion options are not reported.	Lõi tài liệu không báo số ký tự chi tiết hoặc tùy chọn tính thêm.
+	Tracking	Theo dõi
 	Font and Paragraph	Phông chữ và Đoạn
 	Keep Source Formatting	Giữ định dạng nguồn
 	Keep Text Only	Chỉ giữ văn bản

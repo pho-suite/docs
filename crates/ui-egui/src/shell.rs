@@ -1176,6 +1176,11 @@ fn apply_capture_state(document: &mut DocumentWindow, state: &str) {
         "layout" => document.active_tab = RibbonTab::Layout,
         "view" => document.active_tab = RibbonTab::View,
         "insert" | "insert-table-grid" => document.active_tab = RibbonTab::Insert,
+        "review" => document.active_tab = RibbonTab::Review,
+        "word-count" => {
+            document.active_tab = RibbonTab::Review;
+            document.word_count_dialog = true;
+        }
         _ => {}
     }
 }
@@ -3133,6 +3138,7 @@ fn show_document_with_root_paste(
         d.insert_temp(insert_table_menu_id(document).with("owned-input"), insert_owned);
     });
     let tab_had_focus = compact_tab_had_focus(document, ui.ctx());
+    let word_count_open_before = document.word_count_dialog;
     let owned_popup = adaptive_ribbon_popup_open(document, ui.ctx()) || tab_popup_open;
     let pager_had_focus = ui.ctx().data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).is_some_and(|page| {
         page.nav
@@ -3145,10 +3151,11 @@ fn show_document_with_root_paste(
     let navigation_key = |key: egui::Key| matches!(key, egui::Key::Enter | egui::Key::Space | egui::Key::Tab | egui::Key::Escape);
     let navigation_key_event =
         ui.input(|input| input.events.iter().any(|event| matches!(event, egui::Event::Key { key, .. } if navigation_key(*key))));
-    document.ribbon_navigation_input = owned_popup || pager_had_focus || tab_had_focus || (document.ribbon_keyboard_capture && navigation_key_event);
+    document.ribbon_navigation_input =
+        owned_popup || pager_had_focus || tab_had_focus || word_count_open_before || (document.ribbon_keyboard_capture && navigation_key_event);
     document.ribbon_keyboard_capture = document.ribbon_navigation_input
         && ui.input(|input| [egui::Key::Enter, egui::Key::Space, egui::Key::Tab, egui::Key::Escape].into_iter().any(|key| input.key_down(key)));
-    document.ribbon_pointer_input = owned_popup || document.ribbon_pointer_capture;
+    document.ribbon_pointer_input = owned_popup || word_count_open_before || document.ribbon_pointer_capture;
     document.ribbon_pointer_capture = document.ribbon_pointer_input && ui.input(|input| input.pointer.any_down());
     let tokens = theme::tokens(ui);
     office::resize_zones(ui.ctx(), Some(document.viewport_id), "doc", office::has_integrated_frame(ui.ctx()));
@@ -5547,40 +5554,71 @@ fn show_insert_panel(document: &mut DocumentWindow, ui: &mut Ui) {
     }
 }
 
+// Only the three actual callback values are reported. Current page must
+// never masquerade as a total; the core does not expose the other Word rows.
+fn word_count_rows(document: &DocumentWindow) -> [(&'static str, Option<u32>); 6] {
+    [
+        ("Total pages", None),
+        ("Current page", document.page_number),
+        ("Words", document.word_count),
+        ("Characters", document.char_count),
+        ("Paragraphs", None),
+        ("Lines", None),
+    ]
+}
+
 fn show_word_count_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction> {
     if !document.word_count_dialog {
         return None;
     }
     let mut open = true;
     let mut close_clicked = false;
-    let words = document.word_count.map_or_else(|| i18n::t("not reported").to_owned(), |value| value.to_string());
-    let chars = document.char_count.map_or_else(|| i18n::t("not reported").to_owned(), |value| value.to_string());
-    let page = document.page_number.map_or_else(|| i18n::t("not reported").to_owned(), |value| value.to_string());
-    let title = i18n::t("Word Count");
-    let _ = Dialog::new(title).pad(Pad::Control).opened(Bind::bound(&mut open)).show(ui, |ui, _cx| {
-        let measuring = pho_ui::runtime::measure::active(ui.ctx());
-        let draw = |ui: &mut Ui, close_clicked: &mut bool| {
-            ui.label(i18n::tf("Words: {value}", &[("value", &words)]));
-            ui.label(i18n::tf("Characters: {count}", &[("count", &chars)]));
-            ui.label(i18n::tf("Current page: {value}", &[("value", &page)]));
-            ui.label(
-                RichText::new(i18n::t("Statistics come from local LibreOfficeKit state callbacks; no network or document upload is used."))
-                    .color(theme::tokens(ui).text_secondary),
-            );
-            ui.add_space(theme::spacing::MD);
-            if button(ui, i18n::t("Close"), Variant::PRIMARY) {
-                *close_clicked = true;
-            }
-        };
-        if measuring {
-            ui.push_id("measuring", |ui| {
-                let mut ignored = false;
-                draw(ui, &mut ignored);
-            });
-        } else {
-            draw(ui, &mut close_clicked);
+    let rows = word_count_rows(document);
+    let tokens = theme::dialog_tokens();
+    office::statistics_dialog_shell(ui, i18n::t("Word Count"), &mut open, |ui| {
+        ui.spacing_mut().interact_size.y = 16.0;
+        ui.spacing_mut().item_spacing = egui::vec2(8.0, 1.0);
+        ui.label(RichText::new(i18n::t("Statistics:")).size(theme::font::LABEL).strong().color(tokens.text_primary));
+        ui.separator();
+        ui.add_space(2.0);
+        for (label, number) in rows {
+            let value = number.map_or_else(|| i18n::t("not reported").to_owned(), |number| number.to_string());
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(244.0, 18.0), egui::Sense::hover());
+            let left = egui::Rect::from_min_size(rect.min, egui::vec2(132.0, 18.0));
+            let right = egui::Rect::from_min_max(egui::pos2(left.right() + 8.0, rect.top()), rect.max);
+            let mut label_ui = ui.new_child(egui::UiBuilder::new().max_rect(left).layout(Layout::left_to_right(Align::Center)));
+            label_ui.label(RichText::new(i18n::t(label)).size(theme::font::LABEL).color(tokens.text_primary));
+            let mut value_ui = ui.new_child(egui::UiBuilder::new().max_rect(right).layout(Layout::right_to_left(Align::Center)));
+            value_ui.label(RichText::new(value).size(theme::font::LABEL).color(if number.is_some() {
+                tokens.text_primary
+            } else {
+                tokens.text_secondary
+            }));
         }
-        let _ = ui.allocate_space(egui::vec2(1.0, theme::spacing::MD));
+        ui.add_space(theme::spacing::XS);
+        let note = ui.add(
+            egui::Label::new(
+                RichText::new(i18n::t("Character breakdown and inclusion options are not reported."))
+                    .size(theme::font::CAPTION)
+                    .color(tokens.text_secondary),
+            )
+            .wrap(),
+        );
+        note.on_hover_text(i18n::t("Statistics come from local LibreOfficeKit state callbacks; no network or document upload is used."));
+        ui.add_space(theme::spacing::SM);
+        let (footer, _) = ui.allocate_exact_size(egui::vec2(244.0, 24.0), egui::Sense::hover());
+        let button_rect = egui::Rect::from_min_max(egui::pos2(footer.right() - 84.0, footer.top()), footer.max);
+        // A bounded trailing slot avoids growing a content-sized dialog to the full viewport.
+        let mut footer_ui = ui.new_child(egui::UiBuilder::new().max_rect(button_rect).layout(Layout::left_to_right(Align::Center)));
+        let button = Button::new(i18n::t("Close"))
+            .variant(Variant::SECONDARY)
+            .size(ControlSize::Sm)
+            .least_width(pho_ui::contract::LeastWidth::DialogButton)
+            .default_stop()
+            .show(&mut footer_ui);
+        if button.clicked() && !pho_ui::runtime::measure::active(ui.ctx()) && !ui.is_sizing_pass() {
+            close_clicked = true;
+        }
     });
     if close_clicked || !open {
         document.word_count_dialog = false;
@@ -7577,6 +7615,38 @@ fn render_insert_group(document: &DocumentWindow, ui: &mut Ui, group: &crate::co
     });
 }
 
+fn render_review_group(document: &DocumentWindow, ui: &mut Ui, group: &crate::commands::RibbonGroup, action: &mut Option<ToolbarAction>) {
+    let tokens = theme::tokens(ui);
+    let state = CommandState::for_document(document);
+    office::ribbon_group_centered(ui, tokens, i18n::t(group.label), |ui| {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, 2.0);
+            for id in group.commands.iter().copied() {
+                let enabled = matches!(command_availability(id, state), Availability::Enabled);
+                let label = i18n::t(command_spec(id).label);
+                let shown = with_ribbon_glyphs(ui, |ui| {
+                    let mut button = Button::new(label)
+                        .icon(icons::spec(icons::for_command(id)))
+                        .variant(Variant::GHOST)
+                        .size(ControlSize::Sm)
+                        .arrangement(Arrangement::Stacked)
+                        .enabled(enabled);
+                    if matches!(id, CommandId::WordCountDialog | CommandId::ReviewTrackChanges)
+                        && let Some((first, rest)) = label.split_once(' ')
+                    {
+                        button = button.painted(format!("{first}\n{rest}"));
+                    }
+                    button.show(ui)
+                });
+                if shown.clicked() && enabled {
+                    *action = toolbar_action_for_command(id);
+                }
+                let _ = office::tip(shown.response, enabled, &command_tooltip(id, state));
+            }
+        });
+    });
+}
+
 // View uses the command registry as its only source of truth. A labelled
 // large or inline button still dispatches precisely the existing command.
 fn render_view_tool(document: &DocumentWindow, ui: &mut Ui, id: CommandId, arrangement: Arrangement, action: &mut Option<ToolbarAction>) {
@@ -7698,6 +7768,10 @@ fn render_ribbon_group(
 ) {
     if group.tab == RibbonTab::Insert {
         render_insert_group(document, ui, group, action);
+        return;
+    }
+    if group.tab == RibbonTab::Review {
+        render_review_group(document, ui, group, action);
         return;
     }
     if group.tab == RibbonTab::View {
@@ -8339,9 +8413,9 @@ fn render_ribbon(
                             });
                         });
                 });
-                // View and Insert focusable controls own navigation keys in
-                // the all-fit ribbon just as on an adaptive page.
-                if matches!(tab, RibbonTab::View | RibbonTab::Insert) {
+                // View, Insert and Review focusable controls own navigation keys
+                // in the all-fit ribbon just as on an adaptive page.
+                if matches!(tab, RibbonTab::View | RibbonTab::Insert | RibbonTab::Review) {
                     group_focus = ui.memory(|memory| memory.focused()).filter(|id| {
                         ui.ctx().read_response(*id).is_some_and(|response| {
                             response.layer_id == ui.layer_id()
@@ -11815,9 +11889,9 @@ mod tests {
 
     #[test]
     fn dux1b_packing_keeps_whole_groups_in_order_and_wide_path() {
-        // View now separates Immersive and Window as independent complete
-        // groups, without adding a single command.
-        assert_eq!(RibbonTab::ALL.iter().map(|t| ribbon_entries(*t).len()).sum::<usize>(), 26);
+        // View's two additional group containers and Review's Proofing,
+        // Comments, Tracking split preserve all original commands.
+        assert_eq!(RibbonTab::ALL.iter().map(|t| ribbon_entries(*t).len()).sum::<usize>(), 28);
         assert_eq!(ribbon_pages(&[110.0, 195.0, 250.0, 85.0], 3.0, 700.0, 48.0), vec![0..4]);
         assert_eq!(ribbon_pages(&[110.0, 195.0, 250.0, 85.0], 3.0, 400.0, 48.0), vec![0..2, 2..4]);
         assert_eq!(ribbon_pages(&[541.0, 25.0], 3.0, 600.0, 48.0), vec![0..2]);
@@ -12718,6 +12792,130 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn review_large_roles_and_truthful_disabled_states() {
+        let dir = TestDir::new("review-geometry");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("review.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        doc.active_tab = RibbonTab::Review;
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for (theme_name, scale) in [("white", 1.0), ("black", 1.25)] {
+                let ctx = dux1a_context();
+                theme::apply_preference(&ctx, Some(theme_name), false);
+                ctx.set_pixels_per_point(scale);
+                let mut time = 0.;
+                for width in [640., 1100., 1920.] {
+                    let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                    let leaves = dux1b_leaf_nodes(&tree);
+                    assert_eq!(leaves.len(), 4);
+                    let mut bounds = Vec::new();
+                    for (label, disabled) in [("Spelling", true), ("Word Count", false), ("Comments", true), ("Track Changes", true)] {
+                        let (id, _, rect) =
+                            leaves.iter().find(|(_, name, _)| name == i18n::t(label)).unwrap_or_else(|| panic!("{label}/{lang}/{width}"));
+                        let node = &tree.nodes.iter().find(|(key, _)| key == id).unwrap_or_else(|| panic!("node")).1;
+                        assert_eq!(node.is_disabled(), disabled, "{label}");
+                        assert!(rect.width() >= 32. && rect.height() >= 58., "{label} {rect:?}");
+                        bounds.push(*rect);
+                    }
+                    assert!(bounds.windows(2).all(|pair| pair[0].right() <= pair[1].left()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn review_word_count_live_statistics_and_modal_input() {
+        let dir = TestDir::new("word-count-modal");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("review.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        doc.active_tab = RibbonTab::Review;
+        doc.word_count = Some(0);
+        doc.char_count = Some(114);
+        doc.page_number = Some(2);
+        assert_eq!(
+            word_count_rows(doc),
+            [("Total pages", None), ("Current page", Some(2)), ("Words", Some(0)), ("Characters", Some(114)), ("Paragraphs", None), ("Lines", None)]
+        );
+        let before = dux1b_trace_counts(&trace);
+        let release = |key| egui::Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers: egui::Modifiers::NONE };
+        let press = |key| dux1a_key(key, egui::Modifiers::NONE);
+        let click =
+            |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        for (lang, theme_name, width) in [("en", "white", 1920.), ("vi", "black", 640.)] {
+            assert!(i18n::set_language(lang));
+            let ctx = dux1a_context();
+            theme::apply_preference(&ctx, Some(theme_name), false);
+            let mut time = 0.;
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let (target, _) = dux1b_named_node(&tree, "Word Count").unwrap_or_else(|| panic!("Word Count"));
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(target, egui::accesskit::Action::Focus)]);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![press(egui::Key::Space), egui::Event::Text(" ".to_owned())]);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![release(egui::Key::Space)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert!(doc.word_count_dialog, "keyboard opens dialog");
+            let labels = tree.nodes.iter().filter_map(|(_, n)| Some((n.value()?, n.bounds()?))).collect::<Vec<_>>();
+            let mut right: Option<f64> = None;
+            for (label, number) in word_count_rows(doc) {
+                let value = number.map_or_else(|| i18n::t("not reported").to_owned(), |n| n.to_string());
+                let (_, row) = labels.iter().find(|(name, _)| *name == i18n::t(label)).unwrap_or_else(|| panic!("missing row {label}: {labels:?}"));
+                let (_, cell) = labels
+                    .iter()
+                    .find(|(name, r)| *name == value && (r.y0 - row.y0).abs() <= 2. && r.x0 >= row.x1)
+                    .unwrap_or_else(|| panic!("missing value {label}: {labels:?}"));
+                if let Some(x) = right {
+                    assert!((cell.x1 - x).abs() <= 2., "{label} {cell:?} {x} {labels:?}");
+                }
+                right = Some(cell.x1);
+                assert!(row.x0 >= 0. && cell.x1 <= width as f64);
+            }
+            let (close, bounds) = tree
+                .nodes
+                .iter()
+                .filter_map(|(id, n)| {
+                    let b = n.bounds()?;
+                    (n.role() == egui::accesskit::Role::Button && n.label() == Some(i18n::t("Close"))).then_some((*id, b))
+                })
+                .max_by(|a, b| a.1.y0.total_cmp(&b.1.y0))
+                .unwrap_or_else(|| panic!("Close footer"));
+            assert!(bounds.x1 >= right.unwrap_or_default() - 4., "Close must be trailing: {bounds:?} / {right:?}");
+            let pos = egui::pos2(((bounds.x0 + bounds.x1) / 2.) as f32, ((bounds.y0 + bounds.y1) / 2.) as f32);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::Text("x".to_owned())]);
+            let outside = egui::pos2(40., 350.);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(outside), click(outside, true)]);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![click(outside, false)]);
+            assert!(doc.word_count_dialog);
+            if width == 640. {
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(pos), click(pos, true)]);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![click(pos, false)]);
+            } else {
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(close, egui::accesskit::Action::Focus)]);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![press(egui::Key::Enter)]);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![release(egui::Key::Enter)]);
+            }
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert!(!doc.word_count_dialog, "footer dismissal");
+            let (target, _) = dux1b_named_node(&tree, "Word Count").unwrap_or_else(|| panic!("reopen"));
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(target, egui::accesskit::Action::Click)]);
+            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert!(doc.word_count_dialog);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![press(egui::Key::Escape)]);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![release(egui::Key::Escape)]);
+            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert!(!doc.word_count_dialog, "Escape dismissal");
+        }
+        assert_eq!(dux1b_trace_counts(&trace), before, "modal input leaked");
+        assert!(!doc.is_dirty());
+        assert_eq!(fs::read(source).unwrap_or_default(), source_bytes());
     }
 
     #[test]
