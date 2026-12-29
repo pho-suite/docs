@@ -8,12 +8,18 @@
 - 16 original geometric assets: Formatting Marks, Hanging/First Line/Right Indent, Spacing Increase/Decrease, Multilevel List, Sort, Vertical Ruler, Page Gaps, Go To Page, Reset Zoom, Split View, Page Size, Cover Page and Format Painter. Reuse the existing 24-point monochrome tint pipeline. Disabled commands remain disabled.
 - Find/Search, Blank Page/File and Modified/Edit intentionally share shapes for equivalent metaphors; all other generic mappings now have different assets. Existing eight filled/regular toggle pairs retain their state semantics.
 - Reviewed app mark separately; original PHO brand remains unchanged. Dialog launchers use the conventional small down-right corner arrow, preserving the 16-point hit target, and show hover/focus feedback.
-- Styles gallery: 58-point tall previews, distinct type sizes and accents, neutral selected border, visible hover/focus, localized No Spacing, and bounded preview text with accessible full names. More Styles honors its existing availability predicate.
+- Styles gallery: 58-point tall previews, distinct type sizes and accents, neutral selected border, visible hover/focus, localized No Spacing, and fitted preview text with accessible full names. The native captures revealed English clipping; the follow-up now verifies the actual painted galleys. Paper preview colors follow the document-page preference, including white samples on Black chrome. More Styles honors its existing availability predicate. Compact ribbon controls use the framework Tool glyph role without changing control size or dispatch.
 - Result: 138 non-brand mappings, 119 distinct pinned MIT Fluent SVGs and 16 original PHO SVGs; one separately registered PHO brand mark.
 
 ## Audit acceptance
 
 `python3 scripts/check-icons.py --self-test`: validates both manifests, exact paths/hash and registry mappings, rejects locale drift, missing/modified assets, unlisted files, reordered map and external SVG content. `cargo test -p pho-docs-ui-egui --lib` checks actual icon registration, bounded SVG parsing and command distinctions in addition to the existing UI geometry/input suite. The asset sheet was rasterized with `rsvg-convert`; this is an asset inspection, not a native screenshot or pixel-matched UI claim.
+
+## Native verification (code commit `12cb9876e5a69e1db76b7ba9de9023d2dbfca6a6`)
+
+- [White, 1920×1032](images/visual-polish/live/live-word-polish-home-white.png) · [Black, 1920×1032](images/visual-polish/live/live-word-polish-home-black.png) · [White, 1100×800](images/visual-polish/live/live-word-polish-home-white-1100.png) · [Full icon sheet](images/visual-polish/live/live-word-polish-icon-audit.png).
+- Native PHO Docs on Pop!_OS 24.04 LTS, X11/XComposite client captures, 100% UI scale, EN, Rust 1.99.1, bundled curated LibreOffice 26.8.3 runtime with previously built unchanged bridge, copied `sample/p0/hello.docx` fixture and private state directories, AutoSave off, page color unchanged. Each native app was launched and closed separately; the compact capture resizes the White test window, no interaction with real user documents. Images are unmodified PHO captures.
+- The Word pack and PHO sample have different page size/font rendering conditions. Do not compare whole-frame pixel percentages or infer document fidelity from these screenshots. Native Windows/macOS, VI screen captures and 125% scale remain separate from the existing automated EN/VI/DPI geometry suite.
 
 ## Remaining Word parity
 
