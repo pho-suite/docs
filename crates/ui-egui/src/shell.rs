@@ -2788,6 +2788,323 @@ impl StatusResponsiveState {
     }
 }
 
+const COMPACT_TAB_GAP: f32 = 4.0;
+const COMPACT_TAB_HEIGHT: f32 = 26.0;
+
+fn ribbon_tab_text(tab: RibbonTab, key_tips: bool) -> String {
+    if key_tips { format!("{} [{}]", tab.label(), tab_key(tab)) } else { tab.label().to_owned() }
+}
+
+fn ribbon_file_text(key_tips: bool) -> String {
+    if key_tips { format!("{} [F]", i18n::t("File")) } else { i18n::t("File").to_owned() }
+}
+
+fn tab_text_width(ui: &Ui, text: &str) -> f32 {
+    ui.painter().layout_no_wrap(text.to_owned(), egui::FontId::proportional(theme::font::LABEL), theme::tokens(ui).text_primary).size().x
+}
+
+fn compact_tab_width(ui: &Ui, text: &str) -> f32 {
+    (tab_text_width(ui, text) + 12.0).max(32.0)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CompactTabPlan {
+    shown: Vec<RibbonTab>,
+    omitted: Vec<RibbonTab>,
+    contextual: Vec<&'static str>,
+    language: String,
+    key_tips: bool,
+    active: RibbonTab,
+    more_text: bool,
+}
+
+fn compact_tab_plan(
+    ui: &Ui,
+    budget: f32,
+    visible: &[RibbonTab],
+    contextual: &[crate::commands::ContextualTab],
+    active: RibbonTab,
+    key_tips: bool,
+) -> Option<CompactTabPlan> {
+    let file = ribbon_file_text(key_tips);
+    // The legacy tab button is frame(false): egui removes frame padding.
+    // Allow 2pt per label for glyph rounding/minimum width, then its actual gap.
+    let normal_width = tab_text_width(ui, &file).max(24.0)
+        + visible.iter().map(|tab| tab_text_width(ui, &ribbon_tab_text(*tab, key_tips)).max(24.0)).sum::<f32>()
+        + contextual.iter().map(|tab| tab_text_width(ui, i18n::t(tab.label)).max(24.0)).sum::<f32>()
+        + (visible.len() + contextual.len()) as f32 * (theme::spacing::SM + 2.0)
+        + (1 + visible.len() + contextual.len()) as f32 * 2.0;
+    // The full-size strip retains its existing physical layout and IDs.
+    if normal_width <= budget {
+        return None;
+    }
+    let file_width = compact_tab_width(ui, &file);
+    let active_width = compact_tab_width(ui, &ribbon_tab_text(active, key_tips));
+    let more_width = compact_tab_width(ui, i18n::t("More tabs")) + 16.0;
+    let more_text = file_width + active_width + more_width + 2.0 * COMPACT_TAB_GAP <= budget;
+    let mut occupied = file_width + active_width + if more_text { more_width } else { 32.0 } + 2.0 * COMPACT_TAB_GAP;
+    let mut shown = vec![active];
+    // Reserve the selected tab first; then take as many early tabs as fit,
+    // keeping the actual registry order and never rendering clipped leaves.
+    for tab in visible.iter().copied().filter(|tab| *tab != active) {
+        let width = compact_tab_width(ui, &ribbon_tab_text(tab, key_tips)) + COMPACT_TAB_GAP;
+        if occupied + width > budget {
+            break;
+        }
+        occupied += width;
+        shown.push(tab);
+    }
+    shown.sort_by_key(|tab| *tab as u8);
+    let omitted = visible.iter().copied().filter(|tab| !shown.contains(tab)).collect::<Vec<_>>();
+    if omitted.is_empty() && contextual.is_empty() {
+        return None;
+    }
+    Some(CompactTabPlan {
+        shown,
+        omitted,
+        contextual: contextual.iter().map(|tab| tab.id).collect(),
+        language: i18n::language().to_owned(),
+        key_tips,
+        active,
+        more_text,
+    })
+}
+
+#[derive(Clone)]
+struct CompactTabState {
+    plan: CompactTabPlan,
+    epoch: u64,
+    trigger: egui::Id,
+    leaves: Vec<egui::Id>,
+    menu_leaves: Vec<egui::Id>,
+    pending_focus: Option<RibbonTab>,
+    retiring: bool,
+}
+
+fn compact_tab_state_id(document: &DocumentWindow) -> egui::Id {
+    egui::Id::unique(("pho-docs-compact-tab-state", &document.session_id))
+}
+
+fn compact_tab_input_id(document: &DocumentWindow) -> egui::Id {
+    compact_tab_state_id(document).with("popup-owned-input")
+}
+
+fn compact_tab_epoch_id(document: &DocumentWindow) -> egui::Id {
+    compact_tab_state_id(document).with("epoch")
+}
+
+fn compact_tab_popup_open(document: &DocumentWindow, ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<CompactTabState>(compact_tab_state_id(document))).is_some_and(|s| egui::ComboBox::is_open(ctx, s.trigger))
+}
+
+fn compact_tab_had_focus(document: &DocumentWindow, ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<CompactTabState>(compact_tab_state_id(document)))
+        .is_some_and(|s| s.leaves.into_iter().any(|id| ctx.memory(|m| m.has_focus(id) || m.had_focus_last_frame(id))))
+}
+
+fn retire_compact_tabs(document: &mut DocumentWindow, ctx: &egui::Context) {
+    if let Some(state) = ctx.data(|d| d.get_temp::<CompactTabState>(compact_tab_state_id(document))) {
+        if egui::ComboBox::is_open(ctx, state.trigger) {
+            egui::Popup::close_id(ctx, state.trigger.with("popup"));
+            document.ribbon_navigation_input = true;
+            document.ribbon_pointer_input = true;
+        }
+        for id in state.leaves {
+            if ctx.memory(|m| m.has_focus(id)) {
+                document.ribbon_navigation_input = true;
+                ctx.memory_mut(|m| m.surrender_focus(id));
+            }
+        }
+        ctx.data_mut(|d| d.remove::<CompactTabState>(compact_tab_state_id(document)));
+    }
+}
+
+/// The compact strip's exact measured text and hit boxes share one allocation.
+fn compact_tab_button(ui: &mut Ui, label: &str, text: &str, width: f32, selected: Option<bool>, arrow: bool) -> egui::Response {
+    let tokens = theme::tokens(ui);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, COMPACT_TAB_HEIGHT), egui::Sense::click());
+    response.widget_info(|| {
+        if let Some(selected) = selected {
+            egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, label)
+        } else {
+            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label)
+        }
+    });
+    if ui.is_enabled() && (response.hovered() || response.has_focus()) {
+        ui.painter().rect_filled(rect, theme::radius::SM, if response.is_pointer_button_down_on() { tokens.pressed } else { tokens.hover });
+    }
+    if response.has_focus() {
+        ui.painter().rect_stroke(rect, theme::radius::SM, egui::Stroke::new(1.0, tokens.focus_ring), egui::StrokeKind::Inside);
+    }
+    let reserved = if arrow { 16.0 } else { 0.0 };
+    let text_rect = egui::Rect::from_min_max(rect.min, egui::pos2(rect.right() - reserved, rect.bottom()));
+    ui.painter().with_clip_rect(text_rect).text(
+        text_rect.center(),
+        egui::Align2::CENTER_CENTER,
+        text,
+        egui::FontId::proportional(theme::font::LABEL),
+        tokens.text_primary,
+    );
+    if arrow {
+        let center = if text.is_empty() { rect.center() } else { egui::pos2(rect.right() - 10.0, rect.center().y) };
+        let icon_rect = egui::Rect::from_center_size(center, egui::vec2(16.0, 16.0));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(icon_rect).layout(Layout::centered_and_justified(egui::Direction::LeftToRight)));
+        child.set_clip_rect(icon_rect.intersect(ui.clip_rect()));
+        let _ = Icon::new(icons::spec(UiIcon::ChevronDown)).size(ControlSize::Sm).show(&mut child);
+    }
+    if selected == Some(true) {
+        let y = rect.bottom() - 1.0;
+        ui.painter().line_segment([egui::pos2(rect.left() + 4.0, y), egui::pos2(rect.right() - 4.0, y)], egui::Stroke::new(2.0, tokens.accent));
+    }
+    response
+}
+
+fn render_compact_tabs(
+    document: &mut DocumentWindow,
+    ui: &mut Ui,
+    budget: f32,
+    plan: CompactTabPlan,
+    contextual: &[crate::commands::ContextualTab],
+    retiring: bool,
+) -> (bool, Option<RibbonTab>) {
+    let id = compact_tab_state_id(document);
+    let old = ui.ctx().data(|d| d.get_temp::<CompactTabState>(id));
+    let changed = old.as_ref().is_some_and(|s| s.plan != plan || s.retiring != retiring);
+    // Keep generations across compact -> wide -> compact, and across modal
+    // retirement, so delayed accessibility clicks never hit a recycled ID.
+    let epoch = if let Some(s) = old.as_ref().filter(|_| !changed) {
+        s.epoch
+    } else {
+        ui.ctx().data_mut(|d| {
+            let key = compact_tab_epoch_id(document);
+            let epoch = d.get_temp::<u64>(key).unwrap_or(0).wrapping_add(1);
+            d.insert_temp(key, epoch);
+            epoch
+        })
+    };
+    let pending_focus = old.as_ref().and_then(|s| s.pending_focus).filter(|tab| *tab == plan.active && !retiring);
+    if changed {
+        retire_compact_tabs(document, ui.ctx());
+    }
+    let mut file_picked = false;
+    let mut tab_picked = None;
+    let mut leaves = Vec::new();
+    let mut menu_leaves = Vec::new();
+    let mut trigger = egui::Id::NULL;
+    ui.allocate_ui_with_layout(egui::vec2(budget, COMPACT_TAB_HEIGHT), Layout::left_to_right(Align::Center), |ui| {
+        ui.set_min_width(budget);
+        ui.spacing_mut().item_spacing.x = COMPACT_TAB_GAP;
+        ui.push_id(("compact-tabs", epoch), |ui| {
+            if retiring {
+                ui.disable();
+            }
+            let file = ribbon_file_text(plan.key_tips);
+            let response = compact_tab_button(ui, &file, &file, compact_tab_width(ui, &file), None, false);
+            leaves.push(response.id);
+            file_picked = response.clicked() && !retiring;
+            for tab in &plan.shown {
+                let label = ribbon_tab_text(*tab, plan.key_tips);
+                let r = compact_tab_button(ui, &label, &label, compact_tab_width(ui, &label), Some(*tab == plan.active), false);
+                leaves.push(r.id);
+                if pending_focus == Some(*tab) {
+                    r.request_focus();
+                }
+                if r.clicked() && !retiring {
+                    tab_picked = Some(*tab);
+                }
+            }
+            let label = i18n::t("More tabs");
+            let text = if plan.more_text { label } else { "" };
+            let width = if plan.more_text { compact_tab_width(ui, label) + 16.0 } else { 32.0 };
+            let response = compact_tab_button(ui, label, text, width, None, true);
+            trigger = response.id;
+            leaves.push(trigger);
+            let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+            let dismiss = retiring || file_picked || tab_picked.is_some() || escape;
+            let was_open = egui::ComboBox::is_open(ui.ctx(), trigger);
+            if dismiss {
+                egui::Popup::close_id(ui.ctx(), trigger.with("popup"));
+                if escape && was_open {
+                    response.request_focus();
+                }
+            }
+            let clicked = response.clicked() && !dismiss;
+            let keyboard_open = clicked && !was_open && !response.clicked_by(egui::PointerButton::Primary);
+            if !dismiss {
+                egui::Popup::menu(&response).open_memory(clicked.then_some(egui::SetOpenCommand::Toggle)).width(160.0).show(|ui| {
+                    let direction = ui.input_mut(|input| {
+                        if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) {
+                            1
+                        } else if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) {
+                            -1
+                        } else {
+                            0
+                        }
+                    });
+                    // Egui also records cardinal navigation in begin_pass;
+                    // this menu owns the arrow and must not move focus twice.
+                    if direction != 0 {
+                        ui.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+                    }
+                    let previous_focus = old.as_ref().and_then(|s| s.menu_leaves.iter().position(|id| ui.memory(|m| m.has_focus(*id))));
+                    let count = plan.omitted.len();
+                    let focus_index = if count == 0 {
+                        None
+                    } else if direction != 0 {
+                        Some(previous_focus.map_or(if direction > 0 { 0 } else { count - 1 }, |index| {
+                            if direction > 0 { (index + 1) % count } else { (index + count - 1) % count }
+                        }))
+                    } else if keyboard_open {
+                        Some(0)
+                    } else {
+                        None
+                    };
+                    for (index, tab) in plan.omitted.iter().enumerate() {
+                        let r = ui.selectable_label(false, ribbon_tab_text(*tab, plan.key_tips));
+                        leaves.push(r.id);
+                        menu_leaves.push(r.id);
+                        if focus_index == Some(index) {
+                            r.request_focus();
+                        }
+                        if r.clicked() {
+                            tab_picked = Some(*tab);
+                            ui.close();
+                        }
+                    }
+                    let state = CommandState::for_document(document);
+                    for tab in contextual {
+                        let r = ui.add_enabled(false, egui::Button::new(i18n::t(tab.label)).frame(false));
+                        let _ = office::disabled_tip(r, &command_tooltip(tab.commands[0], state));
+                    }
+                });
+            }
+            if tab_picked.is_some() {
+                egui::Popup::close_id(ui.ctx(), trigger.with("popup"));
+            }
+            let expanded = egui::ComboBox::is_open(ui.ctx(), trigger);
+            ui.ctx().accesskit_node_builder(trigger, |node| {
+                node.set_has_popup(egui::accesskit::HasPopup::Menu);
+                node.set_expanded(expanded);
+            });
+            response.on_hover_text(label);
+            if expanded || was_open || clicked {
+                ui.ctx().data_mut(|d| d.insert_temp(compact_tab_input_id(document), true));
+                document.ribbon_navigation_input = true;
+                document.ribbon_pointer_input = true;
+                document.ribbon_pointer_capture |= ui.input(|i| i.pointer.any_down());
+            }
+            if leaves.iter().any(|id| ui.memory(|m| m.has_focus(*id))) || file_picked || tab_picked.is_some() {
+                document.ribbon_navigation_input = true;
+                document.ribbon_keyboard_capture |=
+                    ui.input(|i| [egui::Key::Enter, egui::Key::Space, egui::Key::Tab, egui::Key::Escape].into_iter().any(|key| i.key_down(key)));
+            }
+        });
+    });
+    // Keep the new active tab focused on the next frame after an overflow choice.
+    ui.ctx().data_mut(|d| d.insert_temp(id, CompactTabState { plan, epoch, trigger, leaves, menu_leaves, pending_focus: tab_picked, retiring }));
+    (file_picked, tab_picked)
+}
+
 fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) -> Option<DocAction> {
     show_document_with_root_paste(document, ui, menu, None)
 }
@@ -2803,7 +3120,10 @@ fn show_document_with_root_paste(
     let mut wide_paragraph = WideParagraphInputFrame::begin(document, ui, &status_input.events);
     let mut wide_font = WideFontInputFrame::begin(document, ui, &status_input.events);
     let mut wide_clipboard = WideClipboardInputFrame::begin(document, ui, &status_input.events);
-    let owned_popup = adaptive_ribbon_popup_open(document, ui.ctx());
+    let tab_popup_open = compact_tab_popup_open(document, ui.ctx());
+    ui.ctx().data_mut(|d| d.insert_temp(compact_tab_input_id(document), tab_popup_open));
+    let tab_had_focus = compact_tab_had_focus(document, ui.ctx());
+    let owned_popup = adaptive_ribbon_popup_open(document, ui.ctx()) || tab_popup_open;
     let pager_had_focus = ui.ctx().data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).is_some_and(|page| {
         page.nav
             .into_iter()
@@ -2815,7 +3135,7 @@ fn show_document_with_root_paste(
     let navigation_key = |key: egui::Key| matches!(key, egui::Key::Enter | egui::Key::Space | egui::Key::Tab | egui::Key::Escape);
     let navigation_key_event =
         ui.input(|input| input.events.iter().any(|event| matches!(event, egui::Event::Key { key, .. } if navigation_key(*key))));
-    document.ribbon_navigation_input = owned_popup || pager_had_focus || (document.ribbon_keyboard_capture && navigation_key_event);
+    document.ribbon_navigation_input = owned_popup || pager_had_focus || tab_had_focus || (document.ribbon_keyboard_capture && navigation_key_event);
     document.ribbon_keyboard_capture = document.ribbon_navigation_input
         && ui.input(|input| [egui::Key::Enter, egui::Key::Space, egui::Key::Tab, egui::Key::Escape].into_iter().any(|key| input.key_down(key)));
     document.ribbon_pointer_input = owned_popup || document.ribbon_pointer_capture;
@@ -2832,6 +3152,7 @@ fn show_document_with_root_paste(
             ui.ctx().send_viewport_cmd_to(document.viewport_id, egui::ViewportCommand::CancelClose);
         } else {
             retire_ribbon_page(document, ui.ctx());
+            retire_compact_tabs(document, ui.ctx());
             wide_paragraph.retire(ui.ctx(), &status_input.events);
             wide_font.retire(ui.ctx(), &status_input.events);
             wide_clipboard.retire(ui.ctx(), &status_input.events);
@@ -2842,6 +3163,7 @@ fn show_document_with_root_paste(
 
     if document.text_fallback {
         retire_ribbon_page(document, ui.ctx());
+        retire_compact_tabs(document, ui.ctx());
         wide_paragraph.retire(ui.ctx(), &status_input.events);
         wide_font.retire(ui.ctx(), &status_input.events);
         wide_clipboard.retire(ui.ctx(), &status_input.events);
@@ -2851,6 +3173,7 @@ fn show_document_with_root_paste(
 
     if let Some(page) = document.backstage {
         retire_ribbon_page(document, ui.ctx());
+        retire_compact_tabs(document, ui.ctx());
         wide_paragraph.retire(ui.ctx(), &status_input.events);
         wide_font.retire(ui.ctx(), &status_input.events);
         wide_clipboard.retire(ui.ctx(), &status_input.events);
@@ -2864,7 +3187,8 @@ fn show_document_with_root_paste(
         return close.or(action);
     }
 
-    if !status_input.keyboard_before
+    if !tab_popup_open
+        && !status_input.keyboard_before
         && !wide_paragraph.keyboard_before
         && !wide_font.keyboard_before
         && (document.options_dialog || document.replace_dialog || document.font_dialog || document.paragraph_dialog || document.find_open)
@@ -2887,7 +3211,8 @@ fn show_document_with_root_paste(
         ui.ctx().request_repaint();
     }
 
-    if !status_input.keyboard_before
+    if !tab_popup_open
+        && !status_input.keyboard_before
         && !wide_paragraph.keyboard_before
         && !wide_font.keyboard_before
         && (document.read_only_view || document.focus_mode || document.outline_view || document.draft_view)
@@ -2898,7 +3223,8 @@ fn show_document_with_root_paste(
         ui.ctx().request_repaint();
     }
 
-    if !status_input.keyboard_before
+    if !tab_popup_open
+        && !status_input.keyboard_before
         && !wide_paragraph.popup_shortcuts_before
         && !wide_font.popup_shortcuts_before
         && !document_shortcuts_blocked(document)
@@ -3198,39 +3524,56 @@ fn show_document_with_root_paste(
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     let tabs_width = (ui.available_width() - 390.0).max(220.0);
-                    egui::ScrollArea::horizontal()
-                        .id_salt(("pho-docs-doc-tabs-scroll", &document.session_id))
-                        .max_width(tabs_width)
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            ui.horizontal_centered(|ui| {
-                                ui.spacing_mut().item_spacing.x = theme::spacing::SM + 2.0;
-                                ui.spacing_mut().button_padding = egui::vec2(9.0, 4.0);
-                                let file_label = if document.key_tips { format!("{} [F]", i18n::t("File")) } else { i18n::t("File").to_owned() };
-                                if office::ribbon_tab(ui, tokens, &file_label, false) {
-                                    backstage_request = Some(BackstagePage::Home);
-                                }
-                                for tab in &visible_tabs {
-                                    let tab = *tab;
-                                    let label =
-                                        if document.key_tips { format!("{} [{}]", tab.label(), tab_key(tab)) } else { tab.label().to_owned() };
-                                    if office::ribbon_tab(ui, tokens, &label, tab == active_tab) {
-                                        tab_request = Some(tab);
+                    let contextual = contextual_tabs(document.selection_context);
+                    if let Some(plan) = compact_tab_plan(ui, tabs_width, &visible_tabs, &contextual, active_tab, document.key_tips) {
+                        let retiring = tab_request.is_some()
+                            || modal_overlay_open(document)
+                            || document.command_search_open
+                            || ui.input(|i| key_tip_transition_pending(document.key_tips, &i.events));
+                        let (file, tab) = render_compact_tabs(document, ui, tabs_width, plan, &contextual, retiring);
+                        if file {
+                            backstage_request = Some(BackstagePage::Home);
+                        }
+                        if tab.is_some() {
+                            tab_request = tab;
+                        }
+                    } else {
+                        retire_compact_tabs(document, ui.ctx());
+                        egui::ScrollArea::horizontal()
+                            .id_salt(("pho-docs-doc-tabs-scroll", &document.session_id))
+                            .max_width(tabs_width)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                ui.horizontal_centered(|ui| {
+                                    ui.spacing_mut().item_spacing.x = theme::spacing::SM + 2.0;
+                                    ui.spacing_mut().button_padding = egui::vec2(9.0, 4.0);
+                                    let file_label = if document.key_tips { format!("{} [F]", i18n::t("File")) } else { i18n::t("File").to_owned() };
+                                    if office::ribbon_tab(ui, tokens, &file_label, false) {
+                                        backstage_request = Some(BackstagePage::Home);
                                     }
-                                }
-                                let contextual = contextual_tabs(document.selection_context);
-                                let state = CommandState::for_document(document);
-                                for tab in &contextual {
-                                    let reason = command_tooltip(tab.commands[0], state);
-                                    let label = i18n::t(tab.label);
-                                    let response = ui.add_enabled(
-                                        false,
-                                        egui::Button::new(RichText::new(label).size(theme::font::LABEL).color(tokens.text_secondary)).frame(false),
-                                    );
-                                    let _ = office::disabled_tip(response, &reason);
-                                }
+                                    for tab in &visible_tabs {
+                                        let tab = *tab;
+                                        let label =
+                                            if document.key_tips { format!("{} [{}]", tab.label(), tab_key(tab)) } else { tab.label().to_owned() };
+                                        if office::ribbon_tab(ui, tokens, &label, tab == active_tab) {
+                                            tab_request = Some(tab);
+                                        }
+                                    }
+                                    let contextual = contextual_tabs(document.selection_context);
+                                    let state = CommandState::for_document(document);
+                                    for tab in &contextual {
+                                        let reason = command_tooltip(tab.commands[0], state);
+                                        let label = i18n::t(tab.label);
+                                        let response = ui.add_enabled(
+                                            false,
+                                            egui::Button::new(RichText::new(label).size(theme::font::LABEL).color(tokens.text_secondary))
+                                                .frame(false),
+                                        );
+                                        let _ = office::disabled_tip(response, &reason);
+                                    }
+                                });
                             });
-                        });
+                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if !show_ribbon && let Some(mode) = ribbon_display_menu(ui, tokens, ribbon_display) {
                             ribbon_display_change = Some(mode);
@@ -3266,12 +3609,20 @@ fn show_document_with_root_paste(
             });
     }
 
+    if compact_chrome {
+        retire_compact_tabs(document, ui.ctx());
+    }
+
     // Ribbon body: inset Word-style card within the fixed band, from the registry + truthful placeholder groups.
     if show_ribbon {
         let saved_spacing = ui.spacing().item_spacing;
         ui.spacing_mut().item_spacing.y = 0.0;
         let switching_key_tip = ui.input(|input| key_tip_transition_pending(document.key_tips, &input.events));
+        // An open top-tab menu owns the dismissal gesture. Do not let
+        // a click outside the popup activate a command underneath it.
         let retiring = switching_key_tip
+            || tab_popup_open
+            || compact_tab_popup_open(document, ui.ctx())
             || tab_request.is_some_and(|tab| tab != active_tab)
             || modal_overlay_open(document)
             || document.command_search_open
@@ -3412,6 +3763,7 @@ fn show_document_with_root_paste(
     }
     if let Some(page) = backstage_request {
         retire_ribbon_page(document, ui.ctx());
+        retire_compact_tabs(document, ui.ctx());
         document.open_backstage(page);
         ui.ctx().request_repaint();
         wide_paragraph.retire(ui.ctx(), &status_input.events);
@@ -8594,7 +8946,8 @@ fn process_canvas_input(
     let events = ui.input(|input| input.events.clone());
     let outside_press_id = egui::Id::unique(("pho-docs-canvas-outside-press", &document.session_id));
     let mut outside_press = ui.ctx().data(|data| data.get_temp::<[bool; 5]>(outside_press_id)).unwrap_or_default();
-    let shortcut = if status.blocks_shortcuts() {
+    let tab_popup_owned = ui.ctx().data(|d| d.get_temp::<bool>(compact_tab_input_id(document))).unwrap_or(false);
+    let shortcut = if status.blocks_shortcuts() || tab_popup_owned {
         None
     } else {
         ui.input_mut(|input| {
@@ -11770,6 +12123,287 @@ mod tests {
         assert!(layout_choice_selected(document, CommandId::PageSizeLetter));
         assert!(layout_choice_selected(document, CommandId::OrientationLandscape));
         assert!(!layout_choice_selected(document, CommandId::InsertPagebreak));
+    }
+
+    fn compact_tab_node(tree: &egui::accesskit::TreeUpdate, label: &str) -> Option<(egui::accesskit::NodeId, egui::Rect)> {
+        tree.nodes.iter().find_map(|(id, node)| {
+            let b = node.bounds()?;
+            (node.label() == Some(label)
+                && node.role() == egui::accesskit::Role::Button
+                && b.y0 >= f64::from(theme::size::TOP_BAR - 2.0)
+                && b.y1 <= f64::from(theme::size::TOP_BAR + theme::size::TAB_BAR + 1.0))
+            .then(|| (*id, egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))))
+        })
+    }
+
+    #[test]
+    fn compact_tabs_actual_width_language_theme_matrix_keeps_active_and_all_tabs_reachable() {
+        let dir = TestDir::new("compact-tab-matrix");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("tabs.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|error| panic!("{error}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for theme_name in ["white", "black"] {
+                for scale in [1.0, 1.25] {
+                    let ctx = dux1a_context();
+                    theme::apply_preference(&ctx, Some(theme_name), false);
+                    ctx.set_pixels_per_point(scale);
+                    let mut time = 0.;
+                    for width in [640.0, 1100.0, 1920.0] {
+                        doc.active_tab = RibbonTab::View;
+                        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                        let plan = ctx.data(|d| d.get_temp::<CompactTabState>(compact_tab_state_id(doc)));
+                        let (_, file) = compact_tab_node(&tree, i18n::t("File")).unwrap_or_else(|| panic!("File {lang}/{width}"));
+                        let (_, active) = compact_tab_node(&tree, RibbonTab::View.label()).unwrap_or_else(|| panic!("active View {lang}/{width}"));
+                        let (_, editing) = compact_tab_node(&tree, i18n::t("Editing")).unwrap_or_else(|| panic!("Editing {lang}/{width}"));
+                        let guard = ["Comments", "Editing", "Catch up", "Share", "Ribbon Display Options"]
+                            .iter()
+                            .filter_map(|label| compact_tab_node(&tree, i18n::t(label)).map(|(_, rect)| rect.left()))
+                            .fold(editing.left(), f32::min);
+                        assert!(file.right() <= active.left() && active.right() <= guard, "{file:?} {active:?} {guard}");
+                        let hits = ctx.interactive_rects_last_pass();
+                        for rect in [file, active] {
+                            assert!(hits.iter().any(|hit| hit.expand(1.0).contains_rect(rect)), "clipped direct tab {rect:?}");
+                        }
+                        if width == 1920.0 {
+                            assert!(plan.is_none(), "desktop should retain original tabs");
+                        }
+                        if width == 640.0 {
+                            assert!(plan.is_some(), "narrow should show overflow");
+                        }
+                        if let Some(state) = plan {
+                            assert!(state.plan.shown.contains(&RibbonTab::View));
+                            let (more, bounds) = compact_tab_node(&tree, i18n::t("More tabs")).unwrap_or_else(|| panic!("More tabs {lang}/{width}"));
+                            assert!(bounds.width() >= 32. && bounds.height() >= 24. && bounds.right() <= guard, "{bounds:?}");
+                            assert!(hits.iter().any(|hit| hit.expand(1.).contains_rect(bounds)), "clipped More tabs");
+                            assert_eq!(state.plan.shown.len() + state.plan.omitted.len(), RibbonTab::ALL.len());
+                            for tab in &state.plan.shown {
+                                assert!(compact_tab_node(&tree, tab.label()).is_some(), "missing direct {tab:?}");
+                            }
+                            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(more, egui::accesskit::Action::Click)]);
+                            let popup = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                            assert!(compact_tab_popup_open(doc, &ctx), "open overflow {lang}/{width}");
+                            for tab in &state.plan.omitted {
+                                assert!(
+                                    popup
+                                        .nodes
+                                        .iter()
+                                        .any(|(_, n)| n.label() == Some(tab.label()) && n.supports_action(egui::accesskit::Action::Click)),
+                                    "missing overflow {tab:?}"
+                                );
+                            }
+                            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_key(egui::Key::Escape, egui::Modifiers::NONE)]);
+                            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                            assert!(!compact_tab_popup_open(doc, &ctx));
+                        } else {
+                            for tab in RibbonTab::ALL {
+                                let (_, rect) =
+                                    compact_tab_node(&tree, tab.label()).unwrap_or_else(|| panic!("desktop missing {tab:?} {width}/{lang}"));
+                                assert!(
+                                    rect.right() <= guard && hits.iter().any(|hit| hit.expand(1.).contains_rect(rect)),
+                                    "clipped {tab:?} {rect:?}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+    }
+
+    #[test]
+    fn compact_tabs_all_active_keytip_labels_fit_at_minimum_width() {
+        let dir = TestDir::new("compact-tab-keytips");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("tabs.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|error| panic!("{error}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            let ctx = dux1a_context();
+            let mut time = 0.;
+            for key_tips in [false, true] {
+                doc.key_tips = key_tips;
+                for tab in RibbonTab::ALL {
+                    doc.active_tab = tab;
+                    let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+                    let state = ctx.data(|d| d.get_temp::<CompactTabState>(compact_tab_state_id(doc))).unwrap_or_else(|| panic!("compact"));
+                    let (_, active) =
+                        compact_tab_node(&tree, &ribbon_tab_text(tab, key_tips)).unwrap_or_else(|| panic!("active {tab:?}/{lang}/{key_tips}"));
+                    let (_, more) = compact_tab_node(&tree, i18n::t("More tabs")).unwrap_or_else(|| panic!("More"));
+                    let (_, file) = compact_tab_node(&tree, &ribbon_file_text(key_tips)).unwrap_or_else(|| panic!("File"));
+                    let right = ["Comments", "Editing", "Catch up", "Share"]
+                        .iter()
+                        .filter_map(|label| compact_tab_node(&tree, i18n::t(label)).map(|(_, r)| r.left()))
+                        .fold(640., f32::min);
+                    let hits = ctx.interactive_rects_last_pass();
+                    assert!(
+                        state.plan.shown.contains(&tab) && file.right() <= active.left() && active.right() <= more.left() && more.right() <= right,
+                        "clipped {tab:?}/{lang}/{key_tips}: {file:?} {active:?} {more:?} {right}"
+                    );
+                    assert!([file, active, more].iter().all(|r| hits.iter().any(|hit| hit.expand(1.).contains_rect(*r))));
+                }
+            }
+        }
+        assert!(!doc.is_dirty());
+    }
+
+    #[test]
+    fn compact_tabs_actual_keyboard_pointer_resize_and_dismissal_do_not_edit_canvas() {
+        let dir = TestDir::new("compact-tab-input");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("tabs.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|error| panic!("{error}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        doc.prefs.lock().unwrap_or_else(|e| e.into_inner()).hidden_tabs.push("Draw".to_owned());
+        doc.active_tab = RibbonTab::Home;
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        let width = 640.;
+        let before = dux1b_trace_counts(&trace);
+        let settled = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let (more, _) = compact_tab_node(&settled, "More tabs").unwrap_or_else(|| panic!("More"));
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(more, egui::accesskit::Action::Focus)]);
+        let key = |key| vec![dux1a_key(key, egui::Modifiers::NONE)];
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, key(egui::Key::Space));
+        let _ = dux1b_frame(
+            &ctx,
+            doc,
+            &menu,
+            width,
+            &mut time,
+            vec![egui::Event::Key { key: egui::Key::Space, physical_key: None, pressed: false, repeat: false, modifiers: egui::Modifiers::NONE }],
+        );
+        let popup = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        assert!(compact_tab_popup_open(doc, &ctx));
+        assert!(!popup.nodes.iter().any(|(_, n)| n.label() == Some("Draw")), "hidden preference resurrected");
+        let state = ctx.data(|d| d.get_temp::<CompactTabState>(compact_tab_state_id(doc))).unwrap_or_else(|| panic!("state"));
+        let index = state.plan.omitted.iter().position(|tab| *tab == RibbonTab::View).unwrap_or_else(|| panic!("View omission"));
+        // Keyboard opens the menu, focuses its first item, then ArrowDown
+        // navigates to View and Enter activates without AT item targeting.
+        assert_eq!(popup.focus, egui::accesskit::NodeId(state.menu_leaves[0].value()));
+        for _ in 0..index {
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, key(egui::Key::ArrowDown));
+            let _ = dux1b_frame(
+                &ctx,
+                doc,
+                &menu,
+                width,
+                &mut time,
+                vec![egui::Event::Key {
+                    key: egui::Key::ArrowDown,
+                    physical_key: None,
+                    pressed: false,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, key(egui::Key::Enter));
+        let _ = dux1b_frame(
+            &ctx,
+            doc,
+            &menu,
+            width,
+            &mut time,
+            vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: false, repeat: false, modifiers: egui::Modifiers::NONE }],
+        );
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        assert_eq!(doc.active_tab, RibbonTab::View);
+        assert!(compact_tab_node(&tree, "View").is_some() && !compact_tab_popup_open(doc, &ctx));
+        let click =
+            |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let more = compact_tab_node(&tree, "More tabs").unwrap_or_else(|| panic!("More")).1.center();
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(more), click(more, true)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![click(more, false)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let ruler = dux1b_leaf_nodes(&tree).into_iter().find(|(_, label, _)| label == "Ruler").unwrap_or_else(|| panic!("Ruler hit")).2.center();
+        let was_ruler = doc.ruler_open;
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(ruler), click(ruler, true)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![click(ruler, false)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        assert!(!compact_tab_popup_open(doc, &ctx) && doc.ruler_open == was_ruler, "click-away triggered underlying Ruler");
+        let (more, _) = compact_tab_node(&tree, "More tabs").unwrap_or_else(|| panic!("More"));
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(more, egui::accesskit::Action::Click)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let target = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some("References") && n.supports_action(egui::accesskit::Action::Click))
+            .unwrap_or_else(|| panic!("References menu item"));
+        let b = target.1.bounds().unwrap_or_else(|| panic!("bounds"));
+        let pos = egui::pos2(((b.x0 + b.x1) / 2.) as f32, ((b.y0 + b.y1) / 2.) as f32);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(pos), click(pos, true)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![click(pos, false)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        assert_eq!(doc.active_tab, RibbonTab::References);
+        assert!(compact_tab_node(&tree, "References").is_some());
+        // Escape wins over a concurrent stale AT item and click-away does not edit.
+        let (more, _) = compact_tab_node(&tree, "More tabs").unwrap_or_else(|| panic!("More"));
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(more, egui::accesskit::Action::Click)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let view = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some("View") && n.supports_action(egui::accesskit::Action::Click))
+            .unwrap_or_else(|| panic!("View menu"))
+            .0;
+        let _ = dux1b_frame(
+            &ctx,
+            doc,
+            &menu,
+            width,
+            &mut time,
+            vec![dux1a_key(egui::Key::Escape, egui::Modifiers::NONE), dux1a_at(view, egui::accesskit::Action::Click)],
+        );
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        assert_eq!(doc.active_tab, RibbonTab::References);
+        assert!(!compact_tab_popup_open(doc, &ctx));
+        let (more, _) = compact_tab_node(&tree, "More tabs").unwrap_or_else(|| panic!("More"));
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(more, egui::accesskit::Action::Click)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let stale = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some("View") && n.supports_action(egui::accesskit::Action::Click))
+            .unwrap_or_else(|| panic!("stale View"))
+            .0;
+        let pos = egui::pos2(320., 330.);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(pos), click(pos, true)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![click(pos, false)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        assert!(!compact_tab_popup_open(doc, &ctx));
+        let (more, _) = compact_tab_node(&tree, "More tabs").unwrap_or_else(|| panic!("More"));
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(more, egui::accesskit::Action::Click)]);
+        let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![dux1a_at(stale, egui::accesskit::Action::Click)]);
+        let wide = dux1b_settled_tree(&ctx, doc, &menu, 1920., &mut time);
+        assert!(compact_tab_node(&wide, "More tabs").is_none());
+        assert_eq!(doc.active_tab, RibbonTab::References);
+        let narrow = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let (more, _) = compact_tab_node(&narrow, "More tabs").unwrap_or_else(|| panic!("More"));
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(more, egui::accesskit::Action::Click)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let current = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some("View") && n.supports_action(egui::accesskit::Action::Click))
+            .unwrap_or_else(|| panic!("current View"))
+            .0;
+        assert_ne!(current, stale);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(stale, egui::accesskit::Action::Click)]);
+        let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        assert_eq!(doc.active_tab, RibbonTab::References);
+        assert_eq!(dux1b_trace_counts(&trace), before, "top tab menu leaked raw editor input");
+        assert!(!doc.is_dirty());
     }
 
     #[test]
