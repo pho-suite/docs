@@ -20,7 +20,6 @@ pub(crate) mod spacing {
 pub(crate) mod radius {
     pub const SM: f32 = 4.0;
     pub const LG: f32 = 8.0;
-    pub const PAGE: f32 = 4.0;
     pub const RIBBON: f32 = 6.0;
     pub const TITLE_SEARCH: f32 = 3.0;
 }
@@ -44,7 +43,11 @@ pub(crate) mod size {
     pub const BACKSTAGE_NAV: f32 = 168.0;
     pub const START_NAV: f32 = 112.0;
     pub const CONTROL: f32 = 28.0;
-    pub const PAGE_MARGIN: f32 = 28.0;
+    pub const PAGE_MARGIN_X: f32 = 28.0;
+    /// The Word 100% reference has an 18-point gap before its one-pixel paper edge.
+    pub const PAGE_MARGIN_Y: f32 = 19.0;
+    pub const CANVAS_SCROLL_THUMB: f32 = 9.0;
+    pub const CANVAS_SCROLL_GUTTER: f32 = 4.0;
 }
 
 /// Office appearance choices. `System` follows the OS light/dark mode (White or Black).
@@ -126,7 +129,10 @@ pub(crate) struct Tokens {
     pub ribbon_accent: Color32,
     pub workspace: Color32,
     pub page: Color32,
-    pub page_shadow: Color32,
+    pub page_border: Color32,
+    pub canvas_scroll_track: Color32,
+    pub canvas_scroll_thumb: Color32,
+    pub canvas_scroll_hover: Color32,
     pub divider: Color32,
     pub border: Color32,
     pub sunken: Color32,
@@ -141,8 +147,6 @@ pub(crate) struct Tokens {
 }
 
 const WHITE_PAPER: Color32 = Color32::from_rgb(0xff, 0xff, 0xff);
-const LIGHT_PAGE_SHADOW: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 48);
-const DARK_PAGE_SHADOW: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 132);
 const TRANSPARENT: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 0);
 
 const fn rgb(hex: u32) -> Color32 {
@@ -167,7 +171,10 @@ const WHITE: Tokens = Tokens {
     ribbon_accent: TRANSPARENT,
     workspace: rgb(0xF0F0F0),
     page: WHITE_PAPER,
-    page_shadow: LIGHT_PAGE_SHADOW,
+    page_border: rgb(0xC6C6C6),
+    canvas_scroll_track: rgb(0xF5F5F5),
+    canvas_scroll_thumb: rgb(0x707070),
+    canvas_scroll_hover: rgb(0x545454),
     divider: rgb(0xE0E0E0),
     border: rgb(0xD1D1D1),
     sunken: rgb(0xFAFAFA),
@@ -199,7 +206,10 @@ const DARK_GRAY: Tokens = Tokens {
     ribbon_accent: TRANSPARENT,
     workspace: rgb(0x202020),
     page: rgb(0x2C2C2C),
-    page_shadow: DARK_PAGE_SHADOW,
+    page_border: rgb(0x777777),
+    canvas_scroll_track: rgb(0x303030),
+    canvas_scroll_thumb: rgb(0x999999),
+    canvas_scroll_hover: rgb(0xBABABA),
     divider: rgb(0x404040),
     border: rgb(0x4C4C4C),
     sunken: rgb(0x252525),
@@ -231,7 +241,10 @@ const BLACK: Tokens = Tokens {
     ribbon_accent: TRANSPARENT,
     workspace: rgb(0x0A0A0A),
     page: rgb(0x1C1C1C),
-    page_shadow: DARK_PAGE_SHADOW,
+    page_border: rgb(0x8C8C8C),
+    canvas_scroll_track: rgb(0x141414),
+    canvas_scroll_thumb: rgb(0x999999),
+    canvas_scroll_hover: rgb(0xBABABA),
     divider: rgb(0x303030),
     border: rgb(0x3A3A3A),
     sunken: rgb(0x1F1F1F),
@@ -269,7 +282,6 @@ impl Tokens {
         };
         if never_change_page_color {
             tokens.page = WHITE_PAPER;
-            tokens.page_shadow = LIGHT_PAGE_SHADOW;
             tokens.page_recolor = false;
         }
         tokens

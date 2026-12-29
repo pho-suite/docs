@@ -7901,59 +7901,73 @@ fn render_text_fallback(document: &mut DocumentWindow, ui: &mut Ui) {
     });
 }
 
-fn ruler_layout(viewport_width: f32, page_width: f32) -> (f32, f32) {
-    let viewport = viewport_width.max(1.0);
-    let page = page_width.max(1.0);
-    if page + 2.0 * theme::size::PAGE_MARGIN <= viewport { ((viewport - page) / 2.0, page) } else { (0.0, page.min(viewport)) }
+/// Horizontal ruler clipping uses the actual rendered page, including
+/// scrollbar allocation and horizontal scrolling, rather than guessing its
+/// position from the full viewport before the scroll area is laid out.
+fn ruler_visible_rect(strip: egui::Rect, page: egui::Rect, viewport: egui::Rect) -> egui::Rect {
+    egui::Rect::from_min_max(
+        egui::pos2(strip.left().max(page.left()).max(viewport.left()), strip.top()),
+        egui::pos2(strip.right().min(page.right()).min(viewport.right()), strip.bottom()),
+    )
 }
 
-fn render_ruler(document: &DocumentWindow, ui: &mut Ui) {
+fn render_ruler(document: &DocumentWindow, ui: &mut Ui, strip: egui::Rect, page: egui::Rect, viewport: egui::Rect) {
+    let rect = ruler_visible_rect(strip, page, viewport);
+    if !rect.is_positive() {
+        return;
+    }
     let tokens = theme::tokens(ui);
-    let page_width = (document.document_width_px as f32 * document.zoom).max(1.0);
-    let (pad, width) = ruler_layout(ui.available_width(), page_width);
-    ui.scope(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            ui.add_space(pad);
-            let (rect, response) = ui.allocate_exact_size(egui::vec2(width, theme::size::RULER), egui::Sense::hover());
-            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), i18n::t("Ruler")));
-            response.on_hover_text(i18n::t("Ruler (page size geometry from LibreOfficeKit; margin editing is unavailable)"));
-            let painter = ui.painter_at(rect);
-            painter.rect_filled(rect, 0.0, tokens.raised);
-            let baseline = rect.bottom() - 1.0;
-            painter.line_segment([egui::pos2(rect.left(), baseline), egui::pos2(rect.right(), baseline)], egui::Stroke::new(1.0, tokens.divider));
-            let inch = 96.0 * document.zoom;
-            if inch >= 8.0 {
-                let mut x = rect.left();
-                let mut inches: usize = 0;
-                while x <= rect.right() + 0.5 {
-                    let major = inches.is_multiple_of(4);
-                    let height = if major { theme::size::RULER * 0.6 } else { theme::size::RULER * 0.32 };
-                    painter.line_segment(
-                        [egui::pos2(x, baseline), egui::pos2(x, baseline - height)],
-                        egui::Stroke::new(1.0, if major { tokens.border } else { tokens.divider }),
-                    );
-                    x += inch;
-                    inches += 1;
-                }
-            }
-            if let Some(metrics) = document.ruler_metrics
-                && metrics.page_width > 0.0
-            {
-                let width = rect.width();
-                for margin in [metrics.margin1, metrics.margin2] {
-                    let x = rect.left() + (margin / metrics.page_width).clamp(0.0, 1.0) * width;
-                    painter.line_segment([egui::pos2(x, rect.top() + 2.0), egui::pos2(x, baseline)], egui::Stroke::new(1.0, tokens.accent));
-                }
-            }
-        });
-    });
+    let response = ui.interact(rect, egui::Id::unique(("pho-docs-horizontal-ruler-label", &document.session_id)), egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), i18n::t("Ruler")));
+    let _ = response.on_hover_text(i18n::t("Ruler (page size geometry from LibreOfficeKit; margin editing is unavailable)"));
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 0.0, tokens.raised);
+    let baseline = rect.bottom() - 1.0;
+    painter.line_segment([egui::pos2(rect.left(), baseline), egui::pos2(rect.right(), baseline)], egui::Stroke::new(1.0, tokens.divider));
+    let inch = 96.0 * document.zoom;
+    if inch >= 8.0 {
+        // Start at the first visible tick. Never iterate over the whole
+        // offscreen page when scrolling a long/wide document.
+        let first = ((rect.left() - page.left()) / inch).ceil().max(0.0) as usize;
+        let mut inches = first;
+        let mut x = page.left() + inches as f32 * inch;
+        while x <= rect.right() + 0.5 {
+            let major = inches.is_multiple_of(4);
+            let height = if major { theme::size::RULER * 0.6 } else { theme::size::RULER * 0.32 };
+            painter.line_segment(
+                [egui::pos2(x, baseline), egui::pos2(x, baseline - height)],
+                egui::Stroke::new(1.0, if major { tokens.border } else { tokens.divider }),
+            );
+            x += inch;
+            inches += 1;
+        }
+    }
+    if let Some(metrics) = document.ruler_metrics
+        && metrics.page_width > 0.0
+    {
+        for margin in [metrics.margin1, metrics.margin2] {
+            let x = page.left() + (margin / metrics.page_width).clamp(0.0, 1.0) * page.width();
+            painter.line_segment([egui::pos2(x, rect.top() + 2.0), egui::pos2(x, baseline)], egui::Stroke::new(1.0, tokens.accent));
+        }
+    }
+}
+
+/// Word-like document scrollbar: full-width, non-overlay thumb, no page fade.
+/// This style is deliberately local to the canvas, not menus or other panes.
+fn canvas_scroll_style(mut scroll: egui::style::ScrollStyle) -> egui::style::ScrollStyle {
+    scroll.floating = false;
+    scroll.content_margin = egui::Margin::ZERO;
+    scroll.bar_width = theme::size::CANVAS_SCROLL_THUMB;
+    scroll.bar_inner_margin = theme::size::CANVAS_SCROLL_GUTTER;
+    scroll.bar_outer_margin = theme::size::CANVAS_SCROLL_GUTTER;
+    scroll.foreground_color = true;
+    scroll.fade.strength = 0.0;
+    scroll
 }
 
 fn preset_zoom(preset: ZoomPreset, page_width: f32, page_height: f32, available_width: f32, available_height: f32) -> f32 {
-    let usable_width = (available_width - theme::size::PAGE_MARGIN * 2.0).max(1.0);
-    let usable_height = (available_height - theme::size::PAGE_MARGIN * 2.0).max(1.0);
+    let usable_width = (available_width - theme::size::PAGE_MARGIN_X * 2.0).max(1.0);
+    let usable_height = (available_height - theme::size::PAGE_MARGIN_Y * 2.0).max(1.0);
     let width_zoom = usable_width / page_width.max(1.0);
     let zoom = match preset {
         ZoomPreset::PageWidth => width_zoom,
@@ -7963,7 +7977,7 @@ fn preset_zoom(preset: ZoomPreset, page_width: f32, page_height: f32, available_
 }
 
 fn canvas_fit_size(available: egui::Vec2, horizontal_ruler: bool, vertical_ruler: bool, scroll: egui::style::ScrollStyle) -> egui::Vec2 {
-    let bars = if scroll.floating { scroll.floating_allocated_width } else { scroll.bar_width + scroll.bar_outer_margin };
+    let bars = canvas_scroll_style(scroll).allocated_width();
     let horizontal = if horizontal_ruler { theme::size::RULER } else { 0.0 };
     let vertical = if vertical_ruler { theme::size::RULER } else { 0.0 };
     egui::vec2((available.x - vertical - bars).max(1.0), (available.y - horizontal - bars).max(1.0))
@@ -8136,6 +8150,16 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
     let ctx = ui.ctx().clone();
     let mut doc_action: Option<DocAction> = None;
     let available = ui.available_size();
+    let saved_style = ui.style().clone();
+    let tokens = theme::tokens(ui);
+    ui.spacing_mut().scroll = canvas_scroll_style(ui.spacing().scroll);
+    {
+        let visuals = &mut ui.style_mut().visuals;
+        visuals.extreme_bg_color = tokens.canvas_scroll_track;
+        visuals.widgets.inactive.fg_stroke.color = tokens.canvas_scroll_thumb;
+        visuals.widgets.hovered.fg_stroke.color = tokens.canvas_scroll_hover;
+        visuals.widgets.active.fg_stroke.color = tokens.canvas_scroll_hover;
+    }
     let fit = canvas_fit_size(available, document.ruler_open, document.vertical_ruler_open, ui.spacing().scroll);
     if let Some(preset) = document.zoom_preset {
         document.zoom = preset_zoom(preset, document.document_width_px.max(1) as f32, document.document_height_px.max(1) as f32, fit.x, fit.y);
@@ -8151,114 +8175,134 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
             });
         vertical_ruler_rect = Some(response.response.rect);
     }
-    if document.ruler_open {
-        render_ruler(document, ui);
-    }
+    let horizontal_ruler_strip =
+        document.ruler_open.then(|| ui.allocate_exact_size(egui::vec2(ui.available_width(), theme::size::RULER), egui::Sense::hover()).0);
     let mut canvas_rect_for_ruler: Option<egui::Rect> = None;
-    egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
-        let tokens = theme::tokens(ui);
-        let (extent_width, extent_height) = document.rendered_extent_px();
-        let page_size = egui::vec2(extent_width as f32 * document.zoom, extent_height as f32 * document.zoom).max(egui::vec2(1.0, 1.0));
-        let margin = theme::size::PAGE_MARGIN;
-        let viewport_width = ui.available_width().max(1.0);
-        let outer_size = egui::vec2((page_size.x + margin * 2.0).max(viewport_width), page_size.y + margin * 2.0);
-        let (outer_rect, response) = ui.allocate_exact_size(outer_size, egui::Sense::click_and_drag());
-        let page_rect = egui::Rect::from_min_size(
-            egui::pos2(outer_rect.left() + ((outer_rect.width() - page_size.x) / 2.0).max(0.0), outer_rect.top() + margin),
-            page_size,
-        );
-        canvas_rect_for_ruler = Some(page_rect);
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Document, ui.is_enabled(), i18n::t("Document canvas")));
-
-        let blocked = canvas_input_blocked(document);
-        #[cfg(test)]
-        tests::root_paste_test_observe_canvas(&ctx, &response, page_rect, blocked);
-        let mini_state = if blocked { None } else { mini_toolbar_state(document, page_rect, &ctx) };
-
-        let painter = ui.painter_at(outer_rect);
-        // Soft layered page shadow and white paper on the gray workspace.
-        for (expand, dy, alpha) in [(8.0, 5.0, 0.30), (4.0, 3.0, 0.45), (1.5, 1.0, 0.7)] {
-            painter.rect_filled(page_rect.translate(egui::vec2(0.0, dy)).expand(expand), theme::radius::LG, tokens.page_shadow.gamma_multiply(alpha));
-        }
-        painter.rect_filled(page_rect, theme::radius::PAGE, tokens.page);
-        painter.rect_stroke(page_rect, theme::radius::PAGE, egui::Stroke::new(1.0, tokens.border), egui::StrokeKind::Inside);
-        let painter = ui.painter_at(page_rect);
-        let page_color = tokens.page_recolor.then_some(tokens.page);
-        for (index, tile) in document.tiles.iter_mut().enumerate() {
-            let texture = tile.texture_id(&ctx, format!("pho-docs-tile-{}-{index}", document.session_id), page_color);
-            let min = page_rect.min + egui::vec2(tile.x_px as f32 * document.zoom, tile.y_px as f32 * document.zoom);
-            let tile_size = egui::vec2(tile.width as f32 * document.zoom, tile.height as f32 * document.zoom);
-            painter.image(
-                texture,
-                egui::Rect::from_min_size(min, tile_size),
-                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                theme::image_tint(),
+    let (page_width, _) = document.rendered_extent_px();
+    let visible_width = (ui.available_width() - ui.spacing().scroll.allocated_width()).max(1.0);
+    let horizontal_overflow = page_width as f32 * document.zoom + 2.0 * theme::size::PAGE_MARGIN_X > visible_width + 0.01;
+    // Keep the vertical gutter stable from the first frame. Only show a
+    // horizontal scrollbar when a zoomed page actually overflows the fixed
+    // gutter, rather than letting an animated bar re-center the page during a click.
+    let scroll_output = egui::ScrollArea::new([horizontal_overflow, true])
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+        .auto_shrink([false, false])
+        .horizontal_scroll_bar_label(i18n::t("Horizontal document scroll"))
+        .vertical_scroll_bar_label(i18n::t("Vertical document scroll"))
+        .show_viewport(ui, |ui, viewport| {
+            // The scroll area paints its own track/thumb from the outer style;
+            // context menus and mini-toolbar content retain ordinary shell colors.
+            ui.style_mut().visuals = saved_style.visuals.clone();
+            let tokens = theme::tokens(ui);
+            let (extent_width, extent_height) = document.rendered_extent_px();
+            let page_size = egui::vec2(extent_width as f32 * document.zoom, extent_height as f32 * document.zoom).max(egui::vec2(1.0, 1.0));
+            let viewport_width = ui.available_width().max(1.0);
+            let outer_size =
+                egui::vec2((page_size.x + theme::size::PAGE_MARGIN_X * 2.0).max(viewport_width), page_size.y + theme::size::PAGE_MARGIN_Y * 2.0);
+            let (outer_rect, response) = ui.allocate_exact_size(outer_size, egui::Sense::click_and_drag());
+            let page_rect = egui::Rect::from_min_size(
+                egui::pos2(outer_rect.left() + ((outer_rect.width() - page_size.x) / 2.0).max(0.0), outer_rect.top() + theme::size::PAGE_MARGIN_Y),
+                page_size,
             );
-        }
-        if response.clicked() {
-            response.request_focus();
-        }
-        status.actual_canvas = Some(response.id);
-        if status.restore_paragraph_canvas_focus && !blocked && response.enabled() && ctx.memory(|m| m.focused()).is_none() {
-            response.request_focus();
-        }
-        let mut mini_rect: Option<egui::Rect> = None;
-        let mut mini_action: Option<ToolbarAction> = None;
-        if let Some(mini) = &mini_state {
-            let (rect, action) = show_mini_toolbar(&ctx, mini, &document.session_id);
-            mini_rect = Some(rect);
-            mini_action = action;
-        }
-        if !blocked {
-            doc_action = process_canvas_input(document, ui, page_rect, mini_rect, status);
-        }
-        if let Some(action) = mini_action {
-            let result = apply_toolbar_action(document, action, &ctx);
-            if result.is_some() {
-                doc_action = result;
+            // The content-space viewport exposes the exact visible page area;
+            // the raw engine event router must never treat a scrollbar, ruler
+            // or clipped-off page region as a document hit.
+            let visible_page = page_rect.intersect(viewport.translate(outer_rect.min.to_vec2()));
+            canvas_rect_for_ruler = Some(page_rect);
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Document, ui.is_enabled(), i18n::t("Document canvas")));
+
+            let blocked = canvas_input_blocked(document);
+            #[cfg(test)]
+            tests::root_paste_test_observe_canvas(&ctx, &response, page_rect, blocked);
+            let mini_state = if blocked { None } else { mini_toolbar_state(document, page_rect, &ctx) };
+
+            let paper_painter = ui.painter_at(outer_rect);
+            // The Word desktop page is a flat square-edged sheet. The border
+            // lives outside the tile rectangle, so it cannot cover document pixels.
+            paper_painter.rect_filled(page_rect, 0.0, tokens.page);
+            let painter = ui.painter_at(page_rect);
+            let page_color = tokens.page_recolor.then_some(tokens.page);
+            for (index, tile) in document.tiles.iter_mut().enumerate() {
+                let texture = tile.texture_id(&ctx, format!("pho-docs-tile-{}-{index}", document.session_id), page_color);
+                let min = page_rect.min + egui::vec2(tile.x_px as f32 * document.zoom, tile.y_px as f32 * document.zoom);
+                let tile_size = egui::vec2(tile.width as f32 * document.zoom, tile.height as f32 * document.zoom);
+                painter.image(
+                    texture,
+                    egui::Rect::from_min_size(min, tile_size),
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    theme::image_tint(),
+                );
             }
-        }
-        let mut menu_action: Option<ToolbarAction> = None;
-        let read_only = document.read_only_view;
-        response.context_menu(|ui| {
-            ui.label(RichText::new(i18n::t("Clipboard")).size(theme::font::CAPTION).strong().color(theme::tokens(ui).text_secondary));
-            if !read_only {
-                if icon_text_button(ui, i18n::t("Cut"), UiIcon::Cut, Variant::GHOST) {
-                    menu_action = Some(ToolbarAction::Cut);
+            paper_painter.rect_stroke(page_rect, 0.0, egui::Stroke::new(1.0, tokens.page_border), egui::StrokeKind::Outside);
+            if response.clicked() {
+                response.request_focus();
+            }
+            status.actual_canvas = Some(response.id);
+            if status.restore_paragraph_canvas_focus && !blocked && response.enabled() && ctx.memory(|m| m.focused()).is_none() {
+                response.request_focus();
+            }
+            let mut mini_rect: Option<egui::Rect> = None;
+            let mut mini_action: Option<ToolbarAction> = None;
+            if let Some(mini) = &mini_state {
+                let (rect, action) = show_mini_toolbar(&ctx, mini, &document.session_id);
+                mini_rect = Some(rect);
+                mini_action = action;
+            }
+            if !blocked {
+                doc_action = process_canvas_input(document, ui, page_rect, visible_page, mini_rect, status);
+            }
+            if let Some(action) = mini_action {
+                let result = apply_toolbar_action(document, action, &ctx);
+                if result.is_some() {
+                    doc_action = result;
                 }
-                if icon_text_button(ui, i18n::t("Copy"), UiIcon::Copy, Variant::GHOST) {
-                    menu_action = Some(ToolbarAction::Copy);
-                }
-                if icon_text_button(ui, i18n::t("Paste"), UiIcon::Paste, Variant::GHOST) {
-                    menu_action = Some(ToolbarAction::Paste);
-                }
-                ui.menu_button(i18n::t("Paste options"), |ui| {
-                    if button(ui, i18n::t("Keep Text Only"), Variant::GHOST) {
+            }
+            let mut menu_action: Option<ToolbarAction> = None;
+            let read_only = document.read_only_view;
+            response.context_menu(|ui| {
+                ui.label(RichText::new(i18n::t("Clipboard")).size(theme::font::CAPTION).strong().color(theme::tokens(ui).text_secondary));
+                if !read_only {
+                    if icon_text_button(ui, i18n::t("Cut"), UiIcon::Cut, Variant::GHOST) {
+                        menu_action = Some(ToolbarAction::Cut);
+                    }
+                    if icon_text_button(ui, i18n::t("Copy"), UiIcon::Copy, Variant::GHOST) {
+                        menu_action = Some(ToolbarAction::Copy);
+                    }
+                    if icon_text_button(ui, i18n::t("Paste"), UiIcon::Paste, Variant::GHOST) {
                         menu_action = Some(ToolbarAction::Paste);
                     }
-                    let blocked = ui.add_enabled_ui(false, |ui| button(ui, i18n::t("Keep Source Formatting"), Variant::GHOST));
-                    let _ = office::disabled_tip(
-                        blocked.response,
-                        i18n::t("Rich HTML/RTF paste is disabled: it requires a sanitized R3 clipboard backend."),
-                    );
-                });
-            } else if button(ui, i18n::t("Copy"), Variant::GHOST) {
-                menu_action = Some(ToolbarAction::Copy);
+                    ui.menu_button(i18n::t("Paste options"), |ui| {
+                        if button(ui, i18n::t("Keep Text Only"), Variant::GHOST) {
+                            menu_action = Some(ToolbarAction::Paste);
+                        }
+                        let blocked = ui.add_enabled_ui(false, |ui| button(ui, i18n::t("Keep Source Formatting"), Variant::GHOST));
+                        let _ = office::disabled_tip(
+                            blocked.response,
+                            i18n::t("Rich HTML/RTF paste is disabled: it requires a sanitized R3 clipboard backend."),
+                        );
+                    });
+                } else if button(ui, i18n::t("Copy"), Variant::GHOST) {
+                    menu_action = Some(ToolbarAction::Copy);
+                }
+                if icon_text_button(ui, i18n::t("Select All"), UiIcon::SelectAll, Variant::GHOST) {
+                    menu_action = Some(ToolbarAction::SelectAll);
+                }
+            });
+            if let Some(action) = menu_action {
+                let result = apply_toolbar_action(document, action, &ctx);
+                if result.is_some() {
+                    doc_action = result;
+                }
             }
-            if icon_text_button(ui, i18n::t("Select All"), UiIcon::SelectAll, Variant::GHOST) {
-                menu_action = Some(ToolbarAction::SelectAll);
+            if status.root_paste_capture && !blocked && mini_action.is_none() && menu_action.is_none() && !response.context_menu_opened() {
+                status.root_paste_canvas = RootPasteCanvas::from_response(&ctx, &response, page_rect);
             }
         });
-        if let Some(action) = menu_action {
-            let result = apply_toolbar_action(document, action, &ctx);
-            if result.is_some() {
-                doc_action = result;
-            }
-        }
-        if status.root_paste_capture && !blocked && mini_action.is_none() && menu_action.is_none() && !response.context_menu_opened() {
-            status.root_paste_canvas = RootPasteCanvas::from_response(&ctx, &response, page_rect);
-        }
-    });
+    // The scrollbar style and paint tokens are scoped to the canvas only.
+    *ui.style_mut() = (*saved_style).clone();
+    if let (Some(strip), Some(page)) = (horizontal_ruler_strip, canvas_rect_for_ruler) {
+        render_ruler(document, ui, strip, page, scroll_output.inner_rect);
+    }
     if let (Some(ruler_rect), Some(canvas_rect)) = (vertical_ruler_rect, canvas_rect_for_ruler) {
         render_vertical_ruler(document, ui, ruler_rect, canvas_rect);
     }
@@ -8277,20 +8321,23 @@ fn process_canvas_input(
     document: &mut DocumentWindow,
     ui: &mut Ui,
     rect: egui::Rect,
+    visible: egui::Rect,
     blocked_pointer_rect: Option<egui::Rect>,
     status: &mut StatusCanvasInput,
 ) -> Option<DocAction> {
     let read_only = document.read_only_view;
     let canvas_pressed = !document.ribbon_pointer_input
         && if status.events.is_empty() {
-            ui.input(|input| input.pointer.any_pressed() && input.pointer.interact_pos().is_some_and(|pos| rect.contains(pos)))
+            ui.input(|input| input.pointer.any_pressed() && input.pointer.interact_pos().is_some_and(|pos| visible.contains(pos)))
         } else {
-            status.has_canvas_press(rect)
+            status.has_canvas_press(visible)
         };
     if canvas_pressed {
         document.ribbon_reveal = false;
     }
     let events = ui.input(|input| input.events.clone());
+    let outside_press_id = egui::Id::unique(("pho-docs-canvas-outside-press", &document.session_id));
+    let mut outside_press = ui.ctx().data(|data| data.get_temp::<[bool; 5]>(outside_press_id)).unwrap_or_default();
     let shortcut = if status.blocks_shortcuts() {
         None
     } else {
@@ -8306,6 +8353,16 @@ fn process_canvas_input(
     }
 
     for event in events {
+        if let egui::Event::PointerButton { pos, button, pressed, .. } = &event {
+            let index = *button as usize;
+            if *pressed {
+                outside_press[index] = !visible.contains(*pos);
+            } else if std::mem::take(&mut outside_press[index]) {
+                // Do not send a release for a press that started on a scrollbar
+                // or an offscreen region, even if it ends over the page.
+                continue;
+            }
+        }
         if status.owns(&event)
             || find_owns_canvas_event(document, &event)
             || (document.ribbon_pointer_input && matches!(&event, egui::Event::PointerButton { .. }))
@@ -8319,7 +8376,9 @@ fn process_canvas_input(
         }
         // Read Mode keeps pointer selection (drag) and Copy/Select All shortcuts, but blocks
         // text/IME/paste/key editing and formatting input.
-        if read_only && !matches!(&event, egui::Event::PointerButton { pos, .. } if rect.contains(*pos)) {
+        if read_only
+            && !matches!(&event, egui::Event::PointerButton { pos, pressed, .. } if if *pressed { visible.contains(*pos) } else { rect.contains(*pos) })
+        {
             continue;
         }
         if let egui::Event::Key { key, pressed: true, modifiers, .. } = &event {
@@ -8356,7 +8415,7 @@ fn process_canvas_input(
                     Ok(())
                 }
             }
-            egui::Event::PointerButton { pos, button, pressed, modifiers } if rect.contains(pos) => {
+            egui::Event::PointerButton { pos, button, pressed, modifiers } if if pressed { visible.contains(pos) } else { rect.contains(pos) } => {
                 let (x, y) = twips_from_pos(rect.min, pos, document.zoom);
                 let event = if pressed { MouseEventKind::ButtonDown } else { MouseEventKind::ButtonUp };
                 let modifiers = mouse_modifiers(modifiers);
@@ -8369,7 +8428,9 @@ fn process_canvas_input(
             return None;
         }
     }
+    ui.ctx().data_mut(|data| data.insert_temp(outside_press_id, outside_press));
     if !document.ribbon_pointer_input
+        && !outside_press[egui::PointerButton::Primary as usize]
         && !status.primary_owned
         && ui.input(|input| input.pointer.primary_down())
         && let Some(pos) = ui.input(|input| input.pointer.interact_pos())
@@ -9561,7 +9622,7 @@ mod tests {
         let mut output = ctx.run_ui(input, |ui| {
             let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
             let rect = ui.max_rect();
-            action = process_canvas_input(document, ui, rect, None, &mut StatusCanvasInput::default());
+            action = process_canvas_input(document, ui, rect, rect, None, &mut StatusCanvasInput::default());
         });
         output.textures_delta.clear();
         assert_eq!(action, Some(DocAction::NewBlank), "Ctrl+N must propagate NewBlank from the canvas shortcut");
@@ -10296,10 +10357,10 @@ mod tests {
         for (horizontal, vertical) in [(false, false), (true, false), (false, true), (true, true)] {
             let fit = canvas_fit_size(egui::vec2(1100.0, 640.0), horizontal, vertical, scroll);
             let width_zoom = preset_zoom(ZoomPreset::PageWidth, 800.0, 1000.0, fit.x, fit.y);
-            assert!(800.0 * width_zoom + 2.0 * theme::size::PAGE_MARGIN <= fit.x + 0.01);
+            assert!(800.0 * width_zoom + 2.0 * theme::size::PAGE_MARGIN_X <= fit.x + 0.01);
             let page_zoom = preset_zoom(ZoomPreset::WholePage, 800.0, 1000.0, fit.x, fit.y);
-            assert!(800.0 * page_zoom + 2.0 * theme::size::PAGE_MARGIN <= fit.x + 0.01);
-            assert!(1000.0 * page_zoom + 2.0 * theme::size::PAGE_MARGIN <= fit.y + 0.01);
+            assert!(800.0 * page_zoom + 2.0 * theme::size::PAGE_MARGIN_X <= fit.x + 0.01);
+            assert!(1000.0 * page_zoom + 2.0 * theme::size::PAGE_MARGIN_Y <= fit.y + 0.01);
         }
     }
 
@@ -10315,15 +10376,14 @@ mod tests {
 
     #[test]
     fn p5d_ruler_layout_aligns_page_edges_when_fit() {
-        for viewport in [1100.0, 868.0, 600.0] {
-            let page = 420.0;
-            let (pad, width) = ruler_layout(viewport, page);
-            assert!((width - page).abs() < 0.01);
-            assert!((pad - ((viewport - page) / 2.0)).abs() < 0.01);
-        }
-        let (pad, width) = ruler_layout(500.0, 800.0);
-        assert_eq!(pad, 0.0);
-        assert!((width - 500.0).abs() < 0.01);
+        let strip = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, theme::size::RULER));
+        let viewport = egui::Rect::from_min_size(egui::pos2(0.0, 20.0), egui::vec2(883.0, 500.0));
+        let page = egui::Rect::from_min_size(egui::pos2(231.5, 39.0), egui::vec2(420.0, 720.0));
+        let aligned = ruler_visible_rect(strip, page, viewport);
+        assert_eq!(aligned.x_range(), page.x_range());
+        let scrolled = egui::Rect::from_min_size(egui::pos2(-90.0, 39.0), egui::vec2(1100.0, 720.0));
+        let clipped = ruler_visible_rect(strip, scrolled, viewport);
+        assert_eq!(clipped.x_range(), viewport.x_range(), "ruler is clipped to the actual content viewport");
     }
 
     #[test]
@@ -11858,6 +11918,116 @@ mod tests {
     }
 
     #[test]
+    fn word_paper_canvas_flat_border_scroll_and_zoom_geometry() {
+        let dir = TestDir::new("word-paper-workspace");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("paper.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        let dimensions = egui::vec2(1100.0, 800.0);
+        let scroll = canvas_scroll_style(egui::style::ScrollStyle::default());
+        assert!(!scroll.floating && scroll.fade.strength == 0.0);
+        assert_eq!(scroll.allocated_width(), 17.0);
+        for (choice, name, scale) in [(theme::ThemeChoice::White, "white", 1.0), (theme::ThemeChoice::Black, "black", 1.25)] {
+            let ctx = dux1a_context();
+            theme::apply_preference(&ctx, Some(name), true);
+            let tokens = theme::Tokens::from_theme(choice, true, name == "black");
+            doc.zoom = 1.0;
+            doc.zoom_preset = None;
+            doc.ruler_open = false;
+            doc.vertical_ruler_open = false;
+            let mut time = 0.0;
+            for _ in 0..6 {
+                let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]);
+            }
+            let output = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]);
+            let (central, _) = status_geometry_measure(&ctx, doc, &output, dimensions, tokens, false);
+            let (page, _) = status_actual_page_shape(&output, doc, tokens);
+            assert!(
+                (page.top() - central.top() - theme::size::PAGE_MARGIN_Y).abs() <= 1.0 / scale,
+                "paper top spacing at {scale}: {page:?} {central:?}"
+            );
+            let paper_shapes = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(r) if r.rect == page => Some(r),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert!(paper_shapes.iter().any(|r| r.fill == tokens.page && r.corner_radius == egui::CornerRadius::ZERO));
+            assert!(paper_shapes.iter().any(|r| r.stroke == egui::Stroke::new(1.0, tokens.page_border)
+                && r.stroke_kind == egui::StrokeKind::Outside
+                && r.corner_radius == egui::CornerRadius::ZERO));
+            let tree = dux1a_tree(output);
+            assert!(
+                tree.nodes
+                    .iter()
+                    .any(|(_, n)| n.role() == egui::accesskit::Role::ScrollBar && n.label() == Some(i18n::t("Vertical document scroll"))),
+                "visible named scrollbar at {scale}"
+            );
+            let pos = egui::pos2(page.center().x, central.top() + 80.0);
+            let _ = status_geometry_frame(
+                &ctx,
+                doc,
+                &menu,
+                dimensions,
+                scale,
+                &mut time,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::vec2(0.0, -80.0),
+                        phase: egui::TouchPhase::Move,
+                        source: egui::MouseWheelSource::Unknown,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+            let output = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]);
+            let (after, _) = status_actual_page_shape(&output, doc, tokens);
+            assert!(after.top() < page.top(), "wheel must move the actual paper at {scale}");
+            assert_eq!(after.size(), page.size());
+            assert!(!doc.is_dirty(), "scrolling is not editing");
+            // At 200% the page extends underneath the scrollbar in raw
+            // content coordinates. A press beginning on the actual bar and
+            // released over the paper must stay outside the engine route.
+            doc.zoom = 2.0;
+            for _ in 0..6 {
+                let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]);
+            }
+            let tree = dux1a_tree(status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]));
+            let bounds = tree
+                .nodes
+                .iter()
+                .find_map(|(_, n)| {
+                    (n.role() == egui::accesskit::Role::ScrollBar && n.label() == Some(i18n::t("Vertical document scroll")))
+                        .then(|| n.bounds())
+                        .flatten()
+                })
+                .unwrap_or_else(|| panic!("scrollbar bounds"));
+            let bar = egui::pos2(((bounds.x0 + bounds.x1) * 0.5) as f32, ((bounds.y0 + bounds.y1) * 0.5) as f32);
+            let target = egui::pos2(central.center().x, central.top() + 80.0);
+            let before = status_input_trace(&trace);
+            let _ = status_geometry_frame(
+                &ctx,
+                doc,
+                &menu,
+                dimensions,
+                scale,
+                &mut time,
+                vec![egui::Event::PointerMoved(bar), status_input_button(bar, true)],
+            );
+            let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![egui::Event::PointerMoved(target)]);
+            let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![status_input_button(target, false)]);
+            assert_eq!(status_input_trace(&trace), before, "scrollbar-origin gesture must not reach engine");
+        }
+    }
+
+    #[test]
     fn status_responsive_more_exposes_full_omitted_details_with_bounded_popup() {
         use egui::accesskit::{Action, Role};
         let dir = TestDir::new("status-responsive-details");
@@ -12467,11 +12637,18 @@ mod tests {
                 let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![dux1a_at(target, Action::Click)]);
                 let output = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]);
                 let (central, _) = status_geometry_measure(&ctx, doc, &output, dimensions, tokens, false);
-                let available = canvas_fit_size(central.size(), rulers, rulers, ctx.global_style().spacing.scroll);
+                // The shape is snapped to physical pixels (e.g. 1920.2pt at
+                // 125%), whereas the layout's actual logical viewport is 1920pt.
+                let logical = egui::vec2(dimensions.x, central.height());
+                let available = canvas_fit_size(logical, rulers, rulers, ctx.global_style().spacing.scroll);
                 let expected = preset_zoom(preset, doc.document_width_px as f32, doc.document_height_px as f32, available.x, available.y);
                 assert_eq!(doc.zoom_preset, Some(preset), "actual status preset action {label}");
-                assert!((doc.zoom - expected).abs() < 0.0001, "actual recalculation of {label}");
-                let previous = canvas_fit_size(central.size() + egui::vec2(0.0, 7.0), rulers, rulers, ctx.global_style().spacing.scroll);
+                assert!(
+                    (doc.zoom - expected).abs() < 0.0001,
+                    "actual recalculation of {label}: actual={} expected={expected} central={central:?} rulers={rulers}",
+                    doc.zoom
+                );
+                let previous = canvas_fit_size(logical + egui::vec2(0.0, 7.0), rulers, rulers, ctx.global_style().spacing.scroll);
                 let prior = preset_zoom(preset, doc.document_width_px as f32, doc.document_height_px as f32, previous.x, previous.y);
                 if preset == ZoomPreset::WholePage {
                     assert!(prior > expected + 0.001, "actual reclaimed height must change height-limited Fit Page");
@@ -13389,7 +13566,7 @@ mod tests {
         let mut output = ctx.run_ui(input, |ui| {
             let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
             document.ribbon_reveal = true;
-            let _ = process_canvas_input(document, ui, rect, None, &mut StatusCanvasInput::default());
+            let _ = process_canvas_input(document, ui, rect, rect, None, &mut StatusCanvasInput::default());
             assert!(!document.ribbon_reveal, "canvas interaction clears Show tabs only reveal");
         });
         output.textures_delta.clear();
