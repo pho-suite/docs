@@ -6565,15 +6565,25 @@ fn render_style_gallery(document: &DocumentWindow, ui: &mut Ui, action: &mut Opt
             // A translated sample must never bleed into the neighbouring
             // hit target. The full style name is retained in the tooltip and
             // its accessible name, even when the preview is ellipsized.
-            let mut job = egui::text::LayoutJob::simple_singleline(display.to_owned(), egui::FontId::proportional(font_size), text_color);
-            job.wrap.max_width = (card_width - 8.0).max(1.0);
+            let available = (card_width - 8.0).max(1.0);
+            let natural = ui.painter().layout_no_wrap(display.to_owned(), egui::FontId::proportional(font_size), text_color);
+            // Keep a readable 12pt floor and preferentially fit the full
+            // sample into the existing compact-safe card width. Ellipsize
+            // only after reaching that floor, e.g. unusually long labels.
+            let fitted_size = (font_size * (available - 1.0) / natural.size().x.max(1.0)).clamp(theme::font::LABEL, font_size);
+            let mut job = egui::text::LayoutJob::simple_singleline(display.to_owned(), egui::FontId::proportional(fitted_size), text_color);
+            job.wrap.max_width = available;
             job.wrap.max_rows = 1;
             job.wrap.break_anywhere = true;
             let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
             let origin = rect.center() - galley.size() * 0.5;
             ui.painter().with_clip_rect(rect.shrink(3.0)).galley(origin, galley, text_color);
             let reason = if style.is_some() { command_tooltip(CommandId::ParagraphStyle, state) } else { no_spacing_reason.to_owned() };
-            let _ = office::tip(response, enabled, &format!("{display}\n{reason}"));
+            // A disabled style uses a hover-only response rather than a disabled
+            // egui UI. Select the tooltip path using the actual response state
+            // so its unavailability reason remains visible on pointer hover.
+            let hover_enabled = response.enabled();
+            let _ = office::tip(response, hover_enabled, &format!("{display}\n{reason}"));
         }
         let more_enabled = matches!(command_availability(CommandId::ToggleStylesPane, state), Availability::Enabled);
         let (rect, response) =
@@ -6597,7 +6607,8 @@ fn render_style_gallery(document: &DocumentWindow, ui: &mut Ui, action: &mut Opt
         } else {
             command_tooltip(CommandId::ToggleStylesPane, state)
         };
-        let _ = office::tip(response, more_enabled, &reason);
+        let hover_enabled = response.enabled();
+        let _ = office::tip(response, hover_enabled, &reason);
         let c = rect.center();
         let stroke = egui::Stroke::new(1.5, tokens.text_secondary);
         ui.painter().line_segment([egui::pos2(c.x - 4.0, c.y - 2.0), egui::pos2(c.x, c.y + 2.0)], stroke);
@@ -10499,7 +10510,6 @@ mod tests {
         };
         let (output, action) = frame(vec![]);
         assert_eq!(action, None);
-        let tree = dux1a_tree(output);
         let labels = [
             ParagraphStyle::Normal.label(),
             i18n::t("No Spacing"),
@@ -10509,6 +10519,22 @@ mod tests {
             ParagraphStyle::Subtitle.label(),
             i18n::t("More styles"),
         ];
+        // The actual paint output must show all six sample strings in English
+        // without ellipses. A long translated name still has its full AT label.
+        for label in &labels[..6] {
+            let galley = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == *label => Some(&text.galley),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing painted sample {label}"));
+            if i18n::language() == "en" {
+                assert!(!galley.elided, "English style preview clipped: {label}");
+            }
+        }
+        let tree = dux1a_tree(output);
         let mut cards = Vec::new();
         for name in labels {
             let node = tree
@@ -10520,6 +10546,12 @@ mod tests {
             let rect = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
             assert!((rect.height() - 58.0).abs() < 1.0, "{name}: {rect:?}");
             assert_eq!(node.is_disabled(), name == i18n::t("No Spacing"), "{name}");
+            if name == i18n::t("No Spacing") {
+                assert!(!node.supports_action(egui::accesskit::Action::Click));
+                assert!(node.description().is_some_and(|description| {
+                    description.contains(i18n::t("The No Spacing paragraph style is not available in the pinned LibreOfficeKit style set."))
+                }));
+            }
             cards.push(rect);
         }
         assert!(cards.windows(2).all(|pair| pair[0].right() <= pair[1].left()), "preview hit targets overlap");
