@@ -123,6 +123,25 @@ fn open_save_save_as_export_pdf_and_tile_relay() {
 }
 
 #[test]
+fn restart_after_committed_save_as_refreshes_failed_session_copy() {
+    let dir = TestDir::new("refresh-after-save-as");
+    let config = dir.config();
+    let source = dir.user_doc("doc.odt", source_bytes());
+    let mut session = Session::open(config, "sess-refresh", &source).unwrap_or_else(|error| panic!("open: {error}"));
+    let destination = dir.path().join("saved.docx");
+    let blocker = session.session_dir().join("source.docx");
+    fs::create_dir(&blocker).unwrap_or_else(|error| panic!("create blocker: {error}"));
+    session.mark_dirty();
+    session.save_as(&destination).unwrap_or_else(|error| panic!("save as: {error}"));
+    assert_eq!(session.destination(), destination);
+    assert_eq!(session.source_name(), "source.odt");
+    fs::remove_dir(&blocker).unwrap_or_else(|error| panic!("remove blocker: {error}"));
+    assert!(!session.restart_core().unwrap_or_else(|error| panic!("restart: {error}")));
+    assert_eq!(session.source_name(), "source.docx");
+    assert_eq!(fs::read(blocker).unwrap_or_default(), fs::read(destination).unwrap_or_default());
+}
+
+#[test]
 fn source_changed_blocks_overwrite_and_recovery_draft_survives() {
     let dir = TestDir::new("source-changed");
     let mut config = dir.config();

@@ -241,6 +241,8 @@ pub struct Session {
     destination: PathBuf,
     session_dir: PathBuf,
     source_name: String,
+    // The destination was committed, but the restart copy still needs to be refreshed.
+    source_needs_refresh: bool,
     baseline: Baseline,
     dirty: bool,
     autosave_enabled: bool,
@@ -327,6 +329,7 @@ impl Session {
             destination,
             session_dir,
             source_name,
+            source_needs_refresh: false,
             baseline,
             dirty: false,
             autosave_enabled: true,
@@ -646,6 +649,22 @@ impl Session {
     /// Returns whether a draft was loaded.
     pub fn restart_core(&mut self) -> Result<bool, EngineError> {
         let recovered = if self.dirty && self.recovery_draft_exists() { self.load_draft_source(self.config.max_document_bytes)? } else { false };
+        if !recovered && self.source_needs_refresh {
+            // Never restart from a known-stale internal copy. Rebuild only from the exact
+            // committed destination; an external change requires reopening instead.
+            if !verify_baseline(&self.destination, &self.baseline, self.config.max_document_bytes)? {
+                return Err(EngineError::SourceChanged);
+            }
+            let bytes = read_small_regular(&self.destination, self.config.max_document_bytes)?;
+            let mut hash = crate::hash::Sha256::new();
+            hash.update(&bytes);
+            if hash.finish() != self.baseline.hash {
+                return Err(EngineError::SourceChanged);
+            }
+            let format = self.derive_format()?;
+            self.store_session_source(format, &bytes)?;
+            self.source_needs_refresh = false;
+        }
         self.restart_core_process()?;
         self.dirty = recovered;
         Ok(recovered)
@@ -704,9 +723,13 @@ impl Session {
             return Err(EngineError::SourceChanged);
         }
         self.write_destination(&destination, &bytes, Some(&self.baseline))?;
-        if let Err(error) = self.store_session_source(format, &bytes) {
-            eprintln!("pho-docs: destination saved, session copy refresh failed: {error}");
-        }
+        self.source_needs_refresh = match self.store_session_source(format, &bytes) {
+            Ok(()) => false,
+            Err(error) => {
+                eprintln!("pho-docs: destination saved, session copy refresh failed: {error}");
+                true
+            }
+        };
         self.baseline = baseline_for_path(&destination, self.config.max_document_bytes)?;
         self.dirty = false;
         self.recovery.clear_draft(&self.recovery_key)?;
@@ -747,9 +770,13 @@ impl Session {
         let bytes = self.bridge_export(format)?;
         Self::validate_export_bytes(format, &bytes)?;
         self.write_destination(&destination, &bytes, confirmed.map(|c| &c.baseline))?;
-        if let Err(error) = self.store_session_source(format, &bytes) {
-            eprintln!("pho-docs: destination saved, session copy refresh failed: {error}");
-        }
+        self.source_needs_refresh = match self.store_session_source(format, &bytes) {
+            Ok(()) => false,
+            Err(error) => {
+                eprintln!("pho-docs: destination saved, session copy refresh failed: {error}");
+                true
+            }
+        };
         let old_key = self.recovery_key.clone();
         self.destination = destination.clone();
         self.recovery_key = RecoveryStore::key_for_path(&destination);

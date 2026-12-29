@@ -2427,7 +2427,7 @@ fn status_metadata(document: &DocumentWindow, proofing_reason: &str, predictions
     items.push(StatusMeta::new(StatusMetaKind::Predictions, i18n::t("Text Predictions: Off"), Some(predictions_reason.to_owned())));
     items.push(StatusMeta::new(StatusMetaKind::Accessibility, i18n::t("Accessibility: Unavailable"), Some(accessibility_reason.to_owned())));
     if document.tile_truncated {
-        items.push(StatusMeta::new(StatusMetaKind::TileLimit, i18n::t("Only part of the document is rendered (tile limit)."), None));
+        items.push(StatusMeta::new(StatusMetaKind::TileLimit, i18n::t("Only part of the visible area is rendered (tile cache limit)."), None));
     }
     items
 }
@@ -3503,7 +3503,7 @@ fn show_document_with_root_paste(
                     let _ = office::status_label(ui, tokens, i18n::t("Accessibility: Unavailable"), Some(accessibility_reason));
                     if document.tile_truncated {
                         ui.separator();
-                        let _ = office::status_label(ui, tokens, i18n::t("Only part of the document is rendered (tile limit)."), None);
+                        let _ = office::status_label(ui, tokens, i18n::t("Only part of the visible area is rendered (tile cache limit)."), None);
                     }
                 }
                 let (state_label, state_detail) = if document.is_dirty() {
@@ -8093,8 +8093,9 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
         render_ruler(document, ui);
     }
     let mut canvas_rect_for_ruler: Option<egui::Rect> = None;
-    egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
+    egui::ScrollArea::both().id_salt(("pho-docs-document-canvas", &document.session_id)).auto_shrink([false, false]).show(ui, |ui| {
         let tokens = theme::tokens(ui);
+        // Reserve scroll space for the whole document even when only a few tiles are cached.
         let (extent_width, extent_height) = document.rendered_extent_px();
         let page_size = egui::vec2(extent_width as f32 * document.zoom, extent_height as f32 * document.zoom).max(egui::vec2(1.0, 1.0));
         let margin = theme::size::PAGE_MARGIN;
@@ -8106,6 +8107,15 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
             page_size,
         );
         canvas_rect_for_ruler = Some(page_rect);
+        if !document.core_crashed {
+            let before = (document.document_width_px, document.document_height_px);
+            if let Err(error) = document.refresh_tiles_in_view(page_rect, ui.clip_rect()) {
+                document.handle_error(error);
+            }
+            if before != (document.document_width_px, document.document_height_px) {
+                ctx.request_repaint();
+            }
+        }
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Document, ui.is_enabled(), i18n::t("Document canvas")));
 
         let blocked = canvas_input_blocked(document);
@@ -8219,11 +8229,15 @@ fn process_canvas_input(
     status: &mut StatusCanvasInput,
 ) -> Option<DocAction> {
     let read_only = document.read_only_view;
+    let visible_rect = rect.intersect(ui.clip_rect());
+    let pointer_allowed = |document: &DocumentWindow, pos: egui::Pos2, button: egui::PointerButton, pressed: bool| {
+        if pressed { visible_rect.contains(pos) } else { document.canvas_buttons_down[mouse_button(button) as usize] }
+    };
     let canvas_pressed = !document.ribbon_pointer_input
         && if status.events.is_empty() {
-            ui.input(|input| input.pointer.any_pressed() && input.pointer.interact_pos().is_some_and(|pos| rect.contains(pos)))
+            ui.input(|input| input.pointer.any_pressed() && input.pointer.interact_pos().is_some_and(|pos| visible_rect.contains(pos)))
         } else {
-            status.has_canvas_press(rect)
+            status.has_canvas_press(visible_rect)
         };
     if canvas_pressed {
         document.ribbon_reveal = false;
@@ -8257,7 +8271,9 @@ fn process_canvas_input(
         }
         // Read Mode keeps pointer selection (drag) and Copy/Select All shortcuts, but blocks
         // text/IME/paste/key editing and formatting input.
-        if read_only && !matches!(&event, egui::Event::PointerButton { pos, .. } if rect.contains(*pos)) {
+        if read_only
+            && !matches!(&event, egui::Event::PointerButton { pos, button, pressed, .. } if pointer_allowed(document, *pos, *button, *pressed))
+        {
             continue;
         }
         if let egui::Event::Key { key, pressed: true, modifiers, .. } = &event {
@@ -8294,11 +8310,17 @@ fn process_canvas_input(
                     Ok(())
                 }
             }
-            egui::Event::PointerButton { pos, button, pressed, modifiers } if rect.contains(pos) => {
-                let (x, y) = twips_from_pos(rect.min, pos, document.zoom);
+            egui::Event::PointerButton { pos, button, pressed, modifiers } if pointer_allowed(document, pos, button, pressed) => {
+                let button = mouse_button(button);
+                document.canvas_buttons_down[button as usize] = pressed;
+                let (x, y) = twips_from_pos(rect.min, rect.clamp(pos), document.zoom);
                 let event = if pressed { MouseEventKind::ButtonDown } else { MouseEventKind::ButtonUp };
                 let modifiers = mouse_modifiers(modifiers);
-                document.send_mouse(event, x, y, 1, mouse_button(button), modifiers)
+                document.send_mouse(event, x, y, 1, button, modifiers)
+            }
+            egui::Event::WindowFocused(false) => {
+                document.canvas_buttons_down = [false; 3];
+                Ok(())
             }
             _ => Ok(()),
         };
@@ -8311,10 +8333,10 @@ fn process_canvas_input(
         && !status.primary_owned
         && ui.input(|input| input.pointer.primary_down())
         && let Some(pos) = ui.input(|input| input.pointer.interact_pos())
-        && rect.contains(pos)
+        && document.canvas_buttons_down[0]
         && !pointer_in_mini_toolbar(pos, blocked_pointer_rect)
     {
-        let (x, y) = twips_from_pos(rect.min, pos, document.zoom);
+        let (x, y) = twips_from_pos(rect.min, rect.clamp(pos), document.zoom);
         let modifiers = mouse_modifiers(ui.input(|input| input.modifiers));
         if let Err(error) = document.send_mouse(MouseEventKind::Move, x, y, 1, 0, modifiers) {
             document.handle_error(error);
@@ -8915,6 +8937,60 @@ mod tests {
 
     fn source_bytes() -> &'static [u8] {
         b"PK\x03\x04fake-odt-payload"
+    }
+
+    #[test]
+    fn long_document_viewport_fetches_tiles_beyond_initial_cache() {
+        let dir = TestDir::new("long-document");
+        let mut workspace = Workspace::new(None, Some(dir.config()));
+        let path = dir.user_doc("long.odt", source_bytes());
+        let id = workspace.open_path(&path).unwrap_or_else(|error| panic!("open: {error}"));
+        let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        document.document_height_px = 30_000;
+        let page = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(854.0, 30_000.0));
+        let clip = egui::Rect::from_min_size(egui::pos2(0.0, 18_200.0), egui::vec2(854.0, 700.0));
+        document.refresh_tiles_in_view(page, clip).unwrap_or_else(|error| panic!("scroll paint: {error}"));
+        assert_eq!(document.tiles.len(), 2);
+        assert_eq!(document.tiles[0].y_px, 17 * 1024);
+        assert_eq!(document.tiles[1].y_px, 18 * 1024);
+        assert!(!document.tile_truncated);
+        let bottom = egui::Rect::from_min_size(egui::pos2(0.0, 29_400.0), egui::vec2(854.0, 600.0));
+        document.refresh_tiles_in_view(page, bottom).unwrap_or_else(|error| panic!("last page: {error}"));
+        let last = document.tiles.last().unwrap_or_else(|| panic!("last tile"));
+        assert_eq!(last.y_px + last.height, 30_000);
+
+        // Drive the actual canvas through scroll input, not just the tile-region helper.
+        let ctx = egui::Context::default();
+        let input =
+            egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0))), ..Default::default() };
+        let mut output = ctx.run_ui(input.clone(), |ui| {
+            let _ = render_canvas(document, ui, &mut StatusCanvasInput::default());
+        });
+        output.textures_delta.clear();
+        assert!(document.tiles.iter().any(|tile| tile.y_px == 0));
+        for step in 0..20 {
+            let mut scroll = input.clone();
+            scroll.time = Some(f64::from(step + 1) * 0.05);
+            scroll.events = vec![
+                egui::Event::PointerMoved(egui::pos2(500.0, 300.0)),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -1600.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ];
+            let mut output = ctx.run_ui(scroll, |ui| {
+                let _ = render_canvas(document, ui, &mut StatusCanvasInput::default());
+            });
+            output.textures_delta.clear();
+        }
+        let mut output = ctx.run_ui(input, |ui| {
+            let _ = render_canvas(document, ui, &mut StatusCanvasInput::default());
+        });
+        output.textures_delta.clear();
+        assert!(document.tiles.iter().any(|tile| tile.y_px >= 12 * 1024), "scroll must reach pages outside the old tile limit");
     }
 
     #[test]
@@ -11750,7 +11826,7 @@ mod tests {
             let texts = tree.nodes.iter().filter_map(|(_, node)| node.label().or(node.value())).collect::<Vec<_>>();
             for label in [
                 notice.as_str(),
-                i18n::t("Only part of the document is rendered (tile limit)."),
+                i18n::t("Only part of the visible area is rendered (tile cache limit)."),
                 i18n::t("Text Predictions: Off"),
                 i18n::t("Accessibility: Unavailable"),
             ] {

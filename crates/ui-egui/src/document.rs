@@ -18,8 +18,8 @@ use crate::state::{OptionsPage, UiPreferences};
 pub(crate) const TWIPS_PER_PIXEL: i64 = 15;
 /// Largest tile requested from the bridge (the protocol also caps each tile at 1024x1024).
 const TILE_PIXELS: u32 = 1024;
-/// Bound the number of tiles painted per document in this prototype slice.
-const MAX_TILES: usize = 12;
+/// Bound the resident visible tile cache (24 full RGBA tiles = 96 MiB CPU pixels).
+const MAX_TILES: usize = 24;
 /// Debounce for recovery-draft autosave after an edit.
 pub(crate) const AUTOSAVE_DELAY: Duration = Duration::from_secs(3);
 /// Cap for plain-text clipboard paste accepted by the UI (bridge chunks are smaller).
@@ -603,7 +603,16 @@ pub(crate) struct PathPanel {
     pub(crate) text: String,
 }
 
-/// A document window owns one engine session (one core process, A4) and its tile grid.
+/// Half-open tile coordinates for the document viewport, not the entire document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TileRegion {
+    left: u32,
+    top: u32,
+    right: u32,
+    bottom: u32,
+}
+
+/// A document window owns one engine session (one core process, A4) and its visible tile cache.
 pub(crate) struct DocumentWindow {
     pub(crate) session_id: String,
     pub(crate) viewport_id: egui::ViewportId,
@@ -613,6 +622,7 @@ pub(crate) struct DocumentWindow {
     pub(crate) document_width_px: u32,
     pub(crate) document_height_px: u32,
     pub(crate) tiles: Vec<RenderedTile>,
+    tile_region: TileRegion,
     pub(crate) zoom: f32,
     pub(crate) needs_paint: bool,
     pub(crate) tile_truncated: bool,
@@ -672,6 +682,8 @@ pub(crate) struct DocumentWindow {
     pub(crate) ribbon_keyboard_capture: bool,
     /// Scope the adaptive ribbon's pointer gestures through release, including a closed popup.
     pub(crate) ribbon_pointer_input: bool,
+    /// A drag captured in the visible document keeps its release across chrome.
+    pub(crate) canvas_buttons_down: [bool; 3],
     pub(crate) ribbon_pointer_capture: bool,
     /// Temporary reveal for Show tabs only: set when a tab is clicked, cleared on canvas press.
     pub(crate) ribbon_reveal: bool,
@@ -754,6 +766,7 @@ impl DocumentWindow {
             document_width_px: width_px,
             document_height_px: height_px,
             tiles: Vec::new(),
+            tile_region: TileRegion { left: 0, top: 0, right: 2, bottom: 2 },
             zoom: 1.0,
             needs_paint: true,
             tile_truncated: false,
@@ -809,6 +822,7 @@ impl DocumentWindow {
             ribbon_navigation_input: false,
             ribbon_keyboard_capture: false,
             ribbon_pointer_input: false,
+            canvas_buttons_down: [false; 3],
             ribbon_pointer_capture: false,
             ribbon_reveal: false,
             read_only_view: false,
@@ -884,26 +898,52 @@ impl DocumentWindow {
         window_title(&self.name, self.is_dirty())
     }
 
+    /// Full scrollable canvas extent, independent of resident viewport tiles.
     pub(crate) fn rendered_extent_px(&self) -> (u32, u32) {
-        let mut width = 0_u32;
-        let mut height = 0_u32;
-        for tile in &self.tiles {
-            width = width.max(tile.x_px.saturating_add(tile.width));
-            height = height.max(tile.y_px.saturating_add(tile.height));
-        }
-        (width.max(1), height.max(1))
+        (self.document_width_px.max(1), self.document_height_px.max(1))
     }
 
-    /// Paints/refreshes the visible document tile grid from the bridge.
+    /// Refreshes tiles in the last requested viewport after edits, never the whole document.
     pub(crate) fn refresh_tiles(&mut self) -> Result<(), EngineError> {
+        self.refresh_tile_region(self.tile_region, true)
+    }
+
+    /// Converts the actual scroll viewport to document coordinates and reuses overlapping tiles
+    /// on pure scrolling/zooming. The full document extent is independent of the tile cache.
+    pub(crate) fn refresh_tiles_in_view(&mut self, page: egui::Rect, clip: egui::Rect) -> Result<(), EngineError> {
+        let visible = page.intersect(clip);
+        if !visible.is_positive() || !self.zoom.is_finite() || self.zoom <= 0.0 {
+            return Ok(());
+        }
+        let min = (visible.min - page.min) / self.zoom;
+        let max = (visible.max - page.min) / self.zoom;
+        let tile_size = TILE_PIXELS;
+        let region = TileRegion {
+            left: (min.x.max(0.0).floor() as u32) / tile_size,
+            top: (min.y.max(0.0).floor() as u32) / tile_size,
+            right: (max.x.ceil() as u32).div_ceil(tile_size),
+            bottom: (max.y.ceil() as u32).div_ceil(tile_size),
+        };
+        if region == self.tile_region && !self.needs_paint {
+            return Ok(());
+        }
+        self.tile_region = region;
+        self.refresh_tile_region(region, self.needs_paint)
+    }
+
+    fn refresh_tile_region(&mut self, region: TileRegion, invalidate: bool) -> Result<(), EngineError> {
         let tile_size = TILE_PIXELS;
         let cols = self.document_width_px.div_ceil(tile_size);
         let rows = self.document_height_px.div_ceil(tile_size);
+        let mut cached = std::mem::take(&mut self.tiles);
+        if invalidate {
+            cached.clear();
+        }
         let mut tiles = Vec::new();
         let mut truncated = false;
         self.needs_paint = false;
-        'grid: for row in 0..rows {
-            for col in 0..cols {
+        'grid: for row in region.top.min(rows)..region.bottom.min(rows) {
+            for col in region.left.min(cols)..region.right.min(cols) {
                 if tiles.len() >= MAX_TILES {
                     truncated = true;
                     break 'grid;
@@ -913,6 +953,10 @@ impl DocumentWindow {
                 let width = self.document_width_px.saturating_sub(x_px).min(tile_size);
                 let height = self.document_height_px.saturating_sub(y_px).min(tile_size);
                 if width == 0 || height == 0 {
+                    continue;
+                }
+                if let Some(index) = cached.iter().position(|tile| (tile.x_px, tile.y_px, tile.width, tile.height) == (x_px, y_px, width, height)) {
+                    tiles.push(cached.swap_remove(index));
                     continue;
                 }
                 let x_twips =
@@ -956,8 +1000,8 @@ impl DocumentWindow {
                 if let [width_twips, height_twips] = sizes.as_slice()
                     && *width_twips > 0
                     && *height_twips > 0
-                    && *width_twips <= 1_000_000
-                    && *height_twips <= 1_000_000
+                    && *width_twips <= 10_000_000
+                    && *height_twips <= 10_000_000
                     && let (Ok(width), Ok(height)) = (pixels_for_twips(i64::from(*width_twips)), pixels_for_twips(i64::from(*height_twips)))
                     && (width != self.document_width_px || height != self.document_height_px)
                 {

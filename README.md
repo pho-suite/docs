@@ -5,7 +5,7 @@
 **Updated:** 2026-12-23.
 
 Word processor prototype for PHO Suite (LibreOffice core, Rust UI). The clean-room Office-style
-shell currently opens per-document windows with Backstage, ribbon, status bar, clean-room tiles,
+shell currently opens per-document windows with Backstage, ribbon, status bar, clean-room tiles with full-document scrolling and a bounded viewport cache,
 find/replace, table/picture insertion, layout orientation/size, Ruler, command search, persisted
 QAT/recent/pinned preferences, local sample gallery, local Version History snapshots, AutoSave
 indicator/toggle, Read/Focus views and local Options pages, vertical ruler, selection mini toolbar, plain-text Paste options, Word Count
