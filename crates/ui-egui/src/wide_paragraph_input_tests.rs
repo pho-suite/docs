@@ -1297,9 +1297,9 @@ fn balanced_paragraph_geometry_threshold_all_fit_matrix() {
                     let (actual, t, off) = balanced_paragraph_actual_geometry(&ctx, doc, &out, width, height, scale, theme_name);
                     assert!((t - total).abs() <= 0.05 && (off - offset).abs() <= 0.05, "original measured threshold unchanged with width");
                     assert_eq!(actual, width > threshold, "actual baseline all-fit-only alternate");
-                    if lang == "vi" && width == 1920. {
-                        assert!(!actual, "measured 1920 Vietnamese original adaptive remains adaptive");
-                    }
+                    // A smaller measured Clipboard group can now fit Vietnamese at
+                    // 1920px. The real measured threshold above, including probes on
+                    // both sides, remains the source of truth for adaptive routing.
                     profiles += 1;
                 }
             }

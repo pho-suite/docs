@@ -9,7 +9,7 @@ use egui::{Align, Layout, RichText, Ui};
 use pho_docs_engine::{EngineConfig, EngineError};
 use pho_docs_protocol::{KeyEventKind, MouseEventKind};
 use pho_theme::ControlSize;
-use pho_ui::buttons::{Arrangement, Button, IconButton};
+use pho_ui::buttons::{Arrangement, Button, ControlPlace, IconButton, RibbonLook};
 use pho_ui::contract::{Bind, Pad, PopupKind, Props as _, Show as _, ShowContainer as _};
 use pho_ui::dialog::{Alert, Dialog};
 use pho_ui::display::Icon;
@@ -6449,6 +6449,24 @@ fn render_compact_command_observed(
     Some(ParagraphLeafReceipt { id: leaf_id, accepted, focused_nonpointer })
 }
 
+// Classic desktop ribbon hierarchy, calibrated against the 100%-scale local
+// Word reference. The values are icon slots, not the ink bounds of each SVG.
+// Large tools keep a generous button; inline tools use the small glyph slot.
+const RIBBON_LARGE_GLYPH: u8 = 32;
+const RIBBON_SMALL_GLYPH: u8 = 18;
+const RIBBON_MENU_ARROW: u8 = 8;
+
+fn with_ribbon_glyphs<R>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> R {
+    pho_ui::runtime::env::with_env(
+        ui,
+        |overrides| {
+            overrides.values.set(ControlPlace::Ribbon);
+            overrides.values.set(RibbonLook::new(RIBBON_LARGE_GLYPH, RIBBON_SMALL_GLYPH).arrow(RIBBON_MENU_ARROW));
+        },
+        body,
+    )
+}
+
 fn render_stacked_command(document: &DocumentWindow, ui: &mut Ui, id: CommandId, action: &mut Option<ToolbarAction>) -> ClipboardLeafReceipt {
     let state = CommandState::for_document(document);
     let availability = command_availability(id, state);
@@ -6459,7 +6477,10 @@ fn render_stacked_command(document: &DocumentWindow, ui: &mut Ui, id: CommandId,
     let icon = icons::for_command_active(id, active);
     let variant = if active { Variant::PRIMARY } else { Variant::GHOST };
     let shown = ui.add_enabled_ui(enabled, |ui| {
-        Button::new(label).icon(icons::spec(icon)).variant(variant).size(ControlSize::Sm).arrangement(Arrangement::Stacked).show(ui)
+        let show = |ui: &mut Ui| {
+            Button::new(label).icon(icons::spec(icon)).variant(variant).size(ControlSize::Sm).arrangement(Arrangement::Stacked).show(ui)
+        };
+        if id == CommandId::Paste { with_ribbon_glyphs(ui, show) } else { show(ui) }
     });
     let leaf_id = shown.inner.response.id;
     let focused_nonpointer = shown.inner.response.has_focus() && !shown.inner.held && !shown.inner.response.clicked_by(egui::PointerButton::Primary);
@@ -6877,6 +6898,7 @@ fn render_layout_menu(
     ui: &mut Ui,
     label: &'static str,
     icon: UiIcon,
+    arrangement: Arrangement,
     commands: &[CommandId],
     action: &mut Option<ToolbarAction>,
 ) {
@@ -6885,25 +6907,28 @@ fn render_layout_menu(
     let menu_memory_id = ui.scope_id().with(("layout-popup", label));
     let previous_id = ui.ctx().data(|d| d.get_temp::<egui::Id>(menu_memory_id));
     let expanded = previous_id.is_some_and(|id| egui::ComboBox::is_open(ui.ctx(), id));
-    let shown = ui.add_enabled_ui(enabled, |ui| {
+    // Disable the control once, not both the scope and its child: the
+    // second disabled painter would halve the already-muted icon contrast.
+    let shown = with_ribbon_glyphs(ui, |ui| {
         Button::new(i18n::t(label))
             .icon(icons::spec(icon))
             .trailing_icon(icons::spec(UiIcon::ChevronDown))
             .variant(Variant::GHOST)
-            .size(ControlSize::Md)
-            .arrangement(Arrangement::Stacked)
+            .size(if arrangement == Arrangement::Inline { ControlSize::Md } else { ControlSize::Sm })
+            .enabled(enabled)
+            .arrangement(arrangement)
             .popup(PopupKind::Menu)
             .expanded(expanded)
             .show(ui)
     });
-    let activated = shown.inner.clicked();
-    let response = shown.inner.response;
+    let activated = shown.clicked();
+    let response = shown.response;
     remember_ribbon_combo(document, ui.ctx(), response.id);
     ui.ctx().data_mut(|d| d.insert_temp(menu_memory_id, response.id));
     if !enabled {
         egui::Popup::close_id(ui.ctx(), response.id.with("popup"));
         if let Some(command) = commands.first() {
-            let _ = office::disabled_tip(shown.response, &command_tooltip(*command, state));
+            let _ = office::disabled_tip(response, &command_tooltip(*command, state));
         }
         return;
     }
@@ -6929,16 +6954,16 @@ fn render_layout_menu(
 fn render_page_setup(document: &DocumentWindow, ui: &mut Ui, action: &mut Option<ToolbarAction>) {
     let tokens = theme::tokens(ui);
     office::ribbon_group(ui, tokens, i18n::t("Page Setup"), |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
             // The disabled Margins affordance has the same labelled dropdown
             // treatment, with its existing truthful backend reason.
-            render_layout_menu(document, ui, "Margins", UiIcon::PageMargins, LAYOUT_MARGIN_COMMANDS, action);
+            render_layout_menu(document, ui, "Margins", UiIcon::PageMargins, Arrangement::Stacked, LAYOUT_MARGIN_COMMANDS, action);
             // The menu's pictogram is stable across document state. A portrait
             // page learned from document extent is selected in the menu itself.
-            render_layout_menu(document, ui, "Orientation", UiIcon::Portrait, LAYOUT_ORIENTATION_COMMANDS, action);
-            render_layout_menu(document, ui, "Size", UiIcon::PageSize, LAYOUT_SIZE_COMMANDS, action);
-            render_layout_menu(document, ui, "Breaks", UiIcon::PageBreak, LAYOUT_BREAK_COMMANDS, action);
+            render_layout_menu(document, ui, "Orientation", UiIcon::Portrait, Arrangement::Stacked, LAYOUT_ORIENTATION_COMMANDS, action);
+            render_layout_menu(document, ui, "Size", UiIcon::PageSize, Arrangement::Stacked, LAYOUT_SIZE_COMMANDS, action);
+            render_layout_menu(document, ui, "Breaks", UiIcon::PageBreak, Arrangement::Inline, LAYOUT_BREAK_COMMANDS, action);
         });
     });
 }
@@ -11599,6 +11624,47 @@ mod tests {
         assert!(layout_choice_selected(document, CommandId::PageSizeLetter));
         assert!(layout_choice_selected(document, CommandId::OrientationLandscape));
         assert!(!layout_choice_selected(document, CommandId::InsertPagebreak));
+    }
+
+    #[test]
+    fn calibrated_ribbon_roles_keep_distinct_actual_hit_areas() {
+        let dir = TestDir::new("ribbon-glyph-metrics");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("ribbon.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        for scale in [1.0, 1.25] {
+            let ctx = dux1a_context();
+            ctx.set_pixels_per_point(scale);
+            let mut time = 0.0;
+            for width in [640.0, 1920.0] {
+                doc.active_tab = RibbonTab::Home;
+                retire_ribbon_page(doc, &ctx);
+                let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                let bounds = |name| dux1b_named_node(&tree, name).unwrap_or_else(|| panic!("{name}")).1;
+                let paste = bounds("Paste");
+                let cut = bounds("Cut");
+                let copy = bounds("Copy");
+                assert!(paste.width() >= 40.0 && paste.height() >= 58.0, "{paste:?}");
+                assert!(paste.height() >= cut.height() * 2.0, "{paste:?} {cut:?}");
+                assert!(!paste.intersect(cut).is_positive() && !paste.intersect(copy).is_positive());
+                doc.active_tab = RibbonTab::Layout;
+                retire_ribbon_page(doc, &ctx);
+                let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                let bounds = |name| dux1b_named_node(&tree, name).unwrap_or_else(|| panic!("{name}")).1;
+                let large = [bounds("Margins"), bounds("Orientation"), bounds("Size")];
+                let breaks = bounds("Breaks");
+                for rect in large {
+                    assert!(rect.width() >= 40.0 && rect.height() >= 58.0, "{rect:?}");
+                    assert!(rect.height() >= breaks.height() * 2.0 && (rect.top() - breaks.top()).abs() <= 1.0, "large {rect:?}, small {breaks:?}");
+                    assert!(!rect.intersect(breaks).is_positive());
+                }
+                assert!(breaks.width() >= 40.0 && breaks.height() >= 24.0, "{breaks:?}");
+                assert!(large.windows(2).all(|pair| !pair[0].intersect(pair[1]).is_positive()));
+            }
+        }
     }
 
     #[test]
