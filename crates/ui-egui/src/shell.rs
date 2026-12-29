@@ -2371,14 +2371,22 @@ include!("wide_font_input.rs");
 include!("wide_clipboard_input.rs");
 include!("root_ribbon_paste.rs");
 
-// The existing short SliderField (Sm) and ten 20pt right controls occupy 440pt
-// with twelve 5pt gaps and two egui default 6pt separators. This is the actual
-// group width in all measured themes/locales/DPI, not a second render of widgets.
+// The status zoom control is a real number field and short slider, with
+// the two step buttons on opposite sides of the track. The right width
+// reserves every existing preset/view/local action, including Focus text.
 const STATUS_CONTROL_WIDTH: f32 = 20.0;
-const STATUS_SLIDER_WIDTH: f32 = 168.0;
+const STATUS_FOCUS_WIDTH: f32 = 72.0;
+const STATUS_NUMBER_WIDTH: f32 = 60.0;
+const STATUS_TRACK_WIDTH: f32 = 96.0;
+const STATUS_RIGHT_ITEM_GAP: f32 = 3.0;
 const STATUS_ITEM_GAP: f32 = theme::spacing::XS + 1.0;
 const STATUS_SEPARATOR_WIDTH: f32 = 6.0;
-const STATUS_RIGHT_WIDTH: f32 = STATUS_SLIDER_WIDTH + 10.0 * STATUS_CONTROL_WIDTH + 12.0 * STATUS_ITEM_GAP + 2.0 * STATUS_SEPARATOR_WIDTH;
+const STATUS_RIGHT_WIDTH: f32 = STATUS_NUMBER_WIDTH
+    + STATUS_TRACK_WIDTH
+    + 9.0 * STATUS_CONTROL_WIDTH
+    + STATUS_FOCUS_WIDTH
+    + 13.0 * STATUS_RIGHT_ITEM_GAP
+    + 2.0 * STATUS_SEPARATOR_WIDTH;
 const STATUS_GROUP_GAP: f32 = STATUS_ITEM_GAP;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -2419,6 +2427,60 @@ impl StatusMeta {
             StatusMetaKind::Page | StatusMetaKind::Words | StatusMetaKind::Proofing | StatusMetaKind::TileLimit | StatusMetaKind::Alert
         )
     }
+}
+
+/// Status buttons preserve their existing actions and labels. The painted
+/// step glyphs are the literal +/- controls (not the ribbon magnifier art).
+fn status_zoom_step(ui: &mut Ui, tokens: theme::Tokens, plus: bool) -> egui::Response {
+    let label = i18n::t(if plus { "Zoom in" } else { "Zoom out" });
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(STATUS_CONTROL_WIDTH, STATUS_CONTROL_WIDTH),
+        if ui.is_enabled() { egui::Sense::click() } else { egui::Sense::hover() },
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
+    status_button_chrome(ui, tokens, &response, false);
+    let center = rect.center();
+    let ink = if ui.is_enabled() { tokens.text_primary } else { tokens.text_secondary };
+    let stroke = egui::Stroke::new(1.2, ink);
+    ui.painter().line_segment([center - egui::vec2(4.0, 0.0), center + egui::vec2(4.0, 0.0)], stroke);
+    if plus {
+        ui.painter().line_segment([center - egui::vec2(0.0, 4.0), center + egui::vec2(0.0, 4.0)], stroke);
+    }
+    response.on_hover_text(label)
+}
+
+fn status_button_chrome(ui: &Ui, tokens: theme::Tokens, response: &egui::Response, selected: bool) {
+    if selected || response.hovered() || response.is_pointer_button_down_on() {
+        let fill = if response.is_pointer_button_down_on() { tokens.pressed } else { tokens.hover };
+        ui.painter().rect_filled(response.rect, 0.0, fill);
+    }
+    if response.has_focus() {
+        ui.painter().rect_stroke(response.rect, 0.0, egui::Stroke::new(1.0, tokens.focus_ring), egui::StrokeKind::Inside);
+    }
+}
+
+fn status_view_button(ui: &mut Ui, tokens: theme::Tokens, label: &'static str, icon: UiIcon, selected: bool, show_text: bool) -> egui::Response {
+    let width = if show_text { STATUS_FOCUS_WIDTH } else { STATUS_CONTROL_WIDTH };
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(width, STATUS_CONTROL_WIDTH), if ui.is_enabled() { egui::Sense::click() } else { egui::Sense::hover() });
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, label));
+    status_button_chrome(ui, tokens, &response, selected);
+    let center = if show_text { egui::pos2(rect.left() + 10.0, rect.center().y) } else { rect.center() };
+    let icon_rect = egui::Rect::from_center_size(center, egui::vec2(16.0, 16.0));
+    let mut icon_ui = ui.new_child(egui::UiBuilder::new().max_rect(icon_rect).layout(Layout::centered_and_justified(egui::Direction::LeftToRight)));
+    icon_ui.set_clip_rect(icon_rect.intersect(ui.clip_rect()));
+    let _ = Icon::new(icons::spec(icon)).size(ControlSize::Md).show(&mut icon_ui);
+    if show_text {
+        let text_rect = egui::Rect::from_min_max(egui::pos2(rect.left() + 20.0, rect.top()), rect.max);
+        ui.painter().with_clip_rect(text_rect.intersect(ui.clip_rect())).text(
+            egui::pos2(text_rect.left(), text_rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            label,
+            egui::FontId::proportional(theme::font::CAPTION),
+            tokens.text_primary,
+        );
+    }
+    response
 }
 
 fn status_metadata(document: &DocumentWindow, proofing_reason: &str, predictions_reason: &str, accessibility_reason: &str) -> Vec<StatusMeta> {
@@ -3903,16 +3965,21 @@ fn show_document_with_root_paste(
                     (i18n::t("Saved"), i18n::t("Saved"))
                 };
                 let mut draw_right = |ui: &mut Ui| {
-                    ui.spacing_mut().item_spacing.x = theme::spacing::XS + 1.0;
-                    let zoom_field = pho_ui::form::SliderField::new(i18n::t("Zoom"), Bind::given(f64::from(document.zoom) * 100.0), 50.0..=300.0)
+                    ui.spacing_mut().item_spacing.x = STATUS_RIGHT_ITEM_GAP;
+                    // RTL allocation draws the numeric field at the far right,
+                    // then +, the unchanged short track, and −. Unlike the old
+                    // composite, the physical order now matches Word's zoom row.
+                    let number = pho_ui::text::NumberField::new(i18n::t("Zoom"), Bind::given(Some(f64::from(document.zoom) * 100.0)))
                         .size(ControlSize::Sm)
+                        .range(50.0..=300.0)
                         .step(1.0)
-                        .layout(pho_ui::form::SliderFieldLayout::Inline)
+                        .snap_typed(true)
+                        .commit_decimals(0)
+                        .scrub_by_label()
                         .unit_kind(pho_ui::runtime::env::UnitKind::Percent)
-                        .short(true)
-                        .id_salt(("pho-docs-zoom", &document.session_id))
+                        .id_salt(("pho-docs-zoom-number", &document.session_id))
                         .show(ui);
-                    if !status_fenced && let Some(next) = zoom_field.value().copied() {
+                    if !status_fenced && let Some(Some(next)) = number.value().copied() {
                         let next = (next / 100.0).clamp(0.5, 3.0) as f32;
                         if (next - document.zoom).abs() > 0.0005 {
                             document.zoom = next;
@@ -3920,18 +3987,30 @@ fn show_document_with_root_paste(
                             ui.ctx().request_repaint();
                         }
                     }
-                    let zoom_in = IconButton::new(icons::spec(UiIcon::ZoomIn)).label(i18n::t("Zoom in")).size(ControlSize::Sm).show(ui);
-                    responsive.remember(StatusFocus::ZoomIn, zoom_in.response.id);
-                    let zoom_in_clicked = !status_fenced && zoom_in.clicked();
-                    zoom_in.response.on_hover_text(i18n::t("Zoom in"));
-                    if zoom_in_clicked {
+                    let zoom_in = status_zoom_step(ui, tokens, true);
+                    responsive.remember(StatusFocus::ZoomIn, zoom_in.id);
+                    if !status_fenced && zoom_in.clicked() {
                         toolbar = Some(ToolbarAction::ZoomIn);
                     }
-                    let zoom_out = IconButton::new(icons::spec(UiIcon::ZoomOut)).label(i18n::t("Zoom out")).size(ControlSize::Sm).show(ui);
-                    responsive.remember(StatusFocus::ZoomOut, zoom_out.response.id);
-                    let zoom_out_clicked = !status_fenced && zoom_out.clicked();
-                    zoom_out.response.on_hover_text(i18n::t("Zoom out"));
-                    if zoom_out_clicked {
+                    let slider = pho_ui::value_drag::Slider::new(Bind::given(f64::from(document.zoom) * 100.0), 50.0..=300.0)
+                        .label(i18n::t("Zoom"))
+                        .size(ControlSize::Sm)
+                        .step(1.0)
+                        .short(true)
+                        .fill(false)
+                        .id_salt(("pho-docs-zoom-slider", &document.session_id))
+                        .show(ui);
+                    if !status_fenced && let Some(next) = slider.value().copied() {
+                        let next = (next / 100.0).clamp(0.5, 3.0) as f32;
+                        if (next - document.zoom).abs() > 0.0005 {
+                            document.zoom = next;
+                            document.clear_zoom_preset();
+                            ui.ctx().request_repaint();
+                        }
+                    }
+                    let zoom_out = status_zoom_step(ui, tokens, false);
+                    responsive.remember(StatusFocus::ZoomOut, zoom_out.id);
+                    if !status_fenced && zoom_out.clicked() {
                         toolbar = Some(ToolbarAction::ZoomOut);
                     }
                     for (label, preset, active, icon) in [
@@ -3964,44 +4043,31 @@ fn show_document_with_root_paste(
                         }
                     }
                     ui.separator();
-                    let web_layout = ui.add_enabled_ui(false, |ui| {
-                        IconButton::new(icons::spec(UiIcon::WebLayout)).label(i18n::t("Web Layout")).size(ControlSize::Sm).show(ui)
-                    });
-                    let _ = office::disabled_tip(web_layout.response, &web_layout_reason);
+                    let web_layout =
+                        ui.add_enabled_ui(false, |ui| status_view_button(ui, tokens, i18n::t("Web Layout"), UiIcon::WebLayout, false, false));
+                    let _ = office::disabled_tip(web_layout.inner, &web_layout_reason);
                     let print_layout_active = !document.read_only_view && !document.outline_view && !document.draft_view;
-                    let print_layout = IconButton::new(icons::spec(UiIcon::PrintPreview))
-                        .label(i18n::t("Print Layout"))
-                        .size(ControlSize::Sm)
-                        .selected(print_layout_active)
-                        .show(ui);
-                    responsive.remember(StatusFocus::Print, print_layout.response.id);
+                    let print_layout = status_view_button(ui, tokens, i18n::t("Print Layout"), UiIcon::PrintPreview, print_layout_active, false);
+                    responsive.remember(StatusFocus::Print, print_layout.id);
                     let print_clicked = !status_fenced && print_layout.clicked();
-                    print_layout.response.on_hover_text(i18n::t("Print Layout"));
+                    print_layout.on_hover_text(i18n::t("Print Layout"));
                     if print_clicked {
                         let _ = document.exit_auxiliary_views();
                         document.close_find();
                         document.close_command_search();
                         ui.ctx().request_repaint();
                     }
-                    let read_mode = IconButton::new(icons::spec(UiIcon::ReadMode))
-                        .label(i18n::t("Read Mode"))
-                        .size(ControlSize::Sm)
-                        .selected(document.read_only_view)
-                        .show(ui);
-                    responsive.remember(StatusFocus::Read, read_mode.response.id);
+                    let read_mode = status_view_button(ui, tokens, i18n::t("Read Mode"), UiIcon::ReadMode, document.read_only_view, false);
+                    responsive.remember(StatusFocus::Read, read_mode.id);
                     let read_clicked = !status_fenced && read_mode.clicked();
-                    read_mode.response.on_hover_text(i18n::t("Read Mode"));
+                    read_mode.on_hover_text(i18n::t("Read Mode"));
                     if read_clicked {
                         toolbar = Some(ToolbarAction::ToggleReadMode);
                     }
-                    let focus = IconButton::new(icons::spec(UiIcon::FocusMode))
-                        .label(i18n::t("Focus"))
-                        .size(ControlSize::Sm)
-                        .selected(document.focus_mode)
-                        .show(ui);
-                    responsive.remember(StatusFocus::Focus, focus.response.id);
+                    let focus = status_view_button(ui, tokens, i18n::t("Focus"), UiIcon::FocusMode, document.focus_mode, true);
+                    responsive.remember(StatusFocus::Focus, focus.id);
                     let focus_clicked = !status_fenced && focus.clicked();
-                    focus.response.on_hover_text(i18n::t("Focus"));
+                    focus.on_hover_text(i18n::t("Focus"));
                     if focus_clicked {
                         toolbar = Some(ToolbarAction::ToggleFocusMode);
                     }
@@ -14170,6 +14236,18 @@ mod tests {
                         let tree = dux1a_tree(out);
                         let surface = status_input_surface(&ctx, doc);
                         let leaves = status_geometry_named_rects(&tree, &surface);
+                        // Actual physical zoom order and view role sizes, not a
+                        // separate synthetic layout or only painted glyphs.
+                        let rect = |index: usize| leaves[index].1;
+                        assert!(
+                            rect(8).right() <= rect(11).left() && rect(11).right() <= rect(7).left() && rect(7).right() <= rect(12).left(),
+                            "Word order: minus, slider, plus, percentage"
+                        );
+                        assert!(
+                            rect(5).right() <= rect(4).left() && rect(4).right() <= rect(3).left() && rect(3).right() <= rect(10).left(),
+                            "Focus / Read / Print / Web order"
+                        );
+                        assert!((rect(5).width() - STATUS_FOCUS_WIDTH).abs() < 0.1);
                         let actual_ids = leaves.iter().map(|(id, _, _)| *id).collect::<Vec<_>>();
                         let compact = status_responsive_state(&ctx, doc).compact.unwrap_or_else(|| panic!("actual status route"));
                         assert_eq!(compact, width == 640.0, "actual default compact route {width}");
@@ -15078,6 +15156,32 @@ mod tests {
         let (plus, _) = status_input_node(&tree, Role::Button, "Zoom in", &status_input_surface(&ctx, doc));
         let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![dux1a_at(plus, Action::Click)]);
         assert!((doc.zoom - 1.0).abs() < 0.001);
+        tree = dux1a_tree(status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]));
+        let (minus, _) = status_input_node(&tree, Role::Button, "Zoom out", &status_input_surface(&ctx, doc));
+        let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![dux1a_at(minus, Action::Focus)]);
+        let _ = status_geometry_frame(
+            &ctx,
+            doc,
+            &menu,
+            dimensions,
+            scale,
+            &mut time,
+            vec![status_input_key(egui::Key::Space, true, egui::Modifiers::NONE), egui::Event::Text(" ".to_owned())],
+        );
+        let _ = status_geometry_frame(
+            &ctx,
+            doc,
+            &menu,
+            dimensions,
+            scale,
+            &mut time,
+            vec![status_input_key(egui::Key::Space, false, egui::Modifiers::NONE)],
+        );
+        assert!((doc.zoom - 0.9).abs() < 0.001, "focused minus Space activates exactly once");
+        tree = dux1a_tree(status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]));
+        let (_, plus) = status_input_node(&tree, Role::Button, "Zoom in", &status_input_surface(&ctx, doc));
+        status_geometry_click(&ctx, doc, &menu, dimensions, scale, &mut time, plus);
+        assert!((doc.zoom - 1.0).abs() < 0.001);
         for label in ["Read Mode", "Print Layout", "Focus", "Print Layout"] {
             tree = dux1a_tree(status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]));
             let (target, _) = status_input_node(&tree, Role::Button, label, &status_input_surface(&ctx, doc));
@@ -15092,6 +15196,12 @@ mod tests {
                 _ => unreachable!(),
             }
         }
+        tree = dux1a_tree(status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]));
+        let (_, focus_text) = status_input_node(&tree, Role::Button, "Focus", &status_input_surface(&ctx, doc));
+        // The centre of the widened control is in the painted label, not
+        // just the glyph at its leading 10-point position.
+        status_geometry_click(&ctx, doc, &menu, dimensions, scale, &mut time, focus_text);
+        assert!(doc.focus_mode, "actual Focus label is actionable");
         assert_eq!(status_input_trace(&trace), before, "status controls forwarded raw document input");
         assert!(!doc.is_dirty());
         assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
