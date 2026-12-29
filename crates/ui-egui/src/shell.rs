@@ -168,6 +168,12 @@ impl Workspace {
                 if state == "insert-table-grid" {
                     ctx.data_mut(|data| data.insert_temp(insert_table_menu_id(document).with("capture-open"), true));
                 }
+                if state == "status-zoom-menu" {
+                    // Wait for the native initial viewport and core status
+                    // callbacks to settle before opening the capture menu.
+                    let due = ctx.input(|input| input.time) + 1.0;
+                    ctx.data_mut(|data| data.insert_temp(status_input_id(document).with("capture-menu"), due));
+                }
             }
         }
         if let Some(id) = self.root_document {
@@ -2373,7 +2379,7 @@ include!("root_ribbon_paste.rs");
 
 // The status zoom control is a real number field and short slider, with
 // the two step buttons on opposite sides of the track. The right width
-// reserves every existing preset/view/local action, including Focus text.
+// reserves the direct view/zoom controls; the local menu keeps all presets.
 const STATUS_CONTROL_WIDTH: f32 = 20.0;
 const STATUS_FOCUS_WIDTH: f32 = 72.0;
 const STATUS_NUMBER_WIDTH: f32 = 60.0;
@@ -2383,9 +2389,9 @@ const STATUS_ITEM_GAP: f32 = theme::spacing::XS + 1.0;
 const STATUS_SEPARATOR_WIDTH: f32 = 6.0;
 const STATUS_RIGHT_WIDTH: f32 = STATUS_NUMBER_WIDTH
     + STATUS_TRACK_WIDTH
-    + 9.0 * STATUS_CONTROL_WIDTH
+    + 6.0 * STATUS_CONTROL_WIDTH
     + STATUS_FOCUS_WIDTH
-    + 13.0 * STATUS_RIGHT_ITEM_GAP
+    + 10.0 * STATUS_RIGHT_ITEM_GAP
     + 2.0 * STATUS_SEPARATOR_WIDTH;
 const STATUS_GROUP_GAP: f32 = STATUS_ITEM_GAP;
 
@@ -2659,9 +2665,6 @@ enum StatusFocus {
     More,
     ZoomIn,
     ZoomOut,
-    PageWidth,
-    FitPage,
-    ResetZoom,
     Print,
     Read,
     Focus,
@@ -4013,35 +4016,6 @@ fn show_document_with_root_paste(
                     if !status_fenced && zoom_out.clicked() {
                         toolbar = Some(ToolbarAction::ZoomOut);
                     }
-                    for (label, preset, active, icon) in [
-                        (
-                            i18n::t("Page Width"),
-                            Some(ZoomPreset::PageWidth),
-                            document.zoom_preset == Some(ZoomPreset::PageWidth),
-                            UiIcon::ZoomPageWidth,
-                        ),
-                        (i18n::t("Fit Page"), Some(ZoomPreset::WholePage), document.zoom_preset == Some(ZoomPreset::WholePage), UiIcon::ZoomPage),
-                        ("100%", None, document.zoom_preset.is_none() && (document.zoom - 1.0).abs() < 0.001, UiIcon::ZoomReset),
-                    ] {
-                        let response = IconButton::new(icons::spec(icon)).label(label).size(ControlSize::Sm).selected(active).show(ui);
-                        responsive.remember(
-                            match preset {
-                                Some(ZoomPreset::PageWidth) => StatusFocus::PageWidth,
-                                Some(ZoomPreset::WholePage) => StatusFocus::FitPage,
-                                None => StatusFocus::ResetZoom,
-                            },
-                            response.response.id,
-                        );
-                        let clicked = !status_fenced && response.clicked();
-                        response.response.on_hover_text(label);
-                        if clicked {
-                            match preset {
-                                Some(preset) => document.set_zoom_preset(preset),
-                                None => document.reset_zoom(),
-                            }
-                            ui.ctx().request_repaint();
-                        }
-                    }
                     ui.separator();
                     let web_layout =
                         ui.add_enabled_ui(false, |ui| status_view_button(ui, tokens, i18n::t("Web Layout"), UiIcon::WebLayout, false, false));
@@ -4085,6 +4059,25 @@ fn show_document_with_root_paste(
                                     tokens.text_secondary
                                 }));
                                 state_response.on_hover_text(state_detail);
+                                ui.separator();
+                                ui.label(RichText::new(i18n::t("Zoom presets")).strong().size(theme::font::CAPTION).color(tokens.text_secondary));
+                                // Keep every existing local preset as a real menu
+                                // action, in addition to its direct View ribbon tool.
+                                for (label, preset, active) in [
+                                    ("100%", None, document.zoom_preset.is_none() && (document.zoom - 1.0).abs() < 0.001),
+                                    (i18n::t("Fit Page"), Some(ZoomPreset::WholePage), document.zoom_preset == Some(ZoomPreset::WholePage)),
+                                    (i18n::t("Page Width"), Some(ZoomPreset::PageWidth), document.zoom_preset == Some(ZoomPreset::PageWidth)),
+                                ] {
+                                    if ui.selectable_label(active, label).clicked() && !dismiss_status_popup {
+                                        match preset {
+                                            Some(preset) => document.set_zoom_preset(preset),
+                                            None => document.reset_zoom(),
+                                        }
+                                        ui.close();
+                                        ui.ctx().request_repaint();
+                                    }
+                                }
+                                ui.separator();
                                 if ui.button(text_mode_menu_label(document.text_fallback)).clicked() && !dismiss_status_popup {
                                     if document.text_fallback {
                                         document.leave_text_fallback();
@@ -4112,12 +4105,23 @@ fn show_document_with_root_paste(
                     if dismiss_status_popup {
                         egui::Popup::close_id(ui.ctx(), popup_id);
                     }
+                    let capture_key = status_input_id(document).with("capture-menu");
+                    if let Some(due) = ui.ctx().data(|d| d.get_temp::<f64>(capture_key)) {
+                        if !dismiss_status_popup && ui.input(|input| input.time) >= due {
+                            ui.ctx().data_mut(|d| d.remove::<f64>(capture_key));
+                            egui::Popup::open_id(ui.ctx(), popup_id);
+                            ui.ctx().request_repaint();
+                        } else {
+                            ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
+                        }
+                    }
                     status_popup = Some((popup_id, popup.map(|inner| inner.response.rect.intersect(status_clip))));
                     let mut icon_ui = ui.new_child(egui::UiBuilder::new().max_rect(more.rect));
                     icon_ui.set_clip_rect(more.rect.intersect(ui.clip_rect()));
                     let _ = Icon::new(icons::spec(UiIcon::More)).show(&mut icon_ui);
                     more.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !status_fenced, i18n::t("Local status and controls")));
-                    more.on_hover_text(i18n::t("Local status and controls"));
+                    more.describe_for_accessibility(i18n::t("Zoom presets and local status controls"));
+                    more.on_hover_text(i18n::t("Zoom presets and local status controls"));
                 };
                 if plan.compact {
                     let mut right = ui.new_child(
@@ -5444,7 +5448,9 @@ fn render_options_content(
             {
                 on_ruler(next);
             }
-            ui.label(RichText::new(i18n::t("Zoom presets (Page Width, Fit Page, 100%) are on the status bar.")).color(tokens.text_secondary));
+            ui.label(
+                RichText::new(i18n::t("Zoom presets (Page Width, Fit Page, 100%) are in the status menu and View tab.")).color(tokens.text_secondary),
+            );
             ui.add_space(theme::spacing::SM);
             let display_reason = i18n::t("Page background, field shading and print-layout display switches are not configurable in this prototype.");
             for (label, checked) in [
@@ -14159,9 +14165,6 @@ mod tests {
     fn status_geometry_named_rects(tree: &egui::accesskit::TreeUpdate, surface: &StatusSurface) -> Vec<(egui::accesskit::NodeId, egui::Rect, bool)> {
         use egui::accesskit::{Action, Role};
         [
-            (Role::Button, "100%", false),
-            (Role::Button, "Fit Page", false),
-            (Role::Button, "Page Width", false),
             (Role::Button, "Print Layout", false),
             (Role::Button, "Read Mode", false),
             (Role::Button, "Focus", false),
@@ -14240,14 +14243,14 @@ mod tests {
                         // separate synthetic layout or only painted glyphs.
                         let rect = |index: usize| leaves[index].1;
                         assert!(
-                            rect(8).right() <= rect(11).left() && rect(11).right() <= rect(7).left() && rect(7).right() <= rect(12).left(),
+                            rect(5).right() <= rect(8).left() && rect(8).right() <= rect(4).left() && rect(4).right() <= rect(9).left(),
                             "Word order: minus, slider, plus, percentage"
                         );
                         assert!(
-                            rect(5).right() <= rect(4).left() && rect(4).right() <= rect(3).left() && rect(3).right() <= rect(10).left(),
+                            rect(2).right() <= rect(1).left() && rect(1).right() <= rect(0).left() && rect(0).right() <= rect(7).left(),
                             "Focus / Read / Print / Web order"
                         );
-                        assert!((rect(5).width() - STATUS_FOCUS_WIDTH).abs() < 0.1);
+                        assert!((rect(2).width() - STATUS_FOCUS_WIDTH).abs() < 0.1);
                         let actual_ids = leaves.iter().map(|(id, _, _)| *id).collect::<Vec<_>>();
                         let compact = status_responsive_state(&ctx, doc).compact.unwrap_or_else(|| panic!("actual status route"));
                         assert_eq!(compact, width == 640.0, "actual default compact route {width}");
@@ -14270,7 +14273,7 @@ mod tests {
                             }
                         }
                         println!(
-                            "status geometry {width}x{height} {language}/{theme_name} scale={scale} : outer22 fill21, 13 actual status controls"
+                            "status geometry {width}x{height} {language}/{theme_name} scale={scale} : outer22 fill21, 10 actual status controls"
                         );
                         count += 1;
                     }
@@ -14363,7 +14366,7 @@ mod tests {
             (width - theme::spacing::SM - right_left - STATUS_RIGHT_WIDTH).abs() <= 0.1,
             "actual right cluster width changed {right_left} at {width}"
         );
-        assert_eq!(right.len(), 12, "actual right view/zoom/More actionable and disabled leaves");
+        assert_eq!(right.len(), 9, "actual right view/zoom/More actionable and disabled leaves");
         for (name, rect) in &right {
             assert!(
                 rect.left() >= right_left - 0.05 && rect.right() <= width - theme::spacing::SM + 0.05,
@@ -15095,6 +15098,115 @@ mod tests {
         let _ = status_geometry_frame(ctx, doc, menu, dimensions, scale, time, vec![status_input_button(pos, false)]);
     }
 
+    fn status_menu_preset_node(tree: &egui::accesskit::TreeUpdate, label: &str, area: egui::Rect) -> (egui::accesskit::NodeId, egui::Pos2) {
+        tree.nodes
+            .iter()
+            .find_map(|(id, node)| {
+                let b = node.bounds()?;
+                let rect = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+                (node.label() == Some(label) && node.supports_action(egui::accesskit::Action::Click) && area.expand(1.).contains_rect(rect))
+                    .then_some((*id, rect.center()))
+            })
+            .unwrap_or_else(|| panic!("actual zoom menu preset {label}"))
+    }
+
+    fn status_open_preset_menu(
+        ctx: &egui::Context,
+        doc: &mut DocumentWindow,
+        menu: &WindowMenu,
+        dimensions: egui::Vec2,
+        scale: f32,
+        time: &mut f64,
+    ) -> egui::accesskit::TreeUpdate {
+        let tree = dux1a_tree(status_geometry_frame(ctx, doc, menu, dimensions, scale, time, vec![]));
+        let surface = status_input_surface(ctx, doc);
+        let (more, _) = status_input_node(&tree, egui::accesskit::Role::Button, i18n::t("Local status and controls"), &surface);
+        let _ = status_geometry_frame(ctx, doc, menu, dimensions, scale, time, vec![dux1a_at(more, egui::accesskit::Action::Click)]);
+        for _ in 0..2 {
+            let _ = status_geometry_frame(ctx, doc, menu, dimensions, scale, time, vec![]);
+        }
+        assert!(egui::Popup::is_id_open(ctx, surface.popup_id));
+        dux1a_tree(status_geometry_frame(ctx, doc, menu, dimensions, scale, time, vec![]))
+    }
+
+    #[test]
+    fn status_zoom_presets_menu_keyboard_pointer_at_and_compact_discoverability() {
+        use egui::accesskit::{Action, Role};
+        let dir = TestDir::new("status-preset-menu");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("presets.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        let before = status_input_trace(&trace);
+        for (lang, theme_name, dimensions, scale) in [
+            ("en", "white", egui::vec2(1920., 1032.), 1.0),
+            ("vi", "black", egui::vec2(640., 480.), 1.25),
+            ("en", "white", egui::vec2(1100., 800.), 1.0),
+        ] {
+            assert!(i18n::set_language(lang));
+            let ctx = dux1a_context();
+            theme::apply_preference(&ctx, Some(theme_name), false);
+            doc.reset_zoom();
+            let mut time = 0.;
+            let frame = |doc: &mut DocumentWindow, time: &mut f64, events| status_geometry_frame(&ctx, doc, &menu, dimensions, scale, time, events);
+            let _ = frame(doc, &mut time, vec![]);
+            let tree = dux1a_tree(frame(doc, &mut time, vec![]));
+            let surface = status_input_surface(&ctx, doc);
+            let (more, _) = status_input_node(&tree, Role::Button, i18n::t("Local status and controls"), &surface);
+            let node = &tree.nodes.iter().find(|(id, _)| *id == more).unwrap_or_else(|| panic!("More")).1;
+            assert_eq!(node.description(), Some(i18n::t("Zoom presets and local status controls")));
+            let _ = frame(doc, &mut time, vec![dux1a_at(more, Action::Focus)]);
+            let _ = frame(doc, &mut time, vec![status_input_key(egui::Key::Space, true, egui::Modifiers::NONE), egui::Event::Text(" ".to_owned())]);
+            let _ = frame(doc, &mut time, vec![status_input_key(egui::Key::Space, false, egui::Modifiers::NONE)]);
+            for _ in 0..2 {
+                let _ = frame(doc, &mut time, vec![]);
+            }
+            let tree = dux1a_tree(frame(doc, &mut time, vec![]));
+            assert!(egui::Popup::is_id_open(&ctx, surface.popup_id), "keyboard opens status menu");
+            let area = status_input_surface(&ctx, doc).popup_rect.unwrap_or_else(|| panic!("actual popup rect"));
+            assert!(egui::Rect::from_min_size(egui::Pos2::ZERO, dimensions).expand(1.).contains_rect(area));
+            assert!(tree.nodes.iter().any(|(_, n)| n.value() == Some(i18n::t("Zoom presets"))));
+            for label in ["100%", i18n::t("Fit Page"), i18n::t("Page Width")] {
+                let (id, pos) = status_menu_preset_node(&tree, label, area);
+                let node = &tree.nodes.iter().find(|(n, _)| *n == id).unwrap_or_else(|| panic!("preset node")).1;
+                assert!(!node.is_disabled() && node.supports_action(Action::Click));
+                assert_eq!(node.toggled() == Some(egui::accesskit::Toggled::True), label == "100%");
+                assert!(area.contains(pos));
+            }
+            let (fit, _) = status_menu_preset_node(&tree, i18n::t("Fit Page"), area);
+            let _ = frame(doc, &mut time, vec![dux1a_at(fit, Action::Focus)]);
+            let _ = frame(doc, &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+            let _ = frame(doc, &mut time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
+            assert_eq!(doc.zoom_preset, Some(ZoomPreset::WholePage), "keyboard Fit Page");
+            assert!(!egui::Popup::is_id_open(&ctx, surface.popup_id));
+            let tree = status_open_preset_menu(&ctx, doc, &menu, dimensions, scale, &mut time);
+            let area = status_input_surface(&ctx, doc).popup_rect.unwrap_or_else(|| panic!("popup area"));
+            let (fit, _) = status_menu_preset_node(&tree, i18n::t("Fit Page"), area);
+            assert!(tree.nodes.iter().any(|(id, n)| *id == fit && n.toggled() == Some(egui::accesskit::Toggled::True)));
+            let (_, page_width) = status_menu_preset_node(&tree, i18n::t("Page Width"), area);
+            status_geometry_click(&ctx, doc, &menu, dimensions, scale, &mut time, page_width);
+            assert_eq!(doc.zoom_preset, Some(ZoomPreset::PageWidth), "pointer Page Width");
+            let tree = status_open_preset_menu(&ctx, doc, &menu, dimensions, scale, &mut time);
+            let area = status_input_surface(&ctx, doc).popup_rect.unwrap_or_else(|| panic!("popup area"));
+            let (reset, _) = status_menu_preset_node(&tree, "100%", area);
+            let _ = frame(doc, &mut time, vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE), dux1a_at(reset, Action::Click)]);
+            let _ = frame(doc, &mut time, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
+            assert_eq!(doc.zoom_preset, Some(ZoomPreset::PageWidth), "dismissal wins stale AT preset");
+            assert!(!egui::Popup::is_id_open(&ctx, surface.popup_id));
+            let tree = status_open_preset_menu(&ctx, doc, &menu, dimensions, scale, &mut time);
+            let area = status_input_surface(&ctx, doc).popup_rect.unwrap_or_else(|| panic!("popup area"));
+            let (reset, _) = status_menu_preset_node(&tree, "100%", area);
+            let _ = frame(doc, &mut time, vec![dux1a_at(reset, Action::Click)]);
+            assert_eq!(doc.zoom, 1.0);
+            assert_eq!(doc.zoom_preset, None, "AT reset");
+        }
+        assert_eq!(status_input_trace(&trace), before, "menu origin input must not enter canvas");
+        assert!(!doc.is_dirty());
+        assert_eq!(fs::read(source).unwrap_or_default(), source_bytes());
+    }
+
     #[test]
     fn status_geometry_existing_presets_view_and_zoom_actions_remain_operable() {
         use egui::accesskit::{Action, Role};
@@ -15113,13 +15225,15 @@ mod tests {
         let scale = 1.25;
         let mut time = 0.0;
         let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]);
-        let mut tree = dux1a_tree(status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]));
+        let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]);
         let before = status_input_trace(&trace);
         for rulers in [false, true] {
             doc.ruler_open = rulers;
             doc.vertical_ruler_open = rulers;
             for (label, preset) in [("Fit Page", ZoomPreset::WholePage), ("Page Width", ZoomPreset::PageWidth)] {
-                let (target, _) = status_input_node(&tree, Role::Button, label, &status_input_surface(&ctx, doc));
+                let popup = status_open_preset_menu(&ctx, doc, &menu, dimensions, scale, &mut time);
+                let area = status_input_surface(&ctx, doc).popup_rect.unwrap_or_else(|| panic!("preset popup"));
+                let (target, _) = status_menu_preset_node(&popup, label, area);
                 let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![dux1a_at(target, Action::Click)]);
                 let output = status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]);
                 let (central, _) = status_geometry_measure(&ctx, doc, &output, dimensions, tokens, false);
@@ -15141,14 +15255,15 @@ mod tests {
                 } else {
                     assert_eq!(prior, expected, "Page Width unaffected by vertical space");
                 }
-                tree = dux1a_tree(output);
             }
         }
-        let (_, reset) = status_input_node(&tree, Role::Button, "100%", &status_input_surface(&ctx, doc));
+        let popup = status_open_preset_menu(&ctx, doc, &menu, dimensions, scale, &mut time);
+        let area = status_input_surface(&ctx, doc).popup_rect.unwrap_or_else(|| panic!("preset popup"));
+        let (_, reset) = status_menu_preset_node(&popup, "100%", area);
         status_geometry_click(&ctx, doc, &menu, dimensions, scale, &mut time, reset);
         assert_eq!(doc.zoom, 1.0);
         assert!(doc.zoom_preset.is_none());
-        tree = dux1a_tree(status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]));
+        let mut tree = dux1a_tree(status_geometry_frame(&ctx, doc, &menu, dimensions, scale, &mut time, vec![]));
         let (_, minus) = status_input_node(&tree, Role::Button, "Zoom out", &status_input_surface(&ctx, doc));
         status_geometry_click(&ctx, doc, &menu, dimensions, scale, &mut time, minus);
         assert!((doc.zoom - 0.9).abs() < 0.001);
@@ -15780,8 +15895,19 @@ mod tests {
         let tree = dux1b_settled_tree(&ctx, document, &menu, 640.0, &mut time);
         let (target, _) = dux1b_named_node(&tree, label).unwrap_or_else(|| panic!("actual reopened menu action"));
         let popup = status_input_surface(&ctx, document).popup_rect.unwrap_or_else(|| panic!("actual popup bounds"));
-        let canvas = egui::pos2(500.0, 300.0);
-        assert!(!popup.contains(canvas));
+        let bounds = tree
+            .nodes
+            .iter()
+            .find_map(|(_, n)| {
+                let b = n.bounds()?;
+                (n.label().or(n.value()) == Some(i18n::t("Document canvas")))
+                    .then_some(egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)))
+            })
+            .unwrap_or_else(|| panic!("actual canvas"));
+        let canvas = [egui::pos2(500., 300.), egui::pos2(120., 300.), egui::pos2(320., 180.)]
+            .into_iter()
+            .find(|p| bounds.contains(*p) && !popup.contains(*p))
+            .unwrap_or_else(|| panic!("actual canvas outside expanded status menu: {bounds:?}/{popup:?}"));
         let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![status_input_button(canvas, true), dux1a_at(target, Action::Click)]);
         let _ = dux1b_frame(&ctx, document, &menu, 640.0, &mut time, vec![status_input_button(canvas, false)]);
         assert!(!egui::Popup::is_id_open(&ctx, surface.popup_id));

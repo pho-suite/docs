@@ -732,9 +732,12 @@ fn wide_paragraph_input_accesskit_off_actual_pointer_focus() {
         }
     }
     let actual = wide_para_route(&ctx, doc).surface.unwrap_or_else(|| panic!("actual current group"));
-    let expected = if office::has_integrated_frame(&ctx) { 64 } else { 38 };
-    println!("WIDE_PARAGRAPH_NO_AT real_Tab_steps={reached:?}, reference={expected}");
-    assert_eq!(reached, Some(expected), "actual bounded traversal count matches baseline both modes");
+    // The three direct status preset stops now live in the existing More
+    // menu (and remain direct on View). The closed-window traversal has
+    // exactly three fewer stops in either frame family.
+    let expected = (if office::has_integrated_frame(&ctx) { 64 } else { 38 }) - 3;
+    println!("WIDE_PARAGRAPH_NO_AT real_Tab_steps={reached:?}, reference_without_direct_presets={expected}");
+    assert_eq!(reached, Some(expected), "actual bounded traversal count matches baseline minus relocated preset stops");
     assert_eq!(actual.combo, surface.combo);
     assert!(ctx.memory(|m| m.focused()).is_some_and(|id| actual.contains_focus(&ctx, id)), "actual real Tab-acquired group scope without AT");
     let before = status_input_trace(&trace);

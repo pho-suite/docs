@@ -275,7 +275,7 @@
 	Unavailable	Không khả dụng
 	Unpin	Bỏ ghim
 	Version History	Lịch sử phiên bản
-	Zoom presets (Page Width, Fit Page, 100%) are on the status bar.	Các mức thu phóng đặt sẵn (Rộng trang, Vừa trang, 100%) nằm trên thanh trạng thái.
+	Zoom presets (Page Width, Fit Page, 100%) are in the status menu and View tab.	Các mức thu phóng đặt sẵn (Rộng trang, Vừa trang, 100%) nằm trong menu trạng thái và thẻ Xem.
 	not reported	chưa báo cáo
 	running	đang chạy
 	stopped	đã dừng
@@ -521,6 +521,8 @@
 	Date modified	Ngày sửa đổi
 	Local proofing languages require an offline dictionary backend; no network proofing is used.	Ngôn ngữ soát lỗi cục bộ cần backend từ điển ngoại tuyến; không dùng soát lỗi qua mạng.
 	Local status and controls	Trạng thái và điều khiển cục bộ
+	Zoom presets	Mức thu phóng đặt sẵn
+	Zoom presets and local status controls	Mức thu phóng đặt sẵn và điều khiển trạng thái cục bộ
 	Multiple-display optimization is not configurable in this local prototype; windows use the system scale.	Tối ưu nhiều màn hình không cấu hình được trong nguyên mẫu cục bộ này; cửa sổ dùng tỷ lệ hệ thống.
 	New document: {name}	Tài liệu mới: {name}
 	Office authoring languages and proofing	Ngôn ngữ soạn thảo Office và soát lỗi
