@@ -5,11 +5,11 @@
 ## Findings and changes
 
 - The baseline 136 mappings (132 distinct Fluent files) were rasterized at 16, 24 and 32 px and individually inspected. 15 upstream sources accidentally pointed at locale variants, not canonical SVGs. Corrected Latin glyphs for Bold/Italic/Underline/Strikeout (regular/filled), Font Color, Clear Formatting, Paragraph Style, Footnote and generic Language; Formatting Marks and Vertical Ruler were replaced by original PHO symbols.
-- 16 original geometric assets: Formatting Marks, Hanging/First Line/Right Indent, Spacing Increase/Decrease, Multilevel List, Sort, Vertical Ruler, Page Gaps, Go To Page, Reset Zoom, Split View, Page Size, Cover Page and Format Painter. Reuse the existing 24-point monochrome tint pipeline. Disabled commands remain disabled.
+- Initial 16 original geometric assets: Formatting Marks, Hanging/First Line/Right Indent, Spacing Increase/Decrease, Multilevel List, Sort, Vertical Ruler, Page Gaps, Go To Page, Reset Zoom, Split View, Page Size, Cover Page and Format Painter. Reuse the existing 24-point monochrome tint pipeline. Disabled commands remain disabled.
 - Find/Search, Blank Page/File and Modified/Edit intentionally share shapes for equivalent metaphors; all other generic mappings now have different assets. Existing eight filled/regular toggle pairs retain their state semantics.
 - Reviewed app mark separately; original PHO brand remains unchanged. Dialog launchers use the conventional small down-right corner arrow, preserving the 16-point hit target, and show hover/focus feedback.
 - Styles gallery: 58-point tall previews, distinct type sizes and accents, neutral selected border, visible hover/focus, localized No Spacing, and fitted preview text with accessible full names. The native captures revealed English clipping; the follow-up now verifies the actual painted galleys. Paper preview colors follow the document-page preference, including white samples on Black chrome. More Styles honors its existing availability predicate. Compact ribbon controls use the framework Tool glyph role without changing control size or dispatch.
-- Result: 138 non-brand mappings, 119 distinct pinned MIT Fluent SVGs and 16 original PHO SVGs; one separately registered PHO brand mark.
+- Initial result at `12cb987`: 138 non-brand mappings, 119 distinct pinned MIT Fluent SVGs and 16 original PHO SVGs; one separately registered PHO brand mark.
 
 ## Audit acceptance
 
@@ -20,6 +20,28 @@
 - [White, 1920×1032](images/visual-polish/live/live-word-polish-home-white.png) · [Black, 1920×1032](images/visual-polish/live/live-word-polish-home-black.png) · [White, 1100×800](images/visual-polish/live/live-word-polish-home-white-1100.png) · [Full icon sheet](images/visual-polish/live/live-word-polish-icon-audit.png).
 - Native PHO Docs on Pop!_OS 24.04 LTS, X11/XComposite client captures, 100% UI scale, EN, Rust 1.99.1, bundled curated LibreOffice 26.8.3 runtime with previously built unchanged bridge, copied `sample/p0/hello.docx` fixture and private state directories, AutoSave off, page color unchanged. Each native app was launched and closed separately; the compact capture resizes the White test window, no interaction with real user documents. Images are unmodified PHO captures.
 - The Word pack and PHO sample have different page size/font rendering conditions. Do not compare whole-frame pixel percentages or infer document fidelity from these screenshots. Native Windows/macOS, VI screen captures and 125% scale remain separate from the existing automated EN/VI/DPI geometry suite.
+
+## Follow-up: prefer suitable official Fluent glyphs (30 December 2026)
+
+Reviewed all 3,041 named asset groups in the [pinned upstream asset tree](https://github.com/microsoft/fluentui-system-icons/tree/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets) and rendered 36 available candidate 24px regular SVGs (three other candidate groups offered only 16/20px). See the [side-by-side follow-up audit](images/visual-polish/live/live-word-polish-fluent-recheck.png), rendered from the actual initial PHO and official upstream SVGs. The old 16-glyph audit sheet and native screenshots above remain evidence for their recorded code commit, not this follow-up.
+
+| PHO command | Pinned Fluent candidate | Decision |
+|---|---|---|
+| Format Painter | Clipboard Brush; generic Paint Brush also available | Use Clipboard Brush: clipboard + brush communicates copy formatting |
+| Sort | Text Sort Ascending | Use: A–Z and downward arrow |
+| Zoom Reset | Document 100 | Use: actual-size page metaphor and 100 |
+| Split View | Split Horizontal | Use: horizontal split, not vertical |
+| Go To Page | Document Arrow Right | Use: page + navigation arrow |
+| Multilevel List | Text Bullet List Tree | Keep PHO stepped glyph; candidate already maps to TOC. List Bar Tree variants are 16/20px only |
+| Vertical Ruler | Ruler | Keep distinct PHO glyph; existing Ruler command already uses this SVG |
+| Formatting Marks | Text Paragraph | Keep simple pilcrow; it matches the Word command metaphor more directly than line+pilcrow |
+| Hanging / First Line / Right Indent | Text Indent Decrease/Increase LTR/RTL | No dedicated variant for these distinct indentation controls found; keep truthful originals |
+| Spacing Increase / Decrease | Text Add Space Before / After | Before/after is not increase/decrease; keep +/− originals |
+| Page Gaps | Document Page Break | Break is already a different command; keep original page-gap symbol |
+| Page Size | Document Width / Document Fit | Width and fit are different operations; keep original page dimension symbol |
+| Cover Page | Document Header / Book Letter | Header/book are not a cover-page command; keep original page with title/lines |
+
+Final catalog: **138 mapped non-brand entries, 124 distinct pinned Fluent SVGs and 11 original PHO drawings**, with unchanged PHO brand mark. All replacements are canonical original upstream bytes with SHA-256 in the existing manifest; availability and dispatch unchanged.
 
 ## Remaining Word parity
 
