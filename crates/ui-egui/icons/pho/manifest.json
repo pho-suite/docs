@@ -1,0 +1,71 @@
+{
+  "schema": "pho-docs-original-icons/1",
+  "source": "PHO Docs original artwork",
+  "license": "MIT OR Apache-2.0",
+  "icons": {
+    "FormattingMarks": {
+      "file": "formatting_marks.svg",
+      "sha256": "5353c521cff2a47ac9ba40807aeae93dbdbd7c1288cf87fd4b420addbf8f2063"
+    },
+    "HangingIndent": {
+      "file": "hanging_indent.svg",
+      "sha256": "1dc96691d9c5cb4600897fb2ecb81501a69dee12ba63a957c0549559d86dbf46"
+    },
+    "FirstLineIndent": {
+      "file": "first_line_indent.svg",
+      "sha256": "082e8b3fffa3d2d35f804599e2316881d012823b18bda220e7a7e2e9a235d192"
+    },
+    "RightIndent": {
+      "file": "right_indent.svg",
+      "sha256": "de79c5919e622b8c90e0db912b0029390e13618f7ee9beef1c16c5cb0b79a57a"
+    },
+    "SpacingIncrease": {
+      "file": "spacing_increase.svg",
+      "sha256": "221e3614ccb2c1bbae441570382c380a78404961376b6beafe2419f256d2d6b7"
+    },
+    "SpacingDecrease": {
+      "file": "spacing_decrease.svg",
+      "sha256": "698748a142e5697e06af380721b2534c6f62d248948f4fabe3f21c5677105a02"
+    },
+    "MultilevelList": {
+      "file": "multilevel_list.svg",
+      "sha256": "bfccb16f1df930a7a401a9a6ceb290edee1f8c5a89969f36dd2f46b99f35da2a"
+    },
+    "Sort": {
+      "file": "sort.svg",
+      "sha256": "9a6a9c813684e0cebc8e7d4970ef453adf7932589a0311fc241b4146d4257ce6"
+    },
+    "VerticalRuler": {
+      "file": "vertical_ruler.svg",
+      "sha256": "9dde0a35c8c4f7c807ab8f137c8188016e2e5b7be2eb5a503fbc0460fe9f1d8f"
+    },
+    "PageGaps": {
+      "file": "page_gaps.svg",
+      "sha256": "4fc732b08e2e09a5ede21b04b86ba2eaf42253ad73f23a613aea8e07148dde19"
+    },
+    "GoToPage": {
+      "file": "go_to_page.svg",
+      "sha256": "3fb5ac0e1705e6cf85a4ec9fe6b0673712f4dd4711e6cf3b736497fbea780026"
+    },
+    "ZoomReset": {
+      "file": "zoom_reset.svg",
+      "sha256": "97a98021b17503f192df96b56328ce1578f9e1717b9af918c04db98d9774563d"
+    },
+    "SplitView": {
+      "file": "split_view.svg",
+      "sha256": "537f52ff5f9f6364143efa867f19970a20d8b3dd7263f193b47fbef3f6f84ab2"
+    },
+    "PageSize": {
+      "file": "page_size.svg",
+      "sha256": "bee8e89bf05e62119677817848517d5ad81cc15ef79bcd9fa7f6b2a80555b058"
+    },
+    "CoverPage": {
+      "file": "cover_page.svg",
+      "sha256": "3dfb110bc474c64957816be877426bb33abc62da06cf2689460fc364d75d4b1d"
+    },
+    "FormatPainter": {
+      "file": "format_painter.svg",
+      "sha256": "b91fd9808f03bb95e308e71179b1abb28aa805da2afc6286914f5ada2c748633"
+    }
+  }
+}

@@ -6504,58 +6504,100 @@ fn render_style_gallery(document: &DocumentWindow, ui: &mut Ui, action: &mut Opt
     let style_enabled = matches!(command_availability(CommandId::ParagraphStyle, state), Availability::Enabled);
     let no_spacing_reason = i18n::t("The No Spacing paragraph style is not available in the pinned LibreOfficeKit style set.");
     let entries: [(&'static str, Option<ParagraphStyle>, f32, f32); 6] = [
-        ("Normal", Some(ParagraphStyle::Normal), theme::font::LABEL, 88.0),
-        ("No Spacing", None, theme::font::LABEL, 78.0),
-        ("Heading 1", Some(ParagraphStyle::Heading1), theme::font::TITLE, 86.0),
-        ("Heading 2", Some(ParagraphStyle::Heading2), theme::font::TITLE, 86.0),
-        ("Title", Some(ParagraphStyle::Title), theme::font::HEADING, 72.0),
+        ("Normal", Some(ParagraphStyle::Normal), theme::font::TITLE, 88.0),
+        ("No Spacing", None, theme::font::TITLE, 78.0),
+        ("Heading 1", Some(ParagraphStyle::Heading1), 18.0, 86.0),
+        ("Heading 2", Some(ParagraphStyle::Heading2), 16.0, 86.0),
+        ("Title", Some(ParagraphStyle::Title), 26.0, 72.0),
         ("Subtitle", Some(ParagraphStyle::Subtitle), theme::font::TITLE, 78.0),
     ];
+    const CARD_HEIGHT: f32 = 58.0;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
         for (label, style, font_size, card_width) in entries {
             let enabled = style.is_some() && style_enabled;
             let active = style.is_some_and(|style| document.format.style == style);
             let (rect, response) =
-                ui.allocate_exact_size(egui::vec2(card_width, 44.0), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
+                ui.allocate_exact_size(egui::vec2(card_width, CARD_HEIGHT), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
             let display = style.map_or_else(|| i18n::t(label), ParagraphStyle::label);
-            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, display));
+            response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, active, display));
             if response.clicked()
                 && enabled
                 && let Some(style) = style
             {
                 *action = Some(ToolbarAction::Style(style));
             }
+            // A neutral Word-style sample, not a filled action button. Keep
+            // distinct heading/title typography and show an outline on the
+            // actually enabled selected card, hover, press and keyboard focus.
             let fill = if !enabled {
                 tokens.frame
-            } else if active {
-                tokens.selected
+            } else if response.is_pointer_button_down_on() {
+                tokens.pressed
+            } else if response.hovered() {
+                tokens.hover
             } else {
                 tokens.raised
             };
             let stroke = if !enabled {
                 tokens.divider
-            } else if active {
-                tokens.accent
+            } else if response.has_focus() {
+                tokens.focus_ring
+            } else if active || response.hovered() {
+                tokens.text_secondary
             } else {
                 tokens.border
             };
             ui.painter().rect_filled(rect, theme::radius::SM, fill);
-            ui.painter().rect_stroke(rect, theme::radius::SM, egui::Stroke::new(if active { 1.5 } else { 1.0 }, stroke), egui::StrokeKind::Inside);
-            let text_color = if enabled { tokens.text_primary } else { tokens.text_secondary };
-            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, display, egui::FontId::proportional(font_size), text_color);
-            if style.is_some() {
-                response.on_hover_text(command_tooltip(CommandId::ParagraphStyle, state));
+            ui.painter().rect_stroke(
+                rect,
+                theme::radius::SM,
+                egui::Stroke::new(if enabled && (active || response.has_focus()) { 1.5 } else { 1.0 }, stroke),
+                egui::StrokeKind::Inside,
+            );
+            let text_color = if !enabled || style == Some(ParagraphStyle::Subtitle) {
+                tokens.text_secondary
+            } else if matches!(style, Some(ParagraphStyle::Heading1 | ParagraphStyle::Heading2)) {
+                tokens.accent_text
             } else {
-                response.on_hover_text(no_spacing_reason);
-            }
+                tokens.text_primary
+            };
+            // A translated sample must never bleed into the neighbouring
+            // hit target. The full style name is retained in the tooltip and
+            // its accessible name, even when the preview is ellipsized.
+            let mut job = egui::text::LayoutJob::simple_singleline(display.to_owned(), egui::FontId::proportional(font_size), text_color);
+            job.wrap.max_width = (card_width - 8.0).max(1.0);
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+            let origin = rect.center() - galley.size() * 0.5;
+            ui.painter().with_clip_rect(rect.shrink(3.0)).galley(origin, galley, text_color);
+            let reason = if style.is_some() { command_tooltip(CommandId::ParagraphStyle, state) } else { no_spacing_reason.to_owned() };
+            let _ = office::tip(response, enabled, &format!("{display}\n{reason}"));
         }
-        let (rect, response) = ui.allocate_exact_size(egui::vec2(22.0, 44.0), egui::Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::t("More styles")));
-        let clicked = response.clicked();
-        response.on_hover_text(i18n::t("More styles (opens the Styles pane)"));
-        ui.painter().rect_filled(rect, theme::radius::SM, tokens.raised);
-        ui.painter().rect_stroke(rect, theme::radius::SM, egui::Stroke::new(1.0, tokens.border), egui::StrokeKind::Inside);
+        let more_enabled = matches!(command_availability(CommandId::ToggleStylesPane, state), Availability::Enabled);
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(22.0, CARD_HEIGHT), if more_enabled { egui::Sense::click() } else { egui::Sense::hover() });
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, more_enabled, i18n::t("More styles")));
+        let clicked = response.clicked() && more_enabled;
+        let fill = if !more_enabled {
+            tokens.frame
+        } else if response.is_pointer_button_down_on() {
+            tokens.pressed
+        } else if response.hovered() {
+            tokens.hover
+        } else {
+            tokens.raised
+        };
+        let border = if more_enabled && response.has_focus() { tokens.focus_ring } else { tokens.border };
+        ui.painter().rect_filled(rect, theme::radius::SM, fill);
+        ui.painter().rect_stroke(rect, theme::radius::SM, egui::Stroke::new(1.0, border), egui::StrokeKind::Inside);
+        let reason = if more_enabled {
+            i18n::t("More styles (opens the Styles pane)").to_owned()
+        } else {
+            command_tooltip(CommandId::ToggleStylesPane, state)
+        };
+        let _ = office::tip(response, more_enabled, &reason);
         let c = rect.center();
         let stroke = egui::Stroke::new(1.5, tokens.text_secondary);
         ui.painter().line_segment([egui::pos2(c.x - 4.0, c.y - 2.0), egui::pos2(c.x, c.y + 2.0)], stroke);
@@ -10428,6 +10470,67 @@ mod tests {
         crate::theme::install(&ctx);
         ctx.enable_accesskit();
         ctx
+    }
+
+    #[test]
+    fn word_style_gallery_previews_keep_distinct_hits_and_disabled_no_spacing() {
+        let dir = TestDir::new("word-style-gallery");
+        let mut workspace = Workspace::new(None, Some(dir.config()));
+        let path = dir.user_doc("styles.odt", source_bytes());
+        let id = workspace.open_path(&path).unwrap_or_else(|error| panic!("open: {error}"));
+        let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        document.format.style = ParagraphStyle::Normal;
+        let ctx = dux1a_context();
+        let mut now = 0.0;
+        let mut frame = |events| {
+            now += 0.05;
+            let mut action = None;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 160.0))),
+                    time: Some(now),
+                    events,
+                    ..Default::default()
+                },
+                |ui| render_style_gallery(document, ui, &mut action),
+            );
+            output.textures_delta.clear();
+            (output, action)
+        };
+        let (output, action) = frame(vec![]);
+        assert_eq!(action, None);
+        let tree = dux1a_tree(output);
+        let labels = [
+            ParagraphStyle::Normal.label(),
+            i18n::t("No Spacing"),
+            ParagraphStyle::Heading1.label(),
+            ParagraphStyle::Heading2.label(),
+            ParagraphStyle::Title.label(),
+            ParagraphStyle::Subtitle.label(),
+            i18n::t("More styles"),
+        ];
+        let mut cards = Vec::new();
+        for name in labels {
+            let node = tree
+                .nodes
+                .iter()
+                .find_map(|(_, n)| (n.role() == egui::accesskit::Role::Button && n.label() == Some(name)).then_some(n))
+                .unwrap_or_else(|| panic!("missing card {name}"));
+            let b = node.bounds().unwrap_or_else(|| panic!("missing bounds"));
+            let rect = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+            assert!((rect.height() - 58.0).abs() < 1.0, "{name}: {rect:?}");
+            assert_eq!(node.is_disabled(), name == i18n::t("No Spacing"), "{name}");
+            cards.push(rect);
+        }
+        assert!(cards.windows(2).all(|pair| pair[0].right() <= pair[1].left()), "preview hit targets overlap");
+        for (index, expected) in [(1, None), (2, Some(ToolbarAction::Style(ParagraphStyle::Heading1))), (6, Some(ToolbarAction::ToggleStylesPane))] {
+            let pos = cards[index].center();
+            let (_, before) = frame(vec![egui::Event::PointerMoved(pos), status_input_button(pos, true)]);
+            assert_eq!(before, None);
+            let (_, after) = frame(vec![status_input_button(pos, false)]);
+            assert_eq!(after, expected);
+        }
+        assert!(!document.is_dirty());
     }
 
     fn dux1b_frame(

@@ -339,12 +339,23 @@ pub(crate) fn group_launcher(ui: &mut Ui, tokens: theme::Tokens, _label: &str, t
     let (rect, response) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), sense);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, tooltip.to_owned()));
     let color = if enabled { tokens.text_secondary } else { tokens.divider };
+    if enabled && (response.hovered() || response.has_focus()) {
+        let fill = if response.is_pointer_button_down_on() { tokens.pressed } else { tokens.hover };
+        ui.painter().rect_filled(rect, theme::radius::SM, fill);
+    }
+    if response.has_focus() {
+        ui.painter().rect_stroke(rect, theme::radius::SM, egui::Stroke::new(1.0, tokens.focus_ring), egui::StrokeKind::Inside);
+    }
     let stroke = egui::Stroke::new(1.0, color);
-    let start = egui::pos2(rect.left() + 4.0, rect.bottom() - 4.0);
-    let end = egui::pos2(rect.right() - 4.0, rect.top() + 4.0);
-    ui.painter().line_segment([start, end], stroke);
-    ui.painter().line_segment([end, egui::pos2(end.x - 4.0, end.y)], stroke);
-    ui.painter().line_segment([end, egui::pos2(end.x, end.y + 4.0)], stroke);
+    // A small open corner with a diagonal arrow pointing out of it: the
+    // conventional dialog launcher, not the opposite-direction expand arrow.
+    let corner = rect.min + egui::vec2(4.0, 4.0);
+    ui.painter().line_segment([corner, corner + egui::vec2(6.0, 0.0)], stroke);
+    ui.painter().line_segment([corner, corner + egui::vec2(0.0, 6.0)], stroke);
+    let end = rect.max - egui::vec2(4.0, 4.0);
+    ui.painter().line_segment([corner + egui::vec2(2.0, 2.0), end], stroke);
+    ui.painter().line_segment([end, end - egui::vec2(4.0, 0.0)], stroke);
+    ui.painter().line_segment([end, end - egui::vec2(0.0, 4.0)], stroke);
     let clicked = response.clicked();
     let id = response.id;
     let _ = tip(response, enabled, tooltip);

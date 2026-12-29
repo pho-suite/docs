@@ -74,33 +74,33 @@
     "Bold": {
       "fluent_name": "text_bold",
       "file": "ic_fluent_text_bold_24_regular.svg",
-      "sha256": "0d2721dfa9078499d2ec787b77f0c954f6c05afb08e7b0c2ebe2155b07c73878",
-      "source_path": "assets/Text Bold/uk/SVG/ic_fluent_text_bold_24_regular.svg",
-      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Bold/uk/SVG/ic_fluent_text_bold_24_regular.svg",
+      "sha256": "b9af3ca180a23b9ac644160701fbdeb9944b09796919aed343c2c1cf1fcd94d6",
+      "source_path": "assets/Text Bold/SVG/ic_fluent_text_bold_24_regular.svg",
+      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Bold/SVG/ic_fluent_text_bold_24_regular.svg",
       "style": "regular"
     },
     "Italic": {
       "fluent_name": "text_italic",
       "file": "ic_fluent_text_italic_24_regular.svg",
-      "sha256": "9b852ca461531bf0beb62384714e987ec5f4954755fd806c9c514b95554eff64",
-      "source_path": "assets/Text Italic/uk/SVG/ic_fluent_text_italic_24_regular.svg",
-      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Italic/uk/SVG/ic_fluent_text_italic_24_regular.svg",
+      "sha256": "63b5cf5c4addee1bba7c94a493df86b55c06456d703146560f266be7d64aa069",
+      "source_path": "assets/Text Italic/SVG/ic_fluent_text_italic_24_regular.svg",
+      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Italic/SVG/ic_fluent_text_italic_24_regular.svg",
       "style": "regular"
     },
     "Underline": {
       "fluent_name": "text_underline",
       "file": "ic_fluent_text_underline_24_regular.svg",
-      "sha256": "3fa442c0e26a942844b48b300963f9cd487bec3c8b9fcf2db019ccab43acc832",
-      "source_path": "assets/Text Underline/uk/SVG/ic_fluent_text_underline_24_regular.svg",
-      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Underline/uk/SVG/ic_fluent_text_underline_24_regular.svg",
+      "sha256": "64aa5bac04dd3088731fc9da5d564bdcaecc036b3d783aa46120796133419a21",
+      "source_path": "assets/Text Underline/SVG/ic_fluent_text_underline_24_regular.svg",
+      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Underline/SVG/ic_fluent_text_underline_24_regular.svg",
       "style": "regular"
     },
     "Strikeout": {
       "fluent_name": "text_strikethrough",
       "file": "ic_fluent_text_strikethrough_24_regular.svg",
-      "sha256": "9a9449fdf66088702b3b04b04f87165b5a9e663b66c2bacbb2243b8d684f2ea6",
-      "source_path": "assets/Text Strikethrough/ko/SVG/ic_fluent_text_strikethrough_24_regular.svg",
-      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Strikethrough/ko/SVG/ic_fluent_text_strikethrough_24_regular.svg",
+      "sha256": "b62ed0fa4ea84444898eb80fdb5ba6b147c0a0d9f87e41aaa047312fad6f7069",
+      "source_path": "assets/Text Strikethrough/SVG/ic_fluent_text_strikethrough_24_regular.svg",
+      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Strikethrough/SVG/ic_fluent_text_strikethrough_24_regular.svg",
       "style": "regular"
     },
     "GrowFont": {
@@ -130,9 +130,9 @@
     "FontColor": {
       "fluent_name": "text_color",
       "file": "ic_fluent_text_color_24_regular.svg",
-      "sha256": "0a70de3ff7751e6e4c086f6b2ea6f435a42cea8534b0ad4862f50b140a0c2700",
-      "source_path": "assets/Text Color/ko/SVG/ic_fluent_text_color_24_regular.svg",
-      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Color/ko/SVG/ic_fluent_text_color_24_regular.svg",
+      "sha256": "af1f32bfa4b45d38d7b39858934cb46c68ae2fe582d14e674adffaf3fbe7d077",
+      "source_path": "assets/Text Color/SVG/ic_fluent_text_color_24_regular.svg",
+      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Color/SVG/ic_fluent_text_color_24_regular.svg",
       "style": "regular"
     },
     "Highlight": {
@@ -207,36 +207,12 @@
       "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Indent%20Decrease/SVG/ic_fluent_text_indent_decrease_24_regular.svg",
       "style": "regular"
     },
-    "HangingIndent": {
-      "fluent_name": "text_indent_decrease_ltr",
-      "file": "ic_fluent_text_indent_decrease_ltr_24_regular.svg",
-      "sha256": "541f719a41db498e5d49edc5314560a4c95c2e882d58724dd463cf695efd0f19",
-      "source_path": "assets/Text Indent Decrease LTR/SVG/ic_fluent_text_indent_decrease_ltr_24_regular.svg",
-      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Indent%20Decrease%20LTR/SVG/ic_fluent_text_indent_decrease_ltr_24_regular.svg",
-      "style": "regular"
-    },
-    "SpacingIncrease": {
-      "fluent_name": "text_add_space_before",
-      "file": "ic_fluent_text_add_space_before_24_regular.svg",
-      "sha256": "e07d0c0155c54200c7eef5c363182368724f8d913c598bd82c34398e59d0d761",
-      "source_path": "assets/Text Add Space Before/SVG/ic_fluent_text_add_space_before_24_regular.svg",
-      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Add%20Space%20Before/SVG/ic_fluent_text_add_space_before_24_regular.svg",
-      "style": "regular"
-    },
-    "SpacingDecrease": {
-      "fluent_name": "text_add_space_after",
-      "file": "ic_fluent_text_add_space_after_24_regular.svg",
-      "sha256": "28a14e2911b0c1af64db58d5eec2dee0e1e03e05cc1170963d70d477d5611eb2",
-      "source_path": "assets/Text Add Space After/SVG/ic_fluent_text_add_space_after_24_regular.svg",
-      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Add%20Space%20After/SVG/ic_fluent_text_add_space_after_24_regular.svg",
-      "style": "regular"
-    },
     "ParagraphStyle": {
       "fluent_name": "text_edit_style",
       "file": "ic_fluent_text_edit_style_24_regular.svg",
-      "sha256": "d0bf61f040cc63540df94cc88dc16248bf1d20eb77100a487191e4c3ec4599ee",
-      "source_path": "assets/Text Edit Style/ko/SVG/ic_fluent_text_edit_style_24_regular.svg",
-      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Edit%20Style/ko/SVG/ic_fluent_text_edit_style_24_regular.svg",
+      "sha256": "60812656c18495ac70265f1e8183b1847a8435bb8c81eded55e61c3012d6e6da",
+      "source_path": "assets/Text Edit Style/SVG/ic_fluent_text_edit_style_24_regular.svg",
+      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Edit%20Style/SVG/ic_fluent_text_edit_style_24_regular.svg",
       "style": "regular"
     },
     "LineSpacing": {
@@ -266,25 +242,9 @@
     "ClearFormatting": {
       "fluent_name": "text_clear_formatting",
       "file": "ic_fluent_text_clear_formatting_24_regular.svg",
-      "sha256": "c9bd0c1ec935d6f49bf915ca69852802e4463e2c427d6f02f71624d349b57974",
-      "source_path": "assets/Text Clear Formatting/ko/SVG/ic_fluent_text_clear_formatting_24_regular.svg",
-      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Clear%20Formatting/ko/SVG/ic_fluent_text_clear_formatting_24_regular.svg",
-      "style": "regular"
-    },
-    "FormattingMarks": {
-      "fluent_name": "text_paragraph",
-      "file": "ic_fluent_text_paragraph_24_regular.svg",
-      "sha256": "c32ba7e8295bd5dbf386e28d66e2f4cd7ab66adc4ee7fcb38887400f857adcbb",
-      "source_path": "assets/Text Paragraph/zh/SVG/ic_fluent_text_paragraph_24_regular.svg",
-      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Paragraph/zh/SVG/ic_fluent_text_paragraph_24_regular.svg",
-      "style": "regular"
-    },
-    "FormatPainter": {
-      "fluent_name": "paint_brush",
-      "file": "ic_fluent_paint_brush_24_regular.svg",
-      "sha256": "afbac2dbe8474f7893aebfebb5e2dae4c944ee4aef065b8518f58103bb2c0fe6",
-      "source_path": "assets/Paint Brush/SVG/ic_fluent_paint_brush_24_regular.svg",
-      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Paint%20Brush/SVG/ic_fluent_paint_brush_24_regular.svg",
+      "sha256": "e5aa50704cb17c82ddf6ffba3850c10591bf70286249a46a7d0bb3b458e046ca",
+      "source_path": "assets/Text Clear Formatting/SVG/ic_fluent_text_clear_formatting_24_regular.svg",
+      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Clear%20Formatting/SVG/ic_fluent_text_clear_formatting_24_regular.svg",
       "style": "regular"
     },
     "FontSize": {
@@ -309,14 +269,6 @@
       "sha256": "bfa7c14efab4004ee394d4937c6f448442017c2c305ab5c9e7ffafab3ab9eca7",
       "source_path": "assets/Zoom In/SVG/ic_fluent_zoom_in_24_regular.svg",
       "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Zoom%20In/SVG/ic_fluent_zoom_in_24_regular.svg",
-      "style": "regular"
-    },
-    "ZoomReset": {
-      "fluent_name": "zoom_fit",
-      "file": "ic_fluent_zoom_fit_24_regular.svg",
-      "sha256": "1544f8c0b53b748fbf28112caa772e310c2d9a45b56531d49bd6ac65c07f29b6",
-      "source_path": "assets/Zoom Fit/SVG/ic_fluent_zoom_fit_24_regular.svg",
-      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Zoom%20Fit/SVG/ic_fluent_zoom_fit_24_regular.svg",
       "style": "regular"
     },
     "ZoomPageWidth": {
@@ -439,38 +391,6 @@
       "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Dual%20Screen/SVG/ic_fluent_dual_screen_24_regular.svg",
       "style": "regular"
     },
-    "SplitView": {
-      "fluent_name": "split_vertical",
-      "file": "ic_fluent_split_vertical_24_regular.svg",
-      "sha256": "8e524952baae0f1a11d84e93b249285ed5c5b44aa52b88f7b58fdabaa6c0a816",
-      "source_path": "assets/Split Vertical/SVG/ic_fluent_split_vertical_24_regular.svg",
-      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Split%20Vertical/SVG/ic_fluent_split_vertical_24_regular.svg",
-      "style": "regular"
-    },
-    "VerticalRuler": {
-      "fluent_name": "text_direction_vertical",
-      "file": "ic_fluent_text_direction_vertical_24_regular.svg",
-      "sha256": "ad01bbaca8bb65756b72e8ecbbfccc81f746e10ae4bf2b70924b254a2d850f07",
-      "source_path": "assets/Text Direction Vertical/ko/SVG/ic_fluent_text_direction_vertical_24_regular.svg",
-      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Direction%20Vertical/ko/SVG/ic_fluent_text_direction_vertical_24_regular.svg",
-      "style": "regular"
-    },
-    "PageGaps": {
-      "fluent_name": "document_page_bottom_center",
-      "file": "ic_fluent_document_page_bottom_center_24_regular.svg",
-      "sha256": "a64809050ffd28be4db0f0d15c07c0a4ab55d81a6fb4d3cf5e094700b69bbf11",
-      "source_path": "assets/Document Page Bottom Center/SVG/ic_fluent_document_page_bottom_center_24_regular.svg",
-      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Document%20Page%20Bottom%20Center/SVG/ic_fluent_document_page_bottom_center_24_regular.svg",
-      "style": "regular"
-    },
-    "GoToPage": {
-      "fluent_name": "target_arrow",
-      "file": "ic_fluent_target_arrow_24_regular.svg",
-      "sha256": "0c9351aad1745da1f6500621ee0d1e20a812607d47f56796640d5f4fb1c11930",
-      "source_path": "assets/Target Arrow/SVG/ic_fluent_target_arrow_24_regular.svg",
-      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Target%20Arrow/SVG/ic_fluent_target_arrow_24_regular.svg",
-      "style": "regular"
-    },
     "WordCount": {
       "fluent_name": "text_word_count",
       "file": "ic_fluent_text_word_count_24_regular.svg",
@@ -519,14 +439,6 @@
       "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Link/SVG/ic_fluent_link_24_regular.svg",
       "style": "regular"
     },
-    "CoverPage": {
-      "fluent_name": "book_letter",
-      "file": "ic_fluent_book_letter_24_regular.svg",
-      "sha256": "d7da130a21789ec51e406f501519133a4cd629ca41180c1f479016bf9db628e7",
-      "source_path": "assets/Book Letter/SVG/ic_fluent_book_letter_24_regular.svg",
-      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Book%20Letter/SVG/ic_fluent_book_letter_24_regular.svg",
-      "style": "regular"
-    },
     "BlankPage": {
       "fluent_name": "document",
       "file": "ic_fluent_document_24_regular.svg",
@@ -559,14 +471,6 @@
       "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Orientation%20Portrait/SVG/ic_fluent_orientation_portrait_24_regular.svg",
       "style": "regular"
     },
-    "PageSize": {
-      "fluent_name": "document_fit",
-      "file": "ic_fluent_document_fit_24_regular.svg",
-      "sha256": "60d9bcb7e3343180a3e52e5f2dde3ff78b304143c3960ca9305dc68975a7c25b",
-      "source_path": "assets/Document Fit/SVG/ic_fluent_document_fit_24_regular.svg",
-      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Document%20Fit/SVG/ic_fluent_document_fit_24_regular.svg",
-      "style": "regular"
-    },
     "Toc": {
       "fluent_name": "text_bullet_list_tree",
       "file": "ic_fluent_text_bullet_list_tree_24_regular.svg",
@@ -578,9 +482,9 @@
     "Footnote": {
       "fluent_name": "text_footnote",
       "file": "ic_fluent_text_footnote_24_regular.svg",
-      "sha256": "15245596a112308667a40e3c26285dec69b1d67049376650e43303301fcacd38",
-      "source_path": "assets/Text Footnote/ko/SVG/ic_fluent_text_footnote_24_regular.svg",
-      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Footnote/ko/SVG/ic_fluent_text_footnote_24_regular.svg",
+      "sha256": "27d9b96be151ece825d4d42ac6ebc6d87c36e5d8252febd942e2a4dd8318801a",
+      "source_path": "assets/Text Footnote/SVG/ic_fluent_text_footnote_24_regular.svg",
+      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Footnote/SVG/ic_fluent_text_footnote_24_regular.svg",
       "style": "regular"
     },
     "Comments": {
@@ -730,9 +634,9 @@
     "Language": {
       "fluent_name": "local_language",
       "file": "ic_fluent_local_language_24_regular.svg",
-      "sha256": "f9579fc0e4b04791c6786838894e4277ff189be2e7d0da62f6cd1a0a51c4b2c3",
-      "source_path": "assets/Local Language/zh/SVG/ic_fluent_local_language_24_regular.svg",
-      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Local%20Language/zh/SVG/ic_fluent_local_language_24_regular.svg",
+      "sha256": "27047a921a38aaaa876fe84c3a71f9ee30f041e7b779044059d32c255bad067d",
+      "source_path": "assets/Local Language/SVG/ic_fluent_local_language_24_regular.svg",
+      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Local%20Language/SVG/ic_fluent_local_language_24_regular.svg",
       "style": "regular"
     },
     "Saved": {
@@ -963,33 +867,33 @@
       "file": "ic_fluent_text_bold_24_filled.svg",
       "fluent_name": "text_bold",
       "style": "filled",
-      "source_path": "assets/Text Bold/uk/SVG/ic_fluent_text_bold_24_filled.svg",
-      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Bold/uk/SVG/ic_fluent_text_bold_24_filled.svg",
-      "sha256": "7551d472dd4f13f61dad05221585193c682a21090cc2a4a155355891e0feedf5"
+      "source_path": "assets/Text Bold/SVG/ic_fluent_text_bold_24_filled.svg",
+      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Bold/SVG/ic_fluent_text_bold_24_filled.svg",
+      "sha256": "790c04d4605ecf6418935ccb7e681cf7b57ba67a2c37ba51cc77a90f6f056c1f"
     },
     "ItalicFilled": {
       "file": "ic_fluent_text_italic_24_filled.svg",
       "fluent_name": "text_italic",
       "style": "filled",
-      "source_path": "assets/Text Italic/uk/SVG/ic_fluent_text_italic_24_filled.svg",
-      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Italic/uk/SVG/ic_fluent_text_italic_24_filled.svg",
-      "sha256": "6c5436cc403149d07e42bf0b1a856dad5cab8d36f90acbcf546952edaa3a4556"
+      "source_path": "assets/Text Italic/SVG/ic_fluent_text_italic_24_filled.svg",
+      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Italic/SVG/ic_fluent_text_italic_24_filled.svg",
+      "sha256": "571edd6d60f2c9f0102a9b0afdf4d78d8d7e9628a445b53cb4952558f864ebe4"
     },
     "UnderlineFilled": {
       "file": "ic_fluent_text_underline_24_filled.svg",
       "fluent_name": "text_underline",
       "style": "filled",
-      "source_path": "assets/Text Underline/uk/SVG/ic_fluent_text_underline_24_filled.svg",
-      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Underline/uk/SVG/ic_fluent_text_underline_24_filled.svg",
-      "sha256": "4f98193d804d1a20af23777110b31f5d58df3e544de4b8c70ac65a95bb091449"
+      "source_path": "assets/Text Underline/SVG/ic_fluent_text_underline_24_filled.svg",
+      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Underline/SVG/ic_fluent_text_underline_24_filled.svg",
+      "sha256": "1a13538c622c9629688b63e383e4d7164a9fed0d7b72c4cc08e1ed36fa583719"
     },
     "StrikeoutFilled": {
       "file": "ic_fluent_text_strikethrough_24_filled.svg",
       "fluent_name": "text_strikethrough",
       "style": "filled",
-      "source_path": "assets/Text Strikethrough/ko/SVG/ic_fluent_text_strikethrough_24_filled.svg",
-      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Strikethrough/ko/SVG/ic_fluent_text_strikethrough_24_filled.svg",
-      "sha256": "3cdc5a53401004f5cd248a1b206ac1dd372a168fc8b617566a634146821de347"
+      "source_path": "assets/Text Strikethrough/SVG/ic_fluent_text_strikethrough_24_filled.svg",
+      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Strikethrough/SVG/ic_fluent_text_strikethrough_24_filled.svg",
+      "sha256": "57150cb44595f86d402f09a9cb0d1ea9fa6f03359c51db7bfd8813270eabb623"
     },
     "AlignLeftFilled": {
       "file": "ic_fluent_text_align_left_24_filled.svg",
@@ -1070,22 +974,6 @@
       "source_path": "assets/Text Effects/SVG/ic_fluent_text_effects_24_regular.svg",
       "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Effects/SVG/ic_fluent_text_effects_24_regular.svg",
       "sha256": "be745a0545f0835717a1c164a110c1db812b27d58ce9e2a264526d761f86dc26"
-    },
-    "MultilevelList": {
-      "fluent_name": "text_bullet_list_ltr",
-      "file": "ic_fluent_text_bullet_list_ltr_24_regular.svg",
-      "sha256": "579ae8ffa11cb8d15c8b0ba97aaf6bc76230ea3db12407acad018d1702d226c4",
-      "source_path": "assets/Text Bullet List LTR/SVG/ic_fluent_text_bullet_list_ltr_24_regular.svg",
-      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Bullet%20List%20LTR/SVG/ic_fluent_text_bullet_list_ltr_24_regular.svg",
-      "style": "regular"
-    },
-    "Sort": {
-      "file": "ic_fluent_arrow_sort_24_regular.svg",
-      "fluent_name": "arrow_sort",
-      "style": "regular",
-      "source_path": "assets/Arrow Sort/SVG/ic_fluent_arrow_sort_24_regular.svg",
-      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Arrow%20Sort/SVG/ic_fluent_arrow_sort_24_regular.svg",
-      "sha256": "f95fb569a4ce30336a11bab1c5a90a465f7f1b1987b191977f1cd2e1f824e48f"
     },
     "Next": {
       "file": "ic_fluent_arrow_right_24_regular.svg",
