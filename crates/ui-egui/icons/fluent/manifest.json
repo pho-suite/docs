@@ -207,6 +207,22 @@
       "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Indent%20Decrease/SVG/ic_fluent_text_indent_decrease_24_regular.svg",
       "style": "regular"
     },
+    "SpacingIncrease": {
+      "fluent_name": "text_add_space_before",
+      "file": "ic_fluent_text_add_space_before_24_regular.svg",
+      "sha256": "e07d0c0155c54200c7eef5c363182368724f8d913c598bd82c34398e59d0d761",
+      "source_path": "assets/Text Add Space Before/SVG/ic_fluent_text_add_space_before_24_regular.svg",
+      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Add%20Space%20Before/SVG/ic_fluent_text_add_space_before_24_regular.svg",
+      "style": "regular"
+    },
+    "SpacingDecrease": {
+      "fluent_name": "text_add_space_after",
+      "file": "ic_fluent_text_add_space_after_24_regular.svg",
+      "sha256": "28a14e2911b0c1af64db58d5eec2dee0e1e03e05cc1170963d70d477d5611eb2",
+      "source_path": "assets/Text Add Space After/SVG/ic_fluent_text_add_space_after_24_regular.svg",
+      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Add%20Space%20After/SVG/ic_fluent_text_add_space_after_24_regular.svg",
+      "style": "regular"
+    },
     "ParagraphStyle": {
       "fluent_name": "text_edit_style",
       "file": "ic_fluent_text_edit_style_24_regular.svg",
@@ -245,6 +261,14 @@
       "sha256": "e5aa50704cb17c82ddf6ffba3850c10591bf70286249a46a7d0bb3b458e046ca",
       "source_path": "assets/Text Clear Formatting/SVG/ic_fluent_text_clear_formatting_24_regular.svg",
       "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Clear%20Formatting/SVG/ic_fluent_text_clear_formatting_24_regular.svg",
+      "style": "regular"
+    },
+    "FormattingMarks": {
+      "fluent_name": "text_paragraph",
+      "file": "ic_fluent_text_paragraph_24_regular.svg",
+      "sha256": "776397555cb348602a51cc46e7f2802e92c2259488c662aa51bd181a48d78b37",
+      "source_path": "assets/Text Paragraph/SVG/ic_fluent_text_paragraph_24_regular.svg",
+      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Paragraph/SVG/ic_fluent_text_paragraph_24_regular.svg",
       "style": "regular"
     },
     "FormatPainter": {
@@ -376,11 +400,11 @@
       "style": "regular"
     },
     "OutlineView": {
-      "fluent_name": "text_bullet_list_ltr",
-      "file": "ic_fluent_text_bullet_list_ltr_24_regular.svg",
-      "sha256": "579ae8ffa11cb8d15c8b0ba97aaf6bc76230ea3db12407acad018d1702d226c4",
-      "source_path": "assets/Text Bullet List LTR/SVG/ic_fluent_text_bullet_list_ltr_24_regular.svg",
-      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Bullet%20List%20LTR/SVG/ic_fluent_text_bullet_list_ltr_24_regular.svg",
+      "fluent_name": "document_bullet_list",
+      "file": "ic_fluent_document_bullet_list_24_regular.svg",
+      "sha256": "a2191ca40b0a59a7e53555b12e5ee50eef85c4292faae90eaa42d2b1c3022d78",
+      "source_path": "assets/Document Bullet List/SVG/ic_fluent_document_bullet_list_24_regular.svg",
+      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Document%20Bullet%20List/SVG/ic_fluent_document_bullet_list_24_regular.svg",
       "style": "regular"
     },
     "DraftView": {
@@ -471,6 +495,14 @@
       "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Link/SVG/ic_fluent_link_24_regular.svg",
       "style": "regular"
     },
+    "CoverPage": {
+      "fluent_name": "document_header",
+      "file": "ic_fluent_document_header_24_regular.svg",
+      "sha256": "575479ded196d61f8356692643afa586d2dd53bfe9ca0545e4a71bf8b4a0e32b",
+      "source_path": "assets/Document Header/SVG/ic_fluent_document_header_24_regular.svg",
+      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Document%20Header/SVG/ic_fluent_document_header_24_regular.svg",
+      "style": "regular"
+    },
     "BlankPage": {
       "fluent_name": "document",
       "file": "ic_fluent_document_24_regular.svg",
@@ -501,6 +533,14 @@
       "sha256": "3aef8227970897771e39e0c80d48dd1b84809396d6d84f255c140fcd446e4287",
       "source_path": "assets/Orientation Portrait/SVG/ic_fluent_orientation_portrait_24_regular.svg",
       "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Orientation%20Portrait/SVG/ic_fluent_orientation_portrait_24_regular.svg",
+      "style": "regular"
+    },
+    "PageSize": {
+      "fluent_name": "document_width",
+      "file": "ic_fluent_document_width_24_regular.svg",
+      "sha256": "b7aa838172a48cf341d4b241fdb47807dadaebe7dad4d445d1c85dc94dc3d5fd",
+      "source_path": "assets/Document Width/SVG/ic_fluent_document_width_24_regular.svg",
+      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Document%20Width/SVG/ic_fluent_document_width_24_regular.svg",
       "style": "regular"
     },
     "Toc": {
@@ -1013,6 +1053,14 @@
       "sha256": "95ada55bce4cfe79307aadae4fa491b7cf0bd02a23a702f04347b2a36903162e",
       "source_path": "assets/Text Sort Ascending/SVG/ic_fluent_text_sort_ascending_24_regular.svg",
       "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Sort%20Ascending/SVG/ic_fluent_text_sort_ascending_24_regular.svg",
+      "style": "regular"
+    },
+    "RightIndent": {
+      "fluent_name": "text_indent_increase_rtl",
+      "file": "ic_fluent_text_indent_increase_rtl_24_regular.svg",
+      "sha256": "44d19846d2223ffd5933af686917d1a27b227f147dd520ada43e50101e7b480f",
+      "source_path": "assets/Text Indent Increase RTL/SVG/ic_fluent_text_indent_increase_rtl_24_regular.svg",
+      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Text%20Indent%20Increase%20RTL/SVG/ic_fluent_text_indent_increase_rtl_24_regular.svg",
       "style": "regular"
     },
     "Next": {

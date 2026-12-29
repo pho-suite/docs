@@ -41,7 +41,25 @@ Reviewed all 3,041 named asset groups in the [pinned upstream asset tree](https:
 | Page Size | Document Width / Document Fit | Width and fit are different operations; keep original page dimension symbol |
 | Cover Page | Document Header / Book Letter | Header/book are not a cover-page command; keep original page with title/lines |
 
-Final catalog: **138 mapped non-brand entries, 124 distinct pinned Fluent SVGs and 11 original PHO drawings**, with unchanged PHO brand mark. All replacements are canonical original upstream bytes with SHA-256 in the existing manifest; availability and dispatch unchanged.
+First follow-up catalog: **138 mapped non-brand entries, 124 distinct pinned Fluent SVGs and 11 original PHO drawings**, with unchanged PHO brand mark. All replacements are canonical original upstream bytes with SHA-256 in the existing manifest; availability and dispatch unchanged.
+
+## Owner-directed final selection: stock Fluent unless already assigned
+
+Use the remaining suitable distinct official variants even if they are approximate rather than custom word-processor pictograms. Swapped six additional original icons: Formatting Marks → Text Paragraph; Right Indent → Text Indent Increase RTL; Spacing Increase/Decrease → Text Add Space Before/After; Page Size → Document Width; Cover Page → Document Header. The exact labels and availability remain unchanged.
+
+Five custom SVGs remain because the closest 24-Regular Fluent asset is already used by a distinct command, including byte-identical locale-direction filename aliases:
+
+| Kept PHO glyph | Colliding Fluent command |
+|---|---|
+| Hanging Indent | Indent Decrease (Text Indent Decrease LTR = generic asset bytes) |
+| First Line Indent | Indent Increase (Text Indent Increase LTR = generic asset bytes) |
+| Multilevel List | Table of Contents (Text Bullet List Tree) |
+| Vertical Ruler | Ruler |
+| Page Gaps | Page Break (Document Page Break) |
+
+A further byte-level check caught the legacy Bullet/Outline View alias (two Fluent filenames with identical SVG bytes). Outline View now uses Document Bullet List. The gate rejects unexpected identical digests across the catalog, preserving only established equivalent metaphors Find/Search, Blank Page/File, Modified/Edit.
+
+Current catalogue: **138 mapped non-brand entries: 133 Fluent mappings over 130 distinct pinned official files, five original PHO glyphs**; original PHO brand mark unchanged. The side-by-side audit above represents the earlier 16-icon decision point; the [final-selection comparison](images/visual-polish/live/live-word-polish-fluent-final-selection.png) shows the six replacements and the five retained collisions.
 
 ## Remaining Word parity
 

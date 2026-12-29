@@ -3,10 +3,6 @@
   "source": "PHO Docs original artwork",
   "license": "MIT OR Apache-2.0",
   "icons": {
-    "FormattingMarks": {
-      "file": "formatting_marks.svg",
-      "sha256": "5353c521cff2a47ac9ba40807aeae93dbdbd7c1288cf87fd4b420addbf8f2063"
-    },
     "HangingIndent": {
       "file": "hanging_indent.svg",
       "sha256": "1dc96691d9c5cb4600897fb2ecb81501a69dee12ba63a957c0549559d86dbf46"
@@ -14,18 +10,6 @@
     "FirstLineIndent": {
       "file": "first_line_indent.svg",
       "sha256": "082e8b3fffa3d2d35f804599e2316881d012823b18bda220e7a7e2e9a235d192"
-    },
-    "RightIndent": {
-      "file": "right_indent.svg",
-      "sha256": "de79c5919e622b8c90e0db912b0029390e13618f7ee9beef1c16c5cb0b79a57a"
-    },
-    "SpacingIncrease": {
-      "file": "spacing_increase.svg",
-      "sha256": "221e3614ccb2c1bbae441570382c380a78404961376b6beafe2419f256d2d6b7"
-    },
-    "SpacingDecrease": {
-      "file": "spacing_decrease.svg",
-      "sha256": "698748a142e5697e06af380721b2534c6f62d248948f4fabe3f21c5677105a02"
     },
     "MultilevelList": {
       "file": "multilevel_list.svg",
@@ -38,14 +22,6 @@
     "PageGaps": {
       "file": "page_gaps.svg",
       "sha256": "4fc732b08e2e09a5ede21b04b86ba2eaf42253ad73f23a613aea8e07148dde19"
-    },
-    "PageSize": {
-      "file": "page_size.svg",
-      "sha256": "bee8e89bf05e62119677817848517d5ad81cc15ef79bcd9fa7f6b2a80555b058"
-    },
-    "CoverPage": {
-      "file": "cover_page.svg",
-      "sha256": "3dfb110bc474c64957816be877426bb33abc62da06cf2689460fc364d75d4b1d"
     }
   }
 }

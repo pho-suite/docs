@@ -154,6 +154,21 @@ def check_dir(directory, icons_rs, original_directory=None):
             errors.append(f"unlisted SVG: {path.name}")
     if set(icons) & set(original):
         errors.append("original and Fluent variants overlap")
+    # Filename aliases can carry identical SVG bytes. Keep only the established
+    # equivalent-metaphor groups; a different command must not accidentally
+    # borrow another command's glyph merely because the filename differs.
+    shared_metaphors = {
+        frozenset(("Find", "Search")),
+        frozenset(("BlankPage", "File")),
+        frozenset(("Modified", "Edit")),
+    }
+    by_digest = {}
+    for variant, entry in list(icons.items()) + list(original.items()):
+        if isinstance(entry, dict) and isinstance(entry.get("sha256"), str):
+            by_digest.setdefault(entry["sha256"], []).append(variant)
+    for variants in by_digest.values():
+        if len(variants) > 1 and frozenset(variants) not in shared_metaphors:
+            errors.append(f"unexpected identical glyphs: {sorted(variants)}")
     combined = {k: "fluent/" + v["file"] for k, v in icons.items() if isinstance(v, dict) and isinstance(v.get("file"), str)}
     combined.update({k: "pho/" + v["file"] for k, v in original.items() if isinstance(v, dict) and isinstance(v.get("file"), str)})
     if icons_rs is not None:
@@ -241,7 +256,7 @@ def self_test(directory, icons_rs):
         shutil.copytree(directory, copy)
         native = Path(tmp) / "pho"
         data = json.loads((native / "manifest.json").read_text(encoding="utf-8"))
-        entry = data["icons"]["FormattingMarks"]
+        entry = next(iter(data["icons"].values()))
         glyph = native / entry["file"]
         glyph.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><image href="external.png"/></svg>')
         entry["sha256"] = sha256(glyph)
@@ -250,6 +265,11 @@ def self_test(directory, icons_rs):
             raise RuntimeError("self-test: external image accepted")
         shutil.rmtree(native)
         shutil.copytree(directory.parent / "pho", native)
+        data = json.loads((copy / "manifest.json").read_text(encoding="utf-8"))
+        data["icons"]["Copy"] = dict(data["icons"]["Save"])
+        (copy / "manifest.json").write_text(json.dumps(data), encoding="utf-8")
+        if not any("unexpected identical glyphs" in error for error in check_dir(copy, icons_rs)):
+            raise RuntimeError("self-test: unrelated identical glyph accepted")
         source = icons_rs.read_text(encoding="utf-8")
         swapped = re.sub(r'(ic_fluent_save_24_regular\.svg)(.*?)(ic_fluent_copy_24_regular\.svg)', r'\3\2\1', source, count=1, flags=re.S)
         if swapped == source:
@@ -259,7 +279,7 @@ def self_test(directory, icons_rs):
         if not check_dir(directory, bad_rs):
             raise RuntimeError("self-test: reordered ICON_FILES mapping was accepted")
     print(
-        "ICONS CHECK SELF-TEST PASS: tampered hash, extra font, missing licence, unlisted SVG and reordered mapping, localized source and external SVG content rejected"
+        "ICONS CHECK SELF-TEST PASS: tampered hash, extra font, missing licence, unlisted SVG and reordered mapping, localized source, external SVG content and unrelated identical glyph rejected"
     )
 
 def main():
