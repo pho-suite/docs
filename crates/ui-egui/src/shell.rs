@@ -1170,6 +1170,7 @@ fn apply_capture_state(document: &mut DocumentWindow, state: &str) {
         "font" => document.font_dialog = true,
         "paragraph" => document.paragraph_dialog = true,
         "layout" => document.active_tab = RibbonTab::Layout,
+        "view" => document.active_tab = RibbonTab::View,
         _ => {}
     }
 }
@@ -6968,6 +6969,117 @@ fn render_page_setup(document: &DocumentWindow, ui: &mut Ui, action: &mut Option
     });
 }
 
+// View uses the command registry as its only source of truth. A labelled
+// large or inline button still dispatches precisely the existing command.
+fn render_view_tool(document: &DocumentWindow, ui: &mut Ui, id: CommandId, arrangement: Arrangement, action: &mut Option<ToolbarAction>) {
+    let state = CommandState::for_document(document);
+    let enabled = matches!(command_availability(id, state), Availability::Enabled);
+    let active = command_active(document, id);
+    let label = i18n::t(command_spec(id).label);
+    let icon = icons::for_command_active(id, active);
+    let shown = with_ribbon_glyphs(ui, |ui| {
+        let mut button = Button::new(label)
+            .icon(icons::spec(icon))
+            .variant(if active { Variant::PRIMARY } else { Variant::GHOST })
+            .size(if arrangement == Arrangement::Stacked { ControlSize::Sm } else { ControlSize::Md })
+            .selected(active)
+            .enabled(enabled)
+            .arrangement(arrangement);
+        if id == CommandId::ZoomReset {
+            // The existing reset action is exactly Word's 100% preset.
+            button = button.painted("100%");
+        }
+        button.show(ui)
+    });
+    if shown.clicked() && enabled {
+        *action = toolbar_action_for_command(id);
+    }
+    let _ = office::tip(shown.response, enabled, &command_tooltip(id, state));
+}
+
+fn render_view_switch(document: &DocumentWindow, ui: &mut Ui, id: CommandId, action: &mut Option<ToolbarAction>) {
+    let state = CommandState::for_document(document);
+    let enabled = matches!(command_availability(id, state), Availability::Enabled);
+    let checked = command_active(document, id);
+    let shown = pho_ui::choice::Checkbox::new(Bind::given(checked))
+        .label(i18n::t(command_spec(id).label))
+        .size(ControlSize::Sm)
+        .enabled(enabled)
+        .id_salt(id as u8)
+        .show(ui);
+    if enabled && shown.value().copied().unwrap_or(checked) != checked {
+        *action = toolbar_action_for_command(id);
+    }
+    let _ = office::tip(shown.response, enabled, &command_tooltip(id, state));
+}
+
+fn render_view_group(document: &DocumentWindow, ui: &mut Ui, group: &crate::commands::RibbonGroup, action: &mut Option<ToolbarAction>) {
+    let tokens = theme::tokens(ui);
+    office::ribbon_group_centered(ui, tokens, i18n::t(group.label), |ui| {
+        // Keep the supported tools named, correctly sized and on the same
+        // top lane; individual registry groups continue to page at narrow widths.
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, 2.0);
+            match group.label {
+                "Views" => {
+                    for id in group.commands.iter().copied().take(2) {
+                        render_view_tool(document, ui, id, Arrangement::Stacked, action);
+                    }
+                    ui.vertical(|ui| {
+                        for id in group.commands.iter().copied().skip(2) {
+                            render_view_tool(document, ui, id, Arrangement::Inline, action);
+                        }
+                    });
+                }
+                "Show" => {
+                    // Word exposes visibility settings as labelled checkboxes.
+                    // The fourth PHO-only setting remains visible in a second column.
+                    for commands in group.commands.chunks(3) {
+                        ui.vertical(|ui| {
+                            // Three compact checkbox rows fit above the
+                            // centered caption at the reference 24px pitch.
+                            ui.spacing_mut().interact_size.y = 22.0;
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            for id in commands {
+                                // Craft expands labelled checks in vertical
+                                // flow; a horizontal row keeps natural width.
+                                ui.horizontal(|ui| render_view_switch(document, ui, *id, action));
+                            }
+                        });
+                    }
+                }
+                "Zoom" => {
+                    if let Some(id) = group.commands.first().copied() {
+                        render_view_tool(document, ui, id, Arrangement::Stacked, action);
+                    }
+                    ui.vertical(|ui| {
+                        for id in group.commands.iter().copied().skip(1).take(2) {
+                            render_view_tool(document, ui, id, Arrangement::Inline, action);
+                        }
+                    });
+                    ui.vertical(|ui| {
+                        for id in group.commands.iter().copied().skip(3) {
+                            render_view_tool(document, ui, id, Arrangement::Inline, action);
+                        }
+                    });
+                }
+                "Window" | "Page Navigation" => {
+                    ui.vertical(|ui| {
+                        for id in group.commands.iter().copied() {
+                            render_view_tool(document, ui, id, Arrangement::Inline, action);
+                        }
+                    });
+                }
+                _ => {
+                    for id in group.commands.iter().copied() {
+                        render_view_tool(document, ui, id, Arrangement::Stacked, action);
+                    }
+                }
+            }
+        });
+    });
+}
+
 fn render_ribbon_group(
     document: &DocumentWindow,
     ui: &mut Ui,
@@ -6976,6 +7088,10 @@ fn render_ribbon_group(
     observe_paragraph: Option<&mut Option<WideParagraphSurface>>,
     balanced_scope: Option<egui::Id>,
 ) {
+    if group.tab == RibbonTab::View {
+        render_view_group(document, ui, group, action);
+        return;
+    }
     if group.tab == RibbonTab::Layout && group.label == "Page Setup" {
         render_page_setup(document, ui, action);
         return;
@@ -7516,7 +7632,7 @@ fn render_ribbon(
             let mut next_anchor = range.start;
             if !adaptive {
                 // Exact original layout/IDs for full-width, all-fit ribbons.
-                ui.allocate_ui_with_layout(egui::vec2(row, content_height), Layout::left_to_right(Align::Min), |ui| {
+                let group_body = ui.allocate_ui_with_layout(egui::vec2(row, content_height), Layout::left_to_right(Align::Min), |ui| {
                     egui::ScrollArea::horizontal()
                         .id_salt(("pho-docs-ribbon-scroll", &document.session_id))
                         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
@@ -7608,6 +7724,23 @@ fn render_ribbon(
                             });
                         });
                 });
+                // View's newly labelled focusable switches own their navigation
+                // keys in an all-fit ribbon just as they do on an adaptive page.
+                if tab == RibbonTab::View {
+                    group_focus = ui.memory(|memory| memory.focused()).filter(|id| {
+                        ui.ctx().read_response(*id).is_some_and(|response| {
+                            response.layer_id == ui.layer_id()
+                                && group_body.response.rect.contains(response.rect.center())
+                                && response.sense.interactive()
+                        })
+                    });
+                    if group_focus.is_some() || ribbon_action.is_some() {
+                        document.ribbon_navigation_input = true;
+                        document.ribbon_keyboard_capture |= ui.input(|input| {
+                            [egui::Key::Enter, egui::Key::Space, egui::Key::Tab, egui::Key::Escape].into_iter().any(|key| input.key_down(key))
+                        });
+                    }
+                }
             } else {
                 let content_width = (row - pager_width).max(1.0);
                 let group_body = ui.allocate_ui_with_layout(egui::vec2(content_width, content_height), Layout::left_to_right(Align::Min), |ui| {
@@ -10817,9 +10950,20 @@ mod tests {
             .iter()
             .filter_map(|(id, node)| {
                 let b = node.bounds()?;
-                let name = node.label().or(node.value())?.to_owned();
+                let name = node
+                    .label()
+                    .or(node.value())
+                    .or_else(|| {
+                        // Craft labels its check boxes by relation, not necessarily a
+                        // direct label. Include them in the same all-width leaf matrix.
+                        node.labelled_by().iter().find_map(|label_id| {
+                            tree.nodes.iter().find(|(id, _)| id == label_id).and_then(|(_, label)| label.label().or(label.value()))
+                        })
+                    })?
+                    .to_owned();
                 let rect = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
-                let is_leaf = matches!(node.role(), egui::accesskit::Role::Button | egui::accesskit::Role::ComboBox);
+                let is_leaf =
+                    matches!(node.role(), egui::accesskit::Role::Button | egui::accesskit::Role::ComboBox | egui::accesskit::Role::CheckBox);
                 (is_leaf
                     && rect.top() >= theme::size::TOP_BAR + theme::size::TAB_BAR - 2.0
                     && rect.top() < theme::size::TOP_BAR + theme::size::TAB_BAR + theme::size::RIBBON - 2.0
@@ -11055,7 +11199,9 @@ mod tests {
 
     #[test]
     fn dux1b_packing_keeps_whole_groups_in_order_and_wide_path() {
-        assert_eq!(RibbonTab::ALL.iter().map(|t| ribbon_entries(*t).len()).sum::<usize>(), 24);
+        // View now separates Immersive and Window as independent complete
+        // groups, without adding a single command.
+        assert_eq!(RibbonTab::ALL.iter().map(|t| ribbon_entries(*t).len()).sum::<usize>(), 26);
         assert_eq!(ribbon_pages(&[110.0, 195.0, 250.0, 85.0], 3.0, 700.0, 48.0), vec![0..4]);
         assert_eq!(ribbon_pages(&[110.0, 195.0, 250.0, 85.0], 3.0, 400.0, 48.0), vec![0..2, 2..4]);
         assert_eq!(ribbon_pages(&[541.0, 25.0], 3.0, 600.0, 48.0), vec![0..2]);
@@ -11092,7 +11238,7 @@ mod tests {
                     let wide_page = ctx
                         .data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document)))
                         .unwrap_or_else(|| panic!("missing actual ribbon state or named target"));
-                    assert!(!wide_page.adaptive, "no fully fitting wide ribbon for {language}/{theme_name}/{tab:?}");
+                    assert!(!wide_page.adaptive, "no fully fitting wide ribbon for {language}/{theme_name}/{tab:?}: {:?}", wide_page.widths);
                     assert!(!expected.is_empty(), "no actual ribbon leaf {tab:?}");
                     for width in [640.0, 900.0, 1100.0, 1366.0, 1920.0] {
                         retire_ribbon_page(document, &ctx);
@@ -11624,6 +11770,131 @@ mod tests {
         assert!(layout_choice_selected(document, CommandId::PageSizeLetter));
         assert!(layout_choice_selected(document, CommandId::OrientationLandscape));
         assert!(!layout_choice_selected(document, CommandId::InsertPagebreak));
+    }
+
+    #[test]
+    fn view_ribbon_registry_groups_keep_every_existing_command() {
+        let mut actual: Vec<_> = ribbon_groups(RibbonTab::View).flat_map(|group| group.commands.iter().copied()).collect();
+        let mut expected = vec![
+            CommandId::ReadMode,
+            CommandId::FocusMode,
+            CommandId::OutlineView,
+            CommandId::DraftView,
+            CommandId::WebLayout,
+            CommandId::SideBySideView,
+            CommandId::SplitView,
+            CommandId::ToggleNavPane,
+            CommandId::ToggleStylesPane,
+            CommandId::Ruler,
+            CommandId::VerticalRuler,
+            CommandId::GoToPage,
+            CommandId::PageGaps,
+            CommandId::ZoomOut,
+            CommandId::ZoomIn,
+            CommandId::ZoomReset,
+            CommandId::ZoomPageWidth,
+            CommandId::ZoomPage,
+        ];
+        actual.sort_by_key(|id| *id as u8);
+        expected.sort_by_key(|id| *id as u8);
+        assert_eq!(actual, expected, "View grouping duplicated or lost a registry command");
+    }
+
+    #[test]
+    fn view_ribbon_actual_checkbox_keyboard_pointer_and_zoom_routes() {
+        let dir = TestDir::new("view-ribbon");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("view.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|error| panic!("{error}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        doc.active_tab = RibbonTab::View;
+        for width in [1920.0, 640.0] {
+            let ctx = dux1a_context();
+            let mut time = 0.0;
+            doc.ruler_open = false;
+            doc.styles_open = false;
+            let before = dux1b_trace_counts(&trace);
+            let reach = |document: &mut DocumentWindow, time: &mut f64, label: &str| {
+                retire_ribbon_page(document, &ctx);
+                for _ in 0..ribbon_entries(RibbonTab::View).len() {
+                    let tree = dux1b_settled_tree(&ctx, document, &menu, width, time);
+                    if let Some((id, _, bounds)) = dux1b_leaf_nodes(&tree).into_iter().find(|(_, name, _)| name == label) {
+                        let node = tree.nodes.iter().find(|(node_id, _)| *node_id == id).unwrap_or_else(|| panic!("{label}"));
+                        return (id, bounds, node.1.clone());
+                    }
+                    let (next, _) = dux1b_named_node(&tree, "More ribbon groups").unwrap_or_else(|| panic!("missing {label}"));
+                    let _ = dux1b_frame(&ctx, document, &menu, width, time, vec![dux1a_at(next, egui::accesskit::Action::Click)]);
+                }
+                panic!("unreachable {label}");
+            };
+            let (ruler, _, node) = reach(doc, &mut time, "Ruler");
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let navigation =
+                dux1b_leaf_nodes(&tree).into_iter().find(|(_, name, _)| name == "Navigation Pane").unwrap_or_else(|| panic!("Navigation Pane")).2;
+            let caption = tree
+                .nodes
+                .iter()
+                .find_map(|(_, node)| (node.label() == Some("Show") || node.value() == Some("Show")).then(|| node.bounds()).flatten())
+                .unwrap_or_else(|| panic!("Show caption"));
+            assert!(f64::from(navigation.bottom()) + 1.0 <= caption.y0, "navigation checkbox {navigation:?} overlaps caption {caption:?} at {width}");
+            assert_eq!(node.role(), egui::accesskit::Role::CheckBox);
+            assert_eq!(node.toggled(), Some(egui::accesskit::Toggled::False));
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(ruler, egui::accesskit::Action::Click)]);
+            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert!(doc.ruler_open, "AT Ruler at {width}");
+            let (ruler, _, node) = reach(doc, &mut time, "Ruler");
+            assert_eq!(node.toggled(), Some(egui::accesskit::Toggled::True));
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(ruler, egui::accesskit::Action::Focus)]);
+            let _ = dux1b_frame(
+                &ctx,
+                doc,
+                &menu,
+                width,
+                &mut time,
+                vec![dux1a_key(egui::Key::Space, egui::Modifiers::NONE), egui::Event::Text(" ".to_owned())],
+            );
+            let _ = dux1b_frame(
+                &ctx,
+                doc,
+                &menu,
+                width,
+                &mut time,
+                vec![egui::Event::Key { key: egui::Key::Space, physical_key: None, pressed: false, repeat: false, modifiers: egui::Modifiers::NONE }],
+            );
+            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert!(!doc.ruler_open, "keyboard Ruler at {width}");
+            let (_, styles, node) = reach(doc, &mut time, "Styles Pane");
+            assert_eq!(node.role(), egui::accesskit::Role::CheckBox);
+            let pos = styles.center();
+            let click = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(pos), click(true)]);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![click(false)]);
+            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert!(doc.styles_open, "pointer Styles Pane {width}");
+            let (reset, _, node) = reach(doc, &mut time, "Reset zoom");
+            assert_eq!(node.role(), egui::accesskit::Role::Button);
+            doc.clear_zoom_preset();
+            doc.zoom = 1.3;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(reset, egui::accesskit::Action::Click)]);
+            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(doc.zoom, 1.0);
+            for (label, preset) in [("Fit Page", ZoomPreset::WholePage), ("Page Width", ZoomPreset::PageWidth)] {
+                let (node, _, _) = reach(doc, &mut time, label);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(node, egui::accesskit::Action::Click)]);
+                let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                assert_eq!(doc.zoom_preset, Some(preset));
+            }
+            for disabled in ["Web Layout", "Side-by-Side", "Split", "Go To Page", "Page Gaps"] {
+                let (_, _, node) = reach(doc, &mut time, disabled);
+                assert!(node.is_disabled(), "false capability: {disabled}");
+            }
+            assert_eq!(dux1b_trace_counts(&trace), before, "view controls leaked raw input at {width}");
+            assert!(!doc.is_dirty());
+        }
+        assert_eq!(fs::read(source).unwrap_or_else(|error| panic!("{error}")), source_bytes());
     }
 
     #[test]

@@ -203,6 +203,12 @@ pub(crate) fn ribbon_group(ui: &mut Ui, tokens: theme::Tokens, label: &str, add:
     let _ = ribbon_group_with_launcher(ui, tokens, label, add, None);
 }
 
+/// Centered caption for the classic Word-style View ribbon, which has no
+/// dialog launcher. Leave the Home groups' measured/guarded layout untouched.
+pub(crate) fn ribbon_group_centered(ui: &mut Ui, tokens: theme::Tokens, label: &str, add: impl FnOnce(&mut Ui)) {
+    let _ = ribbon_group_with_launcher_layout(ui, tokens, label, add, None, Some(RibbonGroupLayout::Centered));
+}
+
 /// Actual existing group geometry, including its caption and optional launcher.
 pub(crate) struct RibbonGroupReceipt {
     pub clicked: bool,
@@ -253,6 +259,7 @@ pub(crate) fn ribbon_group_with_launcher_dense_font(
 
 #[derive(Clone, Copy)]
 enum RibbonGroupLayout {
+    Centered,
     BalancedParagraph(egui::Id),
     DenseFont(egui::Id),
 }
@@ -273,12 +280,13 @@ fn ribbon_group_with_launcher_layout(
         ui.set_min_height((theme::size::RIBBON - 8.0).max(24.0));
         add(ui);
         let mut group_width = ui.min_rect().width().max(40.0);
-        let caption_galley = matches!(scoped_layout, Some(RibbonGroupLayout::BalancedParagraph(_))).then(|| {
+        let centered = matches!(scoped_layout, Some(RibbonGroupLayout::Centered | RibbonGroupLayout::BalancedParagraph(_)));
+        let caption_galley = centered.then(|| {
             // Use the actual natural text measurement for both layout and the
             // selectable Label: do not make the whole blank lane a click target.
             let caption = egui::WidgetText::from(RichText::new(label).size(theme::font::CAPTION).color(tokens.text_secondary));
             let galley = caption.into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::FontSelection::Default);
-            group_width = group_width.max(galley.size().x + 40.0);
+            group_width = group_width.max(galley.size().x + if launcher.is_some() { 40.0 } else { 14.0 });
             galley
         });
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
