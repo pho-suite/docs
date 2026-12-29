@@ -750,42 +750,34 @@ pub(crate) fn template_card_preview(
     title: &str,
     tooltip: &str,
     preview: TemplatePreview,
-    size: egui::Vec2,
+    id: egui::Id,
     selected: bool,
-) -> bool {
-    let (width, height) = (size.x, size.y);
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title.to_owned()));
-    let clicked = response.clicked();
+) -> egui::Response {
+    let size = egui::vec2(theme::size::TEMPLATE_CARD_WIDTH, theme::size::TEMPLATE_CARD_HEIGHT);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    // Stable card identity follows the template, not its adaptive row.
+    let response = ui.interact(rect, id, egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, title.to_owned()));
     let hovered = response.hovered();
-    response.on_hover_text(tooltip);
-    let card_fill = if selected {
-        tokens.selected
-    } else if hovered {
-        tokens.raised
-    } else {
-        tokens.frame
-    };
+    let focused = response.has_focus();
+    let card_fill = if selected || hovered { tokens.raised } else { tokens.frame };
     ui.painter().rect_filled(rect, theme::radius::SM, card_fill);
     ui.painter().rect_stroke(
         rect,
         theme::radius::SM,
         egui::Stroke::new(
-            if selected {
+            if focused {
                 2.0
-            } else if hovered {
+            } else if selected || hovered {
                 1.0
             } else {
                 0.0
             },
-            tokens.accent,
+            if focused { tokens.focus_ring } else { tokens.accent },
         ),
         egui::StrokeKind::Inside,
     );
-    let thumb = egui::Rect::from_center_size(
-        egui::pos2(rect.center().x, rect.top() + 12.0 + (height - 54.0) * 0.5),
-        egui::vec2((width - 28.0).min(100.0), (height - 54.0).min(96.0)),
-    );
+    let thumb = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + 60.0), egui::vec2(72.0, 96.0));
     let p = ui.painter();
     p.rect_filled(thumb, 0.0, tokens.page);
     p.rect_stroke(thumb, 0.0, egui::Stroke::new(1.0, tokens.border), egui::StrokeKind::Inside);
@@ -900,14 +892,19 @@ pub(crate) fn template_card_preview(
             line(0.76, 0.16, 0.78, faint);
         }
     }
-    ui.painter().text(
-        egui::pos2(rect.center().x, rect.bottom() - 14.0),
-        egui::Align2::CENTER_CENTER,
-        title,
-        egui::FontId::proportional(theme::font::LABEL),
-        tokens.text_primary,
-    );
-    clicked
+    // Localized names retain a full accessible/tooltip label. The painted
+    // caption wraps to at most two centered lines within its own card.
+    let label_rect = egui::Rect::from_min_max(egui::pos2(rect.left() + 4.0, rect.top() + 111.0), egui::pos2(rect.right() - 4.0, rect.bottom() - 4.0));
+    let mut job =
+        egui::text::LayoutJob::simple(title.to_owned(), egui::FontId::proportional(theme::font::LABEL), tokens.text_primary, label_rect.width());
+    job.halign = Align::Center;
+    job.wrap.max_rows = 2;
+    let galley = ui.fonts_mut(|f| f.layout_job(job));
+    // A centered LayoutJob has a signed galley origin; center its
+    // actual rect rather than subtracting half its positive size.
+    let origin = label_rect.center() - galley.rect.center().to_vec2();
+    ui.painter().with_clip_rect(label_rect.intersect(ui.clip_rect())).galley(origin, galley, tokens.text_primary);
+    response.on_hover_text(format!("{title}\n{tooltip}"))
 }
 
 /// A pill chip used for Backstage Recent/Favorites/Shared filters.

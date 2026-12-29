@@ -1025,19 +1025,56 @@ fn template_label(key: &str) -> Option<&'static str> {
     LOCAL_TEMPLATES.iter().find(|(candidate, _, _)| *candidate == key).map(|(_, label, _)| *label)
 }
 
+/// Distribute original templates across a full desktop row and wrap
+/// narrower File/Start panes instead of hiding later cards horizontally.
+fn template_gallery_layout(available: f32) -> (usize, f32) {
+    let min_gap = 8.0;
+    let width = theme::size::TEMPLATE_CARD_WIDTH;
+    let fit = (((available + min_gap) / (width + min_gap)).floor() as usize).clamp(1, LOCAL_TEMPLATES.len());
+    // Prefer two balanced rows to a wide row plus an isolated last card.
+    let columns = if (5..=7).contains(&fit) { 4 } else { fit };
+    let slot = (available / columns as f32).clamp(width, theme::size::TEMPLATE_SLOT_MAX);
+    (columns, slot)
+}
+
 fn render_local_template_cards(ui: &mut Ui, tokens: theme::Tokens, selected: &mut &'static str, open_template: &mut Option<&'static str>) {
     let tooltip = i18n::t("Original local template (no network templates)");
-    egui::ScrollArea::horizontal().id_salt("pho-docs-template-cards").auto_shrink([false, true]).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(38.0, theme::spacing::MD);
-            for (key, label, preview) in LOCAL_TEMPLATES {
-                if office::template_card_preview(ui, tokens, i18n::t(label), tooltip, preview, egui::vec2(126.0, 150.0), *selected == key) {
+    let (columns, slot) = template_gallery_layout(ui.available_width());
+    let width = theme::size::TEMPLATE_CARD_WIDTH;
+    let gap = slot - width;
+    let gallery_id = ui.make_persistent_id("pho-docs-template-cards");
+    let reflow = ui.ctx().data_mut(|d| {
+        let old = d.get_temp::<usize>(gallery_id.with("columns"));
+        d.insert_temp(gallery_id.with("columns"), columns);
+        old.is_some_and(|old| old != columns)
+    });
+    if columns == LOCAL_TEMPLATES.len() {
+        ui.add_space(16.0);
+    }
+    for (row, templates) in LOCAL_TEMPLATES.chunks(columns).enumerate() {
+        if row != 0 {
+            ui.add_space(theme::spacing::SM);
+        }
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add_space(gap * 0.5);
+            for (index, &(key, label, preview)) in templates.iter().enumerate() {
+                if index != 0 {
+                    ui.add_space(gap);
+                }
+                let response = office::template_card_preview(ui, tokens, i18n::t(label), tooltip, preview, gallery_id.with(key), *selected == key);
+                if (response.gained_focus() || (reflow && response.has_focus()))
+                    && (response.rect.top() < ui.clip_rect().top() + 2.0 || response.rect.bottom() > ui.clip_rect().bottom() - 2.0)
+                {
+                    response.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
+                }
+                if response.clicked() {
                     *selected = key;
                     *open_template = Some(key);
                 }
             }
         });
-    });
+    }
 }
 
 fn filtered_paths(paths: &[PathBuf], search: &str) -> Vec<PathBuf> {
@@ -16265,6 +16302,269 @@ mod tests {
         assert!(error.is_none());
         document.cancel_options_dialog();
         assert!(document.options_error.is_none());
+    }
+
+    fn template_gallery_nodes(tree: &egui::accesskit::TreeUpdate) -> Vec<(egui::accesskit::NodeId, egui::Rect)> {
+        LOCAL_TEMPLATES
+            .iter()
+            .map(|(_, label, _)| {
+                tree.nodes
+                    .iter()
+                    .find_map(|(id, n)| {
+                        let b = n.bounds()?;
+                        (n.role() == egui::accesskit::Role::Button && n.label() == Some(i18n::t(label)))
+                            .then_some((*id, egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))))
+                    })
+                    .unwrap_or_else(|| panic!("actual card {label}"))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn template_gallery_actual_file_home_new_rows_labels_and_stable_ids() {
+        let dir = TestDir::new("template-geometry");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("gallery.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for (theme_name, scale) in [("white", 1.), ("black", 1.25)] {
+                for page in [BackstagePage::Home, BackstagePage::New] {
+                    let ctx = dux1a_context();
+                    theme::apply_preference(&ctx, Some(theme_name), false);
+                    ctx.set_pixels_per_point(scale);
+                    doc.open_backstage(page);
+                    let mut time = 0.;
+                    let mut before = None;
+                    for (width, columns) in [(1920., 8), (1100., 4), (640., 3)] {
+                        for _ in 0..2 {
+                            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![]);
+                        }
+                        let output = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![]);
+                        let tree = output.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("actual AccessKit tree"));
+                        let cards = template_gallery_nodes(tree);
+                        let ids = cards.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+                        assert_eq!(ids.len(), 8);
+                        if let Some(old) = &before {
+                            assert_eq!(&ids, old, "template IDs survive row reflow");
+                        }
+                        before = Some(ids);
+                        for (index, (id, rect)) in cards.iter().enumerate() {
+                            let node = &tree.nodes.iter().find(|(n, _)| n == id).unwrap_or_else(|| panic!("node")).1;
+                            assert!(!node.is_disabled() && node.supports_action(egui::accesskit::Action::Click));
+                            assert_eq!(node.toggled() == Some(egui::accesskit::Toggled::True), index == 0);
+                            assert_eq!(rect.size(), egui::vec2(theme::size::TEMPLATE_CARD_WIDTH, theme::size::TEMPLATE_CARD_HEIGHT));
+                            assert!(rect.left() >= theme::size::BACKSTAGE_NAV && rect.right() <= width, "{lang}/{page:?}/{width}: {rect:?}");
+                            let first = cards[(index / columns) * columns].1;
+                            assert!((rect.top() - first.top()).abs() < 1., "row pitch {index}");
+                            if index % columns != 0 {
+                                assert!(cards[index - 1].1.right() <= rect.left());
+                            }
+                            if index >= columns && index % columns == 0 {
+                                assert!(cards[index - columns].1.bottom() < rect.top());
+                            }
+                            let height = if width == 640. {
+                                480.
+                            } else if width == 1100. {
+                                800.
+                            } else {
+                                1032.
+                            };
+                            if rect.top() >= 40. && rect.bottom() <= height {
+                                let label_rect = egui::Rect::from_min_max(
+                                    egui::pos2(rect.left() + 4., rect.top() + 111.),
+                                    egui::pos2(rect.right() - 4., rect.bottom() - 4.),
+                                );
+                                let title = i18n::t(LOCAL_TEMPLATES[index].1);
+                                let (paint, rows) = output
+                                    .shapes
+                                    .iter()
+                                    .find_map(|shape| {
+                                        if let egui::Shape::Text(text) = &shape.shape {
+                                            let drawn = text.galley.rect.translate(text.pos.to_vec2());
+                                            (text.galley.text() == title && drawn.intersects(*rect)).then_some((drawn, text.galley.rows.len()))
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                    .unwrap_or_else(|| panic!("actual painted card label {title}/{lang}/{page:?}/{width}"));
+                                assert!(
+                                    label_rect.expand(1.).contains_rect(paint) && rows <= 2,
+                                    "painted label clipped or overlaps: {title} {paint:?}/{label_rect:?}"
+                                );
+                            }
+                        }
+                        if width == 1920. {
+                            assert!(
+                                (cards[0].1.center().x - 294.).abs() <= 2. && (cards[7].1.center().x - 1722.).abs() <= 2.,
+                                "desktop centres: {:?}/{:?}",
+                                cards[0].1,
+                                cards[7].1
+                            );
+                            assert!(cards.windows(2).all(|pair| (pair[1].1.center().x - pair[0].1.center().x - 204.).abs() <= 1.));
+                        }
+                        if width == 1100. {
+                            assert!(cards.iter().all(|(_, r)| r.top() >= 40. && r.bottom() <= 800.));
+                        }
+                        assert!(
+                            cards.iter().enumerate().all(|(i, (_, r))| cards.iter().skip(i + 1).all(|(_, other)| !r.intersect(*other).is_positive()))
+                        );
+                    }
+                }
+            }
+        }
+        assert!(!doc.is_dirty());
+        assert_eq!(fs::read(source).unwrap_or_default(), source_bytes());
+    }
+
+    fn template_gallery_action_frame(
+        ctx: &egui::Context,
+        doc: &mut DocumentWindow,
+        menu: &WindowMenu,
+        width: f32,
+        time: &mut f64,
+        events: Vec<egui::Event>,
+    ) -> Option<DocAction> {
+        *time += 0.045;
+        let height = if width == 640. {
+            480.
+        } else if width == 1100. {
+            800.
+        } else {
+            1032.
+        };
+        let mut action = None;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height))),
+                time: Some(*time),
+                events,
+                ..Default::default()
+            },
+            |ui| action = show_document(doc, ui, menu),
+        );
+        out.textures_delta.clear();
+        action
+    }
+
+    #[test]
+    fn template_gallery_actual_focus_reflow_keyboard_pointer_at_and_seed_routes() {
+        let dir = TestDir::new("template-actions");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("gallery.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let before = status_input_trace(&trace);
+        let mut time = 0.;
+        doc.open_backstage(BackstagePage::Home);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1920., &mut time);
+        let report = template_gallery_nodes(&tree)[7].0;
+        let _ = template_gallery_action_frame(&ctx, doc, &menu, 1920., &mut time, vec![dux1a_at(report, egui::accesskit::Action::Focus)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1920., &mut time);
+        assert_eq!(tree.focus, report);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let (current, rect) = template_gallery_nodes(&tree)[7];
+        assert_eq!(current, report);
+        assert_eq!(tree.focus, report, "focus stays on same local template after reflow");
+        assert!(rect.top() >= 40. && rect.bottom() <= 480., "reflow reveals actual focused report {rect:?}");
+        let press = template_gallery_action_frame(
+            &ctx,
+            doc,
+            &menu,
+            640.,
+            &mut time,
+            vec![status_input_key(egui::Key::Space, true, egui::Modifiers::NONE), egui::Event::Text(" ".to_owned())],
+        );
+        let release =
+            template_gallery_action_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Space, false, egui::Modifiers::NONE)]);
+        assert!(press.is_some() ^ release.is_some());
+        let report_action = press.or(release).unwrap_or_else(|| panic!("report"));
+        assert!(matches!(&report_action, DocAction::NewTemplate("report")));
+        doc.open_backstage(BackstagePage::New);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1100., &mut time);
+        let calendar = template_gallery_nodes(&tree)[3].1.center();
+        let press = template_gallery_action_frame(
+            &ctx,
+            doc,
+            &menu,
+            1100.,
+            &mut time,
+            vec![egui::Event::PointerMoved(calendar), status_input_button(calendar, true)],
+        );
+        let release = template_gallery_action_frame(&ctx, doc, &menu, 1100., &mut time, vec![status_input_button(calendar, false)]);
+        assert!(press.is_some() ^ release.is_some());
+        let calendar_action = press.or(release).unwrap_or_else(|| panic!("calendar"));
+        assert!(matches!(&calendar_action, DocAction::NewTemplate("calendar")));
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1100., &mut time);
+        let blank = template_gallery_nodes(&tree)[0].0;
+        let blank_action = template_gallery_action_frame(&ctx, doc, &menu, 1100., &mut time, vec![dux1a_at(blank, egui::accesskit::Action::Click)])
+            .unwrap_or_else(|| panic!("blank"));
+        assert!(matches!(&blank_action, DocAction::NewBlank));
+        assert_eq!(status_input_trace(&trace), before, "gallery origin does not enter original document");
+        assert!(!doc.is_dirty());
+        assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+        for action in [report_action, calendar_action, blank_action] {
+            ws.apply_doc_action(&ctx, id, action);
+        }
+        assert_eq!(ws.windows.len(), 4, "actual actions create three distinct seeds");
+        for new in ws.windows.ids().filter(|other| *other != id) {
+            assert!(ws.windows.get(new).is_some_and(|d| d.untitled_seed.is_some()), "new seeds require Save As");
+        }
+        assert!(ws.root_dialog.is_none());
+        assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+    }
+
+    #[test]
+    fn template_gallery_actual_start_root_reflow_and_open_seed() {
+        let dir = TestDir::new("template-start");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        assert!(i18n::set_language("vi"));
+        let ctx = dux1a_context();
+        theme::apply_preference(&ctx, Some("black"), false);
+        let mut time = 0.;
+        let frame = |ws: &mut Workspace, time: &mut f64, events| {
+            *time += 0.045;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640., 480.))),
+                    time: Some(*time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| ws.show_root(ui),
+            );
+            out.textures_delta.clear();
+            dux1a_tree(out)
+        };
+        for _ in 0..2 {
+            let _ = frame(&mut ws, &mut time, vec![]);
+        }
+        let tree = frame(&mut ws, &mut time, vec![]);
+        let cards = template_gallery_nodes(&tree);
+        assert_eq!(cards.len(), 8);
+        assert!(cards.iter().all(|(_, r)| r.left() >= theme::size::START_NAV && r.right() <= 640.));
+        let report = cards[7].0;
+        let _ = frame(&mut ws, &mut time, vec![dux1a_at(report, egui::accesskit::Action::Focus)]);
+        for _ in 0..2 {
+            let _ = frame(&mut ws, &mut time, vec![]);
+        }
+        let tree = frame(&mut ws, &mut time, vec![]);
+        assert_eq!(tree.focus, report);
+        let rect = template_gallery_nodes(&tree)[7].1;
+        assert!(rect.top() >= 40. && rect.bottom() <= 480., "actual Start focus scroll {rect:?}");
+        let _ = frame(&mut ws, &mut time, vec![dux1a_at(report, egui::accesskit::Action::Click)]);
+        let id = ws.root_document.unwrap_or_else(|| panic!("actual Start template creates root document"));
+        assert_eq!(ws.windows.len(), 1);
+        let doc = ws.windows.get(id).unwrap_or_else(|| panic!("root document"));
+        assert_eq!(doc.viewport_id, egui::ViewportId::ROOT);
+        assert!(doc.untitled_seed.is_some());
+        assert!(ws.root_dialog.is_none());
     }
 
     #[test]
