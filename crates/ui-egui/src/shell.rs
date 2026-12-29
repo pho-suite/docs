@@ -7451,13 +7451,7 @@ fn render_table_grid(ui: &mut Ui, keyboard_open: bool, action: &mut Option<Toolb
             }
             let selected = preview.is_some_and(|(c, r)| columns <= c && rows <= r);
             let fill = if selected { tokens.selected } else { tokens.raised };
-            let line = if response.has_focus() {
-                tokens.focus_ring
-            } else if selected {
-                tokens.accent_border
-            } else {
-                tokens.border
-            };
+            let line = if response.has_focus() || selected { tokens.focus_ring } else { tokens.table_grid_border };
             ui.painter().rect(
                 rect.shrink(1.5),
                 1.0,

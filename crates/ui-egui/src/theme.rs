@@ -135,6 +135,8 @@ pub(crate) struct Tokens {
     pub canvas_scroll_hover: Color32,
     pub divider: Color32,
     pub border: Color32,
+    /// Interactive table matrix cells need a stronger edge than decorative dividers.
+    pub table_grid_border: Color32,
     pub sunken: Color32,
     pub hover: Color32,
     pub pressed: Color32,
@@ -177,6 +179,7 @@ const WHITE: Tokens = Tokens {
     canvas_scroll_hover: rgb(0x545454),
     divider: rgb(0xE0E0E0),
     border: rgb(0xD1D1D1),
+    table_grid_border: rgb(0x949494),
     sunken: rgb(0xFAFAFA),
     hover: rgb(0xE8E8E8),
     pressed: rgb(0xDDDDDD),
@@ -212,6 +215,7 @@ const DARK_GRAY: Tokens = Tokens {
     canvas_scroll_hover: rgb(0xBABABA),
     divider: rgb(0x404040),
     border: rgb(0x4C4C4C),
+    table_grid_border: rgb(0x979797),
     sunken: rgb(0x252525),
     hover: rgb(0x494949),
     pressed: rgb(0x555555),
@@ -247,6 +251,7 @@ const BLACK: Tokens = Tokens {
     canvas_scroll_hover: rgb(0xBABABA),
     divider: rgb(0x303030),
     border: rgb(0x3A3A3A),
+    table_grid_border: rgb(0x8C8C8C),
     sunken: rgb(0x1F1F1F),
     hover: rgb(0x333333),
     pressed: rgb(0x3F3F3F),
@@ -581,6 +586,12 @@ mod tests {
                 ] {
                     let ratio = contrast(fg, bg);
                     assert!(ratio >= 7.0, "{choice:?} {name} AAA contrast {ratio:.2}");
+                }
+                for (name, fg, bg) in
+                    [("table grid cell/raised", t.table_grid_border, t.raised), ("table grid selected edge/fill", t.focus_ring, t.selected)]
+                {
+                    let ratio = contrast(fg, bg);
+                    assert!(ratio >= 3.0, "{choice:?} {name} graphical contrast {ratio:.2}");
                 }
                 for (name, fg, bg) in [
                     ("secondary/frame", t.text_secondary, t.frame),
