@@ -4650,90 +4650,7 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
                 }
             }
             BackstagePage::Info => {
-                ui.label(RichText::new(&document.name).strong().color(tokens.text_primary));
-                ui.label(RichText::new(document.destination_display()).color(tokens.text_secondary));
-                ui.add_space(theme::spacing::SM);
-                ui.label(if document.is_dirty() { i18n::t("Modified") } else { i18n::t("Saved") });
-                ui.add_space(theme::spacing::MD);
-                ui.heading(i18n::t("Inspect Document"));
-                ui.label(i18n::tf("Name: {value}", &[("value", &document.name)]));
-                let destination = document.destination_display();
-                ui.label(i18n::tf("Location: {value}", &[("value", &destination)]));
-                let width = document.document_width_px.to_string();
-                let height = document.document_height_px.to_string();
-                ui.label(i18n::tf("Page size: {width} × {height} px", &[("width", &width), ("height", &height)]));
-                let pages = document.page_number.map_or_else(|| i18n::t("not reported").to_owned(), |pages| pages.to_string());
-                ui.label(i18n::tf("Pages: {value}", &[("value", &pages)]));
-                let words = document.word_count.map_or_else(|| i18n::t("not reported").to_owned(), |words| words.to_string());
-                ui.label(i18n::tf("Words: {value}", &[("value", &words)]));
-                let core = if document.core_crashed { i18n::t("stopped") } else { i18n::t("running") };
-                ui.label(i18n::tf("Document core: {value}", &[("value", core)]));
-                render_office_theme_summary(ui, tokens, &options_prefs);
-                ui.add_space(theme::spacing::MD);
-                ui.heading(i18n::t("Properties"));
-                let blocker = i18n::t("Document properties are unavailable: pinned LibreOfficeKit exposes no ODT metadata read/write API.");
-                ui.label(RichText::new(blocker).color(tokens.text_secondary));
-                let disabled = ui.add_enabled_ui(false, |ui| {
-                    for field in [i18n::t("Title"), i18n::t("Author"), i18n::t("Subject"), i18n::t("Tags")] {
-                        ui.horizontal(|ui| {
-                            ui.label(field);
-                            ui.label("—");
-                        });
-                    }
-                });
-                let _ = office::disabled_tip(disabled.response, blocker);
-                ui.add_space(theme::spacing::MD);
-                ui.heading(i18n::t("Version History"));
-                ui.label(
-                    RichText::new(i18n::t(
-                        "Local snapshots are created on a user Save or on request; only the newest 10 per document and 50 total are kept under the private state area.",
-                    ))
-                    .color(tokens.text_secondary),
-                );
-                if document.is_untitled() {
-                    ui.label(RichText::new(i18n::t("Save As this new document before creating or restoring snapshots.")).color(tokens.text_secondary));
-                } else if document.is_dirty() {
-                    let note = i18n::t("Save the document first; snapshots capture the saved file on disk.");
-                    ui.label(RichText::new(note).color(tokens.text_secondary));
-                    let disabled = ui.add_enabled_ui(false, |ui| button(ui, i18n::t("Create snapshot of saved file"), Variant::PRIMARY));
-                    let _ = office::disabled_tip(disabled.response, note);
-                } else if document.can_create_snapshot()
-                    && button(ui, i18n::t("Create snapshot of saved file"), Variant::PRIMARY)
-                {
-                    match versions::create_snapshot(&snapshot_root, &snapshot_doc) {
-                        Ok(versions::SnapshotOutcome::Created { info, cleanup_warning }) => {
-                            document.status = Some(match cleanup_warning {
-                                Some(detail) => i18n::tf("Version snapshot created, but cleanup failed: {detail}", &[("detail", &detail)]),
-                                None => i18n::tf("Version snapshot created: {name}", &[("name", &info.file_name)]),
-                            });
-                        }
-                        Ok(versions::SnapshotOutcome::SkippedLarge { .. }) => {
-                            document.status = Some(i18n::t("Version snapshot skipped: file is larger than the 64 MiB snapshot cap.").to_owned());
-                        }
-                        Err(error) => {
-                            document.dialog = Some(Notice { title: i18n::t("Version snapshot failed").to_owned(), body: error });
-                        }
-                    }
-                }
-                if snapshots.is_empty() {
-                    ui.label(RichText::new(i18n::t("No version snapshots for this document.")).color(tokens.text_secondary));
-                } else {
-                    for snapshot in &snapshots {
-                        ui.horizontal(|ui| {
-                            ui.label(&snapshot.file_name);
-                            let bytes = snapshot.bytes.to_string();
-                            ui.label(RichText::new(i18n::tf("{size} bytes", &[("size", &bytes)])).color(tokens.text_secondary));
-                            if button(ui, i18n::t("Restore as copy"), Variant::GHOST) {
-                                match versions::restore_copy(&snapshot_root, &snapshot_doc, &snapshot.file_name) {
-                                    Ok(path) => action = Some(DocAction::OpenPath(path)),
-                                    Err(error) => {
-                                        document.dialog = Some(Notice { title: i18n::t("Restore from snapshot failed").to_owned(), body: error });
-                                    }
-                                }
-                            }
-                        });
-                    }
-                }
+                render_backstage_info(document, ui, tokens, &options_prefs, &snapshots, &mut action);
             }
             BackstagePage::Save => {
                 if document.is_untitled() {
@@ -4812,7 +4729,7 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
         action = Some(DocAction::OpenPath(path));
     }
     document.options_page = options_page;
-    if options_status != document.status {
+    if page == BackstagePage::Options && options_status != document.status {
         document.status = options_status;
     }
     if let Some(value) = ruler_change {
@@ -5120,6 +5037,165 @@ fn render_theme_controls(
     ui.separator();
     ui.add_space(theme::spacing::XS);
     office::disabled_checkbox(ui, true, i18n::t("Show the Start screen when this application starts"), start_reason);
+}
+
+/// The Info properties panel reflects only state reported by the local core.
+fn backstage_info_statistics(document: &DocumentWindow) -> [(&'static str, String); 6] {
+    let display = |number: Option<u32>| number.map_or_else(|| i18n::t("not reported").to_owned(), |n| n.to_string());
+    [
+        ("Canvas size", format!("{} × {} px", document.document_width_px, document.document_height_px)),
+        ("Total pages", display(None)),
+        ("Current page", display(document.page_number)),
+        ("Words", display(document.word_count)),
+        ("Characters", display(document.char_count)),
+        ("Document core", i18n::t(if document.core_crashed { "stopped" } else { "running" }).to_owned()),
+    ]
+}
+
+fn render_backstage_info_properties(document: &DocumentWindow, ui: &mut Ui, tokens: theme::Tokens) {
+    ui.heading(i18n::t("Properties"));
+    ui.add_space(theme::spacing::XS);
+    egui::Grid::new("info-property-rows").num_columns(2).min_col_width(112.0).min_row_height(16.0).spacing(egui::vec2(16.0, 5.0)).show(ui, |ui| {
+        for (label, value) in backstage_info_statistics(document) {
+            ui.label(RichText::new(i18n::t(label)).color(tokens.text_secondary));
+            ui.label(RichText::new(value).color(tokens.text_primary));
+            ui.end_row();
+        }
+    });
+    ui.add_space(theme::spacing::MD);
+    ui.separator();
+    ui.add_space(theme::spacing::XS);
+    let blocker = i18n::t("Document properties are unavailable: pinned LibreOfficeKit exposes no ODT metadata read/write API.");
+    ui.add(egui::Label::new(RichText::new(blocker).color(tokens.text_secondary)).wrap());
+    let disabled = ui.add_enabled_ui(false, |ui| {
+        egui::Grid::new("info-metadata-rows").num_columns(2).min_col_width(112.0).min_row_height(16.0).spacing(egui::vec2(16.0, 5.0)).show(
+            ui,
+            |ui| {
+                for field in ["Title", "Author", "Subject", "Tags"] {
+                    ui.label(i18n::t(field));
+                    ui.label("—");
+                    ui.end_row();
+                }
+            },
+        );
+    });
+    let _ = office::disabled_tip(disabled.response, blocker);
+}
+
+fn render_backstage_info(
+    document: &mut DocumentWindow,
+    ui: &mut Ui,
+    tokens: theme::Tokens,
+    prefs: &Arc<Mutex<UiPreferences>>,
+    snapshots: &[versions::SnapshotInfo],
+    action: &mut Option<DocAction>,
+) {
+    ui.add(egui::Label::new(RichText::new(&document.name).strong().size(theme::font::TITLE).color(tokens.accent_text)).wrap());
+    ui.add(egui::Label::new(RichText::new(document.destination_display()).color(tokens.text_secondary)).wrap());
+    ui.add_space(theme::spacing::MD);
+    let available = ui.available_width();
+    let mut actions = |document: &mut DocumentWindow, ui: &mut Ui| {
+        ui.heading(i18n::t("Manage Document"));
+        ui.label(RichText::new(if document.is_dirty() { i18n::t("Modified") } else { i18n::t("Saved") }).color(tokens.text_primary));
+        if let Some(status) = &document.status {
+            ui.add(egui::Label::new(RichText::new(status).color(tokens.text_secondary)).wrap());
+        }
+        ui.add_space(theme::spacing::SM);
+        ui.separator();
+        ui.add_space(theme::spacing::SM);
+        render_backstage_info_history(document, ui, tokens, snapshots, action);
+    };
+    // Word's wide layout keeps actions and properties distinct. A compact
+    // File pane stacks the same information instead of clipping the action.
+    if available >= 700.0 {
+        let gap = theme::spacing::XL;
+        let left = ((available - gap) * 0.58).clamp(390.0, 620.0);
+        let right = ((available - gap) - left).clamp(270.0, 460.0);
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.allocate_ui_with_layout(egui::vec2(left, 0.0), Layout::top_down(Align::Min), |ui| {
+                ui.set_width(left);
+                actions(document, ui);
+                ui.add_space(theme::spacing::SM);
+                ui.separator();
+                render_office_theme_summary(ui, tokens, prefs);
+            });
+            ui.allocate_ui_with_layout(egui::vec2(right, 0.0), Layout::top_down(Align::Min), |ui| {
+                ui.set_width(right);
+                render_backstage_info_properties(document, ui, tokens);
+            });
+        });
+    } else {
+        actions(document, ui);
+        ui.add_space(theme::spacing::MD);
+        ui.separator();
+        ui.add_space(theme::spacing::SM);
+        render_backstage_info_properties(document, ui, tokens);
+        ui.add_space(theme::spacing::SM);
+        ui.separator();
+        render_office_theme_summary(ui, tokens, prefs);
+    }
+}
+
+fn render_backstage_info_history(
+    document: &mut DocumentWindow,
+    ui: &mut Ui,
+    tokens: theme::Tokens,
+    snapshots: &[versions::SnapshotInfo],
+    action: &mut Option<DocAction>,
+) {
+    let snapshot_root = document.version_root().to_path_buf();
+    let snapshot_doc = document.destination_path().to_path_buf();
+    ui.heading(i18n::t("Version History"));
+    ui.label(
+        RichText::new(i18n::t(
+            "Local snapshots are created on a user Save or on request; only the newest 10 per document and 50 total are kept under the private state area.",
+        ))
+        .color(tokens.text_secondary),
+    );
+    if document.is_untitled() {
+        ui.label(RichText::new(i18n::t("Save As this new document before creating or restoring snapshots.")).color(tokens.text_secondary));
+    } else if document.is_dirty() {
+        let note = i18n::t("Save the document first; snapshots capture the saved file on disk.");
+        ui.label(RichText::new(note).color(tokens.text_secondary));
+        let disabled = ui.add_enabled_ui(false, |ui| button(ui, i18n::t("Create snapshot of saved file"), Variant::PRIMARY));
+        let _ = office::disabled_tip(disabled.response, note);
+    } else if document.can_create_snapshot() && button(ui, i18n::t("Create snapshot of saved file"), Variant::PRIMARY) {
+        match versions::create_snapshot(&snapshot_root, &snapshot_doc) {
+            Ok(versions::SnapshotOutcome::Created { info, cleanup_warning }) => {
+                document.status = Some(match cleanup_warning {
+                    Some(detail) => i18n::tf("Version snapshot created, but cleanup failed: {detail}", &[("detail", &detail)]),
+                    None => i18n::tf("Version snapshot created: {name}", &[("name", &info.file_name)]),
+                });
+            }
+            Ok(versions::SnapshotOutcome::SkippedLarge { .. }) => {
+                document.status = Some(i18n::t("Version snapshot skipped: file is larger than the 64 MiB snapshot cap.").to_owned());
+            }
+            Err(error) => {
+                document.dialog = Some(Notice { title: i18n::t("Version snapshot failed").to_owned(), body: error });
+            }
+        }
+    }
+    if snapshots.is_empty() {
+        ui.label(RichText::new(i18n::t("No version snapshots for this document.")).color(tokens.text_secondary));
+    } else {
+        for snapshot in snapshots {
+            ui.separator();
+            ui.add(egui::Label::new(&snapshot.file_name).wrap());
+            ui.horizontal_wrapped(|ui| {
+                let bytes = snapshot.bytes.to_string();
+                ui.label(RichText::new(i18n::tf("{size} bytes", &[("size", &bytes)])).color(tokens.text_secondary));
+                if button(ui, i18n::t("Restore as copy"), Variant::GHOST) {
+                    match versions::restore_copy(&snapshot_root, &snapshot_doc, &snapshot.file_name) {
+                        Ok(path) => *action = Some(DocAction::OpenPath(path)),
+                        Err(error) => {
+                            document.dialog = Some(Notice { title: i18n::t("Restore from snapshot failed").to_owned(), body: error });
+                        }
+                    }
+                }
+            });
+        }
+    }
 }
 
 fn render_office_theme_summary(ui: &mut Ui, tokens: theme::Tokens, prefs: &Arc<Mutex<UiPreferences>>) {
@@ -12792,6 +12868,175 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn backstage_info_responsive_properties_are_truthful() {
+        let dir = TestDir::new("info-properties");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("info.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        doc.open_backstage(BackstagePage::Info);
+        doc.page_number = Some(2);
+        doc.word_count = Some(0);
+        doc.char_count = Some(114);
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            let stats = backstage_info_statistics(doc);
+            assert_eq!(stats[0], ("Canvas size", "854 × 1094 px".to_owned()));
+            assert_eq!(stats[1], ("Total pages", i18n::t("not reported").to_owned()));
+            assert_eq!(stats[2], ("Current page", "2".to_owned()));
+            assert_eq!(stats[3], ("Words", "0".to_owned()));
+            assert_eq!(stats[4], ("Characters", "114".to_owned()));
+            for (theme_name, scale) in [("white", 1.0), ("black", 1.25)] {
+                let ctx = dux1a_context();
+                theme::apply_preference(&ctx, Some(theme_name), false);
+                ctx.set_pixels_per_point(scale);
+                let mut time = 0.;
+                for width in [640., 1100., 1920.] {
+                    let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                    let labels = tree.nodes.iter().filter_map(|(_, n)| Some((n.value()?, n.bounds()?))).collect::<Vec<_>>();
+                    let label = |name| {
+                        labels
+                            .iter()
+                            .find(|(text, _)| *text == i18n::t(name))
+                            .map(|(_, r)| *r)
+                            .unwrap_or_else(|| panic!("missing {name}/{lang}/{width} {labels:?}"))
+                    };
+                    let manage = label("Manage Document");
+                    let properties = label("Properties");
+                    if width >= 1100. {
+                        assert!((manage.y0 - properties.y0).abs() <= 2. && properties.x0 > manage.x1, "wide layout: {manage:?}/{properties:?}");
+                    } else {
+                        assert!(properties.y0 > manage.y1 && (properties.x0 - manage.x0).abs() <= 2., "compact layout: {manage:?}/{properties:?}");
+                    }
+                    let mut value_left: Option<f64> = None;
+                    for (name, value) in &stats {
+                        let row = label(name);
+                        let (_, cell) = labels
+                            .iter()
+                            .find(|(text, r)| *text == value && (r.y0 - row.y0).abs() <= 3. && r.x0 > row.x1)
+                            .unwrap_or_else(|| panic!("missing value {name}/{lang}/{width} {labels:?}"));
+                        assert!(cell.x1 <= width as f64 && row.x0 >= theme::size::BACKSTAGE_NAV as f64, "{name} {row:?} {cell:?}");
+                        if let Some(x) = value_left {
+                            assert!((cell.x0 - x).abs() <= 2., "aligned properties {name}: {cell:?} / {x}");
+                        }
+                        value_left = Some(cell.x0);
+                    }
+                    let title = label("Title");
+                    let dash = labels
+                        .iter()
+                        .find(|(text, r)| *text == "—" && (r.y0 - title.y0).abs() <= 3. && r.x0 > title.x1)
+                        .map(|(_, r)| *r)
+                        .unwrap_or_else(|| panic!("metadata row"));
+                    assert!((dash.x0 - value_left.unwrap_or_default()).abs() <= 2., "metadata also aligned");
+                    let (_, button) = dux1b_named_node(&tree, "Create snapshot of saved file").unwrap_or_else(|| panic!("snapshot button"));
+                    let height = if width == 640. {
+                        480.
+                    } else if width == 1100. {
+                        800.
+                    } else {
+                        1032.
+                    };
+                    assert!(button.right() <= width && button.bottom() <= height, "action clipped {button:?}");
+                    if width == 640. {
+                        let wheel = |delta| egui::Event::MouseWheel {
+                            unit: egui::MouseWheelUnit::Point,
+                            delta: egui::vec2(0., delta),
+                            phase: egui::TouchPhase::Move,
+                            source: egui::MouseWheelSource::Unknown,
+                            modifiers: egui::Modifiers::NONE,
+                        };
+                        for _ in 0..3 {
+                            let _ = dux1b_frame(
+                                &ctx,
+                                doc,
+                                &menu,
+                                width,
+                                &mut time,
+                                vec![egui::Event::PointerMoved(egui::pos2(400., 350.)), wheel(-100.)],
+                            );
+                        }
+                        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                        assert!(
+                            tree.nodes
+                                .iter()
+                                .any(|(_, n)| n.value() == Some(i18n::t("Current page")) && n.bounds().is_some_and(|r| r.y0 >= 40. && r.y1 <= 480.)),
+                            "compact properties scroll into view"
+                        );
+                        for _ in 0..5 {
+                            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![wheel(250.)]);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(!doc.is_dirty());
+        assert_eq!(fs::read(source).unwrap_or_default(), source_bytes());
+    }
+
+    #[test]
+    fn backstage_info_actual_snapshot_keyboard_pointer_restore_and_dirty_guard() {
+        let dir = TestDir::new("info-actions");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("info.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        let state = doc.version_root().to_path_buf();
+        doc.open_backstage(BackstagePage::Info);
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        let before = dux1b_trace_counts(&trace);
+        let press = |key| dux1a_key(key, egui::Modifiers::NONE);
+        let release = |key| egui::Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers: egui::Modifiers::NONE };
+        let click =
+            |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1100., &mut time);
+        let target = dux1b_named_node(&tree, "Create snapshot of saved file").unwrap_or_else(|| panic!("snapshot")).0;
+        let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![dux1a_at(target, egui::accesskit::Action::Focus)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![press(egui::Key::Space), egui::Event::Text(" ".to_owned())]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![release(egui::Key::Space)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1100., &mut time);
+        assert_eq!(versions::list_snapshots(&state, &source).len(), 1);
+        assert!(doc.status.as_ref().is_some_and(|s| s.contains("Version snapshot created")));
+        assert!(tree.nodes.iter().any(|(_, n)| n.value().is_some_and(|s| s.contains("Version snapshot created"))));
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let (_, rect) = dux1b_named_node(&tree, "Create snapshot of saved file").unwrap_or_else(|| panic!("compact snapshot"));
+        let pos = rect.center();
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![egui::Event::PointerMoved(pos), click(pos, true)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![click(pos, false)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        assert_eq!(versions::list_snapshots(&state, &source).len(), 2);
+        let restore = dux1b_named_node(&tree, "Restore as copy").unwrap_or_else(|| panic!("restore")).0;
+        let mut action = None;
+        time += 0.045;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640., 480.))),
+                time: Some(time),
+                events: vec![dux1a_at(restore, egui::accesskit::Action::Click)],
+                ..Default::default()
+            },
+            |ui| action = show_document(doc, ui, &menu),
+        );
+        output.textures_delta.clear();
+        let Some(DocAction::OpenPath(copy)) = action else { panic!("restore must return real copy path") };
+        assert_ne!(copy, source);
+        assert_eq!(fs::read(copy).unwrap_or_default(), source_bytes());
+        doc.mark_edited();
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let (target, _) = dux1b_named_node(&tree, "Create snapshot of saved file").unwrap_or_else(|| panic!("disabled snapshot"));
+        let node = &tree.nodes.iter().find(|(id, _)| *id == target).unwrap_or_else(|| panic!("node")).1;
+        assert!(node.is_disabled());
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(target, egui::accesskit::Action::Click)]);
+        assert_eq!(versions::list_snapshots(&state, &source).len(), 2);
+        assert_eq!(dux1b_trace_counts(&trace), before);
+        assert_eq!(fs::read(source).unwrap_or_default(), source_bytes());
     }
 
     #[test]

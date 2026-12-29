@@ -236,7 +236,6 @@
 	Command Search	Tìm lệnh
 	Customize Ribbon	Tùy chỉnh dải lệnh
 	Display	Hiển thị
-	Document core: {value}	Lõi tài liệu: {value}
 	Document properties are unavailable: pinned LibreOfficeKit exposes no ODT metadata read/write API.	Thuộc tính tài liệu không khả dụng: LibreOfficeKit được ghim không cung cấp API đọc/ghi siêu dữ liệu ODT.
 	Fit Page	Vừa trang
 	General	Chung
@@ -246,15 +245,14 @@
 	Local sample gallery (bundled sample/p0 files only)	Thư viện mẫu cục bộ (chỉ tệp sample/p0 đi kèm)
 	Local state directory: {path}	Thư mục trạng thái cục bộ: {path}
 	Local-first prototype: document processing runs through the bundled LibreOfficeKit core; no network access, accounts or automatic macros.	Bản thử nghiệm ưu tiên cục bộ: xử lý tài liệu chạy qua lõi LibreOfficeKit đi kèm; không truy cập mạng, tài khoản hay macro tự động.
-	Location: {value}	Vị trí: {value}
-	Name: {value}	Tên: {value}
 	No local sample documents are available.	Không có tài liệu mẫu cục bộ nào.
 	No matching commands.	Không có lệnh phù hợp.
 	Open a document to see local Inspect Document information.	Mở một tài liệu để xem thông tin Kiểm tra tài liệu cục bộ.
 	PHO Docs prototype: clean-room Office-style shell over LibreOfficeKit, local-first with no network access.	Bản thử nghiệm PHO Docs: giao diện kiểu Office thiết kế sạch trên LibreOfficeKit, ưu tiên cục bộ và không truy cập mạng.
 	Page Width	Rộng trang
-	Page size: {width} × {height} px	Kích thước trang: {width} × {height} px
-	Pages: {value}	Số trang: {value}
+	Manage Document	Quản lý tài liệu
+	Canvas size	Cỡ vùng vẽ
+	Document core	Lõi tài liệu
 	Pin	Ghim
 	Pinned	Đã ghim
 	On Unix, preferences and lists are stored only under the per-user state directory with private permissions (0700 directory, 0600 files, bounded size); other platforms use the per-user state directory ACLs until platform hardening.	Trên Unix, tùy chọn và danh sách chỉ được lưu trong thư mục trạng thái của người dùng với quyền riêng (thư mục 0700, tệp 0600, dung lượng có giới hạn); nền tảng khác dùng ACL thư mục trạng thái của người dùng cho tới khi cứng hoá theo nền tảng.
@@ -277,7 +275,6 @@
 	Unavailable	Không khả dụng
 	Unpin	Bỏ ghim
 	Version History	Lịch sử phiên bản
-	Words: {value}	Từ: {value}
 	Zoom presets (Page Width, Fit Page, 100%) are on the status bar.	Các mức thu phóng đặt sẵn (Rộng trang, Vừa trang, 100%) nằm trên thanh trạng thái.
 	not reported	chưa báo cáo
 	running	đang chạy
@@ -445,7 +442,6 @@
 	Line and Page Breaks	Ngắt dòng và Ngắt trang
 	Line and page break flags are not exposed by pinned LibreOfficeKit.	Cờ ngắt dòng/ngắt trang không được LibreOfficeKit ghim cung cấp.
 	Line spacing:	Giãn dòng:
-	Location	Vị trí
 	More >>	Thêm >>
 	More styles	Thêm kiểu
 	More styles (opens the Styles pane)	Thêm kiểu (mở pane Kiểu)
