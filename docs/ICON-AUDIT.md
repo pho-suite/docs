@@ -61,6 +61,10 @@ A further byte-level check caught the legacy Bullet/Outline View alias (two Flue
 
 Current catalogue: **138 mapped non-brand entries: 133 Fluent mappings over 130 distinct pinned official files, five original PHO glyphs**; original PHO brand mark unchanged. The side-by-side audit above represents the earlier 16-icon decision point; the [final-selection comparison](images/visual-polish/live/live-word-polish-fluent-final-selection.png) shows the six replacements and the five retained collisions.
 
+## Visual consistency of the five remaining PHO originals
+
+After owner feedback, redrew all five using the geometry conventions of the pinned Fluent Regular family: 1.5pt rounded capsules, round joined chevrons, circular list bullets, rounded outlined page/ruler forms, optical margins, and a vertical double-arrow cue for Vertical Ruler. Very short secondary gap marks are 1.25pt. These use original path geometry (not copied upstream SVG paths) and the existing separate hash manifest. Compare [before/after beside actual Fluent reference glyphs](images/visual-polish/live/live-word-polish-fluent-style-five.png), rendered at 16/24/48px in White and [Black](images/visual-polish/live/live-word-polish-fluent-style-five-black.png). Counts, icon registry identities, command availability, and dispatch remain unchanged. See `crates/ui-egui/icons/pho/README.md` for the style rule.
+
 ## Remaining Word parity
 
 Word uses colored pictograms and differently sized image layers in several ribbon groups. PHO intentionally keeps the current theme-tinted, clean-room icon pipeline and disabled command truthfulness, rather than copying Office glyphs, fonts or branding. Ribbon density, wider Styles layout, adaptive popup/menu behavior, dialogs and canvas spacing still need live EN/VI, White/Black, 100%/125% viewport checks. The private Word captures are evidence for layout and recognizable command metaphors only.

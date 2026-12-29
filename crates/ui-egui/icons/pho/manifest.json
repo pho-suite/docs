@@ -5,23 +5,23 @@
   "icons": {
     "HangingIndent": {
       "file": "hanging_indent.svg",
-      "sha256": "1dc96691d9c5cb4600897fb2ecb81501a69dee12ba63a957c0549559d86dbf46"
+      "sha256": "0f49438ada6bf72ff0c4b5c221eec1485202ff6db7af6a3331469e8da87cdaba"
     },
     "FirstLineIndent": {
       "file": "first_line_indent.svg",
-      "sha256": "082e8b3fffa3d2d35f804599e2316881d012823b18bda220e7a7e2e9a235d192"
+      "sha256": "3086ddf2c06c4ff9c461dc31a9046712fda6a715d543799c132ca25a06437587"
     },
     "MultilevelList": {
       "file": "multilevel_list.svg",
-      "sha256": "bfccb16f1df930a7a401a9a6ceb290edee1f8c5a89969f36dd2f46b99f35da2a"
+      "sha256": "aef0bd998e9c5996356497d51335fc089843b344000682c4acacf7b2001f611d"
     },
     "VerticalRuler": {
       "file": "vertical_ruler.svg",
-      "sha256": "9dde0a35c8c4f7c807ab8f137c8188016e2e5b7be2eb5a503fbc0460fe9f1d8f"
+      "sha256": "290ed3976726ecf7cb4159ba5eadc1697aac1ee9472c58b91d4adf7703355fc9"
     },
     "PageGaps": {
       "file": "page_gaps.svg",
-      "sha256": "4fc732b08e2e09a5ede21b04b86ba2eaf42253ad73f23a613aea8e07148dde19"
+      "sha256": "e1f0b905d88e61a84ef71521a98dd14fc447b4b50728dfc3c484e7877ccbfc8e"
     }
   }
 }
