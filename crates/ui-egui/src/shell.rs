@@ -4705,7 +4705,7 @@ fn show_document_with_root_paste(
             .exact_size(style_width)
             .resizable(false)
             .show_separator_line(true)
-            .frame(egui::Frame::new().fill(tokens.chrome).inner_margin(egui::Margin::symmetric(theme::spacing::SM as i8, theme::spacing::SM as i8)))
+            .frame(egui::Frame::new().fill(tokens.workspace_pane).inner_margin(egui::Margin::symmetric(14, theme::spacing::SM as i8)))
             .show(ui, |ui| {
                 let scope = ui.scope_id();
                 ui.add_enabled_ui(styles_enabled, |ui| render_styles_pane(document, ui, &mut toolbar, &mut pane_leaves));
@@ -11458,12 +11458,12 @@ fn render_styles_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &mut O
         document.styles_open = false;
         ui.ctx().request_repaint();
     }
-    ui.label(RichText::new(i18n::t("Paragraph styles")).size(theme::font::CAPTION).color(tokens.text_secondary));
-    ui.add_space(theme::spacing::XS);
+    ui.add_space(3.0);
+    let shell_tokens = tokens;
     // Word’s Black reference preserves a white style list with white paper.
     // Use the same explicit page-colour rule as the Home style gallery.
     let tokens = if tokens.page_recolor { tokens } else { theme::dialog_tokens() };
-    egui::Frame::new().fill(tokens.raised).stroke(egui::Stroke::new(1.0, tokens.border)).inner_margin(egui::Margin::same(3)).show(ui, |ui| {
+    egui::Frame::new().fill(tokens.raised).stroke(egui::Stroke::new(1.0, tokens.border)).inner_margin(egui::Margin::same(1)).show(ui, |ui| {
         egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             ui.add_enabled_ui(enabled, |ui| {
@@ -11472,7 +11472,7 @@ fn render_styles_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &mut O
                 {
                     let active = document.format.style == style;
                     let label = style.label();
-                    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 23.0), egui::Sense::click());
+                    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 20.0), egui::Sense::click());
                     leaves.push(response.id);
                     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, response.enabled(), active, label));
                     if response.clicked() {
@@ -11497,17 +11497,26 @@ fn render_styles_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &mut O
                         ui.painter().rect_stroke(
                             rect.shrink(0.5),
                             0.0,
-                            egui::Stroke::new(if response.has_focus() { 2.0 } else { 1.0 }, edge),
+                            egui::Stroke::new(if response.has_focus() || active { 2.0 } else { 1.0 }, edge),
                             egui::StrokeKind::Inside,
                         );
                     }
                     let color = if response.enabled() { tokens.text_primary } else { tokens.text_secondary };
-                    ui.painter_at(rect.shrink(4.0)).text(
-                        rect.left_center() + egui::vec2(5.0, 0.0),
-                        egui::Align2::LEFT_CENTER,
-                        label,
-                        egui::FontId::proportional(theme::font::LABEL),
-                        color,
+                    let painter = ui.painter_at(rect.shrink(2.0));
+                    let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), egui::FontId::proportional(theme::font::CAPTION), color);
+                    job.wrap.max_width = (rect.width() - 25.0).max(1.0);
+                    job.wrap.max_rows = 1;
+                    job.wrap.break_anywhere = true;
+                    let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+                    painter.galley(egui::pos2(rect.left() + 6.0, rect.center().y - galley.size().y * 0.5), galley, color);
+                    // All five implemented roles are paragraph styles, not
+                    // Word's unavailable linked or character style types.
+                    painter.text(
+                        rect.right_center() - egui::vec2(6.0, 0.0),
+                        egui::Align2::RIGHT_CENTER,
+                        "¶",
+                        egui::FontId::proportional(theme::font::CAPTION),
+                        tokens.text_secondary,
                     );
                     if response.gained_focus() {
                         response.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
@@ -11517,6 +11526,7 @@ fn render_styles_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &mut O
             });
         });
     });
+    ui.label(RichText::new(i18n::t("Paragraph styles")).size(theme::font::CAPTION).color(shell_tokens.text_secondary));
 }
 
 fn show_text_fallback(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) -> Option<DocAction> {
@@ -13735,6 +13745,97 @@ mod tests {
         assert!(!document.styles_open);
         assert_eq!(dux1b_trace_counts(&trace), before, "pane closure leaked raw input");
         assert_eq!(fs::read(&source).unwrap_or_else(|e| panic!("source: {e}")), source_bytes());
+    }
+
+    #[test]
+    fn styles_pane_actual_compact_white_black_paint_focus_and_geometry() {
+        let dir = TestDir::new("styles-pane-reference");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("styles.odt", source_bytes());
+        let window = ws.open_path(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(window).unwrap_or_else(|| panic!("doc"));
+        doc.active_tab = RibbonTab::View;
+        doc.toggle_navigation_pane().unwrap_or_else(|e| panic!("{e}"));
+        doc.toggle_styles_pane();
+        let before = dux1b_trace_counts(&trace);
+        let styles = [ParagraphStyle::Normal, ParagraphStyle::Heading1, ParagraphStyle::Heading2, ParagraphStyle::Title, ParagraphStyle::Subtitle];
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for (name, choice, keep) in
+                [("white", theme::ThemeChoice::White, true), ("black", theme::ThemeChoice::Black, true), ("black", theme::ThemeChoice::Black, false)]
+            {
+                let shell = theme::Tokens::from_theme(choice, keep, name == "black");
+                let paper = if shell.page_recolor { shell } else { theme::dialog_tokens() };
+                for (width, height, scale) in [(640., 480., 1.), (1100., 800., 1.25), (1920., 1032., 1.)] {
+                    let ctx = dux1a_context();
+                    theme::apply_preference(&ctx, Some(name), keep);
+                    let mut time = 0.;
+                    let dims = egui::vec2(width, height);
+                    for _ in 0..2 {
+                        let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![]);
+                    }
+                    let output = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![]);
+                    let tree = output.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("tree"));
+                    let pane = ctx.data(|d| d.get_temp::<WorkspacePaneRoute>(WorkspacePaneRoute::id(doc))).unwrap_or_default().strips[1].0;
+                    // Vietnamese Headings (Navigation) and Title (Styles)
+                    // share a visible label. Identify the actual right leaf.
+                    let rows: Vec<_> = styles
+                        .iter()
+                        .map(|style| {
+                            tree.nodes
+                                .iter()
+                                .find_map(|(id, node)| {
+                                    let b = node.bounds()?;
+                                    let rect = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+                                    (node.role() == egui::accesskit::Role::Button && node.label() == Some(style.label()) && pane.contains_rect(rect))
+                                        .then_some((*id, rect))
+                                })
+                                .unwrap_or_else(|| panic!("style {style:?}"))
+                        })
+                        .collect();
+                    assert!(
+                        output
+                            .shapes
+                            .iter()
+                            .any(|cs| matches!(&cs.shape, egui::Shape::Rect(r) if r.fill == shell.workspace_pane && r.rect.contains_rect(rows[0].1)))
+                    );
+                    let active = doc.format.style;
+                    let active_index = styles.iter().position(|style| *style == active).unwrap_or_else(|| panic!("active style"));
+                    for (idx, &(id, rect)) in rows.iter().enumerate() {
+                        let node = &tree.nodes.iter().find(|(nid, _)| *nid == id).unwrap_or_else(|| panic!("row node")).1;
+                        assert!(node.supports_action(egui::accesskit::Action::Click));
+                        assert_eq!(
+                            node.toggled() == Some(egui::accesskit::Toggled::True),
+                            idx == active_index,
+                            "{lang}/{name}/{width} actual {active:?} row {:?}",
+                            styles[idx]
+                        );
+                        assert_eq!(rect.height(), 20.);
+                        assert!(pane.contains_rect(rect));
+                        if idx > 0 {
+                            assert_eq!(rect.top(), rows[idx - 1].1.bottom());
+                        }
+                        assert!(output.shapes.iter().any(|cs| matches!(&cs.shape,egui::Shape::Rect(r) if r.fill==paper.raised && r.rect==rect)));
+                        assert!(
+                            output.shapes.iter().any(|cs| matches!(&cs.shape,egui::Shape::Text(t) if t.galley.text()=="¶" && rect.contains(t.pos)))
+                        );
+                    }
+                    let normal = rows[active_index].1;
+                    assert!(output.shapes.iter().any(|cs| matches!(&cs.shape,egui::Shape::Rect(r) if r.stroke == egui::Stroke::new(2.,paper.accent) && r.rect.center()==normal.center())));
+                    let focused = rows[(active_index + 1) % rows.len()];
+                    let _ =
+                        status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![dux1a_at(focused.0, egui::accesskit::Action::Focus)]);
+                    let output = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![]);
+                    assert!(output.shapes.iter().any(|cs| matches!(&cs.shape,egui::Shape::Rect(r) if r.stroke == egui::Stroke::new(2.,paper.focus_ring) && r.rect.center()==focused.1.center())));
+                    assert_eq!(doc.format.style, active);
+                    assert_eq!(dux1b_trace_counts(&trace), before);
+                }
+            }
+        }
+        assert!(i18n::set_language("en"));
+        assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
     }
 
     #[test]
