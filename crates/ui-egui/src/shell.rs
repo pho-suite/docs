@@ -9258,8 +9258,13 @@ fn render_disabled_placeholder(ui: &mut Ui, label: &'static str, icon: UiIcon, t
     let _ = tokens;
 }
 
-fn render_horizontal_command(document: &DocumentWindow, ui: &mut Ui, id: CommandId, action: &mut Option<ToolbarAction>) -> ClipboardLeafReceipt {
-    render_horizontal_command_with_room(document, ui, id, action, None).0
+fn render_horizontal_command(
+    document: &DocumentWindow,
+    ui: &mut Ui,
+    id: CommandId,
+    action: &mut Option<ToolbarAction>,
+) -> Option<ClipboardLeafReceipt> {
+    render_horizontal_command_with_room(document, ui, id, action, None).map(|(leaf, _)| leaf)
 }
 
 fn render_horizontal_command_with_room(
@@ -9268,7 +9273,7 @@ fn render_horizontal_command_with_room(
     id: CommandId,
     action: &mut Option<ToolbarAction>,
     room: Option<&'static str>,
-) -> (ClipboardLeafReceipt, egui::Rect) {
+) -> Option<(ClipboardLeafReceipt, egui::Rect)> {
     let state = CommandState::for_document(document);
     let availability = command_availability(id, state);
     let enabled = matches!(availability, Availability::Enabled);
@@ -9276,31 +9281,44 @@ fn render_horizontal_command_with_room(
     let active = command_active(document, id);
     let label = i18n::t(command_spec(id).label);
     let icon = icons::for_command_active(id, active);
-    let variant = if active { Variant::PRIMARY } else { Variant::GHOST };
+    // Only the actual Home Clipboard rows opt into this measured surface.
+    // Editing retains its existing shared-width layout and style.
+    let clipboard = room.is_none();
+    let variant = if clipboard {
+        word_ribbon_stacked_variant(active)
+    } else if active {
+        Variant::PRIMARY
+    } else {
+        Variant::GHOST
+    };
     let shown = ui.add_enabled_ui(enabled, |ui| {
         let button = Button::new(label).icon(icons::spec(icon)).variant(variant).size(ControlSize::Md);
         if let Some(room) = room {
             // Editing's three actual rows share the same natural localized
             // width, aligned at start. Use the measured small ribbon glyph
             // role without inventing dropdown actions or replacing owners.
-            with_ribbon_glyphs(ui, |ui| button.room_for(room).align(pho_ui::primitives::HAlign::Start).show(ui))
+            Some(with_ribbon_glyphs(ui, |ui| button.room_for(room).align(pho_ui::primitives::HAlign::Start).show(ui)))
         } else {
-            button.show(ui)
+            with_word_ribbon_stacked(ui, |ui| Button::new(label).icon(icons::spec(icon)).variant(variant).size(ControlSize::Md).show(ui))
         }
     });
-    let leaf_id = shown.inner.response.id;
+    let actual = shown.inner?;
+    let leaf_id = actual.response.id;
     let rect = shown.response.rect;
-    let focused_nonpointer = shown.inner.response.has_focus() && !shown.inner.held && !shown.inner.response.clicked_by(egui::PointerButton::Primary);
+    let focused_nonpointer = actual.response.has_focus() && !actual.held && !actual.response.clicked_by(egui::PointerButton::Primary);
+    if clipboard {
+        paint_word_ribbon_leaf_focus(ui, &actual, enabled);
+    }
     let _ = office::tip(shown.response, enabled, &tooltip);
     let mut accepted = None;
-    if shown.inner.clicked()
+    if actual.clicked()
         && enabled
         && let Some(command) = toolbar_action_for_command(id)
     {
         *action = Some(command);
         accepted = Some(command);
     }
-    (ClipboardLeafReceipt { id: leaf_id, accepted, focused_nonpointer }, rect)
+    Some((ClipboardLeafReceipt { id: leaf_id, accepted, focused_nonpointer }, rect))
 }
 
 fn render_style_gallery(document: &DocumentWindow, ui: &mut Ui, action: &mut Option<ToolbarAction>) {
@@ -9504,7 +9522,9 @@ fn render_observed_clipboard_group(
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, 2.0);
                     for command in group.commands.iter().skip(1) {
-                        record(render_horizontal_command(document, ui, *command, action));
+                        if let Some(leaf) = render_horizontal_command(document, ui, *command, action) {
+                            record(leaf);
+                        }
                     }
                 });
             });
@@ -10376,8 +10396,9 @@ fn render_editing_group(
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, 2.0);
             for command in group.commands {
-                let (leaf, rect) = render_horizontal_command_with_room(document, ui, *command, action, Some(room));
-                hits.push((rect, leaf.id));
+                if let Some((leaf, rect)) = render_horizontal_command_with_room(document, ui, *command, action, Some(room)) {
+                    hits.push((rect, leaf.id));
+                }
             }
         });
     });
@@ -19324,6 +19345,109 @@ mod tests {
             assert!(!doc.is_dirty());
         }
         assert_eq!(fs::read(source).unwrap_or_else(|error| panic!("{error}")), source_bytes());
+    }
+
+    #[test]
+    fn word_clipboard_inline_actual_rectangular_states_and_receipts() {
+        let dir = TestDir::new("clipboard-inline-plate");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("clipboard.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        let before = dux1b_trace_counts(&trace);
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for (theme_name, choice) in [("white", theme::ThemeChoice::White), ("black", theme::ThemeChoice::Black)] {
+                let palette = theme::Tokens::from_theme(choice, true, theme_name == "black");
+                for scale in [1., 1.25] {
+                    for (width, height) in [(640., 480.), (1100., 800.), (1920., 1032.)] {
+                        let ctx = dux1a_context();
+                        theme::apply_preference(&ctx, Some(theme_name), true);
+                        let mut time = 0.;
+                        let dims = egui::vec2(width, height);
+                        doc.active_tab = RibbonTab::Home;
+                        // Render current-state fixtures only; the existing
+                        // callback-selection test independently drives actual
+                        // text/graphic/empty availability through the bridge.
+                        doc.has_text_selection = true;
+                        doc.has_graphic_selection = false;
+                        retire_ribbon_page(doc, &ctx);
+                        let settle = |doc: &mut DocumentWindow, time: &mut f64| {
+                            for _ in 0..3 {
+                                let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, time, vec![]);
+                            }
+                            status_geometry_frame(&ctx, doc, &menu, dims, scale, time, vec![])
+                        };
+                        let output = settle(doc, &mut time);
+                        let tree = output.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("tree"));
+                        let leaves = dux1b_leaf_nodes(tree);
+                        let find = |id| {
+                            leaves
+                                .iter()
+                                .find(|(_, name, _)| name == i18n::t(command_spec(id).label))
+                                .unwrap_or_else(|| panic!("actual {id:?}/{lang}/{width}"))
+                        };
+                        let cut = find(CommandId::Cut);
+                        let copy = find(CommandId::Copy);
+                        let painter = find(CommandId::FormatPainter);
+                        let paste = find(CommandId::Paste);
+                        let rects = [cut.2, copy.2, painter.2, paste.2];
+                        assert!(rects.iter().enumerate().all(|(i, r)| r.left() >= 0.
+                            && r.right() <= width
+                            && rects[i + 1..].iter().all(|other| !r.intersect(*other).is_positive())));
+                        let plate = |output: &egui::FullOutput, hit: egui::Rect, fill: egui::Color32| {
+                            output.shapes.iter().any(|cs| {
+                                matches!(&cs.shape,egui::Shape::Rect(r)
+                                if (r.rect.center()-hit.center()).length()<1.5 && (r.rect.size()-hit.size()).length()<2.5
+                                && r.corner_radius==egui::CornerRadius::same(2) && r.fill==fill)
+                            })
+                        };
+                        assert!(tree.nodes.iter().find(|(nid, _)| *nid == painter.0).unwrap_or_else(|| panic!("painter")).1.is_disabled());
+                        let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![egui::Event::PointerMoved(painter.2.center())]);
+                        assert!(!plate(&settle(doc, &mut time), painter.2, palette.hover));
+                        for (node, _, hit) in [cut, copy] {
+                            assert!(hit.height() >= 24. && hit.height() <= 30.);
+                            let _ = status_geometry_frame(
+                                &ctx,
+                                doc,
+                                &menu,
+                                dims,
+                                scale,
+                                &mut time,
+                                vec![dux1a_at(*node, egui::accesskit::Action::Focus)],
+                            );
+                            let output = settle(doc, &mut time);
+                            assert!(output.shapes.iter().any(|cs| matches!(&cs.shape,egui::Shape::Rect(r)
+                                if (r.rect.center()-hit.center()).length()<2. && r.stroke.color==palette.focus_ring && r.stroke.width>0.)));
+                            assert_eq!(dux1a_tree(output).focus, *node);
+                            let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![egui::Event::PointerMoved(hit.center())]);
+                            assert!(plate(&settle(doc, &mut time), *hit, palette.hover), "actual hover {lang}/{theme_name}/{scale}/{width}");
+                            let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![status_input_button(hit.center(), true)]);
+                            assert!(plate(&settle(doc, &mut time), *hit, palette.pressed), "actual held");
+                            let away = egui::pos2(hit.right() + 2., hit.center().y);
+                            let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![egui::Event::PointerMoved(away)]);
+                            let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![status_input_button(away, false)]);
+                            let output = settle(doc, &mut time);
+                            let tree = dux1a_tree(output);
+                            assert!(dux1b_leaf_nodes(&tree).iter().any(|(nid, _, rect)| *nid == *node && *rect == *hit));
+                            assert!(!doc.is_dirty());
+                        }
+                        doc.has_text_selection = false;
+                        let tree = dux1a_tree(settle(doc, &mut time));
+                        for (id, _, _) in [cut, copy] {
+                            assert!(
+                                tree.nodes.iter().find(|(nid, _)| *nid == *id).unwrap_or_else(|| panic!("retained disabled leaf")).1.is_disabled()
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(dux1b_trace_counts(&trace), before);
+        assert!(!doc.is_dirty() && fs::read(source).unwrap_or_default() == source_bytes());
+        assert!(i18n::set_language("en"));
     }
 
     #[test]
