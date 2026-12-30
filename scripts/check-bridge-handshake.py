@@ -291,6 +291,122 @@ def run_pointer_selection_test(bridge_bin, lo_program, session, tmp):
         bridge.close()
 
 
+def run_right_collapse_safety_test(bridge_bin, lo_program, session, tmp):
+    # Actual selection collapse receipt and persisted content, not a mock key
+    # event or a selection-text-only claim. All inputs are repository fixtures.
+    fixtures = Path(__file__).resolve().parent.parent / "fixtures" / "doc-fidelity"
+    markers = ("PHO Docs fidelity basic text", "Second paragraph", "Symbols:")
+    def persisted_text(path, extension):
+        if extension in ("docx", "odt"):
+            with zipfile.ZipFile(path) as archive:
+                xml = archive.read("word/document.xml" if extension == "docx" else "content.xml")
+            return "".join(ET.fromstring(xml).itertext())
+        return path.read_text(encoding="utf-8-sig", errors="replace")
+
+    for extension in ("docx", "odt", "rtf", "txt"):
+        name = f"collapse.{extension}"
+        source = fixtures / f"basic-text.{extension}"
+        shutil.copy(source, session / name)
+        bridge = Bridge(bridge_bin, lo_program, session, tmp / f"profile-right-collapse-{extension}")
+        try:
+            def accepted(request):
+                reply, events, _ = bridge.request(request)
+                if reply.get("type") != "accepted":
+                    raise RuntimeError(f"{extension} collapse operation failed: {request.get('type')}, {reply}")
+                return events
+
+            def key(code, event, modifiers=0):
+                return accepted({"type": "key", "event": event, "char_code": 0, "key_code": code, "modifiers": modifiers})
+
+            def select_all():
+                events = accepted({"type": "command", "command": ".uno:SelectAll"})
+                receipts = [json.loads(e["payload"]) for e in events if e.get("kind") == "LOK_CALLBACK_UNO_COMMAND_RESULT"]
+                if sum(r.get("commandName") == ".uno:SelectAll" for r in receipts) != 1:
+                    raise RuntimeError(f"{extension} collapse SelectAll completion missing")
+
+            def selection():
+                return bridge.request({"type": "state"})[0].get("selection", "")
+
+            def text(marker):
+                accepted({"type": "ext_text_input", "event": "input", "text": marker})
+                accepted({"type": "ext_text_input", "event": "end", "text": ""})
+
+            def save(stem):
+                filename = f"{stem}-{extension}.{extension}"
+                reply, _, _ = bridge.request({"type": "save", "name": filename, "format": extension})
+                if reply.get("type") != "saved":
+                    raise RuntimeError(f"{extension} collapse save failed: {reply}")
+                return persisted_text(session / filename, extension)
+
+            reply, _, _ = bridge.request({"type": "hello", "protocol": 1, "client": "pho-docs-right-collapse"})
+            if reply.get("type") != "hello":
+                raise RuntimeError(f"collapse hello failed: {reply}")
+            reply, _, _ = bridge.request({"type": "open", "name": name})
+            if reply.get("type") != "document_opened":
+                raise RuntimeError(f"collapse open failed: {reply}")
+            bridge.request({"type": "paint_tile", "width": 128, "height": 128, "x_twips": 0, "y_twips": 0})
+            # A caret-only Right must remain an ordinary key pair.
+            key(0x0403, "key_input")
+            key(0x0403, "key_up")
+            if selection():
+                raise RuntimeError(f"{extension} caret Right unexpectedly selected text")
+            select_all()
+            before = selection()
+            if not all(marker in before for marker in markers):
+                raise RuntimeError(f"{extension} collapse fixture text missing before edit")
+            # Exercise the same baseline PDF and second SelectAll sequence as fidelity.
+            reply, _, _ = bridge.request({"type": "save", "name": f"collapse-base-{extension}.pdf", "format": "pdf"})
+            if reply.get("type") != "saved":
+                raise RuntimeError(f"{extension} collapse baseline PDF failed")
+            select_all()
+            down = key(0x0403, "key_input")
+            if not any(e.get("kind") == "LOK_CALLBACK_TEXT_SELECTION" and e.get("payload") == "" for e in down):
+                raise RuntimeError(f"{extension} Right down lacked genuine empty selection receipt before up; callbacks={receipt_callback_kinds(down)}")
+            key(0x0403, "key_up")
+            # No intervening state/pump/sleep between matching key-up and IME.
+            text("PHOEDIT")
+            select_all()
+            after = selection()
+            if not all(marker in after for marker in (*markers, "PHOEDIT")):
+                raise RuntimeError(f"{extension} collapse edit lost original selection text")
+            persisted = save("collapse-preserved")
+            if not all(marker in persisted for marker in (*markers, "PHOEDIT")):
+                raise RuntimeError(f"{extension} collapse edit lost persisted original text")
+            # A genuine Shift navigation selects the final inserted character;
+            # intentional replacement must remain available, not be suppressed.
+            down = key(0x0403, "key_input")
+            if not any(e.get("kind") == "LOK_CALLBACK_TEXT_SELECTION" and e.get("payload") == "" for e in down):
+                raise RuntimeError(f"{extension} second collapse receipt missing")
+            key(0x0403, "key_up")
+            key(0x0402, "key_input", 1)
+            key(0x0402, "key_up", 1)
+            bridge.request({"type": "paint_tile", "width": 64, "height": 64, "x_twips": 0, "y_twips": 0})
+            if selection() != "T":
+                raise RuntimeError(f"{extension} Shift+Left did not select last inserted character")
+            text("Z")
+            select_all()
+            partial = selection()
+            persisted = save("collapse-shift-replace")
+            if not all(marker in partial for marker in (*markers, "PHOEDIZ")):
+                raise RuntimeError(f"{extension} intentional partial replacement state mismatch; selection length={len(partial)}, persisted marker={'PHOEDIZ' in persisted}")
+            if not all(marker in persisted for marker in (*markers, "PHOEDIZ")):
+                raise RuntimeError(f"{extension} intentional partial replacement did not persist")
+            # Explicit SelectAll + text is a deliberate whole selection replacement.
+            text("USERREPLACE")
+            select_all()
+            explicit = selection()
+            persisted = save("collapse-explicit-replace")
+            if explicit.strip() != "USERREPLACE":
+                raise RuntimeError(f"{extension} explicit replacement state mismatch; selection length={len(explicit)}, persisted marker={'USERREPLACE' in persisted}, original marker present={any(marker in persisted for marker in markers)}")
+            if "USERREPLACE" not in persisted or any(marker in persisted for marker in markers):
+                raise RuntimeError(f"{extension} explicit replacement did not persist as requested")
+            if (session / name).read_bytes() != source.read_bytes():
+                raise RuntimeError(f"{extension} collapse source file changed")
+            bridge.shutdown()
+        finally:
+            bridge.close()
+
+
 def run_document_and_negative_tests(bridge, session):
     reply, _, _ = bridge.request({"type": "hello", "protocol": 1, "client": "pho-docs-smoke/0.1.0"})
     if reply.get("type") != "hello":
@@ -945,6 +1061,7 @@ def main():
         try:
             opened = run_handshake_and_open(bridge_bin, lo_program, session, tmp)
             run_pointer_selection_test(bridge_bin, lo_program, session, tmp)
+            run_right_collapse_safety_test(bridge_bin, lo_program, session, tmp)
             other = Bridge(bridge_bin, lo_program, session, tmp / "profile-edit")
             try:
                 run_document_and_negative_tests(other, session)
@@ -969,7 +1086,7 @@ def main():
             run_blank_document_test(bridge_bin, lo_program, session, tmp)
             run_p4b1_tests(bridge_bin, lo_program, session, tmp)
             print(
-                f"BRIDGE LOK SMOKE PASS: opened/edited/saved/reopened {opened} formats + actual pointer selection + find/replace + blank seed/page break + P4b1 table/picture/layout/home gaps, tile/command/input/save-negative checks passed"
+                f"BRIDGE LOK SMOKE PASS: opened/edited/saved/reopened {opened} formats + actual pointer selection + selected-text Right collapse and intentional replacement + find/replace + blank seed/page break + P4b1 table/picture/layout/home gaps, tile/command/input/save-negative checks passed"
             )
             return 0
         except Exception as error:

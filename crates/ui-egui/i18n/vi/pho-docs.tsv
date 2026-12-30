@@ -640,3 +640,5 @@
 	Select text to copy or cut. Pictures and other non-text selections are not supported by the plain-text clipboard; the document was not changed.	Hãy chọn văn bản để sao chép hoặc cắt. Clipboard chỉ hỗ trợ văn bản thuần, không hỗ trợ ảnh hoặc vùng chọn phi văn bản; tài liệu chưa bị thay đổi.
 
 	Pictures and other non-text selections are not supported by the plain-text clipboard.	Clipboard văn bản thuần không hỗ trợ ảnh hoặc vùng chọn phi văn bản.
+	Text insertion paused	Tạm dừng nhập văn bản
+	The document did not confirm the cursor movement. No text was inserted. Click where you want to type or select text again, then retry.	Tài liệu chưa xác nhận di chuyển con trỏ. Chưa có văn bản nào được chèn. Bấm nơi muốn nhập hoặc chọn lại văn bản, sau đó thử lại.

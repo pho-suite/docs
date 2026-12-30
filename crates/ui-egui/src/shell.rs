@@ -12502,6 +12502,42 @@ mod tests {
     }
 
     #[test]
+    fn right_collapse_timeout_notice_keeps_document_and_allows_fresh_text() {
+        let dir = TestDir::new("right-collapse-timeout-notice");
+        let config = dir.config();
+        let bridge = dir.path().join("fake_bridge.py");
+        let script = fs::read_to_string(&bridge).unwrap_or_else(|e| panic!("{e}"));
+        let marker = "    elif mtype == \"ext_text_input\":\n";
+        let replacement = format!(
+            "{marker}        if message.get('text') == 'guarded':\n            send({{\"type\":\"error\",\"code\":\"selection_collapse_unconfirmed\",\"message\":\"not confirmed\"}})\n            continue\n"
+        );
+        assert_eq!(script.matches(marker).count(), 1);
+        fs::write(&bridge, script.replace(marker, &replacement)).unwrap_or_else(|e| panic!("{e}"));
+        let mut workspace = Workspace::new(None, Some(config));
+        let source = dir.user_doc("selection.odt", source_bytes());
+        let id = workspace.open_path(&source).unwrap_or_else(|e| panic!("{e}"));
+        let doc = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            let error = doc.insert_text("guarded").expect_err("bridge must reject text on unconfirmed collapse");
+            let notice = doc.handle_error(error);
+            assert_eq!(notice.title, i18n::t("Text insertion paused"));
+            assert_eq!(
+                notice.body,
+                i18n::t(
+                    "The document did not confirm the cursor movement. No text was inserted. Click where you want to type or select text again, then retry."
+                )
+            );
+            assert!(!doc.core_crashed && !doc.is_dirty(), "ordinary guard refusal must not reopen or mark a document edited");
+            doc.dialog = None;
+        }
+        doc.insert_text("fresh").unwrap_or_else(|e| panic!("fresh explicit input after notice: {e}"));
+        assert!(doc.is_dirty() && !doc.core_crashed);
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+        assert!(i18n::set_language("en"));
+    }
+
+    #[test]
     fn open_windows_paint_tiles_and_menu_entries() {
         let dir = TestDir::new("windows");
         let state = dir.path().join("state");

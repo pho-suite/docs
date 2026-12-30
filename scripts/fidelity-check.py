@@ -160,15 +160,19 @@ class Bridge:
         return events
 
     def key(self, code, modifiers=0):
+        receipts = {}
         for event in ("key_input", "key_up"):
-            reply, _, _ = self.request({"type": "key", "event": event, "char_code": 0, "key_code": code, "modifiers": modifiers})
+            reply, events, _ = self.request({"type": "key", "event": event, "char_code": 0, "key_code": code, "modifiers": modifiers})
             if reply.get("type") != "accepted":
                 raise RuntimeError(f"key {code}/{modifiers} failed: {reply}")
+            receipts[event] = events
+        return receipts
 
     def save(self, name, fmt):
-        reply, _, _ = self.request({"type": "save", "name": name, "format": fmt})
+        reply, events, _ = self.request({"type": "save", "name": name, "format": fmt})
         if reply.get("type") != "saved" or reply.get("bytes", 0) <= 0:
             raise RuntimeError(f"save {name} failed: {reply}")
+        self.last_save_callback_kinds = sorted(e.get("kind", "") for e in events if e.get("type") == "callback")
         return reply
 
     def shutdown(self):
@@ -577,21 +581,40 @@ def run_fixture(entry, data, fixtures_dir, bridge_bin, lo_program, out_dir, tmp,
                 result["baseline_pdf_info"] = base_info
         # Deterministic edit at end: SelectAll then Right collapses the selection at the document end
         # (same pattern as the bridge smoke page-break check), avoiding focus-dependent shortcuts.
-        bridge.command(".uno:SelectAll")
-        bridge.key(0x0403, 0)  # Right collapses selection to end
+        # Keep the exact mutation/selection request order. Record real callback
+        # kinds, not document text, so a late composition/selection failure is
+        # diagnosable without an extra query, sleep or retry.
+        def receipt_kinds(events):
+            return sorted(e.get("kind", "") for e in events if e.get("type") == "callback")
+        edit_receipts = {"select_before_edit": receipt_kinds(bridge.command(".uno:SelectAll"))}
+        result["edit_receipts"] = edit_receipts
+        right = bridge.key(0x0403, 0)  # Right collapses selection to end
+        edit_receipts["right_down"] = receipt_kinds(right["key_input"])
+        edit_receipts["right_up"] = receipt_kinds(right["key_up"])
+        # The selected plain-text basic fixtures have a verified text selection
+        # on all four pinned formats. Complex selected objects are not covered
+        # by the narrow Right-collapse guard and are not claimed here.
+        if fid == "basic-text":
+            empty_receipt = any(e.get("kind") == "LOK_CALLBACK_TEXT_SELECTION" and e.get("payload") == "" for e in right["key_input"])
+            check("right_collapse_empty_receipt", empty_receipt, {"empty_selection_before_key_up": empty_receipt})
         for kind, text in (("input", EDIT_MARKER), ("end", "")):
-            reply, _, _ = bridge.request({"type": "ext_text_input", "event": kind, "text": text})
+            reply, events, _ = bridge.request({"type": "ext_text_input", "event": kind, "text": text})
+            edit_receipts[f"ime_{kind}"] = receipt_kinds(events)
             if reply.get("type") != "accepted":
                 raise RuntimeError(f"edit failed: {reply}")
-        bridge.command(".uno:SelectAll")
-        state, _, _ = bridge.request({"type": "state"})
+        edit_receipts["select_after_edit"] = receipt_kinds(bridge.command(".uno:SelectAll"))
+        state, events, _ = bridge.request({"type": "state"})
+        edit_receipts["edited_state"] = receipt_kinds(events)
         edited_selection = state.get("selection", "") if state.get("type") == "state" else ""
         check("edited_selection_has_marker", EDIT_MARKER in edited_selection, {"has_marker": EDIT_MARKER in edited_selection})
         bridge.save(f"edited.{fmt}", fmt)
-        bridge.command(".uno:Undo")
+        edit_receipts["edited_save"] = bridge.last_save_callback_kinds
+        edit_receipts["undo"] = receipt_kinds(bridge.command(".uno:Undo"))
         bridge.save(f"undo.{fmt}", fmt)
-        bridge.command(".uno:Redo")
+        edit_receipts["undo_save"] = bridge.last_save_callback_kinds
+        edit_receipts["redo"] = receipt_kinds(bridge.command(".uno:Redo"))
         bridge.save(f"redo.{fmt}", fmt)
+        edit_receipts["redo_save"] = bridge.last_save_callback_kinds
         bridge.shutdown()
     finally:
         bridge.close()

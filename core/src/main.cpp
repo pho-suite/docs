@@ -475,10 +475,13 @@ struct CallbackEvent {
 std::mutex g_events_mutex;
 std::vector<CallbackEvent> g_events;
 pho::CommandCompletion g_command_completion;
+pho::SelectionCollapseCompletion g_selection_collapse;
 
 void bridge_callback(int type, const char *payload, void *) {
     std::lock_guard<std::mutex> lock(g_events_mutex);
-    if (type != LOK_CALLBACK_UNO_COMMAND_RESULT && g_events.size() >= kMaxEvents)
+    const bool collapse_matched =
+        type == LOK_CALLBACK_TEXT_SELECTION && payload != nullptr && payload[0] == '\0' && g_selection_collapse.observe_empty();
+    if (type != LOK_CALLBACK_UNO_COMMAND_RESULT && !collapse_matched && g_events.size() >= kMaxEvents)
         return;
     std::string payload_text = bounded_prefix(payload, kMaxEventPayload);
     bool completion_matched = false;
@@ -492,7 +495,7 @@ void bridge_callback(int type, const char *payload, void *) {
         }
     }
     if (g_events.size() >= kMaxEvents) {
-        if (!completion_matched)
+        if (!completion_matched && !collapse_matched)
             return;
         // Prefer the completion receipt to one excess general notification.
         // The wire cap remains exactly kMaxEvents.
@@ -760,6 +763,10 @@ LokDetails lok_details(const char *raw) {
     if (!value("BuildId").empty())
         details.build_id = value("BuildId");
     return details;
+}
+
+bool current_selection_none(LibreOfficeKitDocument *doc) {
+    return doc->pClass->getSelectionType != nullptr && doc->pClass->getSelectionType(doc) == LOK_SELTYPE_NONE;
 }
 
 struct BridgeState {
@@ -1386,7 +1393,33 @@ int main(int argc, char **argv) {
                 continue;
             }
             const int event = event_name == "key_input" ? LOK_KEYEVENT_KEYINPUT : LOK_KEYEVENT_KEYUP;
+            constexpr std::uint32_t kRight = 0x0403u;
+            constexpr std::uint32_t kNavFirst = 0x0400u;
+            constexpr std::uint32_t kNavLast = 0x0407u;
+            bool collapse_expected = false;
+            if (event == LOK_KEYEVENT_KEYINPUT) {
+                if (key_code == kRight && char_code == 0 && modifiers == 0 && state.doc->pClass->getSelectionType != nullptr) {
+                    const int before = state.doc->pClass->getSelectionType(state.doc);
+                    if (before == LOK_SELTYPE_TEXT) {
+                        g_selection_collapse.begin();
+                        collapse_expected = true;
+                    } else if (before == LOK_SELTYPE_NONE) {
+                        // A fresh explicit caret navigation can retire an older
+                        // guard; graphics/complex selections do not arm it.
+                        g_selection_collapse.supersede();
+                    }
+                } else if ((modifiers & 1u) != 0u && key_code >= kNavFirst && key_code <= kNavLast) {
+                    // Explicit fresh Shift navigation selects text, not a collapse.
+                    g_selection_collapse.supersede();
+                }
+            }
             state.doc->pClass->postKeyEvent(state.doc, event, static_cast<int>(char_code), static_cast<int>(combined_key));
+            if (collapse_expected) {
+                // Raw keys are acknowledged as posted, not as a synthetic UNO
+                // result. Even if this wait times out, the matching raw key-up
+                // must still be forwarded; the pending guard blocks later IME.
+                (void)g_selection_collapse.confirm_for(std::chrono::seconds(3), [&state] { return current_selection_none(state.doc); });
+            }
             if (!flush_events() || !send_json("{\"type\":\"accepted\",\"operation\":\"key\"}"))
                 exit_code = 1;
             if (exit_code != 0)
@@ -1425,6 +1458,8 @@ int main(int argc, char **argv) {
                 (void)send_error("unsupported", "postMouseEvent is unavailable");
                 continue;
             }
+            if (event == LOK_MOUSEEVENT_MOUSEBUTTONDOWN && button == 0)
+                g_selection_collapse.supersede(); // fresh explicit caret/selection gesture
             state.doc->pClass->postMouseEvent(state.doc, event, x, y, count, lok_mouse_button(button), modifiers);
             if (!flush_events() || !send_json("{\"type\":\"accepted\",\"operation\":\"mouse\"}"))
                 exit_code = 1;
@@ -1457,7 +1492,14 @@ int main(int argc, char **argv) {
                 (void)send_error("unsupported", "postWindowExtTextInputEvent is unavailable");
                 continue;
             }
-            state.doc->pClass->postWindowExtTextInputEvent(state.doc, 0, event, text.c_str());
+            const bool forwarded = g_selection_collapse.forward_if_confirmed(
+                [&state] { return current_selection_none(state.doc); },
+                [&state, event, &text] { state.doc->pClass->postWindowExtTextInputEvent(state.doc, 0, event, text.c_str()); });
+            if (!forwarded) {
+                (void)send_error("selection_collapse_unconfirmed",
+                                 "The cursor movement was not confirmed. No text was inserted; choose the caret or selection again.");
+                continue;
+            }
             if (!flush_events() || !send_json("{\"type\":\"accepted\",\"operation\":\"ext_text_input\"}"))
                 exit_code = 1;
             if (exit_code != 0)
@@ -1499,6 +1541,8 @@ int main(int argc, char **argv) {
                 exit_code = 1;
                 break;
             }
+            if (command == ".uno:SelectAll" || command == ".uno:ExecuteSearch")
+                g_selection_collapse.supersede(); // explicit new selection intent, already completion-fenced
             state.doc->pClass->postUnoCommand(state.doc, command.c_str(), args, fence);
             if (fence && !g_command_completion.wait_for(std::chrono::seconds(3))) {
                 // No subsequent state or save may be presented as ordered. The

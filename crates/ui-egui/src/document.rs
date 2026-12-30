@@ -2112,6 +2112,10 @@ impl DocumentWindow {
                     }
                 }
             }
+            EngineError::Bridge { code, .. } if code == "selection_collapse_unconfirmed" => Notice {
+                title: i18n::t("Text insertion paused").to_owned(),
+                body: i18n::t("The document did not confirm the cursor movement. No text was inserted. Click where you want to type or select text again, then retry.").to_owned(),
+            },
             EngineError::Recovery(_) => Notice {
                 title: i18n::t("Recovery draft warning").to_owned(),
                 body: i18n::tf("The recovery draft could not be written: {detail}", &[("detail", &error.to_string())]),
