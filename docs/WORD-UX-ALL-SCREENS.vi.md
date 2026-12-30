@@ -91,3 +91,8 @@ A = UI trên chức năng có thật; B = backend/contract trước UI; R = cầ
 - A3 rulers: [actual twip and native ruler scale audit](RULER-SCALE-A3-AUDIT.md). Chia vạch inch thật, số xoay dọc, zoom/cuộn giữ gốc, vạch chỉ đọc, không giả lề/page geometry (pinned callback pageWidth=0); tiếp Print/PDF hoặc supported view chrome.
 
 - A3 Print/PDF: [actual local PDF file workflow](PRINT-PDF-A3-AUDIT.md). Nút khung lớn, trạng thái current/stale/missing, size/time thật, Copy path chính xác, permanent Export và quản lý file tạm có kiểm tra identity. Không giả page preview, printer, page count hoặc settings; dành B2 khi có renderer/native print API.
+
+**A3 checkpoint / B2 dependencies:** chưa có page/margin geometry có thẩm quyền cho draggable ruler, page thumbnails/jump hoặc per-page layout; selected word count và một số thống kê cần callback đáng tin; Read/Focus/Outline/Draft giữ semantics thật đã có, Web/split/page movement chỉ làm khi có engine support. Print cần PDF renderer + native printer discovery/settings/dispatch; không dựng giả các control này.
+
+## Tiến độ A4
+- Command Search: [anchored real local command palette](COMMAND-SEARCH-A4-AUDIT.md), popup 368pt tại titlebar giữ paper y195, Fluent result rows, keyboard/AT/focus/click-away ownership và disabled đúng thực tế. Find in Document chuyển đúng query tới local Find và thực thi tìm thật; không giả Help hoặc document match count; Ctrl+F giữ hành vi cũ.

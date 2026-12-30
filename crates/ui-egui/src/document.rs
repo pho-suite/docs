@@ -828,6 +828,8 @@ pub(crate) struct DocumentWindow {
     pub(crate) command_search_open: bool,
     pub(crate) command_search_query: String,
     pub(crate) command_search_focus: bool,
+    pub(crate) command_search_pointer_capture: bool,
+    pub(crate) command_search_epoch: u64,
     pub(crate) sample_preview: Option<PathBuf>,
     pub(crate) insert_panel: Option<InsertPanel>,
     pub(crate) ruler_open: bool,
@@ -966,6 +968,8 @@ impl DocumentWindow {
             command_search_open: false,
             command_search_query: String::new(),
             command_search_focus: false,
+            command_search_pointer_capture: false,
+            command_search_epoch: 0,
             sample_preview: None,
             insert_panel: None,
             ruler_open: false,
@@ -1496,6 +1500,7 @@ impl DocumentWindow {
         self.action_panel = None;
         self.close_find();
         self.command_search_open = true;
+        self.command_search_epoch = self.command_search_epoch.wrapping_add(1);
         self.command_search_query.clear();
         self.command_search_focus = true;
     }

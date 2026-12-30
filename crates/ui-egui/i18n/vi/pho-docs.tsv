@@ -283,7 +283,6 @@
 	Save locations, backup copies and cloud storage are not part of this local-first prototype.	Vị trí lưu, bản sao lưu và lưu trữ đám mây không thuộc bản thử nghiệm ưu tiên cục bộ này.
 	Search commands (Alt+Q)	Tìm lệnh (Alt+Q)
 	Search commands and shortcuts	Tìm lệnh và phím tắt
-	Search the command registry; Ctrl+F finds document text.	Tìm trong danh mục lệnh; Ctrl+F tìm văn bản trong tài liệu.
 	Show ruler by default	Hiện thước kẻ theo mặc định
 	Subject	Chủ đề
 	System	Hệ thống
@@ -625,3 +624,11 @@
 	Restore {name} as copy	Khôi phục {name} dưới dạng bản sao
 	Save this new document before copying its local path.	Hãy lưu tài liệu mới trước khi sao chép đường dẫn cục bộ.
 	This local path cannot be copied as text.	Không thể sao chép đường dẫn cục bộ này dưới dạng văn bản.
+	Close command search	Đóng tìm kiếm lệnh
+	Ctrl+F finds document text.	Ctrl+F tìm văn bản trong tài liệu.
+	Commands	Lệnh
+	Best Action	Lệnh phù hợp nhất
+	Find in Document	Tìm trong tài liệu
+	Find text: {query}	Tìm văn bản: {query}
+	Open text Find	Mở tìm văn bản
+	Find and Replace are unavailable in this view.	Tìm và thay thế không khả dụng trong chế độ này.
