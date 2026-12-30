@@ -3899,9 +3899,13 @@ fn show_document_with_root_paste(
                         let active = command_active(document, command);
                         let label = i18n::t(command_spec(command).label);
                         let shown = left_ui.add_enabled_ui(enabled, |ui| {
+                            // A QAT leaf is a compact ribbon tool, not a tiny
+                            // generic inline glyph. Keep the existing 24pt hit,
+                            // state/disabled shield and natural titlebar spacing.
                             IconButton::new(icons::spec(icons::for_command_active(command, active)))
                                 .label(label)
                                 .size(ControlSize::Md)
+                                .glyphs(GlyphRole::Tool)
                                 .selected(active)
                                 .show(ui)
                         });
@@ -8758,6 +8762,16 @@ fn render_disabled_placeholder(ui: &mut Ui, label: &'static str, icon: UiIcon, t
 }
 
 fn render_horizontal_command(document: &DocumentWindow, ui: &mut Ui, id: CommandId, action: &mut Option<ToolbarAction>) -> ClipboardLeafReceipt {
+    render_horizontal_command_with_room(document, ui, id, action, None)
+}
+
+fn render_horizontal_command_with_room(
+    document: &DocumentWindow,
+    ui: &mut Ui,
+    id: CommandId,
+    action: &mut Option<ToolbarAction>,
+    room: Option<&'static str>,
+) -> ClipboardLeafReceipt {
     let state = CommandState::for_document(document);
     let availability = command_availability(id, state);
     let enabled = matches!(availability, Availability::Enabled);
@@ -8766,7 +8780,17 @@ fn render_horizontal_command(document: &DocumentWindow, ui: &mut Ui, id: Command
     let label = i18n::t(command_spec(id).label);
     let icon = icons::for_command_active(id, active);
     let variant = if active { Variant::PRIMARY } else { Variant::GHOST };
-    let shown = ui.add_enabled_ui(enabled, |ui| Button::new(label).icon(icons::spec(icon)).variant(variant).size(ControlSize::Md).show(ui));
+    let shown = ui.add_enabled_ui(enabled, |ui| {
+        let button = Button::new(label).icon(icons::spec(icon)).variant(variant).size(ControlSize::Md);
+        if let Some(room) = room {
+            // Editing's three actual rows share the same natural localized
+            // width, aligned at start. Use the measured small ribbon glyph
+            // role without inventing dropdown actions or replacing owners.
+            with_ribbon_glyphs(ui, |ui| button.room_for(room).align(pho_ui::primitives::HAlign::Start).show(ui))
+        } else {
+            button.show(ui)
+        }
+    });
     let leaf_id = shown.inner.response.id;
     let focused_nonpointer = shown.inner.response.has_focus() && !shown.inner.held && !shown.inner.response.clicked_by(egui::PointerButton::Primary);
     let _ = office::tip(shown.response, enabled, &tooltip);
@@ -9687,11 +9711,22 @@ fn render_ribbon_group(
     }
     if group.tab == RibbonTab::Home && group.label == "Editing" {
         let tokens = theme::tokens(ui);
-        office::ribbon_group(ui, tokens, i18n::t(group.label), |ui| {
+        let room = group
+            .commands
+            .iter()
+            .map(|id| i18n::t(command_spec(*id).label))
+            .max_by(|left, right| {
+                let width = |label: &str| {
+                    ui.painter().layout_no_wrap(label.to_owned(), egui::FontId::proportional(theme::font::LABEL), tokens.text_primary).size().x
+                };
+                width(left).total_cmp(&width(right))
+            })
+            .unwrap_or_default();
+        office::ribbon_group_centered(ui, tokens, i18n::t(group.label), |ui| {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, 2.0);
                 for command in group.commands {
-                    render_horizontal_command(document, ui, *command, action);
+                    render_horizontal_command_with_room(document, ui, *command, action, Some(room));
                 }
             });
         });
