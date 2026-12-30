@@ -9498,6 +9498,84 @@ fn layout_choice_selected(document: &DocumentWindow, command: CommandId) -> bool
     }
 }
 
+/// Nominal standard paper dimensions, independent of current document geometry.
+/// The miniature paper is a literal size preview, not a guessed page/margin state.
+fn layout_gallery_paper(size: PageSize) -> (egui::Vec2, &'static str) {
+    match size {
+        PageSize::Letter => (egui::vec2(8.5, 11.0), "8.5\" x 11\""),
+        PageSize::Legal => (egui::vec2(8.5, 14.0), "8.5\" x 14\""),
+        PageSize::A4 => (egui::vec2(8.27, 11.69), "8.27\" x 11.69\""),
+        PageSize::A5 => (egui::vec2(5.83, 8.27), "5.83\" x 8.27\""),
+    }
+}
+
+fn layout_gallery_row(ui: &mut Ui, tokens: theme::Tokens, command: CommandId, width: f32, selected: bool, enabled: bool) -> egui::Response {
+    let label = i18n::t(command_spec(command).label);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 48.0), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, label));
+    let painter = ui.painter_at(rect);
+    let fill = if enabled && response.is_pointer_button_down_on() {
+        Some(tokens.pressed)
+    } else if enabled && response.hovered() {
+        Some(tokens.hover)
+    } else if selected {
+        Some(tokens.sunken)
+    } else {
+        None
+    };
+    if let Some(fill) = fill {
+        painter.rect_filled(rect, 0.0, fill);
+    }
+    let preview = egui::Rect::from_center_size(egui::pos2(rect.left() + 22.0, rect.center().y), egui::vec2(40.0, 40.0));
+    let ink = if enabled { tokens.text_primary } else { tokens.text_secondary };
+    let font = egui::FontId::proportional(theme::font::LABEL);
+    if let Some(ToolbarAction::PageSize(size)) = toolbar_action_for_command(command) {
+        let (inches, dimension) = layout_gallery_paper(size);
+        let page = egui::Rect::from_center_size(preview.center(), inches * 2.0);
+        painter.rect(page, 0.0, tokens.raised, egui::Stroke::new(1.0, ink), egui::StrokeKind::Inside);
+        painter.text(egui::pos2(rect.left() + 48.0, rect.center().y - 8.0), egui::Align2::LEFT_CENTER, label, font.clone(), ink);
+        painter.text(
+            egui::pos2(rect.left() + 48.0, rect.center().y + 9.0),
+            egui::Align2::LEFT_CENTER,
+            dimension,
+            egui::FontId::proportional(theme::font::CAPTION),
+            ink,
+        );
+        response.describe_for_accessibility(dimension);
+    } else if let Some(ToolbarAction::Orientation(orientation)) = toolbar_action_for_command(command) {
+        let portrait = orientation == PageOrientation::Portrait;
+        let page = egui::Rect::from_center_size(preview.center(), if portrait { egui::vec2(21.0, 28.0) } else { egui::vec2(28.0, 21.0) });
+        let fold = 7.0;
+        let points = if portrait {
+            vec![
+                page.left_top(),
+                page.right_top() - egui::vec2(fold, 0.0),
+                page.right_top() + egui::vec2(0.0, fold),
+                page.right_bottom(),
+                page.left_bottom(),
+            ]
+        } else {
+            vec![
+                page.left_top(),
+                page.right_top(),
+                page.right_bottom() - egui::vec2(0.0, fold),
+                page.right_bottom() - egui::vec2(fold, 0.0),
+                page.left_bottom(),
+            ]
+        };
+        let stroke = egui::Stroke::new(1.0, ink);
+        painter.add(egui::Shape::convex_polygon(points, tokens.raised, stroke));
+        let corner = if portrait { page.right_top() + egui::vec2(-fold, fold) } else { page.right_bottom() - egui::vec2(fold, fold) };
+        painter.line_segment([corner, corner + egui::vec2(fold, 0.0)], stroke);
+        painter.line_segment([corner, corner + egui::vec2(0.0, if portrait { -fold } else { fold })], stroke);
+        painter.text(egui::pos2(rect.left() + 48.0, rect.center().y), egui::Align2::LEFT_CENTER, label, font, ink);
+    }
+    if enabled && response.has_focus() {
+        painter.rect_stroke(rect.shrink(0.5), 1.0, egui::Stroke::new(1.0, tokens.focus_ring), egui::StrokeKind::Inside);
+    }
+    response
+}
+
 fn render_layout_menu(
     document: &DocumentWindow,
     ui: &mut Ui,
@@ -9538,17 +9616,44 @@ fn render_layout_menu(
         return;
     }
     let mut picked = false;
-    egui::Popup::menu(&response).open_memory(activated.then_some(egui::SetOpenCommand::Toggle)).width(150.0).show(|ui| {
+    let gallery_width = match label {
+        "Orientation" => Some(120.0),
+        "Size" => Some(232.0),
+        _ => None,
+    };
+    let tokens = theme::tokens(ui);
+    let popup = egui::Popup::menu(&response).open_memory(activated.then_some(egui::SetOpenCommand::Toggle));
+    let popup = if let Some(width) = gallery_width {
+        popup.width(width).frame(
+            egui::Frame::new()
+                .fill(tokens.raised)
+                .stroke(egui::Stroke::new(1.0, tokens.border))
+                .corner_radius(3.0)
+                .inner_margin(egui::Margin::same(3)),
+        )
+    } else {
+        popup.width(150.0)
+    };
+    popup.show(|ui| {
+        if let Some(width) = gallery_width {
+            ui.set_min_width(width);
+            ui.set_max_width(width);
+            ui.spacing_mut().item_spacing.y = 0.0;
+        }
         for command in commands {
             let available = matches!(command_availability(*command, state), Availability::Enabled);
             let selected = layout_choice_selected(document, *command);
-            let item = ui.add_enabled_ui(available, |ui| ui.selectable_label(selected, i18n::t(command_spec(*command).label)));
-            if item.inner.clicked() && available {
+            let item = if let Some(width) = gallery_width {
+                layout_gallery_row(ui, tokens, *command, width, selected, available)
+            } else {
+                ui.add_enabled_ui(available, |ui| ui.selectable_label(selected, i18n::t(command_spec(*command).label))).inner
+            };
+            if item.clicked() && available {
                 *action = toolbar_action_for_command(*command);
                 picked = true;
                 ui.close();
             }
-            let _ = office::tip(item.response, available, &command_tooltip(*command, state));
+            let _ = office::tip(item, available, &command_tooltip(*command, state));
         }
     });
     if picked {
@@ -18612,6 +18717,109 @@ mod tests {
                 assert!(large.windows(2).all(|pair| !pair[0].intersect(pair[1]).is_positive()));
             }
         }
+    }
+
+    #[test]
+    fn page_setup_gallery_actual_rows_dimensions_and_theme_matrix() {
+        use egui::accesskit::{Action, Toggled};
+        let dir = TestDir::new("layout-gallery");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("layout.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        doc.active_tab = RibbonTab::Layout;
+        doc.page_size = Some(PageSize::A4);
+        doc.page_orientation = PageOrientation::Portrait;
+        let before = dux1b_trace_counts(&trace);
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for theme_name in ["white", "black"] {
+                for dpi in [1., 1.25] {
+                    let ctx = dux1a_context();
+                    theme::apply_preference(&ctx, Some(theme_name), true);
+                    let mut time = 0.;
+                    for (width, height) in [(640., 480.), (1100., 800.), (1920., 1032.)] {
+                        let dims = egui::vec2(width, height);
+                        let settle = |doc: &mut DocumentWindow, time: &mut f64| {
+                            for _ in 0..2 {
+                                let _ = status_geometry_frame(&ctx, doc, &menu, dims, dpi, time, vec![]);
+                            }
+                            dux1a_tree(status_geometry_frame(&ctx, doc, &menu, dims, dpi, time, vec![]))
+                        };
+                        for (label, commands, row_width) in [("Orientation", LAYOUT_ORIENTATION_COMMANDS, 120.), ("Size", LAYOUT_SIZE_COMMANDS, 232.)]
+                        {
+                            let tree = settle(doc, &mut time);
+                            let (launch, _) = dux1b_named_node(&tree, i18n::t(label)).unwrap_or_else(|| panic!("{label}"));
+                            let _ = status_geometry_frame(&ctx, doc, &menu, dims, dpi, &mut time, vec![dux1a_at(launch, Action::Click)]);
+                            let tree = settle(doc, &mut time);
+                            let mut rows = Vec::new();
+                            let mut active = 0;
+                            for command in commands {
+                                let name = i18n::t(command_spec(*command).label);
+                                let (nid, rect) = dux1b_named_node(&tree, name).unwrap_or_else(|| panic!("actual gallery {name}"));
+                                let node = &tree.nodes.iter().find(|(id, _)| *id == nid).unwrap_or_else(|| panic!("row")).1;
+                                assert!(!node.is_disabled() && node.supports_action(Action::Click));
+                                assert!((rect.width() - row_width).abs() < 1. && (rect.height() - 48.).abs() < 1.);
+                                assert!(
+                                    rect.left() >= 0. && rect.top() >= 0. && rect.right() <= width && rect.bottom() <= height,
+                                    "actual row in view {name}/{lang}/{theme_name}/{dpi}/{width}"
+                                );
+                                active += usize::from(node.toggled() == Some(Toggled::True));
+                                if let Some(ToolbarAction::PageSize(size)) = toolbar_action_for_command(*command) {
+                                    assert_eq!(node.description(), Some(layout_gallery_paper(size).1), "exact nominal dimensions accessible");
+                                }
+                                rows.push(rect);
+                            }
+                            assert_eq!(active, 1, "one actual selected row");
+                            assert!(rows.windows(2).all(|pair| pair[0].bottom() <= pair[1].top() + 0.5));
+                            let _ = status_geometry_frame(
+                                &ctx,
+                                doc,
+                                &menu,
+                                dims,
+                                dpi,
+                                &mut time,
+                                vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)],
+                            );
+                            let _ = status_geometry_frame(
+                                &ctx,
+                                doc,
+                                &menu,
+                                dims,
+                                dpi,
+                                &mut time,
+                                vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)],
+                            );
+                            let _ = settle(doc, &mut time);
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(dux1b_trace_counts(&trace), before, "gallery open/Escape zero canvas events");
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let (launch, _) = dux1b_named_node(&tree, "Size").unwrap_or_else(|| panic!("Size"));
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(launch, Action::Click)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let (a4, _) = dux1b_named_node(&tree, "A4").unwrap_or_else(|| panic!("A4"));
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(a4, Action::Focus)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Tab, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Tab, false, egui::Modifiers::NONE)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let (a5, _) = dux1b_named_node(&tree, "A5").unwrap_or_else(|| panic!("A5"));
+        assert_eq!(tree.focus, a5, "real Tab advances to A5");
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Space, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Space, false, egui::Modifiers::NONE)]);
+        assert_eq!(doc.page_size, Some(PageSize::A5));
+        let after = dux1b_trace_counts(&trace);
+        assert_eq!(after[1] - before[1], 2, "only pre-existing selection-collapse raw key pair");
+        assert_eq!(after[2..4], before[2..4], "no raw text/mouse leak");
+        assert_eq!(fs::read(source).unwrap_or_default(), source_bytes());
     }
 
     #[test]
