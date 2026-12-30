@@ -89,3 +89,5 @@ A = UI trên chức năng có thật; B = backend/contract trước UI; R = cầ
 - A3 actual text selection and mini/context toolbar: [pinned-core input and native audit](SELECTION-MINI-A3-AUDIT.md). Sửa logical mouse→LOK button flags và tiled init (giữ allowlist); selection thật từ callback geometry; mini toolbar chỉ pointer-origin, Find/keyboard không tự bật; context action và Escape ownership thật. Tiếp A3 views/ruler/print preview có backend.
 
 - A3 rulers: [actual twip and native ruler scale audit](RULER-SCALE-A3-AUDIT.md). Chia vạch inch thật, số xoay dọc, zoom/cuộn giữ gốc, vạch chỉ đọc, không giả lề/page geometry (pinned callback pageWidth=0); tiếp Print/PDF hoặc supported view chrome.
+
+- A3 Print/PDF: [actual local PDF file workflow](PRINT-PDF-A3-AUDIT.md). Nút khung lớn, trạng thái current/stale/missing, size/time thật, Copy path chính xác, permanent Export và quản lý file tạm có kiểm tra identity. Không giả page preview, printer, page count hoặc settings; dành B2 khi có renderer/native print API.

@@ -1295,6 +1295,18 @@ fn apply_capture_state(document: &mut DocumentWindow, state: &str) {
         "info" => document.open_backstage(BackstagePage::Info),
         "save-as" => document.open_backstage(BackstagePage::SaveAs),
         "export-pdf" => document.open_backstage(BackstagePage::ExportPdf),
+        "print" | "print-ready" | "print-regenerated" => {
+            document.open_backstage(BackstagePage::Print);
+            if state != "print" {
+                if let Err(error) = document.generate_print_preview() {
+                    document.handle_error(error);
+                } else if state == "print-regenerated"
+                    && let Err(error) = document.generate_print_preview()
+                {
+                    document.handle_error(error);
+                }
+            }
+        }
         "options" => document.open_options_dialog(),
         "find" => document.open_find(false),
         "navigation-styles" => {
@@ -5095,28 +5107,7 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
                 render_backstage_path(document, page, ui);
             }
             BackstagePage::Print => {
-                ui.label(
-                    RichText::new(i18n::t(
-                        "Print preview generates a PDF in the per-user state area. The system printer dialog is not wired in this prototype; print that PDF from your OS.",
-                    ))
-                    .color(tokens.text_secondary),
-                );
-                ui.add_space(theme::spacing::MD);
-                if icon_text_button(ui, i18n::t("Generate PDF preview"), UiIcon::PrintPreview, Variant::PRIMARY) {
-                    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_nanos());
-                    let preview = document.state_area_root().join(format!("print-preview-{}-{nanos}.pdf", document.session_id));
-                    if let Err(error) = document.generate_print_preview(&preview) {
-                        document.handle_error(error);
-                    }
-                }
-                if icon_text_button(ui, i18n::t("Export PDF…"), UiIcon::ExportPdf, Variant::GHOST) {
-                    document.open_backstage(BackstagePage::ExportPdf);
-                }
-                if let Some(preview) = &document.print_preview {
-                    ui.add_space(theme::spacing::SM);
-                    let path = preview.to_string_lossy();
-                    ui.label(i18n::tf("PDF preview: {path}", &[("path", &path)]));
-                }
+                render_backstage_print(document, ui, tokens, overlay_at_entry);
             }
             BackstagePage::Options => {
                 let mut ruler_callback = |value: bool| ruler_change = Some(value);
@@ -5479,6 +5470,209 @@ fn backstage_info_statistics(document: &DocumentWindow) -> [(&'static str, Strin
         ("Saved file size", size),
         ("Last modified on disk", modified),
     ]
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PrintPageAction {
+    Generate,
+    Export,
+    Copy,
+}
+
+/// Word Print's large framed command role, labeled as the actual local PDF
+/// operation rather than implying a printer dispatch that does not exist.
+fn print_generate_button(ui: &mut Ui, tokens: theme::Tokens, label: &str) -> egui::Response {
+    let width = ui.available_width().clamp(84.0, 148.0);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 82.0), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), label));
+    let fill = if !response.enabled() {
+        tokens.frame
+    } else if response.is_pointer_button_down_on() {
+        tokens.pressed
+    } else if response.hovered() {
+        tokens.hover
+    } else {
+        tokens.raised
+    };
+    let edge = if response.has_focus() { tokens.focus_ring } else { tokens.border };
+    ui.painter().rect(rect.shrink(0.5), 3.0, fill, egui::Stroke::new(if response.has_focus() { 2.0 } else { 1.0 }, edge), egui::StrokeKind::Inside);
+    let icon_rect = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + 23.0), egui::Vec2::splat(32.0));
+    let color = if response.enabled() { tokens.text_primary } else { tokens.text_secondary };
+    // Scale the audited Fluent preview glyph, not every small secondary action.
+    // A standalone Icon uses the compact Md control slot, not this large command role.
+    let env = pho_ui::runtime::env::Env::of(ui);
+    let spec = icons::spec(UiIcon::PrintPreview).color(pho_ui::style::StyleColor(color));
+    pho_ui::primitives::paint_icon(&ui.painter_at(icon_rect), &env.tokens, env.direction, icon_rect, &spec);
+    let galley = ui.painter().layout(label.to_owned(), egui::FontId::proportional(theme::font::LABEL), color, (width - 12.0).max(1.0));
+    let position = egui::pos2(rect.center().x - galley.size().x / 2.0, rect.top() + 44.0);
+    ui.painter_at(rect.shrink(3.0)).galley(position, galley, color);
+    if response.gained_focus() {
+        response.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
+    }
+    response
+}
+
+fn render_backstage_print(document: &mut DocumentWindow, ui: &mut Ui, tokens: theme::Tokens, overlay_at_entry: bool) {
+    let enabled = !overlay_at_entry && !document_modal_open(document) && !document.core_crashed;
+    let mut actions = Vec::new();
+    let mut copy_action = false;
+    let generate_label = if document.print_preview.is_some() { i18n::t("Regenerate PDF preview") } else { i18n::t("Generate PDF preview") };
+    let mut controls = |ui: &mut Ui| {
+        ui.heading(i18n::t("Local PDF workflow"));
+        ui.add_space(theme::spacing::SM);
+        let generate = ui.add_enabled_ui(enabled, |ui| print_generate_button(ui, tokens, generate_label)).inner;
+        if enabled && generate.clicked() {
+            actions.push(PrintPageAction::Generate);
+        }
+        ui.add_space(theme::spacing::SM);
+        ui.add(
+            egui::Label::new(
+                RichText::new(i18n::t("Generate a temporary PDF from the current document, then open it with your OS PDF viewer to print."))
+                    .color(tokens.text_secondary),
+            )
+            .wrap(),
+        );
+        ui.add_space(theme::spacing::MD);
+        let export = ui.add_enabled_ui(enabled, |ui| office::dialog_icon_action_button(ui, tokens, i18n::t("Export PDF…"), UiIcon::ExportPdf)).inner;
+        if enabled && export.clicked() {
+            actions.push(PrintPageAction::Export);
+        }
+        ui.add_space(theme::spacing::XS);
+        ui.add(egui::Label::new(RichText::new(i18n::t("Choose a permanent PDF destination with Export PDF.")).color(tokens.text_secondary)).wrap());
+    };
+    let available = ui.available_width();
+    let mut layout_file = |ui: &mut Ui| {
+        egui::Frame::new()
+            .fill(tokens.raised)
+            .stroke(egui::Stroke::new(1.0, tokens.border))
+            .corner_radius(3.0)
+            .inner_margin(egui::Margin::same(12))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let _ = Icon::new(icons::spec(UiIcon::ExportPdf)).size(ControlSize::Md).show(ui);
+                    ui.heading(i18n::t("PDF preview file"));
+                });
+                ui.add_space(theme::spacing::SM);
+                let preview = document.print_preview.as_ref();
+                let bytes = preview.and_then(|file| file.current_bytes());
+                let current = preview.is_some_and(|file| !file.stale) && bytes.is_some();
+                let exact = preview.and_then(|file| file.path.to_str());
+                if let Some(file) = preview {
+                    if let Some(bytes) = bytes {
+                        let status = if file.stale {
+                            i18n::t("Preview is out of date. Regenerate to include current edits.")
+                        } else {
+                            i18n::t("Preview file available")
+                        };
+                        ui.add(
+                            egui::Label::new(RichText::new(status).strong().color(if file.stale {
+                                tokens.text_secondary
+                            } else {
+                                tokens.text_primary
+                            }))
+                            .wrap(),
+                        );
+                        ui.add_space(theme::spacing::XS);
+                        let full = file.path.to_string_lossy();
+                        ui.add(egui::Label::new(RichText::new(full.as_ref()).color(tokens.text_secondary)).truncate()).on_hover_text(full.as_ref());
+                        ui.add_space(theme::spacing::SM);
+                        ui.label(i18n::tf("PDF file size: {size}", &[("size", &format!("{bytes} bytes"))]));
+                        let age = relative_time_label(std::time::SystemTime::now(), file.generated_at);
+                        ui.label(i18n::tf("Generated: {age}", &[("age", &age)]));
+                    } else {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(i18n::t("The generated PDF is missing or has changed. Generate a new preview."))
+                                    .strong()
+                                    .color(tokens.text_secondary),
+                            )
+                            .wrap(),
+                        );
+                    }
+                } else {
+                    ui.add(egui::Label::new(RichText::new(i18n::t("No PDF preview generated yet.")).color(tokens.text_secondary)).wrap());
+                }
+                ui.add_space(theme::spacing::SM);
+                let copy_enabled = enabled && current && exact.is_some();
+                let copy = ui
+                    .add_enabled_ui(copy_enabled, |ui| office::dialog_icon_action_button(ui, tokens, i18n::t("Copy PDF preview path"), UiIcon::Copy))
+                    .inner;
+                if copy_enabled && copy.clicked() {
+                    copy_action = true;
+                } else if !current {
+                    let _ = office::disabled_tip(copy, i18n::t("Generate a current PDF preview before copying its path."));
+                } else if exact.is_none() {
+                    let _ = office::disabled_tip(copy, i18n::t("This local path cannot be copied as text."));
+                }
+                ui.add_space(theme::spacing::SM);
+                ui.separator();
+                ui.add_space(theme::spacing::XS);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(i18n::t("Temporary file; removed when regenerated or when this document closes if still unchanged."))
+                            .size(theme::font::CAPTION)
+                            .color(tokens.text_secondary),
+                    )
+                    .wrap(),
+                );
+                ui.add_space(theme::spacing::XS);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(i18n::t("In-app page preview and printer settings are unavailable. Use your OS PDF viewer."))
+                            .color(tokens.text_secondary),
+                    )
+                    .wrap(),
+                );
+            });
+    };
+    // Wide File view has a real action lane and distinct PDF-file details; the
+    // same genuine controls stack for compact windows, not fake page imagery.
+    // Collect action receipts independently of render order/overlay state.
+    if available >= 688.0 {
+        let gap = theme::spacing::XL;
+        let left = 278.0;
+        let right = (available - left - gap).min(760.0);
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.allocate_ui_with_layout(egui::vec2(left, 0.0), Layout::top_down(Align::Min), |ui| {
+                ui.set_width(left);
+                controls(ui);
+            });
+            ui.allocate_ui_with_layout(egui::vec2(right, 0.0), Layout::top_down(Align::Min), |ui| {
+                ui.set_width(right);
+                layout_file(ui);
+            });
+        });
+    } else {
+        controls(ui);
+        ui.add_space(theme::spacing::MD);
+        layout_file(ui);
+    }
+    if copy_action {
+        actions.push(PrintPageAction::Copy);
+    }
+    if !enabled || document_modal_open(document) || actions.len() != 1 {
+        return;
+    }
+    match actions[0] {
+        PrintPageAction::Generate => {
+            if let Err(error) = document.generate_print_preview() {
+                document.handle_error(error);
+            }
+        }
+        PrintPageAction::Export => document.open_backstage(BackstagePage::ExportPdf),
+        PrintPageAction::Copy => {
+            if let Some(file) = document.print_preview.as_ref()
+                && !file.stale
+                && file.current_bytes().is_some()
+                && let Some(path) = file.path.to_str()
+            {
+                ui.ctx().copy_text(path.to_owned());
+                document.status = Some(i18n::t("PDF preview path copied").to_owned());
+            }
+        }
+    }
+    ui.ctx().request_repaint();
 }
 
 fn render_backstage_info_properties(document: &DocumentWindow, ui: &mut Ui, tokens: theme::Tokens) {
@@ -11794,8 +11988,8 @@ mod tests {
             assert_eq!(document.state_area_root(), expected.as_path());
             seed
         };
-        let preview = workspace.windows.get(id).unwrap_or_else(|| panic!("window")).state_area_root().join("print-preview-relative.pdf");
-        document_check_preview(&mut workspace, id, &preview);
+        let preview = document_check_preview(&mut workspace, id);
+        assert!(preview.starts_with(&expected));
         assert!(preview.is_absolute());
         drop(workspace);
         assert!(!preview.exists());
@@ -11803,10 +11997,11 @@ mod tests {
         let _ = fs::remove_dir_all(&expected);
     }
 
-    fn document_check_preview(workspace: &mut Workspace, id: WindowId, preview: &Path) {
+    fn document_check_preview(workspace: &mut Workspace, id: WindowId) -> PathBuf {
         let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
-        document.generate_print_preview(preview).unwrap_or_else(|error| panic!("preview: {error}"));
+        let preview = document.generate_print_preview().unwrap_or_else(|error| panic!("preview: {error}"));
         assert!(preview.is_file());
+        preview
     }
 
     #[test]
@@ -11880,9 +12075,8 @@ mod tests {
         document.toggle_styles_pane();
         assert!(!document.styles_open);
 
-        let preview = dir.path().join("print-preview.pdf");
-        document.generate_print_preview(&preview).unwrap_or_else(|error| panic!("preview: {error}"));
-        assert_eq!(document.print_preview.as_deref(), Some(preview.as_path()));
+        let preview = document.generate_print_preview().unwrap_or_else(|error| panic!("preview: {error}"));
+        assert_eq!(document.print_preview.as_ref().map(|file| file.path.as_path()), Some(preview.as_path()));
         assert!(fs::read(&preview).unwrap_or_default().starts_with(b"%PDF-"));
         drop(workspace);
         assert!(!preview.exists(), "owned preview PDF is cleaned on close");
@@ -14747,6 +14941,172 @@ mod tests {
         assert!(matches.next().is_none());
         assert!(node.description().is_some_and(|description| description.contains(name)));
         (id, rect, node.is_disabled())
+    }
+
+    #[test]
+    fn print_preview_actual_generate_copy_stale_regenerate_and_owned_cleanup() {
+        let dir = TestDir::new("print-preview-actual");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let state = config.state_root.clone();
+        let bridge = dir.path().join("fake_bridge.py");
+        let script = fs::read_to_string(&bridge).unwrap_or_else(|e| panic!("fixture: {e}"));
+        let valid = r#"b"%PDF-1.4\nfake\n""#;
+        assert_eq!(script.matches(valid).count(), 1);
+        let script = script.replace("fail_insert_graphic = False", "fail_insert_graphic = False\nfail_pdf = False")
+            .replace(valid, &format!("(b'bad preview' if fail_pdf else {valid})"))
+            .replace("        if command == \".uno:TestFailInsertGraphic\":", "        if command == '.uno:TestBadPdf':\n            fail_pdf=True\n        if command == '.uno:TestGoodPdf':\n            fail_pdf=False\n        if command == \".uno:TestFailInsertGraphic\":");
+        fs::write(&bridge, script).unwrap_or_else(|e| panic!("fixture: {e}"));
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("print.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+        doc.open_backstage(BackstagePage::Print);
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        let width = 640.;
+        let before = dux1b_trace_counts(&trace);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let generate_id = dux1b_named_node(&tree, "Generate PDF preview").unwrap_or_else(|| panic!("generate")).0;
+        let export = dux1b_named_node(&tree, "Export PDF…").unwrap_or_else(|| panic!("export")).0;
+        let copy = dux1b_named_node(&tree, "Copy PDF preview path").unwrap_or_else(|| panic!("copy")).0;
+        assert!(tree.nodes.iter().any(|(id, n)| *id == copy && n.is_disabled()));
+        let out = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(copy, egui::accesskit::Action::Click)]);
+        assert!(!out.platform_output.commands.iter().any(|command| matches!(command, egui::OutputCommand::CopyText(_))));
+        assert!(doc.print_preview.is_none());
+        // Competing distinct actual UI actions must not export or switch page.
+        let _ = dux1b_frame(
+            &ctx,
+            doc,
+            &menu,
+            width,
+            &mut time,
+            vec![dux1a_at(generate_id, egui::accesskit::Action::Click), dux1a_at(export, egui::accesskit::Action::Click)],
+        );
+        assert!(doc.print_preview.is_none() && doc.backstage == Some(BackstagePage::Print));
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let generate_id = dux1b_named_node(&tree, "Generate PDF preview").unwrap_or_else(|| panic!("generate")).0;
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(generate_id, egui::accesskit::Action::Focus)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
+        let first = doc.print_preview.as_ref().unwrap_or_else(|| panic!("actual keyboard generate"));
+        let first_path = first.path.clone();
+        assert_eq!(first_path.parent(), Some(state.as_path()));
+        assert!(first_path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("print-preview-")));
+        assert_eq!(first.current_bytes(), Some(b"%PDF-1.4\nfake\n".len() as u64));
+        assert!(!first.stale && !doc.is_dirty());
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let copy = dux1b_named_node(&tree, "Copy PDF preview path").unwrap_or_else(|| panic!("ready copy")).0;
+        let out = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(copy, egui::accesskit::Action::Click)]);
+        let copied = out
+            .platform_output
+            .commands
+            .iter()
+            .filter_map(|command| if let egui::OutputCommand::CopyText(text) = command { Some(text.as_str()) } else { None })
+            .collect::<Vec<_>>();
+        assert_eq!(copied, [first_path.to_str().unwrap_or_default()]);
+        assert_eq!(dux1b_trace_counts(&trace), before, "Print UI must not send raw editor input");
+        // An actual edit and later Save must not make the old PDF current.
+        doc.insert_text("changed").unwrap_or_else(|e| panic!("edit: {e}"));
+        assert!(doc.print_preview.as_ref().is_some_and(|preview| preview.stale));
+        doc.save().unwrap_or_else(|e| panic!("save: {e}"));
+        assert!(doc.print_preview.as_ref().is_some_and(|preview| preview.stale));
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let copy = dux1b_named_node(&tree, "Copy PDF preview path").unwrap_or_else(|| panic!("stale copy")).0;
+        assert!(tree.nodes.iter().any(|(id, node)| *id == copy && node.is_disabled()));
+        let out = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(copy, egui::accesskit::Action::Click)]);
+        assert!(!out.platform_output.commands.iter().any(|command| matches!(command, egui::OutputCommand::CopyText(_))));
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let regen = dux1b_named_node(&tree, "Regenerate PDF preview").unwrap_or_else(|| panic!("regen")).0;
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(regen, egui::accesskit::Action::Click)]);
+        let second = doc.print_preview.as_ref().unwrap_or_else(|| panic!("new preview"));
+        let second_path = second.path.clone();
+        assert_ne!(second_path, first_path);
+        assert!(!first_path.exists());
+        assert!(!second.stale && second.current_bytes().is_some());
+        // Failed regeneration leaves the last good file intact and shows real Notice.
+        doc.send_command(".uno:TestBadPdf", None).unwrap_or_else(|e| panic!("bad fixture: {e}"));
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let regen = dux1b_named_node(&tree, "Regenerate PDF preview").unwrap_or_else(|| panic!("regen")).0;
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(regen, egui::accesskit::Action::Click)]);
+        assert!(doc.dialog.is_some());
+        assert_eq!(doc.print_preview.as_ref().map(|file| file.path.as_path()), Some(second_path.as_path()));
+        assert!(second_path.is_file());
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(regen, egui::accesskit::Action::Click)]);
+        assert_eq!(doc.print_preview.as_ref().map(|file| file.path.as_path()), Some(second_path.as_path()));
+        doc.dialog = None;
+        doc.send_command(".uno:TestGoodPdf", None).unwrap_or_else(|e| panic!("restore fixture: {e}"));
+        // An externally altered name must not be copied or deleted as ours.
+        fs::write(&second_path, b"%PDF-external replacement").unwrap_or_else(|e| panic!("external: {e}"));
+        assert!(doc.print_preview.as_ref().is_some_and(|preview| preview.current_bytes().is_none()));
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let copy = dux1b_named_node(&tree, "Copy PDF preview path").unwrap_or_else(|| panic!("changed copy")).0;
+        assert!(tree.nodes.iter().any(|(id, node)| *id == copy && node.is_disabled()));
+        let regen = dux1b_named_node(&tree, "Regenerate PDF preview").unwrap_or_else(|| panic!("regen")).0;
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(regen, egui::accesskit::Action::Click)]);
+        assert_eq!(fs::read(&second_path).unwrap_or_else(|e| panic!("external: {e}")), b"%PDF-external replacement");
+        let third_path = doc.print_preview.as_ref().unwrap_or_else(|| panic!("third preview")).path.clone();
+        assert!(third_path.is_file());
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let export = dux1b_named_node(&tree, "Export PDF…").unwrap_or_else(|| panic!("export")).0;
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(export, egui::accesskit::Action::Click)]);
+        assert_eq!(doc.backstage, Some(BackstagePage::ExportPdf));
+        // Normal owned close removes only its own current unchanged file.
+        drop(ws);
+        assert!(!third_path.exists());
+        assert!(second_path.exists());
+        assert_eq!(fs::read(&source).unwrap_or_else(|e| panic!("source: {e}")), source_bytes());
+    }
+
+    #[test]
+    fn print_preview_actual_responsive_geometry_and_focus() {
+        let dir = TestDir::new("print-preview-geometry");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("print.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+        doc.open_backstage(BackstagePage::Print);
+        let preview = doc.generate_print_preview().unwrap_or_else(|e| panic!("preview: {e}"));
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for theme_name in ["white", "black"] {
+                for scale in [1., 1.25] {
+                    let ctx = dux1a_context();
+                    theme::apply_preference(&ctx, Some(theme_name), true);
+                    ctx.set_pixels_per_point(scale);
+                    let mut time = 0.;
+                    for width in [1920., 1100., 900., 640.] {
+                        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                        let (generate_id, generate) =
+                            dux1b_named_node(&tree, "Regenerate PDF preview").unwrap_or_else(|| panic!("generate_id {lang}/{width}"));
+                        let (_, export) = dux1b_named_node(&tree, "Export PDF…").unwrap_or_else(|| panic!("export"));
+                        let (copy, copy_bounds) = dux1b_named_node(&tree, "Copy PDF preview path").unwrap_or_else(|| panic!("copy"));
+                        for rect in [generate, export, copy_bounds] {
+                            assert!(rect.left() > 160. && rect.right() < width, "actual hit outside File body {lang}/{width}: {rect:?}");
+                        }
+                        assert!(
+                            (generate.height() - 82.).abs() < 1.
+                                && !generate.intersects(export)
+                                && !generate.intersects(copy_bounds)
+                                && !export.intersects(copy_bounds)
+                        );
+                        assert!(tree.nodes.iter().any(|(id, node)| *id == generate_id && !node.is_disabled()));
+                        if width == 640. {
+                            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(copy, egui::accesskit::Action::Focus)]);
+                            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                            let (_, rect) = dux1b_named_node(&tree, "Copy PDF preview path").unwrap_or_else(|| panic!("copy focus"));
+                            assert_eq!(tree.focus, copy);
+                            assert!(rect.top() >= 40. && rect.bottom() <= 480., "focused compact copy clipped {lang}/{theme_name}/{scale}: {rect:?}");
+                        }
+                    }
+                }
+            }
+        }
+        let _ = i18n::set_language("en");
+        assert!(preview.is_file());
+        assert_eq!(fs::read(&source).unwrap_or_else(|e| panic!("source: {e}")), source_bytes());
     }
 
     #[test]

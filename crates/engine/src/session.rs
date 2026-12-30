@@ -689,6 +689,9 @@ impl Session {
         if format == "txt" && std::str::from_utf8(bytes).is_err() {
             return Err(EngineError::InvalidDocument("TXT export is not valid UTF-8".into()));
         }
+        if format == "pdf" && !bytes.starts_with(b"%PDF-") {
+            return Err(EngineError::InvalidDocument("PDF export has no valid header".into()));
+        }
         Ok(())
     }
 
@@ -772,6 +775,7 @@ impl Session {
         }
         self.check_overwrite(&destination, confirmed)?;
         let bytes = self.bridge_export("pdf")?;
+        Self::validate_export_bytes("pdf", &bytes)?;
         self.write_destination(&destination, &bytes, confirmed.map(|c| &c.baseline))?;
         Ok(destination)
     }

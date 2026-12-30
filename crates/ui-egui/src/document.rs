@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use egui::{Color32, ColorImage, TextureHandle, TextureId, TextureOptions};
 use pho_docs_engine::{BridgeReply, Command, CommandResult, EngineConfig, EngineError, Overwrite, Session, TileData};
@@ -682,6 +682,66 @@ impl MiniSelectionOrigin {
     }
 }
 
+/// Identity of the exact regular PDF file published by the checked export.
+/// A missing, replaced, or externally modified file is not our owned preview.
+#[derive(Debug, PartialEq, Eq)]
+struct PrintPreviewIdentity {
+    bytes: u64,
+    modified: Option<SystemTime>,
+    created: Option<SystemTime>,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+    #[cfg(unix)]
+    ctime: (i64, i64),
+}
+
+impl PrintPreviewIdentity {
+    fn read(path: &Path) -> Option<Self> {
+        let metadata = std::fs::symlink_metadata(path).ok()?;
+        if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() < 5 {
+            return None;
+        }
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        Some(Self {
+            bytes: metadata.len(),
+            modified: metadata.modified().ok(),
+            created: metadata.created().ok(),
+            #[cfg(unix)]
+            dev: metadata.dev(),
+            #[cfg(unix)]
+            ino: metadata.ino(),
+            #[cfg(unix)]
+            ctime: (metadata.ctime(), metadata.ctime_nsec()),
+        })
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct PrintPreviewFile {
+    pub(crate) path: PathBuf,
+    pub(crate) generated_at: SystemTime,
+    pub(crate) stale: bool,
+    identity: PrintPreviewIdentity,
+}
+
+impl PrintPreviewFile {
+    /// Real current file size only if the originally published regular file
+    /// is still present and has not been externally replaced or altered.
+    pub(crate) fn current_bytes(&self) -> Option<u64> {
+        let identity = PrintPreviewIdentity::read(&self.path)?;
+        (identity == self.identity).then_some(identity.bytes)
+    }
+
+    fn cleanup(self) {
+        if self.current_bytes().is_some() {
+            let _ = std::fs::remove_file(self.path);
+        }
+    }
+}
+
 /// A document window owns one engine session (one core process, A4) and its tile grid.
 pub(crate) struct DocumentWindow {
     pub(crate) session_id: String,
@@ -734,7 +794,7 @@ pub(crate) struct DocumentWindow {
     pub(crate) nav_lines_truncated: bool,
     pub(crate) nav_chars_truncated: bool,
     pub(crate) draft_truncated: bool,
-    pub(crate) print_preview: Option<PathBuf>,
+    pub(crate) print_preview: Option<PrintPreviewFile>,
     pub(crate) untitled_seed: Option<PathBuf>,
     pub(crate) prefs: Arc<Mutex<UiPreferences>>,
     pub(crate) file_root: Option<PathBuf>,
@@ -1088,6 +1148,7 @@ impl DocumentWindow {
     }
 
     pub(crate) fn mark_edited(&mut self) {
+        self.invalidate_print_preview();
         self.mini_selection.clear();
         if self.text_fallback {
             self.leave_text_fallback();
@@ -1213,6 +1274,7 @@ impl DocumentWindow {
         if !self.session.restore_draft()? {
             return Err(EngineError::InvalidDocument("no recovery draft is available".into()));
         }
+        self.invalidate_print_preview();
         self.has_text_selection = false;
         self.selection_rectangles.clear();
         self.mini_selection.clear();
@@ -1784,6 +1846,7 @@ impl DocumentWindow {
 
     pub(crate) fn save_as(&mut self, path: &Path, confirmed: Option<&Overwrite>) -> Result<PathBuf, EngineError> {
         let saved = self.session.save_as_checked(path, confirmed)?;
+        self.invalidate_print_preview();
         self.path = saved.clone();
         self.name = saved.file_name().and_then(|name| name.to_str()).unwrap_or("Untitled").to_owned();
         if self.untitled_seed.as_deref() != Some(saved.as_path())
@@ -1895,6 +1958,7 @@ impl DocumentWindow {
                 Notice { title: i18n::t("Source file changed").to_owned(), body: body.to_owned() }
             }
             EngineError::Core(_) | EngineError::Protocol(_) | EngineError::InvalidReply(_) => {
+                self.invalidate_print_preview();
                 self.has_text_selection = false;
                 self.selection_rectangles.clear();
                 self.mini_selection.clear();
@@ -1974,7 +2038,7 @@ impl DocumentWindow {
             let _ = std::fs::remove_file(seed);
         }
         if let Some(preview) = self.print_preview.take() {
-            let _ = std::fs::remove_file(preview);
+            preview.cleanup();
         }
     }
 
@@ -2020,12 +2084,26 @@ impl DocumentWindow {
         self.send_command(".uno:InsertPagebreak", None)
     }
 
-    /// Exports a real PDF print preview into the per-user state area; OS printer dispatch is not
-    /// wired in this prototype.
-    pub(crate) fn generate_print_preview(&mut self, path: &Path) -> Result<PathBuf, EngineError> {
-        let exported = self.export_pdf(path, None)?;
-        if let Some(previous) = self.print_preview.replace(exported.clone()) {
-            let _ = std::fs::remove_file(previous);
+    fn invalidate_print_preview(&mut self) {
+        if let Some(preview) = &mut self.print_preview {
+            preview.stale = true;
+        }
+    }
+
+    /// Generate a new, app-owned temporary PDF at a unique managed state path.
+    /// Never accept an arbitrary caller path as a preview/cleanup destination.
+    /// The existing engine checked-export path is no-clobber and validates PDF
+    /// bytes before publication. Keep any old preview unchanged on failure.
+    pub(crate) fn generate_print_preview(&mut self) -> Result<PathBuf, EngineError> {
+        let now = SystemTime::now();
+        let nanos = now.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |time| time.as_nanos());
+        let path = self.state_area_root().join(format!("print-preview-{}-{nanos}.pdf", self.session_id));
+        let exported = self.export_pdf(&path, None)?;
+        let identity =
+            PrintPreviewIdentity::read(&exported).ok_or_else(|| EngineError::UnsafePath("generated PDF preview is not a regular file".into()))?;
+        let file = PrintPreviewFile { path: exported.clone(), generated_at: SystemTime::now(), stale: false, identity };
+        if let Some(previous) = self.print_preview.replace(file) {
+            previous.cleanup();
         }
         self.status = Some(i18n::t("Print preview PDF generated").to_owned());
         Ok(exported)

@@ -59,6 +59,27 @@ fn source_bytes() -> &'static [u8] {
 }
 
 #[test]
+fn invalid_pdf_export_never_publishes_or_replaces_a_destination() {
+    let dir = TestDir::new("bad-pdf-export");
+    let config = dir.config();
+    let bridge = dir.path().join("fake_bridge.py");
+    let script = fs::read_to_string(&bridge).unwrap_or_else(|e| panic!("fixture: {e}"));
+    let valid = r#"b"%PDF-1.4\nfake\n""#;
+    assert_eq!(script.matches(valid).count(), 1);
+    fs::write(&bridge, script.replace(valid, r#"b"invalid exported bytes""#)).unwrap_or_else(|e| panic!("fixture: {e}"));
+    let source = dir.user_doc("source.odt", source_bytes());
+    let mut session = Session::open(config, "bad-pdf", &source).unwrap_or_else(|e| panic!("open: {e}"));
+    let fresh = dir.path().join("fresh.pdf");
+    assert!(matches!(session.export_pdf(&fresh), Err(EngineError::InvalidDocument(_))));
+    assert!(!fresh.exists());
+    let existing = dir.user_doc("existing.pdf", b"%PDF-existing");
+    let Err(EngineError::OverwriteRequired(overwrite)) = session.export_pdf(&existing) else { panic!("must first confirm") };
+    assert!(matches!(session.export_pdf_checked(&existing, Some(&overwrite)), Err(EngineError::InvalidDocument(_))));
+    assert_eq!(fs::read(&existing).unwrap_or_else(|e| panic!("existing: {e}")), b"%PDF-existing");
+    assert_eq!(fs::read(&source).unwrap_or_else(|e| panic!("source: {e}")), source_bytes());
+}
+
+#[test]
 fn open_save_save_as_export_pdf_and_tile_relay() {
     let dir = TestDir::new("lifecycle");
     let config = dir.config();
