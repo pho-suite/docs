@@ -638,3 +638,5 @@
 	Move down	Di chuyển xuống
 
 	Select text to copy or cut. Pictures and other non-text selections are not supported by the plain-text clipboard; the document was not changed.	Hãy chọn văn bản để sao chép hoặc cắt. Clipboard chỉ hỗ trợ văn bản thuần, không hỗ trợ ảnh hoặc vùng chọn phi văn bản; tài liệu chưa bị thay đổi.
+
+	Pictures and other non-text selections are not supported by the plain-text clipboard.	Clipboard văn bản thuần không hỗ trợ ảnh hoặc vùng chọn phi văn bản.

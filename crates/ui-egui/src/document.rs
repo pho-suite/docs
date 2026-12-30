@@ -455,8 +455,12 @@ pub(crate) fn replace_args(query: &str, replacement: &str, backward: bool, comma
     )
 }
 
-fn selection_payload_active(payload: &str) -> bool {
-    !payload.trim().is_empty()
+/// The documented graphic callback uses EMPTY when no object is selected.
+/// Any other nonempty payload is an object/uncertain selection, not evidence
+/// of a plaintext clipboard payload.
+fn graphic_selection_active(payload: &str) -> bool {
+    let payload = payload.trim();
+    !payload.is_empty() && !payload.eq_ignore_ascii_case("EMPTY")
 }
 
 /// LOK selection callbacks provide actual semicolon-separated rectangles in
@@ -822,6 +826,7 @@ pub(crate) struct DocumentWindow {
     pub(crate) paragraph_dialog: bool,
     pub(crate) word_count_dialog: bool,
     pub(crate) has_text_selection: bool,
+    pub(crate) has_graphic_selection: bool,
     pub(crate) selection_rectangles: Vec<[i32; 4]>,
     pub(crate) mini_selection: MiniSelectionOrigin,
     pub(crate) zoom_preset: Option<ZoomPreset>,
@@ -962,6 +967,7 @@ impl DocumentWindow {
             paragraph_dialog: false,
             word_count_dialog: false,
             has_text_selection: false,
+            has_graphic_selection: false,
             selection_rectangles: Vec::new(),
             mini_selection: MiniSelectionOrigin::default(),
             zoom_preset: None,
@@ -1092,9 +1098,13 @@ impl DocumentWindow {
                 self.caret_position = Some((x, y));
             }
             if kind == "LOK_CALLBACK_TEXT_SELECTION" {
-                let active = selection_payload_active(&payload);
+                // The observed LOK transition from a graphic to text emits
+                // GraphicSelection EMPTY before a fresh TextSelection.
+                // Do not store a late text receipt while an object is active:
+                // an EMPTY graphic receipt alone must not revive stale text.
+                let rectangles = if self.has_graphic_selection { Vec::new() } else { parse_selection_rectangles(&payload) };
+                let active = !rectangles.is_empty();
                 self.mini_selection.selection_changed(active);
-                let rectangles = parse_selection_rectangles(&payload);
                 if rectangles != self.selection_rectangles {
                     self.selection_rectangles = rectangles;
                     self.repaint_requested = true;
@@ -1102,6 +1112,19 @@ impl DocumentWindow {
                 if active != self.has_text_selection {
                     self.has_text_selection = active;
                     self.repaint_requested = true;
+                }
+            }
+            if kind == "LOK_CALLBACK_GRAPHIC_SELECTION" {
+                let active = graphic_selection_active(&payload);
+                if self.has_graphic_selection != active {
+                    self.has_graphic_selection = active;
+                    self.repaint_requested = true;
+                }
+                if active {
+                    // Object selection is not a plaintext selection. Do not
+                    // expose unsupported contextual commands or retain stale
+                    // text selection geometry when the object takes over.
+                    self.clear_text_selection();
                 }
             }
             if kind == "LOK_CALLBACK_DOCUMENT_SIZE_CHANGED" {
@@ -1242,10 +1265,20 @@ impl DocumentWindow {
         Ok((selection, truncated))
     }
 
+    fn clear_text_selection(&mut self) {
+        if self.has_text_selection || !self.selection_rectangles.is_empty() {
+            self.repaint_requested = true;
+        }
+        self.has_text_selection = false;
+        self.selection_rectangles.clear();
+        self.mini_selection.clear();
+    }
+
     /// Reads the visible selection for OS Copy/Cut, rejecting an oversized/truncated selection.
     pub(crate) fn selected_text(&mut self) -> Result<Option<String>, EngineError> {
         let (selection, truncated) = self.read_selection()?;
         if selection.is_empty() {
+            self.clear_text_selection();
             return Ok(None);
         }
         if truncated || selection.len() >= MAX_SELECTION_BYTES {
@@ -1279,9 +1312,8 @@ impl DocumentWindow {
             return Err(EngineError::InvalidDocument("no recovery draft is available".into()));
         }
         self.invalidate_print_preview();
-        self.has_text_selection = false;
-        self.selection_rectangles.clear();
-        self.mini_selection.clear();
+        self.clear_text_selection();
+        self.has_graphic_selection = false;
         self.recovery_dialog = false;
         self.recovery_draft_present = true;
         self.last_edit = None;
@@ -1980,9 +2012,8 @@ impl DocumentWindow {
             }
             EngineError::Core(_) | EngineError::Protocol(_) | EngineError::InvalidReply(_) => {
                 self.invalidate_print_preview();
-                self.has_text_selection = false;
-                self.selection_rectangles.clear();
-                self.mini_selection.clear();
+                self.clear_text_selection();
+                self.has_graphic_selection = false;
                 let allowed = self.session.record_core_crash();
                 if allowed {
                     match self.session.restart_core() {
@@ -2384,10 +2415,16 @@ mod tests {
     }
 
     #[test]
-    fn selection_payload_activity_is_trimmed_nonempty() {
-        assert!(!selection_payload_active(""));
-        assert!(!selection_payload_active("  \n "));
-        assert!(selection_payload_active("100, 200, 300, 40"));
+    fn clipboard_selection_payloads_reject_empty_or_malformed_geometry() {
+        assert!(parse_selection_rectangles("").is_empty());
+        assert!(parse_selection_rectangles("  \n ").is_empty());
+        assert!(parse_selection_rectangles("EMPTY").is_empty());
+        assert!(parse_selection_rectangles("malformed rectangle").is_empty());
+        assert!(!parse_selection_rectangles("100, 200, 300, 40").is_empty());
+        assert!(!graphic_selection_active(""));
+        assert!(!graphic_selection_active(" EMPTY "));
+        assert!(graphic_selection_active(r#"4604, 1418, 3599, 1799, 0, {"isWriterGraphic":true}"#));
+        assert!(graphic_selection_active("unknown object payload"));
     }
 
     #[test]

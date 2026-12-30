@@ -444,6 +444,8 @@ impl Workspace {
             core_crashed: false,
             untitled: false,
             has_recovery_draft: false,
+            has_text_selection: false,
+            has_graphic_selection: false,
             selection_context: crate::commands::SelectionContext::default(),
         };
         let language = i18n::language();
@@ -10961,9 +10963,7 @@ fn selection_format_tool(ui: &mut Ui, id: CommandId, enabled: bool, active: bool
 
 fn context_command_row(document: &DocumentWindow, ui: &mut Ui, id: CommandId) -> (egui::Id, Option<ToolbarAction>) {
     let state = CommandState::for_document(document);
-    let requires_selection = matches!(id, CommandId::Cut | CommandId::Copy);
-    let has_selection = document.has_text_selection;
-    let enabled = matches!(command_availability(id, state), Availability::Enabled) && (!requires_selection || has_selection);
+    let enabled = matches!(command_availability(id, state), Availability::Enabled);
     let label = i18n::t(command_spec(id).label);
     let tokens = theme::tokens(ui);
     let icon = icons::for_command_active(id, false);
@@ -10983,9 +10983,7 @@ fn context_command_row(document: &DocumentWindow, ui: &mut Ui, id: CommandId) ->
     });
     let leaf = shown.inner.id;
     let clicked = shown.inner.clicked();
-    let tooltip = if requires_selection && !has_selection {
-        i18n::t("No text is selected.").to_owned()
-    } else if id == CommandId::Paste && enabled {
+    let tooltip = if id == CommandId::Paste && enabled {
         format!("{} — {}", command_tooltip(id, state), i18n::t("Keep Text Only"))
     } else {
         command_tooltip(id, state)
@@ -11000,7 +10998,7 @@ fn mini_toolbar_input_id(document: &DocumentWindow) -> egui::Id {
 
 fn mini_toolbar_state(document: &DocumentWindow, canvas_rect: egui::Rect, visible_page: egui::Rect) -> Option<MiniToolbarState> {
     let (x, y) = document.mini_selection.anchor?;
-    if !document.has_text_selection || document.find_text_focused || !visible_page.is_positive() {
+    if !document.has_text_selection || document.has_graphic_selection || document.find_text_focused || !visible_page.is_positive() {
         return None;
     }
     let read_only = document.read_only_view;
@@ -13824,6 +13822,151 @@ mod tests {
         let scrolled = egui::Rect::from_min_size(egui::pos2(-90.0, 39.0), egui::vec2(1100.0, 720.0));
         let clipped = ruler_visible_rect(strip, scrolled, viewport);
         assert_eq!(clipped.x_range(), viewport.x_range(), "ruler is clipped to the actual content viewport");
+    }
+
+    #[test]
+    fn clipboard_actual_selection_callback_availability_ribbon_context_and_qat() {
+        let dir = TestDir::new("clipboard-selection-actual");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let bridge = dir.path().join("fake_bridge.py");
+        let script = fs::read_to_string(&bridge).unwrap_or_else(|e| panic!("{e}"));
+        let anchor = r#"        command = message.get("command")"#;
+        assert_eq!(script.matches(anchor).count(), 1);
+        let hook = format!(
+            r#"{anchor}
+        if command.startswith(".uno:TestClipboard"):
+            selected_text = ""
+            if command == ".uno:TestClipboardText":
+                selected_text = "fixture text"
+                send({{"type":"callback","kind":"LOK_CALLBACK_GRAPHIC_SELECTION","payload":"EMPTY"}}, kind=2)
+                send({{"type":"callback","kind":"LOK_CALLBACK_TEXT_SELECTION","payload":"1724, 1724, 1912, 331"}}, kind=2)
+            elif command == ".uno:TestClipboardGraphic":
+                send({{"type":"callback","kind":"LOK_CALLBACK_GRAPHIC_SELECTION","payload":'4604, 1418, 3599, 1799, 0, {{"isWriterGraphic":true}}'}}, kind=2)
+            elif command == ".uno:TestClipboardStaleText":
+                send({{"type":"callback","kind":"LOK_CALLBACK_TEXT_SELECTION","payload":"1724, 1724, 1912, 331"}}, kind=2)
+            elif command == ".uno:TestClipboardGraphicClearOnly":
+                send({{"type":"callback","kind":"LOK_CALLBACK_GRAPHIC_SELECTION","payload":"EMPTY"}}, kind=2)
+            elif command == ".uno:TestClipboardMalformed":
+                send({{"type":"callback","kind":"LOK_CALLBACK_GRAPHIC_SELECTION","payload":"EMPTY"}}, kind=2)
+                send({{"type":"callback","kind":"LOK_CALLBACK_TEXT_SELECTION","payload":"EMPTY"}}, kind=2)
+            elif command == ".uno:TestClipboardUnknown":
+                selected_text = "fixture text"
+            else:
+                send({{"type":"callback","kind":"LOK_CALLBACK_GRAPHIC_SELECTION","payload":"EMPTY"}}, kind=2)
+                send({{"type":"callback","kind":"LOK_CALLBACK_TEXT_SELECTION","payload":""}}, kind=2)
+            send({{"type":"accepted","operation":"command"}}, kind=1)
+            continue"#
+        );
+        fs::write(&bridge, script.replace(anchor, &hook)).unwrap_or_else(|e| panic!("{e}"));
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("selection.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+        doc.prefs.lock().unwrap_or_else(|e| e.into_inner()).qat = vec![CommandId::Save, CommandId::Cut, CommandId::Copy];
+        let action_count = |command| fs::read_to_string(&trace).unwrap_or_default().lines().filter(|line| *line == command).count();
+        for (lang, theme_name, scale) in [("en", "white", 1.), ("vi", "black", 1.25)] {
+            assert!(i18n::set_language(lang));
+            for width in [640., 1100., 1920.] {
+                let ctx = dux1a_context();
+                theme::apply_preference(&ctx, Some(theme_name), true);
+                ctx.set_pixels_per_point(scale);
+                ctx.data_mut(|d| d.insert_temp(egui::Id::unique("pho-docs-test-root-paste-observe"), true));
+                let mut time = 0.;
+                doc.active_tab = RibbonTab::Home;
+                for (command, enabled, graphic) in [
+                    (".uno:TestClipboardCaret", false, false),
+                    (".uno:TestClipboardText", true, false),
+                    (".uno:TestClipboardGraphic", false, true),
+                    (".uno:TestClipboardStaleText", false, true),
+                    (".uno:TestClipboardGraphicClearOnly", false, false),
+                    (".uno:TestClipboardText", true, false),
+                    (".uno:TestClipboardMalformed", false, false),
+                    (".uno:TestClipboardCaret", false, false),
+                ] {
+                    doc.send_command(command, None).unwrap_or_else(|e| panic!("{e}"));
+                    assert_eq!(doc.has_graphic_selection, graphic);
+                    if graphic || !enabled {
+                        assert!(!doc.has_text_selection, "stale/malformed text receipt cannot revive disabled visual state");
+                    }
+                    let state = CommandState::for_document(doc);
+                    for id in [CommandId::Cut, CommandId::Copy] {
+                        assert_eq!(matches!(command_availability(id, state), Availability::Enabled), enabled);
+                    }
+                    let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                    for name in ["Cut", "Copy"] {
+                        let nodes: Vec<_> = tree
+                            .nodes
+                            .iter()
+                            .filter(|(_, n)| n.role() == egui::accesskit::Role::Button && n.label() == Some(i18n::t(name)) && n.bounds().is_some())
+                            .collect();
+                        let ribbon = nodes
+                            .iter()
+                            .find(|(_, n)| n.bounds().is_some_and(|b| b.y0 >= f64::from(theme::size::TOP_BAR + theme::size::TAB_BAR - 2.)))
+                            .unwrap_or_else(|| panic!("actual ribbon {name} {lang}/{width}/{command}"));
+                        assert_eq!(ribbon.1.is_disabled(), !enabled, "ribbon {name} {command}");
+                        assert_eq!(ribbon.1.supports_action(egui::accesskit::Action::Click), enabled);
+                        if width == 1920. {
+                            let qat = nodes
+                                .iter()
+                                .find(|(_, n)| n.bounds().is_some_and(|b| b.y0 < f64::from(theme::size::TOP_BAR)))
+                                .unwrap_or_else(|| panic!("actual QAT {name}"));
+                            assert_eq!(qat.1.is_disabled(), !enabled, "QAT {name} {command}");
+                        }
+                        if !enabled {
+                            let before = action_count(if name == "Cut" { "command|.uno:Cut" } else { "command|.uno:Copy" });
+                            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(ribbon.0, egui::accesskit::Action::Click)]);
+                            assert_eq!(action_count(if name == "Cut" { "command|.uno:Cut" } else { "command|.uno:Copy" }), before);
+                        }
+                    }
+                    let canvas = ctx
+                        .data(|d| d.get_temp::<RootPasteTestCanvas>(root_paste_test_canvas_key(egui::ViewportId::ROOT)))
+                        .unwrap_or_else(|| panic!("actual canvas"));
+                    let pos = canvas.visible.center();
+                    let secondary = |pressed| egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Secondary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    };
+                    let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(pos), secondary(true)]);
+                    let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![secondary(false)]);
+                    let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                    let route = ctx.data(|d| d.get_temp::<WorkspacePaneRoute>(mini_toolbar_input_id(doc))).unwrap_or_default();
+                    for id in [CommandId::Cut, CommandId::Copy] {
+                        let node = route
+                            .leaves
+                            .iter()
+                            .find_map(|id0| {
+                                tree.nodes
+                                    .iter()
+                                    .find(|(nid, n)| *nid == id0.accesskit_id() && n.label() == Some(i18n::t(command_spec(id).label)))
+                                    .map(|(_, n)| n)
+                            })
+                            .unwrap_or_else(|| panic!("actual context {id:?} {width}"));
+                        assert_eq!(node.is_disabled(), !enabled);
+                    }
+                    let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)]);
+                    let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
+                    let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                }
+                // Unconfirmed visual receipt stays disabled, but the
+                // authoritative current state can still satisfy keyboard Copy.
+                doc.send_command(".uno:TestClipboardUnknown", None).unwrap_or_else(|e| panic!("{e}"));
+                assert!(!doc.has_text_selection && !doc.has_graphic_selection);
+                let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                let canvas_id =
+                    tree.nodes.iter().find(|(_, node)| node.label() == Some(i18n::t("Document canvas"))).unwrap_or_else(|| panic!("actual canvas")).0;
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(canvas_id, egui::accesskit::Action::Focus)]);
+                let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                let before = action_count("command|.uno:Copy");
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::Copy]);
+                assert_eq!(action_count("command|.uno:Copy"), before + 1, "keyboard uses actual current state even without visual receipt");
+                assert!(!doc.is_dirty());
+            }
+        }
+        assert!(i18n::set_language("en"));
+        assert_eq!(fs::read(source).unwrap_or_default(), source_bytes());
     }
 
     #[test]

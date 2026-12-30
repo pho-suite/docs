@@ -738,7 +738,13 @@ fn wide_paragraph_input_accesskit_off_actual_pointer_focus() {
     // In Word row order, five enabled top-row tools and the four alignment
     // tools now precede Line Spacing. Disabled Sort and Multilevel do not add
     // tab stops. The removed redundant dialog icon followed the combo.
-    let expected = (if office::has_integrated_frame(&ctx) { 64 } else { 38 }) - 3 + 9;
+    // Caret-only fixture has no actual text selection callback. Word-style
+    // disabled Cut/Copy contribute no keyboard focus stops.
+    assert!(!doc.has_text_selection && !doc.has_graphic_selection);
+    for command in [CommandId::Cut, CommandId::Copy] {
+        assert!(matches!(command_availability(command, CommandState::for_document(doc)), Availability::Disabled(_)));
+    }
+    let expected = (if office::has_integrated_frame(&ctx) { 64 } else { 38 }) - 3 + 9 - 2;
     println!("WIDE_PARAGRAPH_NO_AT real_Tab_steps={reached:?}, reference_word_row_order={expected}");
     assert_eq!(reached, Some(expected), "actual bounded traversal matches the nine real preceding Word-row controls");
     assert_eq!(actual.combo, surface.combo);
