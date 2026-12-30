@@ -452,9 +452,9 @@ pub(crate) fn command_availability(id: CommandId, state: CommandState) -> Availa
             CommandId::PageGaps => i18n::t(
                 "Page gaps and multi-page indicators are disabled: pinned LibreOfficeKit reports the current page and paper size but not a total page count or per-page layout geometry.",
             ),
-            CommandId::GoToPage => {
-                i18n::t("Go To Page is disabled: pinned LibreOfficeKit's GoToPage command had no non-interactive document effect (P4c1 probe).")
-            }
+            CommandId::GoToPage => i18n::t(
+                "Go To Page is disabled: pinned LibreOfficeKit's GoToPage command had no non-interactive document effect (P4c1 probe). Use Navigation > Pages for scroll-only viewing.",
+            ),
             CommandId::DrawInk => i18n::t("Draw tools are out of scope for this local-first prototype; no drawing backend is wired."),
             CommandId::DesignTheme => i18n::t("Designer themes and templates are not implemented in this local-first prototype."),
             CommandId::MailingsStart => i18n::t("Mail Merge is out of scope for v1: no external data sources or cloud merge are used."),

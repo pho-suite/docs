@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use egui::{Align, Layout, RichText, Ui};
 use pho_docs_engine::{EngineConfig, EngineError};
-use pho_docs_protocol::{KeyEventKind, MouseEventKind};
+use pho_docs_protocol::{KeyEventKind, MouseEventKind, PageRect};
 use pho_theme::ControlSize;
 use pho_ui::buttons::{Arrangement, Button, ControlPlace, IconButton, RibbonLook};
 use pho_ui::contract::{Bind, Pad, PopupKind, Props as _, Show as _, ShowContainer as _};
@@ -984,6 +984,7 @@ enum ToolbarAction {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FindAction {
+    ViewPage(usize, PageRect),
     Next,
     Previous,
     Replace,
@@ -4656,8 +4657,8 @@ fn show_document_with_root_paste(
             });
         pane_strips.push((pane.response.rect, pane.inner));
     }
-    let find_competing = find_action.is_some();
-    if let Some(action) = find_action {
+    let mut find_competing = find_action.is_some();
+    if let Some(action) = find_action.take() {
         apply_find_action(document, action);
         ui.ctx().request_repaint();
     }
@@ -4669,10 +4670,15 @@ fn show_document_with_root_paste(
             .frame(egui::Frame::new().fill(tokens.chrome).inner_margin(egui::Margin::symmetric(theme::spacing::SM as i8, theme::spacing::SM as i8)))
             .show(ui, |ui| {
                 let scope = ui.scope_id();
-                ui.add_enabled_ui(pane_enabled, |ui| render_navigation_pane(document, ui, &mut pane_leaves));
+                ui.add_enabled_ui(pane_enabled, |ui| render_navigation_pane(document, ui, &mut find_action, &mut pane_leaves));
                 scope
             });
         pane_strips.push((pane.response.rect, pane.inner));
+        if let Some(action) = find_action.take() {
+            find_competing = true;
+            apply_find_action(document, action);
+            ui.ctx().request_repaint();
+        }
     }
     if !compact_chrome && document.styles_open {
         // A preceding Find or Refresh action can open a real Notice in this
@@ -5209,19 +5215,7 @@ fn render_find_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Opt
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = if ui.available_width() >= 250.0 { theme::spacing::MD } else { theme::spacing::XS };
         for tab in FindPaneTab::ALL {
-            let selected = document.find_pane_tab == tab;
-            let color = if selected { tokens.accent_text } else { tokens.text_secondary };
-            let response = ui.add(egui::Button::new(RichText::new(tab.label()).size(theme::font::LABEL).color(color)).frame(false));
-            leaves.push(response.id);
-            response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, response.enabled(), selected, tab.label()));
-            let rect = response.rect;
-            if selected {
-                ui.painter().line_segment(
-                    [egui::pos2(rect.left() + 4.0, rect.bottom() - 1.0), egui::pos2(rect.right() - 4.0, rect.bottom() - 1.0)],
-                    egui::Stroke::new(2.0, tokens.accent),
-                );
-            }
-            if response.clicked() {
+            if navigation_pane_tab(ui, tokens, tab, document.find_pane_tab == tab, leaves) {
                 document.find_pane_tab = tab;
                 if tab == FindPaneTab::Headings && !document.nav_loaded {
                     if let Err(error) = document.refresh_navigation_outline() {
@@ -5274,14 +5268,7 @@ fn render_find_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Opt
                 }
             });
         }
-        FindPaneTab::Pages => {
-            ui.label(
-                RichText::new(i18n::t(
-                    "Page navigation is unavailable: pinned LibreOfficeKit reports the current page and paper size but not per-page layout geometry.",
-                ))
-                .color(tokens.text_secondary),
-            );
-        }
+        FindPaneTab::Pages => render_page_view_list(document, ui, action, leaves),
         FindPaneTab::Results => {
             if let Some(status) = &document.find_status {
                 ui.label(RichText::new(status).strong().size(theme::font::LABEL).color(tokens.text_primary));
@@ -5311,6 +5298,10 @@ fn render_find_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Opt
 
 fn apply_find_action(document: &mut DocumentWindow, action: FindAction) {
     let result = match action {
+        FindAction::ViewPage(index, rect) => {
+            document.request_view_page(index, rect);
+            return;
+        }
         FindAction::Next => document.find_next(false).map(|_| ()),
         FindAction::Previous => document.find_next(true).map(|_| ()),
         FindAction::Replace => document.replace_current().map(|_| ()),
@@ -7883,7 +7874,7 @@ fn show_replace_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<Doc
             let goto = office::dialog_tab(ui, tokens, i18n::t("Go To"), false, false);
             let _ = office::disabled_tip(
                 goto,
-                i18n::t("Go To is unavailable: pinned LibreOfficeKit's GoToPage command had no non-interactive document effect."),
+                i18n::t("Go To is unavailable: pinned LibreOfficeKit's GoToPage command had no non-interactive document effect. Use Navigation > Pages to scroll without moving the text cursor."),
             );
         });
         ui.separator();
@@ -10722,20 +10713,132 @@ fn workspace_pane_header<T: Copy>(
     .inner
 }
 
-fn render_navigation_pane(document: &mut DocumentWindow, ui: &mut Ui, leaves: &mut Vec<egui::Id>) {
+fn navigation_pane_tab(ui: &mut Ui, tokens: theme::Tokens, tab: FindPaneTab, selected: bool, leaves: &mut Vec<egui::Id>) -> bool {
+    let color = if selected { tokens.accent_text } else { tokens.text_secondary };
+    let response = ui.add(egui::Button::new(RichText::new(tab.label()).size(theme::font::LABEL).color(color)).frame(false));
+    leaves.push(response.id);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, response.enabled(), selected, tab.label()));
+    if selected {
+        let rect = response.rect;
+        ui.painter().line_segment(
+            [egui::pos2(rect.left() + 4.0, rect.bottom() - 1.0), egui::pos2(rect.right() - 4.0, rect.bottom() - 1.0)],
+            egui::Stroke::new(2.0, tokens.accent),
+        );
+    }
+    response.clicked()
+}
+
+fn render_page_view_list(document: &DocumentWindow, ui: &mut Ui, action: &mut Option<FindAction>, leaves: &mut Vec<egui::Id>) {
+    let tokens = theme::tokens(ui);
+    let Some(geometry) = &document.page_geometry else {
+        ui.label(RichText::new(i18n::t("Page geometry is unavailable; scroll the document manually.")).color(tokens.text_secondary));
+        return;
+    };
+    let count = geometry.pages.len().to_string();
+    ui.label(RichText::new(i18n::tf("Physical pages: {count}", &[("count", &count)])).strong().size(theme::font::LABEL).color(tokens.text_primary));
+    ui.label(
+        RichText::new(i18n::t("Select a page to scroll into view. The text cursor stays where it is."))
+            .size(theme::font::CAPTION)
+            .color(tokens.text_secondary),
+    );
+    ui.add_space(theme::spacing::XS);
+    egui::ScrollArea::vertical().id_salt("physical-page-list").auto_shrink([false, false]).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        for (index, page) in geometry.pages.iter().copied().enumerate() {
+            let in_view = document.viewport_visible_pages.binary_search(&index).is_ok();
+            let ordinal = (index + 1).to_string();
+            let label = i18n::tf("View page {page}", &[("page", &ordinal)]);
+            let accessible = if in_view { i18n::tf("View page {page} (in view)", &[("page", &ordinal)]) } else { label.clone() };
+            ui.push_id(("physical-page", index, page.x, page.y, page.width, page.height), |ui| {
+                let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), egui::Sense::click());
+                leaves.push(response.id);
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), accessible.as_str()));
+                if response.clicked() && action.is_none() {
+                    // A pointer-activated row must own subsequent keyboard
+                    // traversal, rather than leaving focus on the frame/canvas.
+                    // AT/keyboard activation retains its own existing focus.
+                    if response.clicked_by(egui::PointerButton::Primary) {
+                        response.request_focus();
+                    }
+                    *action = Some(FindAction::ViewPage(index, page));
+                }
+                let fill = if response.is_pointer_button_down_on() {
+                    tokens.pressed
+                } else if response.hovered() {
+                    tokens.hover
+                } else if in_view {
+                    tokens.selected
+                } else {
+                    tokens.raised
+                };
+                ui.painter().rect_filled(rect, 2.0, fill);
+                let stroke = if response.has_focus() {
+                    egui::Stroke::new(2.0, tokens.accent)
+                } else if in_view {
+                    egui::Stroke::new(1.0, tokens.accent_border)
+                } else {
+                    egui::Stroke::new(1.0, tokens.border)
+                };
+                ui.painter().rect_stroke(rect, 2.0, stroke, egui::StrokeKind::Inside);
+                let color = if response.enabled() { tokens.text_primary } else { tokens.text_secondary };
+                let painter = ui.painter_at(rect.shrink(5.0));
+                painter.text(
+                    rect.left_center() + egui::vec2(7.0, 0.0),
+                    egui::Align2::LEFT_CENTER,
+                    label,
+                    egui::FontId::proportional(theme::font::LABEL),
+                    color,
+                );
+                if in_view {
+                    painter.text(
+                        rect.right_center() - egui::vec2(7.0, 0.0),
+                        egui::Align2::RIGHT_CENTER,
+                        i18n::t("In view"),
+                        egui::FontId::proportional(theme::font::CAPTION),
+                        tokens.text_secondary,
+                    );
+                }
+                if response.gained_focus() {
+                    response.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
+                }
+            });
+        }
+    });
+}
+
+fn render_navigation_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Option<FindAction>, leaves: &mut Vec<egui::Id>) {
     let tokens = theme::tokens(ui);
     let mut close = None;
     let mut refresh_clicked = false;
     let close_id = workspace_pane_header(ui, i18n::t("Navigation"), i18n::t("Close Navigation pane"), &mut close, (), |ui| {
-        let refresh = IconButton::new(icons::spec(UiIcon::Refresh)).label(i18n::t("Refresh")).size(ControlSize::Md).show(ui);
-        refresh_clicked = refresh.clicked();
-        leaves.push(refresh.response.on_hover_text(i18n::t("Refresh")).id);
+        if !document.nav_show_pages {
+            let refresh = IconButton::new(icons::spec(UiIcon::Refresh)).label(i18n::t("Refresh")).size(ControlSize::Md).show(ui);
+            refresh_clicked = refresh.clicked();
+            leaves.push(refresh.response.on_hover_text(i18n::t("Refresh")).id);
+        }
     });
     leaves.push(close_id);
     if close.is_some() {
         document.nav_open = false;
         ui.ctx().request_repaint();
-    } else if refresh_clicked {
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        for tab in [FindPaneTab::Headings, FindPaneTab::Pages] {
+            if navigation_pane_tab(ui, tokens, tab, document.nav_show_pages == (tab == FindPaneTab::Pages), leaves) {
+                document.nav_show_pages = tab == FindPaneTab::Pages;
+                refresh_clicked |= !document.nav_show_pages && !document.nav_loaded;
+            }
+        }
+    });
+    ui.add_space(theme::spacing::XS);
+    ui.separator();
+    ui.add_space(theme::spacing::XS);
+    if document.nav_show_pages {
+        render_page_view_list(document, ui, action, leaves);
+        return;
+    }
+    if refresh_clicked {
         if let Err(error) = document.refresh_navigation_outline() {
             document.handle_error(error);
         } else {
@@ -11439,6 +11542,15 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
     let fit = canvas_fit_size(available, document.ruler_open, document.vertical_ruler_open, ui.spacing().scroll);
     let old_zoom = document.zoom;
     let mut preset_scroll = None;
+    if let Some((index, page)) = document.take_view_page_request() {
+        if document.zoom_preset.is_some() {
+            document.zoom_target_page = index;
+            document.zoom_anchor_requested = true;
+        } else {
+            let scale = document.zoom / TWIPS_PER_PIXEL as f32;
+            preset_scroll = Some(egui::vec2(page.x as f32, page.y as f32) * scale);
+        }
+    }
     if let (Some(preset), Some(page)) = (document.zoom_preset, document.target_page()) {
         let twips = TWIPS_PER_PIXEL as u32;
         document.zoom = preset_zoom(preset, page.width.div_ceil(twips) as f32, page.height.div_ceil(twips) as f32, fit.x, fit.y);
@@ -11501,7 +11613,9 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
             // or clipped-off page region as a document hit.
             let visible_page = page_rect.intersect(viewport.translate(outer_rect.min.to_vec2()));
             canvas_rect_for_ruler = Some(page_rect);
-            document.observe_visible_page(page_rect, visible_page);
+            if document.observe_visible_page(page_rect, visible_page) {
+                ctx.request_repaint();
+            }
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Document, ui.is_enabled(), i18n::t("Document canvas")));
 
             let blocked = canvas_input_blocked(document);
@@ -14017,6 +14131,329 @@ mod tests {
         drop(workspace);
         assert!(!socket.exists(), "workspace drop removes handoff socket");
     }
+    fn page_view_node(tree: &egui::accesskit::TreeUpdate, ordinal: usize) -> (egui::accesskit::NodeId, egui::Rect, bool) {
+        let ordinal = ordinal.to_string();
+        let plain = i18n::tf("View page {page}", &[("page", &ordinal)]);
+        let visible = i18n::tf("View page {page} (in view)", &[("page", &ordinal)]);
+        let mut nodes = tree.nodes.iter().filter_map(|(id, n)| {
+            let label = n.label()?;
+            if n.role() != egui::accesskit::Role::Button || (label != plain && label != visible) {
+                return None;
+            }
+            assert!(n.supports_action(egui::accesskit::Action::Click) && !n.is_disabled(), "real page row action");
+            let b = n.bounds()?;
+            Some((*id, egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)), label == visible))
+        });
+        let row = nodes.next().unwrap_or_else(|| panic!("actual page row {ordinal}"));
+        assert!(nodes.next().is_none(), "unique actual page row {ordinal}");
+        row
+    }
+
+    #[test]
+    fn page_view_actual_panes_pointer_keyboard_at_and_manual_fit_scroll_only() {
+        use egui::accesskit::Action;
+        let dir = TestDir::new("page-view-local-only");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("page-view.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        doc.send_command(".uno:TestMixedGeometrySameExtent", None).unwrap_or_else(|e| panic!("{e}"));
+        paint_if_needed(doc);
+        for (lang, theme_name, width, height, dpi) in
+            [("en", "white", 640., 480., 1.), ("vi", "black", 1100., 800., 1.25), ("en", "white", 1920., 1032., 1.5)]
+        {
+            assert!(i18n::set_language(lang));
+            let ctx = dux1a_context();
+            theme::apply_preference(&ctx, Some(theme_name), true);
+            let dims = egui::vec2(width, height);
+            let mut time = 0.;
+            doc.close_find();
+            doc.nav_open = false;
+            doc.nav_show_pages = false;
+            doc.reset_zoom();
+            doc.active_tab = RibbonTab::View;
+            // Prior actual caret callback/state and selection remain distinct from the viewport.
+            doc.page_number = Some(1);
+            doc.caret_position = Some((1000, 1000));
+            doc.has_text_selection = true;
+            doc.selection_rectangles = vec![[1000, 1000, 800, 200]];
+            let selection = doc.selection_rectangles.clone();
+            let settle = |doc: &mut DocumentWindow, time: &mut f64| {
+                for _ in 0..2 {
+                    let _ = status_geometry_frame(&ctx, doc, &menu, dims, dpi, time, vec![]);
+                }
+                dux1a_tree(status_geometry_frame(&ctx, doc, &menu, dims, dpi, time, vec![]))
+            };
+            let _ = settle(doc, &mut time);
+            let before = fs::read_to_string(&trace).unwrap_or_else(|e| panic!("trace: {e}"));
+            let _ =
+                status_geometry_frame(&ctx, doc, &menu, dims, dpi, &mut time, vec![status_input_key(egui::Key::F, true, egui::Modifiers::COMMAND)]);
+            let _ =
+                status_geometry_frame(&ctx, doc, &menu, dims, dpi, &mut time, vec![status_input_key(egui::Key::F, false, egui::Modifiers::COMMAND)]);
+            assert!(doc.find_open);
+            let tree = settle(doc, &mut time);
+            let (tab, _) = dux1b_named_node(&tree, "Pages").unwrap_or_else(|| panic!("actual Find Pages tab"));
+            let _ = status_geometry_frame(&ctx, doc, &menu, dims, dpi, &mut time, vec![dux1a_at(tab, Action::Click)]);
+            let tree = settle(doc, &mut time);
+            assert_eq!(doc.find_pane_tab, FindPaneTab::Pages);
+            let (first, first_rect, first_visible) = page_view_node(&tree, 1);
+            let (third, _, third_visible) = page_view_node(&tree, 3);
+            assert!(first_visible && !third_visible, "actual initial viewport {width}");
+            let left = ctx.data(|d| d.get_temp::<WorkspacePaneRoute>(WorkspacePaneRoute::id(doc))).unwrap_or_default().strips[0].0;
+            assert!(left.contains_rect(first_rect));
+            let initial_scroll = doc.canvas_scroll_offset;
+            let _ = status_geometry_frame(&ctx, doc, &menu, dims, dpi, &mut time, vec![dux1a_at(third, Action::Click)]);
+            let tree = settle(doc, &mut time);
+            assert!(doc.canvas_scroll_offset.y > initial_scroll.y + 100.0 && doc.viewport_visible_pages.contains(&2));
+            assert!(page_view_node(&tree, 3).2 && !page_view_node(&tree, 1).2);
+            assert_eq!(doc.zoom, 1.0, "manual zoom unchanged");
+            // Actual pointer row activation must not leak a raw press/up.
+            let pos = page_view_node(&tree, 1).1.center();
+            let _ =
+                status_geometry_frame(&ctx, doc, &menu, dims, dpi, &mut time, vec![egui::Event::PointerMoved(pos), status_input_button(pos, true)]);
+            let _ = status_geometry_frame(&ctx, doc, &menu, dims, dpi, &mut time, vec![status_input_button(pos, false)]);
+            let tree = settle(doc, &mut time);
+            assert!(page_view_node(&tree, 1).2 && !page_view_node(&tree, 3).2);
+            assert_eq!(page_view_node(&tree, 1).0, first, "row identity stable across scroll");
+            // Actual pointer activation itself must acquire the row's focus.
+            // Before the native fix it left the frame focused and Shift+Tab
+            // could enter the canvas, where Space replaced the real selection.
+            assert_eq!(tree.focus, first, "pointer row focus acquired without synthetic AT Focus");
+            // Actual Tab advances to next row; Space may carry a text event in
+            // the same frame and must never edit the document.
+            let _ =
+                status_geometry_frame(&ctx, doc, &menu, dims, dpi, &mut time, vec![status_input_key(egui::Key::Tab, true, egui::Modifiers::NONE)]);
+            let _ =
+                status_geometry_frame(&ctx, doc, &menu, dims, dpi, &mut time, vec![status_input_key(egui::Key::Tab, false, egui::Modifiers::NONE)]);
+            let tree = settle(doc, &mut time);
+            let (second, _, _) = page_view_node(&tree, 2);
+            assert_eq!(tree.focus, second, "actual Tab row traversal");
+            let _ = status_geometry_frame(
+                &ctx,
+                doc,
+                &menu,
+                dims,
+                dpi,
+                &mut time,
+                vec![status_input_key(egui::Key::Space, true, egui::Modifiers::NONE), egui::Event::Text(" ".into())],
+            );
+            let _ =
+                status_geometry_frame(&ctx, doc, &menu, dims, dpi, &mut time, vec![status_input_key(egui::Key::Space, false, egui::Modifiers::NONE)]);
+            let tree = settle(doc, &mut time);
+            assert!(page_view_node(&tree, 2).2 && doc.viewport_visible_pages.contains(&1), "Space displays real page");
+            if width > 640.0 {
+                // Reproduce the native failure's exact reverse traversal from
+                // a clicked, previously non-focused third row.
+                let (third, rect, _) = page_view_node(&tree, 3);
+                let pos = rect.center();
+                let _ = status_geometry_frame(
+                    &ctx,
+                    doc,
+                    &menu,
+                    dims,
+                    dpi,
+                    &mut time,
+                    vec![egui::Event::PointerMoved(pos), status_input_button(pos, true)],
+                );
+                let _ = status_geometry_frame(&ctx, doc, &menu, dims, dpi, &mut time, vec![status_input_button(pos, false)]);
+                let tree = settle(doc, &mut time);
+                assert_eq!(tree.focus, third);
+                let shift = egui::Modifiers::SHIFT;
+                let _ = status_geometry_frame(&ctx, doc, &menu, dims, dpi, &mut time, vec![status_input_key(egui::Key::Tab, true, shift)]);
+                let _ = status_geometry_frame(&ctx, doc, &menu, dims, dpi, &mut time, vec![status_input_key(egui::Key::Tab, false, shift)]);
+                let tree = settle(doc, &mut time);
+                assert_eq!(tree.focus, page_view_node(&tree, 2).0, "real pointer then Shift+Tab stays in pane");
+                let _ = status_geometry_frame(
+                    &ctx,
+                    doc,
+                    &menu,
+                    dims,
+                    dpi,
+                    &mut time,
+                    vec![status_input_key(egui::Key::Space, true, egui::Modifiers::NONE)],
+                );
+                // Native Text can arrive in a distinct frame after the key event.
+                let _ = status_geometry_frame(&ctx, doc, &menu, dims, dpi, &mut time, vec![egui::Event::Text(" ".into())]);
+                let _ = status_geometry_frame(
+                    &ctx,
+                    doc,
+                    &menu,
+                    dims,
+                    dpi,
+                    &mut time,
+                    vec![status_input_key(egui::Key::Space, false, egui::Modifiers::NONE)],
+                );
+                let tree = settle(doc, &mut time);
+                assert!(page_view_node(&tree, 2).2);
+            }
+            let tree = settle(doc, &mut time);
+            let (third, _, _) = page_view_node(&tree, 3);
+            let _ = status_geometry_frame(&ctx, doc, &menu, dims, dpi, &mut time, vec![dux1a_at(third, Action::Focus)]);
+            let tree = settle(doc, &mut time);
+            assert_eq!(tree.focus, third);
+            let _ =
+                status_geometry_frame(&ctx, doc, &menu, dims, dpi, &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+            let _ =
+                status_geometry_frame(&ctx, doc, &menu, dims, dpi, &mut time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
+            let tree = settle(doc, &mut time);
+            assert!(page_view_node(&tree, 3).2);
+            assert_eq!(doc.page_number, Some(1));
+            assert_eq!(doc.caret_position, Some((1000, 1000)));
+            assert_eq!(doc.selection_rectangles, selection);
+            assert!(doc.has_text_selection);
+            assert!(!doc.is_dirty());
+            // Preserve the active fit mode but retarget the actual chosen sheet.
+            doc.set_zoom_preset(ZoomPreset::WholePage);
+            let tree = settle(doc, &mut time);
+            let (first, _, _) = page_view_node(&tree, 1);
+            let _ = status_geometry_frame(&ctx, doc, &menu, dims, dpi, &mut time, vec![dux1a_at(first, Action::Click)]);
+            let tree = settle(doc, &mut time);
+            assert_eq!(doc.zoom_target_page, 0);
+            assert_eq!(doc.zoom_preset, Some(ZoomPreset::WholePage));
+            assert!(page_view_node(&tree, 1).2);
+            // When all physical pages are visible, do not fabricate one current or selected row.
+            doc.clear_zoom_preset();
+            doc.zoom = 0.1;
+            let tree = settle(doc, &mut time);
+            let (third, _, _) = page_view_node(&tree, 3);
+            let _ = status_geometry_frame(&ctx, doc, &menu, dims, dpi, &mut time, vec![dux1a_at(third, Action::Click)]);
+            let tree = settle(doc, &mut time);
+            assert_eq!(doc.viewport_visible_pages, vec![0, 1, 2]);
+            assert!((1..=3).all(|n| page_view_node(&tree, n).2));
+            assert_eq!(doc.zoom, 0.1);
+            assert_eq!(
+                fs::read_to_string(&trace).unwrap_or_else(|e| panic!("trace: {e}")),
+                before,
+                "Find Pages actions issue zero engine requests at {width}"
+            );
+            doc.close_find();
+            doc.reset_zoom();
+            // Existing View Headings opening may perform its established read-only
+            // outline extraction; the Pages switch/rows/reopen are local only.
+            doc.toggle_navigation_pane().unwrap_or_else(|e| panic!("{e}"));
+            paint_if_needed(doc);
+            let tree = settle(doc, &mut time);
+            let before = fs::read_to_string(&trace).unwrap_or_else(|e| panic!("trace: {e}"));
+            let (tab, _) = dux1b_named_node(&tree, "Pages").unwrap_or_else(|| panic!("actual View navigation Pages tab"));
+            let _ = status_geometry_frame(&ctx, doc, &menu, dims, dpi, &mut time, vec![dux1a_at(tab, Action::Click)]);
+            let tree = settle(doc, &mut time);
+            assert!(doc.nav_show_pages);
+            let (third, _, _) = page_view_node(&tree, 3);
+            let _ = status_geometry_frame(&ctx, doc, &menu, dims, dpi, &mut time, vec![dux1a_at(third, Action::Click)]);
+            let tree = settle(doc, &mut time);
+            assert!(page_view_node(&tree, 3).2);
+            doc.toggle_navigation_pane().unwrap_or_else(|e| panic!("{e}"));
+            doc.toggle_navigation_pane().unwrap_or_else(|e| panic!("{e}"));
+            let tree = settle(doc, &mut time);
+            assert!(doc.nav_show_pages && page_view_node(&tree, 3).2);
+            assert_eq!(
+                fs::read_to_string(&trace).unwrap_or_else(|e| panic!("trace: {e}")),
+                before,
+                "View Pages actions/reopen issue zero engine requests at {width}"
+            );
+            assert!(!doc.is_dirty());
+            if width == 1920.0 {
+                // A genuine new canvas click must release pane focus and allow
+                // actual raw text input (no blanket keyboard suppression).
+                let output = status_geometry_frame(&ctx, doc, &menu, dims, dpi, &mut time, vec![]);
+                let (atlas, clip) = status_actual_atlas_shape(&output, doc);
+                let pos = atlas.intersect(clip).center();
+                let prior = status_input_trace(&trace).len();
+                let _ = status_geometry_frame(
+                    &ctx,
+                    doc,
+                    &menu,
+                    dims,
+                    dpi,
+                    &mut time,
+                    vec![egui::Event::PointerMoved(pos), status_input_button(pos, true)],
+                );
+                let _ = status_geometry_frame(&ctx, doc, &menu, dims, dpi, &mut time, vec![status_input_button(pos, false)]);
+                let tree = settle(doc, &mut time);
+                let canvas =
+                    tree.nodes.iter().find(|(_, n)| n.label() == Some(i18n::t("Document canvas"))).unwrap_or_else(|| panic!("actual canvas")).0;
+                assert_eq!(tree.focus, canvas);
+                let _ = status_geometry_frame(&ctx, doc, &menu, dims, dpi, &mut time, vec![egui::Event::Text("z".into())]);
+                let rows = status_input_trace(&trace);
+                assert!(rows[prior..].iter().any(|row| row.starts_with("ext_text_input|") && row.contains("|z|")), "fresh genuine canvas text owned");
+                assert!(doc.is_dirty());
+            }
+        }
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+    }
+
+    #[test]
+    fn page_view_stale_geometry_reflow_and_missing_rows_fail_closed() {
+        use egui::accesskit::Action;
+        let dir = TestDir::new("page-view-stale");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("stale.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let dims = egui::vec2(1100., 800.);
+        let mut time = 0.;
+        let settle = |doc: &mut DocumentWindow, time: &mut f64| {
+            for _ in 0..2 {
+                let _ = status_geometry_frame(&ctx, doc, &menu, dims, 1., time, vec![]);
+            }
+            dux1a_tree(status_geometry_frame(&ctx, doc, &menu, dims, 1., time, vec![]))
+        };
+        doc.send_command(".uno:TestMixedGeometrySameExtent", None).unwrap_or_else(|e| panic!("{e}"));
+        paint_if_needed(doc);
+        doc.open_find(false);
+        doc.find_pane_tab = FindPaneTab::Pages;
+        let tree = settle(doc, &mut time);
+        let (old, _, _) = page_view_node(&tree, 1);
+        let snapshot = doc.page_geometry.as_ref().unwrap_or_else(|| panic!("geometry")).clone();
+        doc.request_view_page(0, snapshot.pages[0]);
+        doc.send_command(".uno:TestMixedGeometry", None).unwrap_or_else(|e| panic!("{e}"));
+        assert!(doc.page_geometry.is_none() && doc.viewport_visible_pages.is_empty() && doc.take_view_page_request().is_none());
+        paint_if_needed(doc);
+        let new = doc.page_geometry.as_ref().unwrap_or_else(|| panic!("geometry"));
+        assert_eq!((snapshot.width_twips, snapshot.height_twips), (new.width_twips, new.height_twips));
+        assert_ne!(snapshot.pages[0], new.pages[0]);
+        let tree = settle(doc, &mut time);
+        assert_ne!(page_view_node(&tree, 1).0, old, "stale AT ID retired on actual same-extent geometry change");
+        let before = fs::read_to_string(&trace).unwrap_or_else(|e| panic!("trace: {e}"));
+        let scroll = doc.canvas_scroll_offset;
+        doc.request_view_page(0, snapshot.pages[0]);
+        assert!(doc.take_view_page_request().is_none());
+        let _ = status_geometry_frame(&ctx, doc, &menu, dims, 1., &mut time, vec![dux1a_at(old, Action::Click)]);
+        let _ = settle(doc, &mut time);
+        assert_eq!(doc.canvas_scroll_offset, scroll);
+        assert_eq!(fs::read_to_string(&trace).unwrap_or_else(|e| panic!("trace: {e}")), before);
+        doc.send_command(".uno:TestMixedGeometryReflow", None).unwrap_or_else(|e| panic!("{e}"));
+        paint_if_needed(doc);
+        let tree = settle(doc, &mut time);
+        assert_eq!(doc.page_geometry.as_ref().unwrap_or_else(|| panic!("geometry")).pages.len(), 4);
+        let fourth = page_view_node(&tree, 4).0;
+        doc.send_command(".uno:TestMixedGeometrySameExtent", None).unwrap_or_else(|e| panic!("{e}"));
+        paint_if_needed(doc);
+        let tree = settle(doc, &mut time);
+        assert_eq!(doc.page_geometry.as_ref().unwrap_or_else(|| panic!("geometry")).pages.len(), 3);
+        assert!(!tree.nodes.iter().any(|(id, _)| *id == fourth));
+        doc.send_command(".uno:TestMixedGeometryMissing", None).unwrap_or_else(|e| panic!("{e}"));
+        paint_if_needed(doc);
+        let tree = settle(doc, &mut time);
+        assert!(doc.page_geometry.is_none() && doc.viewport_visible_pages.is_empty());
+        assert!(!tree.nodes.iter().any(|(_, n)| n.label().is_some_and(|l| l.starts_with("View page "))));
+        let fallback = i18n::t("Page geometry is unavailable; scroll the document manually.");
+        let output = status_geometry_frame(&ctx, doc, &menu, dims, 1., &mut time, vec![]);
+        assert!(
+            output.shapes.iter().any(|shape| matches!(&shape.shape,egui::Shape::Text(text) if text.galley.text()==fallback)),
+            "actual painted unavailable fallback"
+        );
+        assert!(tree.nodes.iter().any(|(_, n)| n.label().or_else(|| n.value()) == Some(fallback)), "unavailable fallback accessible");
+        assert!(!doc.is_dirty());
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+    }
+
     #[test]
     fn authoritative_visible_page_fit_and_same_extent_invalidation() {
         let dir = TestDir::new("real-page-geometry");

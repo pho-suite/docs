@@ -810,6 +810,7 @@ pub(crate) struct DocumentWindow {
     pub(crate) find_focus_query: bool,
     pub(crate) find_text_focused: bool,
     pub(crate) nav_open: bool,
+    pub(crate) nav_show_pages: bool,
     pub(crate) styles_open: bool,
     pub(crate) nav_outline: Vec<String>,
     pub(crate) nav_loaded: bool,
@@ -853,6 +854,9 @@ pub(crate) struct DocumentWindow {
     pub(crate) zoom_preset: Option<ZoomPreset>,
     pub(crate) page_geometry: Option<PageGeometry>,
     pub(crate) viewport_page_index: usize,
+    /// Physical pages actually intersecting the rendered viewport, not caret pages.
+    pub(crate) viewport_visible_pages: Vec<usize>,
+    requested_view_page: Option<(usize, PageRect)>,
     pub(crate) zoom_target_page: usize,
     pub(crate) zoom_anchor_requested: bool,
     pub(crate) canvas_scroll_offset: egui::Vec2,
@@ -963,6 +967,7 @@ impl DocumentWindow {
             find_focus_query: false,
             find_text_focused: false,
             nav_open: false,
+            nav_show_pages: false,
             styles_open: false,
             nav_outline: Vec::new(),
             nav_loaded: false,
@@ -1001,6 +1006,8 @@ impl DocumentWindow {
             zoom_preset: None,
             page_geometry: None,
             viewport_page_index: 0,
+            viewport_visible_pages: Vec::new(),
+            requested_view_page: None,
             zoom_target_page: 0,
             zoom_anchor_requested: false,
             canvas_scroll_offset: egui::Vec2::ZERO,
@@ -1121,8 +1128,14 @@ impl DocumentWindow {
         Ok(())
     }
 
-    fn refresh_page_geometry(&mut self) -> Result<(), EngineError> {
+    fn invalidate_page_geometry(&mut self) {
         self.page_geometry = None;
+        self.viewport_visible_pages.clear();
+        self.requested_view_page = None;
+    }
+
+    fn refresh_page_geometry(&mut self) -> Result<(), EngineError> {
+        self.invalidate_page_geometry();
         let reply = match self.session.forward(BridgeRequest::PageGeometry) {
             Ok(reply) => reply,
             // An older protocol-1 bridge does not know this optional query.
@@ -1167,28 +1180,49 @@ impl DocumentWindow {
 
     /// Determine the page most visible in the actual rendered viewport, not
     /// Writer's getPart (always zero) or an assumed equal-height page index.
-    pub(crate) fn observe_visible_page(&mut self, canvas: egui::Rect, visible: egui::Rect) {
-        let Some(geometry) = &self.page_geometry else { return };
-        let scale = self.zoom / TWIPS_PER_PIXEL as f32;
-        let mut best = 0.0;
-        for (index, page) in geometry.pages.iter().enumerate() {
-            let rect = egui::Rect::from_min_size(
-                canvas.min + egui::vec2(page.x as f32, page.y as f32) * scale,
-                egui::vec2(page.width as f32, page.height as f32) * scale,
-            )
-            .intersect(visible);
-            let area = if rect.is_positive() { rect.area() } else { 0.0 };
-            if area > best {
-                best = area;
-                self.viewport_page_index = index;
+    pub(crate) fn observe_visible_page(&mut self, canvas: egui::Rect, visible: egui::Rect) -> bool {
+        let mut pages_in_view = Vec::new();
+        if let Some(geometry) = &self.page_geometry {
+            let scale = self.zoom / TWIPS_PER_PIXEL as f32;
+            let mut best = 0.0;
+            for (index, page) in geometry.pages.iter().enumerate() {
+                let rect = egui::Rect::from_min_size(
+                    canvas.min + egui::vec2(page.x as f32, page.y as f32) * scale,
+                    egui::vec2(page.width as f32, page.height as f32) * scale,
+                )
+                .intersect(visible);
+                if rect.is_positive() {
+                    pages_in_view.push(index);
+                    if rect.area() > best {
+                        best = rect.area();
+                        self.viewport_page_index = index;
+                    }
+                }
             }
         }
+        if self.viewport_visible_pages == pages_in_view {
+            return false;
+        }
+        self.viewport_visible_pages = pages_in_view;
+        true
+    }
+
+    /// A physical-page row requests display only, never a caret or UNO move.
+    pub(crate) fn request_view_page(&mut self, index: usize, page: PageRect) {
+        if self.page_geometry.as_ref().and_then(|g| g.pages.get(index)).copied() == Some(page) {
+            self.requested_view_page = Some((index, page));
+        }
+    }
+
+    pub(crate) fn take_view_page_request(&mut self) -> Option<(usize, PageRect)> {
+        let (index, page) = self.requested_view_page.take()?;
+        (self.page_geometry.as_ref()?.pages.get(index).copied() == Some(page)).then_some((index, page))
     }
 
     fn apply_events(&mut self, events: Vec<BridgeEvent>) {
         for BridgeEvent::Callback { kind, payload } in events {
             if kind == "LOK_CALLBACK_DOCUMENT_SIZE_CHANGED" || kind == "LOK_CALLBACK_INVALIDATE_TILES" {
-                self.page_geometry = None;
+                self.invalidate_page_geometry();
             }
             if kind == "LOK_CALLBACK_STATE_CHANGED" {
                 self.apply_state_payload(&payload);
@@ -1276,7 +1310,7 @@ impl DocumentWindow {
     }
 
     pub(crate) fn mark_edited(&mut self) {
-        self.page_geometry = None;
+        self.invalidate_page_geometry();
         self.invalidate_print_preview();
         self.mini_selection.clear();
         if self.text_fallback {
@@ -1355,7 +1389,7 @@ impl DocumentWindow {
         let height = pixels_for_twips(info.height_twips)?;
         self.document_width_px = width;
         self.document_height_px = height;
-        self.page_geometry = None;
+        self.invalidate_page_geometry();
         self.tiles.clear();
         self.needs_paint = true;
         self.refresh_tiles()
@@ -2254,7 +2288,7 @@ impl DocumentWindow {
 
     pub(crate) fn toggle_navigation_pane(&mut self) -> Result<(), EngineError> {
         self.nav_open = !self.nav_open;
-        if self.nav_open && !self.nav_loaded {
+        if self.nav_open && !self.nav_show_pages && !self.nav_loaded {
             self.refresh_navigation_outline()?;
         }
         Ok(())

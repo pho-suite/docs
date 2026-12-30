@@ -131,6 +131,11 @@ while True:
                 geometry_pages = []
             send({"type": "callback", "kind": "LOK_CALLBACK_INVALIDATE_TILES", "payload": "0, 0, 17406, 36854"}, kind=2)
             send({"type": "callback", "kind": "LOK_CALLBACK_DOCUMENT_SIZE_CHANGED", "payload": "17406, 36854"}, kind=2)
+        if command == ".uno:TestMixedGeometryReflow":
+            document_size = [17406, 58908]
+            geometry_pages = [{"x": 284, "y": 284, "width": 11906, "height": 16838}, {"x": 284, "y": 17406, "width": 11906, "height": 16838}, {"x": 284, "y": 34528, "width": 16838, "height": 11906}, {"x": 284, "y": 46718, "width": 16838, "height": 11906}]
+            send({"type": "callback", "kind": "LOK_CALLBACK_INVALIDATE_TILES", "payload": "0, 0, 17406, 58908"}, kind=2)
+            send({"type": "callback", "kind": "LOK_CALLBACK_DOCUMENT_SIZE_CHANGED", "payload": "17406, 58908"}, kind=2)
         if command == ".uno:TestDocumentSize":
             document_size = [16408, 12808]
             send({"type": "callback", "kind": "LOK_CALLBACK_DOCUMENT_SIZE_CHANGED", "payload": "16408, 12808"}, kind=2)

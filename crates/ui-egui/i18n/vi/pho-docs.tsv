@@ -364,7 +364,7 @@
 	Page Gaps	Khoảng cách trang
 	Go To Page	Đi tới trang
 	Font and Paragraph…	Phông chữ và Đoạn…
-	Go To Page is disabled: pinned LibreOfficeKit's GoToPage command had no non-interactive document effect (P4c1 probe).	Đi tới trang bị tắt: lệnh GoToPage của LibreOfficeKit được ghim không có tác dụng trên tài liệu khi gọi phi tương tác (thăm dò P4c1).
+	Go To Page is disabled: pinned LibreOfficeKit's GoToPage command had no non-interactive document effect (P4c1 probe). Use Navigation > Pages for scroll-only viewing.	Đi tới trang bị tắt: lệnh GoToPage của LibreOfficeKit được ghim không có tác dụng trên tài liệu khi gọi phi tương tác (thăm dò P4c1). Dùng Ngăn điều hướng > Trang để chỉ cuộn xem.
 	Page gaps and multi-page indicators are disabled: pinned LibreOfficeKit reports the current page and paper size but not a total page count or per-page layout geometry.	Khoảng cách trang và chỉ báo nhiều trang bị tắt: LibreOfficeKit được ghim báo trang hiện tại và cỡ giấy nhưng không báo tổng số trang hay hình học bố cục từng trang.
 	Page Navigation	Điều hướng trang
 	Bounded read-only text outline from local LOK text (no heading levels or click navigation from pinned LibreOfficeKit).	Dàn ý chữ chỉ đọc có giới hạn từ văn bản LOK local (không có cấp tiêu đề hay điều hướng click từ LibreOfficeKit được ghim).
@@ -448,7 +448,7 @@
 	Font style:	Kiểu chữ:
 	Font:	Phông chữ:
 	Go To	Đi tới
-	Go To is unavailable: pinned LibreOfficeKit's GoToPage command had no non-interactive document effect.	Đi tới không khả dụng: lệnh GoToPage của LibreOfficeKit ghim không có tác dụng trên tài liệu khi gọi phi tương tác.
+	Go To is unavailable: pinned LibreOfficeKit's GoToPage command had no non-interactive document effect. Use Navigation > Pages to scroll without moving the text cursor.	Đi tới không khả dụng: lệnh GoToPage của LibreOfficeKit ghim không có tác dụng trên tài liệu khi gọi phi tương tác. Dùng Ngăn điều hướng > Trang để cuộn xem, không di chuyển con trỏ văn bản.
 	Headings	Tiêu đề
 	Indentation	Thụt lề
 	Indents and Spacing	Thụt lề và Khoảng cách
@@ -461,7 +461,12 @@
 	Name	Tên
 	No matching local documents.	Không có tài liệu cục bộ phù hợp.
 	OK	OK
-	Page navigation is unavailable: pinned LibreOfficeKit reports the current page and paper size but not per-page layout geometry.	Điều hướng trang không khả dụng: LibreOfficeKit ghim báo trang hiện tại và cỡ giấy nhưng không báo hình học bố cục từng trang.
+	Page geometry is unavailable; scroll the document manually.	Hình học trang không khả dụng; hãy cuộn tài liệu thủ công.
+	Physical pages: {count}	Số trang vật lý: {count}
+	Select a page to scroll into view. The text cursor stays where it is.	Chọn một trang để cuộn đến. Con trỏ văn bản không di chuyển.
+	View page {page}	Xem trang {page}
+	View page {page} (in view)	Xem trang {page} (đang hiển thị)
+	In view	Đang hiển thị
 	Paragraph dialog launcher	Trình khởi chạy hộp thoại Đoạn văn
 	Pinned local documents	Tài liệu cục bộ đã ghim
 	Press Enter to find the next match or Shift+Enter for the previous match.	Nhấn Enter để tìm kết quả tiếp theo hoặc Shift+Enter cho kết quả trước.
