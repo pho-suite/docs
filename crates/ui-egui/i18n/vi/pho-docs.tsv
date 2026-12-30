@@ -64,7 +64,6 @@
 	Recent	Gần đây
 	References	Tham chiếu
 	Review	Xem lại
-	Save changes to the original file.	Lưu thay đổi vào tệp gốc.
 	Saving and export need an open document.	Lưu và xuất cần một tài liệu đang mở.
 	View	Xem
 	Paste	Dán
@@ -134,7 +133,6 @@
 	Document handoff failed	Chuyển tài liệu sang tiến trình đang chạy thất bại
 	The document handoff request was rejected: {detail}	Yêu cầu chuyển tài liệu bị từ chối: {detail}
 	Opened a document from another launch	Đã mở tài liệu từ lần khởi chạy khác
-	A new blank document needs a Save As destination before it can be saved.	Tài liệu trống mới cần đích Lưu thành trước khi có thể lưu.
 	Blank document	Tài liệu trống
 	Choose a destination for the new document (Save As).	Chọn đích cho tài liệu mới (Lưu thành).
 	Create a blank local document; Save As chooses where it is written.	Tạo tài liệu trống cục bộ; Lưu thành chọn nơi ghi tệp.
