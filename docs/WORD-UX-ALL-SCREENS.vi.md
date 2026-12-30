@@ -79,3 +79,5 @@ A = UI trên chức năng có thật; B = backend/contract trước UI; R = cầ
 
 ## Tiến độ A2
 - Save As/Export: [bounded path and guarded overwrite](BACKSTAGE-DESTINATION-AUDIT.md). Sửa nút bị cắt ở 640; field/outline button thật, Enter, từ chối ghi đè/đi đường dẫn khác; lỗi lặp lại Notice đã sửa bằng binding trạng thái thật, không đổi core. Tiếp Start/File Recent/pinned/search.
+
+- Start/File Recent, Pin, Search, Open: [shared responsive local history and actual open path](RECENT-WORKFLOW-AUDIT.md). Row thật, icon Fluent, đầy đủ path accessible, pin persistence chung qua Workspace, compact Open/sample và search không bị cắt. Tiếp File Info/version metadata và các gap có backend thật.

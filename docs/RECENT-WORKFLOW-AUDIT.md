@@ -1,0 +1,24 @@
+# A2 — Shared Start/File Recent, pinned files, search and actual Open path
+
+Baseline #75 `b665a7a`. Supplied Word 365 `word-start-{light,dark}.png`, `word-backstage-home-{light,dark}.png`, `word-backstage-open-{light,dark}.png` show the actual recent-file table, approximately 54-point rows with file pictogram, name/folder, modified date, Recent/Favorites/Shared chips and right-side search. PHO baseline actual File Recent at 640 wraps long names and paths into the separate Open/date controls; File cannot pin even though Favorites reads persisted pins. Start Open fixed path, search and action targets visibly clip beyond right edge. Word's branded Word document icon and native chooser/provider list are not copied or fabricated.
+
+| Role | Before | After |
+|---|---|---|
+| File row | Multiline unbounded name/path; separate Open text can overlap | 54pt wide, 64pt compact; full row opens actual file except one 40pt pin slot. Name and folder each elide within clipped text lane, date separate right column wide / real inline date compact. Full original path in tooltip and accessibility description. Audited generic Fluent file glyph, not Word brand art. |
+| Pin action | Start only text Pin/Unpin; File none | Distinct persistent 32×32 hit, actual Fluent Pin, visible toggled/pinned fill and focus/hover/pressed, accessible named Pin/Unpin + original path. Pin wins a competing row Open, so no accidental open. |
+| Recent/Favorites/Shared | Pills with implicit fixed bar | 28pt measured pill role with selected/hover/focus/disabled states; Shared remains truthfully disabled with the existing no-cloud reason. |
+| Search | Fixed width in same bar; Start Open clipping | Actual named TextEdit, icon leading, 32pt bordered field, stable ID across responsive layouts; up to 470pt wide (reference role), full compact column below chips. Actual case-insensitive existing name/path filtering. |
+| Start/File Open path | Fixed 520pt + buttons clipped (Start sample also hidden) | Same real 26-point path field and responsive outlined Fluent Open button; Start retains Open sample, compact actions below, wide inline. Focused plain Enter submits existing validated absolute path. No native picker/cloud added. |
+
+The existing Workspace pin store is now the shared authority for both Start and document File routes. File emits a real `DocAction::TogglePinned` and Workspace commits the existing private atomic state write before updating memory. Errors do not leave a misleading changed pin in memory; actual document Notice on failure. Root/Start and File continue to load real local history/favorites; clicking a row uses the existing engine-validated open command, not fake navigation. When a live error modal owns input, background pin/open/navigation actions are not dispatched. Relative modified-time text remains the actual existing implementation rather than inventing Word dates/metadata.
+
+## Verification
+
+- 80 actual shared geometry cases: five viewport widths × two locales × two themes × 100/125% × Start Open/File Recent. Actual stable text search identity, no search/chip or row/pin overlap, full accessible path, true pin toggle and disabled Shared. Actual compact AccessKit focus scrolls the lower row fully into 640×480 viewport. Native long-name/folder visual elision inspected.
+- Actual compact Start pointer search, case-insensitive filter, pin pointer persists to private store, Favorites AT and competing unpin+open suppress open; actual focused Enter opens exactly named row. Start absolute-path TextEdit/Enter opens correct fixture after closing prior private test workspace. Source bytes unchanged.
+- Actual File pin action/apply, shared Workspace and disk state, Favorites actual open, direct absolute path/Enter, no raw document key/text/mouse forwarding; actual private pinned-file write failure preserves in-memory authority and raises Notice. Existing source bytes unchanged.
+- Actual native 1920 Start Home, 640 Start Open, 640/1100/1920 File Recent, White/Black and compact VI. A real native X11 click on isolated fixture File row pin updates its actual `pinned.txt`, Favorites is shown, unpin removes it; original document SHA matches unchanged fixture. [Native comparison](images/visual-polish/live/live-word-polish-recent-comparison.png).
+
+Still unavailable: native local chooser and directory browsing (B1), Word-specific file artwork, cloud accounts/recent shared files. Next A2 inspect real File Info/version metadata and remaining supported Save/Print page gaps; no counterfeit printer or cloud controls.
+
+Full local `scripts/ui-check.sh`: **274 tests (232 UI)**, formatting/lint/fonts/icons/i18n passed. Native build, `scripts/check-msrv.py` and fresh online `cargo deny --locked check` PASS. C++ local toolchain unavailable for format/tidy (no C++ changes); remote CI authoritative/pending; unchanged lock, no merge.

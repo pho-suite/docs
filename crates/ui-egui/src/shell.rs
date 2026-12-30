@@ -74,6 +74,8 @@ impl Workspace {
             Some(root) => (state::load_preferences(root), state::load_recent(root), state::load_pinned(root)),
             None => (UiPreferences::default(), Vec::new(), Vec::new()),
         };
+        let capture_state = std::env::var("PHO_DOCS_CAPTURE_STATE").ok();
+        let initial_start_page = if capture_state.as_deref() == Some("start-open") { BackstagePage::Open } else { BackstagePage::Home };
         Self {
             windows: WindowList::new(),
             root_document: None,
@@ -83,14 +85,14 @@ impl Workspace {
             path_input: String::new(),
             backstage_search: String::new(),
             backstage_favorites: false,
-            capture_state: std::env::var("PHO_DOCS_CAPTURE_STATE").ok(),
+            capture_state,
             initial_paths,
             started: false,
             exit_requested: false,
             exit_focus_sent: false,
             root_dialog: None,
             root_status: None,
-            backstage_page: BackstagePage::Home,
+            backstage_page: initial_start_page,
             template_selected: "blank",
             options_page: OptionsPage::General,
             prefs: Arc::new(Mutex::new(prefs)),
@@ -318,17 +320,20 @@ impl Workspace {
         state::save_recent(root, &self.recent)
     }
 
-    fn toggle_pinned(&mut self, path: &Path) {
-        let Some(root) = &self.file_root else { return };
-        if let Some(index) = self.pinned.iter().position(|entry| entry == path) {
-            self.pinned.remove(index);
+    fn toggle_pinned(&mut self, path: &Path) -> Result<(), String> {
+        let Some(root) = &self.file_root else { return Err(i18n::t("Local file history is unavailable.").to_owned()) };
+        let mut next = self.pinned.clone();
+        if let Some(index) = next.iter().position(|entry| entry == path) {
+            next.remove(index);
         } else {
-            self.pinned.insert(0, path.to_path_buf());
-            self.pinned.truncate(state::MAX_PINNED);
+            next.insert(0, path.to_path_buf());
+            next.truncate(state::MAX_PINNED);
         }
-        if let Err(error) = state::save_pinned(root, &self.pinned) {
-            self.root_status = Some(error);
-        }
+        // Commit only after the existing atomic private-state write succeeds.
+        // Start and every File window observe the same authoritative list.
+        state::save_pinned(root, &next)?;
+        self.pinned = next;
+        Ok(())
     }
 
     fn open_blank(&mut self) -> Result<WindowId, EngineError> {
@@ -415,6 +420,7 @@ impl Workspace {
 
     fn show_root(&mut self, ui: &mut Ui) {
         let tokens = theme::tokens(ui);
+        let root_modal_at_entry = self.root_dialog.is_some();
         office::resize_zones(ui.ctx(), None, "root", office::has_integrated_frame(ui.ctx()));
         ui.painter().rect_filled(ui.max_rect(), 0.0, tokens.frame);
         let mut open_input = false;
@@ -569,7 +575,7 @@ impl Workspace {
                                 tokens,
                                 paths,
                                 &self.backstage_search,
-                                Some((&pinned, &mut toggle_pin)),
+                                file_root.as_ref().map(|_|(pinned.as_slice(),&mut toggle_pin)),
                             ) {
                                 open_path = Some(path);
                             }
@@ -618,23 +624,7 @@ impl Workspace {
                             page_heading(ui, tokens, i18n::t("Open"));
                             ui.label(RichText::new(i18n::t("Open a document from its absolute path.")).color(tokens.text_secondary));
                             ui.add_space(theme::spacing::SM);
-                            ui.label(RichText::new(i18n::t("Document path")).strong().color(tokens.text_primary));
-                            ui.horizontal(|ui| {
-                                let response = ui.add(
-                                    egui::TextEdit::singleline(&mut self.path_input)
-                                        .desired_width(520.0)
-                                        .hint_text(i18n::t("Absolute path to an ODT, DOCX, RTF or TXT file")),
-                                );
-                                if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
-                                    open_input = true;
-                                }
-                                if icon_text_button(ui, i18n::t("Open"), UiIcon::Open, Variant::PRIMARY) {
-                                    open_input = true;
-                                }
-                                if button(ui, i18n::t("Open sample"), Variant::GHOST) {
-                                    open_sample = true;
-                                }
-                            });
+                            (open_input,open_sample)=render_local_open_path(ui,tokens,&mut self.path_input,true);
                             ui.add_space(theme::spacing::MD);
                             ui.separator();
                             ui.add_space(theme::spacing::SM);
@@ -646,7 +636,7 @@ impl Workspace {
                                 tokens,
                                 paths,
                                 &self.backstage_search,
-                                Some((&pinned, &mut toggle_pin)),
+                                file_root.as_ref().map(|_|(pinned.as_slice(),&mut toggle_pin)),
                             ) {
                                 open_path = Some(path);
                             }
@@ -672,7 +662,7 @@ impl Workspace {
                                 tokens,
                                 paths,
                                 &self.backstage_search,
-                                Some((&pinned, &mut toggle_pin)),
+                                file_root.as_ref().map(|_|(pinned.as_slice(),&mut toggle_pin)),
                             ) {
                                 open_path = Some(path);
                             }
@@ -721,8 +711,21 @@ impl Workspace {
         if options_status != initial_root_status {
             self.root_status = options_status;
         }
+        if root_modal_at_entry {
+            toggle_pin = None;
+            open_path = None;
+            open_input = false;
+            open_sample = false;
+            open_template = None;
+            new_page = None;
+            focus = None;
+        }
         if let Some(path) = toggle_pin {
-            self.toggle_pinned(&path);
+            if let Err(error) = self.toggle_pinned(&path) {
+                self.root_status = Some(error);
+            }
+            open_path = None;
+            ui.ctx().request_repaint();
         }
         if let Some(path) = open_path {
             if let Err(error) = self.open_path_from_root(&path) {
@@ -831,6 +834,14 @@ impl Workspace {
                     }
                 }
             },
+            DocAction::TogglePinned(path) => {
+                if let Err(error) = self.toggle_pinned(&path)
+                    && let Some(document) = self.windows.get_mut(id)
+                {
+                    document.dialog = Some(Notice { title: i18n::t("Pin update failed").to_owned(), body: error });
+                }
+                ctx.request_repaint();
+            }
             DocAction::NewBlank => {
                 if let Err(error) = self.open_blank() {
                     self.root_dialog = Some(open_error_notice(error));
@@ -895,6 +906,7 @@ impl Drop for Workspace {
 enum DocAction {
     Close,
     OpenPath(PathBuf),
+    TogglePinned(PathBuf),
     NewBlank,
     NewTemplate(&'static str),
     Focus(WindowId),
@@ -1142,7 +1154,8 @@ fn modified_label(path: &Path) -> String {
     }
 }
 
-/// Recent file table matching the Word Backstage "Name" table; returns the chosen path.
+/// Shared actual recent-file table. A row's open and pin targets never
+/// overlap; pin takes precedence over any competing open in this pass.
 fn render_recent_table(
     ui: &mut Ui,
     tokens: theme::Tokens,
@@ -1155,38 +1168,52 @@ fn render_recent_table(
     let pinned_list = pin.as_ref().map(|(pinned, _)| *pinned);
     let mut toggle_pin = pin.map(|(_, toggle)| toggle);
     let mut chosen = None;
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(i18n::t("Name")).size(theme::font::CAPTION).strong().color(tokens.text_secondary));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.add_sized(
-                [110.0, 20.0],
-                egui::Label::new(RichText::new(i18n::t("Date modified")).size(theme::font::CAPTION).strong().color(tokens.text_secondary)),
-            );
-        });
-    });
-    ui.separator();
+    let width = ui.available_width();
+    let wide = width >= 560.0;
+    let (header, _) = ui.allocate_exact_size(egui::vec2(width, 24.0), egui::Sense::hover());
+    let font = egui::FontId::proportional(theme::font::CAPTION);
+    ui.painter().text(egui::pos2(header.left(), header.center().y), egui::Align2::LEFT_CENTER, i18n::t("Name"), font.clone(), tokens.text_secondary);
+    if wide {
+        ui.painter().text(
+            egui::pos2(header.right() - if pinned_list.is_some() { 168.0 } else { 128.0 }, header.center().y),
+            egui::Align2::LEFT_CENTER,
+            i18n::t("Date modified"),
+            font,
+            tokens.text_secondary,
+        );
+    }
+    ui.painter().line_segment(
+        [egui::pos2(header.left(), header.bottom() - 0.5), egui::pos2(header.right(), header.bottom() - 0.5)],
+        egui::Stroke::new(1.0, tokens.divider),
+    );
     if filtered.is_empty() {
         ui.label(RichText::new(i18n::t("No matching local documents.")).size(theme::font::CAPTION).color(tokens.text_secondary));
     }
-    for path in filtered {
-        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("?").to_owned();
-        let detail = path.to_string_lossy();
-        let date = modified_label(&path);
-        let pin_label = pinned_list.map(|pinned| if pinned.contains(&path) { i18n::t("Unpin") } else { i18n::t("Pin") });
-        let (open, pinned_clicked) = office::table_row(ui, &name, &detail, &date, i18n::t("Open"), true, pin_label);
-        if open {
-            chosen = Some(path.clone());
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for path in filtered {
+            let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("?").to_owned();
+            let full = path.to_string_lossy();
+            let folder = path.parent().map(|p| p.to_string_lossy()).unwrap_or_default();
+            let date = modified_label(&path);
+            let pinned = pinned_list.map(|list| list.contains(&path));
+            let id = ui.make_persistent_id(("recent-file-row", &path));
+            let (open, pin_clicked) = office::recent_file_row(ui, id, &name, &folder, &full, &date, pinned);
+            if pin_clicked && let Some(toggle) = toggle_pin.as_deref_mut() {
+                *toggle = Some(path.clone());
+            }
+            if open {
+                chosen = Some(path);
+            }
         }
-        if pinned_clicked && let Some(toggle) = toggle_pin.as_deref_mut() {
-            *toggle = Some(path);
-        }
-        ui.separator();
-    }
-    chosen
+    });
+    if toggle_pin.as_ref().is_some_and(|toggle| toggle.is_some()) { None } else { chosen }
 }
 
 fn render_backstage_chips(ui: &mut Ui, tokens: theme::Tokens, search: &mut String, favorites: &mut bool) {
-    ui.horizontal(|ui| {
+    let width = ui.available_width();
+    let search_id = ui.make_persistent_id("file-search-field");
+    let draw_chips = |ui: &mut Ui, favorites: &mut bool| {
         ui.spacing_mut().item_spacing.x = theme::spacing::SM;
         if office::chip(ui, tokens, i18n::t("Recent"), !*favorites, true, i18n::t("Recent local documents")) {
             *favorites = false;
@@ -1194,12 +1221,67 @@ fn render_backstage_chips(ui: &mut Ui, tokens: theme::Tokens, search: &mut Strin
         if office::chip(ui, tokens, i18n::t("Favorites"), *favorites, true, i18n::t("Pinned local documents")) {
             *favorites = true;
         }
-        let shared_reason = i18n::t("Shared files require cloud/account services, which are out of scope for this local-first v1.");
-        let _ = office::chip(ui, tokens, i18n::t("Shared with Me"), false, false, shared_reason);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let _ = office::search_field(ui, tokens, search, i18n::t("Search for a file"), 300.0);
+        let reason = i18n::t("Shared files require cloud/account services, which are out of scope for this local-first v1.");
+        let _ = office::chip(ui, tokens, i18n::t("Shared with Me"), false, false, reason);
+    };
+    if width >= 740.0 {
+        ui.horizontal(|ui| {
+            draw_chips(ui, favorites);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let width = (ui.available_width() - 4.0).clamp(160.0, 470.0);
+                let _ = office::search_field(ui, tokens, search, i18n::t("Search for a file"), width, search_id);
+            });
         });
+    } else {
+        ui.horizontal_wrapped(|ui| draw_chips(ui, favorites));
+        ui.add_space(theme::spacing::XS);
+        let _ = office::search_field(ui, tokens, search, i18n::t("Search for a file"), width.min(470.0), search_id);
+    }
+}
+
+fn render_local_open_path(ui: &mut Ui, tokens: theme::Tokens, path: &mut String, sample: bool) -> (bool, bool) {
+    let mut open = false;
+    let mut open_sample = false;
+    let width = ui.available_width().min(704.0);
+    let id = ui.make_persistent_id("local-open-path");
+    let enter = ui.memory(|m| m.has_focus(id))
+        && ui.input(|input| {
+            input
+                .events
+                .iter()
+                .any(|event| matches!(event,egui::Event::Key{key:egui::Key::Enter,pressed:true,repeat:false,modifiers,..}if modifiers.is_none()))
+        });
+    ui.scope(|ui| {
+        ui.set_min_width(width);
+        ui.set_max_width(width);
+        let label = ui.label(RichText::new(i18n::t("Document path")).strong().color(tokens.text_primary));
+        let hint = i18n::t("Absolute path to an ODT, DOCX, RTF or TXT file");
+        let draw_actions = |ui: &mut Ui, open: &mut bool, open_sample: &mut bool| {
+            *open |= office::dialog_icon_action_button(ui, tokens, i18n::t("Open"), UiIcon::Open).clicked();
+            if sample {
+                *open_sample |= office::dialog_action_button(ui, tokens, i18n::t("Open sample"), 95.0, true, false).clicked();
+            }
+        };
+        if width >= 600.0 {
+            let font = egui::FontId::proportional(theme::font::LABEL);
+            let measured = |label: &str| ui.painter().layout_no_wrap(label.to_owned(), font.clone(), tokens.text_primary).size().x;
+            let action_width =
+                (measured(i18n::t("Open")) + 38.0).max(80.0) + if sample { (measured(i18n::t("Open sample")) + 14.0).max(95.0) + 24.0 } else { 16.0 };
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                destination_field(ui, tokens, path, id, label.id, width - action_width, hint);
+                draw_actions(ui, &mut open, &mut open_sample);
+            });
+        } else {
+            destination_field(ui, tokens, path, id, label.id, width, hint);
+            ui.add_space(theme::spacing::XS);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                draw_actions(ui, &mut open, &mut open_sample);
+            });
+        }
     });
+    ((open || enter) && !open_sample, open_sample)
 }
 
 /// Review-only fixed-state hook (`PHO_DOCS_CAPTURE_STATE`) for live reference captures.
@@ -4572,6 +4654,7 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
     let mut new_page: Option<BackstagePage> = None;
     let mut focus: Option<WindowId> = None;
     let mut action: Option<DocAction> = None;
+    let mut toggle_pin: Option<PathBuf> = None;
     let action_path: Option<PathBuf> = None;
     let mut template_selected: &'static str = "blank";
     let mut open_template: Option<&'static str> = None;
@@ -4755,7 +4838,7 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
                 render_backstage_chips(ui, tokens, &mut document.backstage_search, &mut document.backstage_favorites);
                 ui.add_space(theme::spacing::SM);
                 let paths = if document.backstage_favorites { &pinned_paths } else { &recent_paths };
-                if let Some(path) = render_recent_table(ui, tokens, paths, &document.backstage_search, None) {
+                if let Some(path) = render_recent_table(ui, tokens, paths, &document.backstage_search, options_root.as_ref().map(|_|(pinned_paths.as_slice(),&mut toggle_pin))) {
                     action = Some(DocAction::OpenPath(path));
                 }
             }
@@ -4797,32 +4880,20 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
             BackstagePage::Open => {
                 ui.label(RichText::new(i18n::t("Open a document from its absolute path.")).color(tokens.text_secondary));
                 ui.add_space(theme::spacing::SM);
-                ui.label(RichText::new(i18n::t("Document path")).strong().color(tokens.text_primary));
-                ui.horizontal(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut document.backstage_open_path)
-                            .desired_width(520.0)
-                            .hint_text(i18n::t("Absolute path to an ODT, DOCX, RTF or TXT file")),
-                    );
-                    if icon_text_button(ui, i18n::t("Open"), UiIcon::Open, Variant::PRIMARY) {
-                        let trimmed = document.backstage_open_path.trim().to_owned();
-                        if trimmed.is_empty() {
-                            document.dialog = Some(Notice {
-                                title: i18n::t("No document path").to_owned(),
-                                body: i18n::t("Enter the absolute path of an ODT, DOCX, RTF or TXT document.").to_owned(),
-                            });
-                        } else {
-                            action = Some(DocAction::OpenPath(PathBuf::from(trimmed)));
-                        }
-                    }
-                });
+                if !overlay_at_entry && render_local_open_path(ui,tokens,&mut document.backstage_open_path,false).0 {
+                    let trimmed=document.backstage_open_path.trim().to_owned();
+                    if trimmed.is_empty(){document.dialog=Some(Notice{title:i18n::t("No document path").to_owned(),body:i18n::t("Enter the absolute path of an ODT, DOCX, RTF or TXT document.").to_owned()});}
+                    else{action=Some(DocAction::OpenPath(PathBuf::from(trimmed)));}
+                } else if overlay_at_entry {
+                    ui.add_enabled_ui(false,|ui|{let _=render_local_open_path(ui,tokens,&mut document.backstage_open_path,false);});
+                }
                 ui.add_space(theme::spacing::MD);
                 ui.separator();
                 ui.add_space(theme::spacing::SM);
                 render_backstage_chips(ui, tokens, &mut document.backstage_search, &mut document.backstage_favorites);
                 ui.add_space(theme::spacing::SM);
                 let paths = if document.backstage_favorites { &pinned_paths } else { &recent_paths };
-                if let Some(path) = render_recent_table(ui, tokens, paths, &document.backstage_search, None) {
+                if let Some(path) = render_recent_table(ui, tokens, paths, &document.backstage_search, options_root.as_ref().map(|_|(pinned_paths.as_slice(),&mut toggle_pin))) {
                     action = Some(DocAction::OpenPath(path));
                 }
             }
@@ -4841,7 +4912,7 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
                 render_backstage_chips(ui, tokens, &mut document.backstage_search, &mut document.backstage_favorites);
                 ui.add_space(theme::spacing::SM);
                 let paths = if document.backstage_favorites { &pinned_paths } else { &recent_paths };
-                if let Some(path) = render_recent_table(ui, tokens, paths, &document.backstage_search, None) {
+                if let Some(path) = render_recent_table(ui, tokens, paths, &document.backstage_search, options_root.as_ref().map(|_|(pinned_paths.as_slice(),&mut toggle_pin))) {
                     action = Some(DocAction::OpenPath(path));
                 }
             }
@@ -4936,6 +5007,11 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
     }
     if let Some(id) = focus {
         action = Some(DocAction::Focus(id));
+    }
+    if overlay_at_entry {
+        action = None;
+    } else if let Some(path) = toggle_pin {
+        action = Some(DocAction::TogglePinned(path));
     }
     action
 }
@@ -5670,7 +5746,7 @@ fn render_options_content(
     }
 }
 
-fn destination_field(ui: &mut Ui, tokens: theme::Tokens, value: &mut String, id: egui::Id, label_id: egui::Id, width: f32) {
+fn destination_field(ui: &mut Ui, tokens: theme::Tokens, value: &mut String, id: egui::Id, label_id: egui::Id, width: f32, hint: &str) {
     let _ = ui.scope(|ui| {
         ui.spacing_mut().interact_size.y = 26.0;
         let visuals = ui.visuals_mut();
@@ -5681,11 +5757,7 @@ fn destination_field(ui: &mut Ui, tokens: theme::Tokens, value: &mut String, id:
         visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, tokens.focus_ring);
         ui.add_sized(
             [width, 26.0],
-            egui::TextEdit::singleline(value)
-                .id(id)
-                .desired_width(width)
-                .margin(egui::Margin::symmetric(6, 3))
-                .hint_text(i18n::t("Absolute destination path")),
+            egui::TextEdit::singleline(value).id(id).desired_width(width).margin(egui::Margin::symmetric(6, 3)).hint_text(hint),
         )
         .labelled_by(label_id)
     });
@@ -5751,11 +5823,11 @@ fn render_backstage_path(document: &mut DocumentWindow, page: BackstagePage, ui:
                         let actions=(measured(submit_label)+38.0).max(80.0)+(measured(i18n::t("Cancel"))+14.0).max(74.0)+24.0;
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
-                            destination_field(ui,tokens,&mut panel.text,field_id,label.id,width-actions);
+                            destination_field(ui,tokens,&mut panel.text,field_id,label.id,width-actions,i18n::t("Absolute destination path"));
                             draw_actions(ui,&mut submit,&mut cancel);
                         });
                     } else {
-                        destination_field(ui,tokens,&mut panel.text,field_id,label.id,width);
+                        destination_field(ui,tokens,&mut panel.text,field_id,label.id,width,i18n::t("Absolute destination path"));
                         ui.add_space(theme::spacing::XS);
                         ui.horizontal(|ui| {ui.spacing_mut().item_spacing.x=8.0; draw_actions(ui,&mut submit,&mut cancel);});
                     }
@@ -11316,9 +11388,9 @@ mod tests {
         assert!(!state_root.join("pho-docs/ui/snapshots").exists(), "Info must not create fake snapshots");
 
         // Pinned changes persist; local gallery only exposes bundled sample/p0 files.
-        workspace.toggle_pinned(&doc);
+        workspace.toggle_pinned(&doc).unwrap_or_else(|error| panic!("{error}"));
         assert!(state::load_pinned(&state_root).is_empty());
-        workspace.toggle_pinned(&doc);
+        workspace.toggle_pinned(&doc).unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(state::load_pinned(&state_root), vec![doc]);
         let samples = local_samples();
         assert!(samples.iter().any(|sample| sample.name == "hello.odt"));
@@ -16989,6 +17061,329 @@ mod tests {
         let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![dux1a_at(find, egui::accesskit::Action::Click)]);
         assert!(!doc.replace_dialog && doc.find_open && doc.find_query == "Hello");
         assert_eq!(status_input_trace(&trace), rows, "actual Find tab opens existing Navigation without a raw event");
+        assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+    }
+
+    fn recent_root_frame(ctx: &egui::Context, ws: &mut Workspace, width: f32, time: &mut f64, events: Vec<egui::Event>) -> egui::FullOutput {
+        *time += 0.045;
+        let height = if width <= 640. {
+            480.
+        } else if width <= 900. {
+            600.
+        } else if width <= 1100. {
+            800.
+        } else if width <= 1366. {
+            768.
+        } else {
+            1032.
+        };
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height))),
+                time: Some(*time),
+                events,
+                ..Default::default()
+            },
+            |ui| ws.show_root(ui),
+        );
+        out.textures_delta.clear();
+        out
+    }
+    fn recent_root_tree(ctx: &egui::Context, ws: &mut Workspace, width: f32, time: &mut f64) -> egui::accesskit::TreeUpdate {
+        for _ in 0..2 {
+            let _ = recent_root_frame(ctx, ws, width, time, vec![]);
+        }
+        dux1a_tree(recent_root_frame(ctx, ws, width, time, vec![]))
+    }
+    fn recent_actual_node<'a>(
+        tree: &'a egui::accesskit::TreeUpdate,
+        label: &str,
+        role: egui::accesskit::Role,
+        min_x: f32,
+    ) -> (egui::accesskit::NodeId, egui::Rect, &'a egui::accesskit::Node) {
+        let mut nodes = tree.nodes.iter().filter_map(|(id, n)| {
+            let b = n.bounds()?;
+            (n.role() == role && n.label() == Some(label) && b.x0 as f32 >= min_x).then_some((
+                *id,
+                egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)),
+                n,
+            ))
+        });
+        let one = nodes.next().unwrap_or_else(|| {
+            panic!("actual recent node {label} {role:?}, nodes {:?}", tree.nodes.iter().filter_map(|(_, n)| n.label()).collect::<Vec<_>>())
+        });
+        assert!(nodes.next().is_none(), "duplicate recent node {label}");
+        one
+    }
+    fn recent_action_label(key: &'static str, path: &Path) -> String {
+        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("?");
+        i18n::tf(key, &[("name", name)])
+    }
+    fn recent_actual_path_field(tree: &egui::accesskit::TreeUpdate) -> egui::Rect {
+        tree.nodes
+            .iter()
+            .find_map(|(_, n)| {
+                let b = n.bounds()?;
+                (n.role() == egui::accesskit::Role::TextInput
+                    && n.labelled_by()
+                        .iter()
+                        .any(|lid| tree.nodes.iter().any(|(nid, ln)| nid == lid && ln.label().or(ln.value()) == Some(i18n::t("Document path")))))
+                .then_some(egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)))
+            })
+            .unwrap_or_else(|| panic!("actual labelled Open path"))
+    }
+    fn recent_geometry(
+        tree: &egui::accesskit::TreeUpdate,
+        first: &Path,
+        second: &Path,
+        width: f32,
+        min_x: f32,
+        root: bool,
+    ) -> egui::accesskit::NodeId {
+        let (search_id, search, _) = recent_actual_node(tree, i18n::t("Search for a file"), egui::accesskit::Role::TextInput, min_x);
+        let (_, recent, rnode) = recent_actual_node(tree, i18n::t("Recent"), egui::accesskit::Role::Button, min_x);
+        let (_, favorites, fnode) = recent_actual_node(tree, i18n::t("Favorites"), egui::accesskit::Role::Button, min_x);
+        let (_, shared, snode) = recent_actual_node(tree, i18n::t("Shared with Me"), egui::accesskit::Role::Button, min_x);
+        assert!(!rnode.is_disabled() && !fnode.is_disabled() && snode.is_disabled());
+        for r in [search, recent, favorites, shared] {
+            assert!(r.left() >= min_x && r.right() < width && r.height() > 20., "recent filter {width} {r:?}");
+        }
+        assert!(!search.intersects(shared) && !search.intersects(favorites) && !recent.intersects(favorites));
+        for (path, pinned) in [(first, false), (second, true)] {
+            let (_, row, node) = recent_actual_node(tree, &recent_action_label("Open {name}", path), egui::accesskit::Role::Button, min_x);
+            let (_, pin, pnode) = recent_actual_node(
+                tree,
+                &recent_action_label(if pinned { "Unpin {name}" } else { "Pin {name}" }, path),
+                egui::accesskit::Role::Button,
+                min_x,
+            );
+            assert!(
+                row.right() < pin.left()
+                    && pin.right() < width
+                    && row.left() >= min_x
+                    && row.contains(egui::pos2(row.center().x, pin.center().y))
+                    && (pin.width() - 32.).abs() < 1.
+                    && (pin.height() - 32.).abs() < 1.
+            );
+            assert!(node.description().is_some_and(|d| d.contains(path.to_string_lossy().as_ref())), "complete path available to AT");
+            assert_eq!(pnode.toggled(), Some(if pinned { egui::accesskit::Toggled::True } else { egui::accesskit::Toggled::False }));
+            assert!((row.height() - if width <= 640. { 64. } else { 54. }).abs() < 1., "actual row role {width} {row:?}");
+        }
+        if root {
+            let path = recent_actual_path_field(tree);
+            let (_, open, _) = recent_actual_node(tree, i18n::t("Open"), egui::accesskit::Role::Button, min_x);
+            let (_, sample, _) = recent_actual_node(tree, i18n::t("Open sample"), egui::accesskit::Role::Button, min_x);
+            assert!(path.right() < width && open.right() < width && sample.right() < width && !path.intersects(open) && !open.intersects(sample));
+        }
+        search_id
+    }
+
+    #[test]
+    fn recent_actual_shared_geometry_and_stable_search() {
+        let dir = TestDir::new("recent-geometry");
+        let config = dir.config();
+        let root = config.state_root.clone();
+        let long = dir.user_doc("Quarterly project plan with a deliberately long descriptive name for responsive review.odt", source_bytes());
+        let short = dir.user_doc("Pinned document.odt", source_bytes());
+        state::save_recent(&root, &[long.clone(), short.clone()]).unwrap_or_else(|e| panic!("{e}"));
+        state::save_pinned(&root, std::slice::from_ref(&short)).unwrap_or_else(|e| panic!("{e}"));
+        let mut ws = Workspace::new(None, Some(config));
+        ws.backstage_page = BackstagePage::Open;
+        let id = ws.open_path_from_root(&long).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for tm in ["white", "black"] {
+                for scale in [1., 1.25] {
+                    let rootctx = dux1a_context();
+                    theme::apply_preference(&rootctx, Some(tm), true);
+                    rootctx.set_pixels_per_point(scale);
+                    let mut time = 0.;
+                    let mut prior = None;
+                    for width in [1920., 1366., 1100., 900., 640.] {
+                        let tree = recent_root_tree(&rootctx, &mut ws, width, &mut time);
+                        let sid = recent_geometry(&tree, &long, &short, width, 112., true);
+                        if let Some(old) = prior {
+                            assert_eq!(old, sid, "stable Start search through resize");
+                        }
+                        prior = Some(sid);
+                    }
+                    let tree = recent_root_tree(&rootctx, &mut ws, 640., &mut time);
+                    let bottom = recent_actual_node(&tree, &recent_action_label("Open {name}", &short), egui::accesskit::Role::Button, 112.).0;
+                    let _ = recent_root_frame(&rootctx, &mut ws, 640., &mut time, vec![dux1a_at(bottom, egui::accesskit::Action::Focus)]);
+                    let tree = recent_root_tree(&rootctx, &mut ws, 640., &mut time);
+                    let row = recent_actual_node(&tree, &recent_action_label("Open {name}", &short), egui::accesskit::Role::Button, 112.).1;
+                    assert_eq!(tree.focus, bottom);
+                    assert!(row.top() >= 40. && row.bottom() <= 480., "Start scrolls focused recent row {row:?}");
+                    let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+                    doc.open_backstage(BackstagePage::Recent);
+                    let ctx = dux1a_context();
+                    theme::apply_preference(&ctx, Some(tm), true);
+                    ctx.set_pixels_per_point(scale);
+                    let mut time = 0.;
+                    let mut prior = None;
+                    for width in [1920., 1366., 1100., 900., 640.] {
+                        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                        let sid = recent_geometry(&tree, &long, &short, width, 160., false);
+                        if let Some(old) = prior {
+                            assert_eq!(old, sid, "stable File search through resize");
+                        }
+                        prior = Some(sid);
+                    }
+                }
+            }
+        }
+        let _ = i18n::set_language("en");
+        assert_eq!(fs::read(&long).unwrap_or_default(), source_bytes());
+    }
+
+    #[test]
+    fn recent_actual_start_search_pin_and_open() {
+        let dir = TestDir::new("recent-start");
+        let config = dir.config();
+        let root = config.state_root.clone();
+        let long = dir.user_doc("Quarterly plan.odt", source_bytes());
+        let short = dir.user_doc("Pinned.odt", source_bytes());
+        state::save_recent(&root, &[long.clone(), short.clone()]).unwrap_or_else(|e| panic!("{e}"));
+        state::save_pinned(&root, std::slice::from_ref(&short)).unwrap_or_else(|e| panic!("{e}"));
+        let mut ws = Workspace::new(None, Some(config.clone()));
+        ws.backstage_page = BackstagePage::Open;
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        let tree = recent_root_tree(&ctx, &mut ws, 640., &mut time);
+        let search = recent_actual_node(&tree, "Search for a file", egui::accesskit::Role::TextInput, 112.).1.center();
+        let _ = recent_root_frame(&ctx, &mut ws, 640., &mut time, vec![egui::Event::PointerMoved(search), status_input_button(search, true)]);
+        let _ = recent_root_frame(&ctx, &mut ws, 640., &mut time, vec![status_input_button(search, false)]);
+        let _ = recent_root_frame(&ctx, &mut ws, 640., &mut time, vec![egui::Event::Text("quarterly".into())]);
+        assert_eq!(ws.backstage_search, "quarterly");
+        let tree = recent_root_tree(&ctx, &mut ws, 640., &mut time);
+        assert!(!tree.nodes.iter().any(|(_, n)| n.label() == Some("Open Pinned.odt")));
+        let pin = recent_actual_node(&tree, "Pin Quarterly plan.odt", egui::accesskit::Role::Button, 112.).1.center();
+        let _ = recent_root_frame(&ctx, &mut ws, 640., &mut time, vec![egui::Event::PointerMoved(pin), status_input_button(pin, true)]);
+        let _ = recent_root_frame(&ctx, &mut ws, 640., &mut time, vec![status_input_button(pin, false)]);
+        assert!(ws.pinned.contains(&long) && state::load_pinned(&root).contains(&long) && ws.windows.is_empty());
+        let tree = recent_root_tree(&ctx, &mut ws, 640., &mut time);
+        let fav = recent_actual_node(&tree, "Favorites", egui::accesskit::Role::Button, 112.).0;
+        let _ = recent_root_frame(&ctx, &mut ws, 640., &mut time, vec![dux1a_at(fav, egui::accesskit::Action::Click)]);
+        assert!(ws.backstage_favorites);
+        let tree = recent_root_tree(&ctx, &mut ws, 640., &mut time);
+        let unpin = recent_actual_node(&tree, "Unpin Quarterly plan.odt", egui::accesskit::Role::Button, 112.).0;
+        let open = recent_actual_node(&tree, "Open Quarterly plan.odt", egui::accesskit::Role::Button, 112.).0;
+        let _ = recent_root_frame(
+            &ctx,
+            &mut ws,
+            640.,
+            &mut time,
+            vec![dux1a_at(open, egui::accesskit::Action::Click), dux1a_at(unpin, egui::accesskit::Action::Click)],
+        );
+        assert!(!ws.pinned.contains(&long) && !state::load_pinned(&root).contains(&long) && ws.windows.is_empty());
+        let tree = recent_root_tree(&ctx, &mut ws, 640., &mut time);
+        let recent = recent_actual_node(&tree, "Recent", egui::accesskit::Role::Button, 112.).0;
+        let _ = recent_root_frame(&ctx, &mut ws, 640., &mut time, vec![dux1a_at(recent, egui::accesskit::Action::Click)]);
+        assert!(!ws.backstage_favorites);
+        let tree = recent_root_tree(&ctx, &mut ws, 640., &mut time);
+        let open = recent_actual_node(&tree, "Open Quarterly plan.odt", egui::accesskit::Role::Button, 112.).0;
+        let _ = recent_root_frame(&ctx, &mut ws, 640., &mut time, vec![dux1a_at(open, egui::accesskit::Action::Focus)]);
+        let _ = recent_root_frame(&ctx, &mut ws, 640., &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+        let _ = recent_root_frame(&ctx, &mut ws, 640., &mut time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
+        let id = ws.root_document.unwrap_or_else(|| panic!("actual Start row opens root"));
+        assert_eq!(ws.windows.get(id).unwrap_or_else(|| panic!("doc")).destination_path(), long.as_path());
+        drop(ws);
+        let mut path_ws = Workspace::new(None, Some(config));
+        path_ws.backstage_page = BackstagePage::Open;
+        let ctx = dux1a_context();
+        let tree = recent_root_tree(&ctx, &mut path_ws, 640., &mut time);
+        let field = recent_actual_path_field(&tree).center();
+        let _ = recent_root_frame(&ctx, &mut path_ws, 640., &mut time, vec![egui::Event::PointerMoved(field), status_input_button(field, true)]);
+        let _ = recent_root_frame(&ctx, &mut path_ws, 640., &mut time, vec![status_input_button(field, false)]);
+        let _ = recent_root_frame(&ctx, &mut path_ws, 640., &mut time, vec![egui::Event::Text(short.to_string_lossy().into_owned())]);
+        assert_eq!(path_ws.path_input, short.to_string_lossy(), "actual path text");
+        let _ = recent_root_frame(&ctx, &mut path_ws, 640., &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+        let id = path_ws
+            .root_document
+            .unwrap_or_else(|| panic!("actual Start Open path: input={:?}, notice={:?}", path_ws.path_input, path_ws.root_dialog));
+        assert_eq!(path_ws.windows.get(id).unwrap_or_else(|| panic!("doc")).destination_path(), short.as_path());
+        assert_eq!(fs::read(&long).unwrap_or_default(), source_bytes());
+        assert_eq!(fs::read(&short).unwrap_or_default(), source_bytes());
+    }
+
+    #[test]
+    fn recent_actual_file_pin_persistence_open_and_failure() {
+        let dir = TestDir::new("recent-file");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let root = config.state_root.clone();
+        let source = dir.user_doc("Current.odt", source_bytes());
+        let other = dir.user_doc("Other.odt", source_bytes());
+        let direct = dir.user_doc("Direct.odt", source_bytes());
+        state::save_recent(&root, &[source.clone(), other.clone()]).unwrap_or_else(|e| panic!("{e}"));
+        let mut ws = Workspace::new(None, Some(config));
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let before = dux1b_trace_counts(&trace);
+        let menu = ws.window_menu();
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        let action = {
+            let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+            doc.open_backstage(BackstagePage::Recent);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, 1100., &mut time);
+            let pin = recent_actual_node(&tree, "Pin Other.odt", egui::accesskit::Role::Button, 160.).0;
+            template_gallery_action_frame(&ctx, doc, &menu, 1100., &mut time, vec![dux1a_at(pin, egui::accesskit::Action::Click)])
+        };
+        assert_eq!(action, Some(DocAction::TogglePinned(other.clone())));
+        ws.apply_doc_action(&ctx, id, action.unwrap_or_else(|| panic!("pin action")));
+        assert_eq!(ws.pinned, vec![other.clone()]);
+        assert_eq!(state::load_pinned(&root), vec![other.clone()]);
+        let menu = ws.window_menu();
+        let action = {
+            let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+            assert_eq!(doc.backstage, Some(BackstagePage::Recent));
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, 1100., &mut time);
+            let fav = recent_actual_node(&tree, "Favorites", egui::accesskit::Role::Button, 160.).0;
+            let _ = template_gallery_action_frame(&ctx, doc, &menu, 1100., &mut time, vec![dux1a_at(fav, egui::accesskit::Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, 1100., &mut time);
+            assert!(doc.backstage_favorites);
+            let open = recent_actual_node(&tree, "Open Other.odt", egui::accesskit::Role::Button, 160.).0;
+            template_gallery_action_frame(&ctx, doc, &menu, 1100., &mut time, vec![dux1a_at(open, egui::accesskit::Action::Click)])
+        };
+        assert_eq!(action, Some(DocAction::OpenPath(other.clone())));
+        ws.apply_doc_action(&ctx, id, action.unwrap_or_else(|| panic!("open action")));
+        assert!(ws.windows.ids().any(|wid| ws.windows.get(wid).is_some_and(|d| d.destination_path() == other.as_path())));
+        let menu = ws.window_menu();
+        let action = {
+            let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+            doc.open_backstage(BackstagePage::Open);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+            let field = recent_actual_path_field(&tree).center();
+            status_input_click(&ctx, doc, &menu, 640., &mut time, field);
+            let _ = template_gallery_action_frame(&ctx, doc, &menu, 640., &mut time, vec![egui::Event::Text(direct.to_string_lossy().into_owned())]);
+            assert_eq!(doc.backstage_open_path, direct.to_string_lossy());
+            template_gallery_action_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)])
+        };
+        assert_eq!(action, Some(DocAction::OpenPath(direct.clone())));
+        ws.apply_doc_action(&ctx, id, action.unwrap_or_else(|| panic!("open path")));
+        assert!(ws.windows.ids().any(|wid| ws.windows.get(wid).is_some_and(|d| d.destination_path() == direct.as_path())));
+        assert_eq!(dux1b_trace_counts(&trace), before, "File search/pin/open path never enters document canvas");
+        // Make the private fixture's pinned destination a directory so the
+        // atomic file update must fail. Never change the in-memory authority.
+        let pinned_file = root.join("pho-docs/ui/pinned.txt");
+        fs::remove_file(&pinned_file).unwrap_or_else(|e| panic!("{e}"));
+        fs::create_dir(&pinned_file).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let action = {
+            let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+            doc.open_backstage(BackstagePage::Recent);
+            doc.backstage_favorites = false;
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, 1100., &mut time);
+            let pin = recent_actual_node(&tree, "Pin Current.odt", egui::accesskit::Role::Button, 160.).0;
+            template_gallery_action_frame(&ctx, doc, &menu, 1100., &mut time, vec![dux1a_at(pin, egui::accesskit::Action::Click)])
+        };
+        assert_eq!(action, Some(DocAction::TogglePinned(source.clone())));
+        ws.apply_doc_action(&ctx, id, action.unwrap_or_else(|| panic!("pin action")));
+        assert_eq!(ws.pinned, vec![other.clone()]);
+        assert!(pinned_file.is_dir());
+        assert!(ws.windows.get(id).is_some_and(|d| d.dialog.is_some()));
         assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
     }
 

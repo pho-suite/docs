@@ -1017,46 +1017,122 @@ pub(crate) fn status_label(ui: &mut Ui, tokens: theme::Tokens, label: &str, tool
     if let Some(tooltip) = tooltip { response.on_hover_text(tooltip) } else { response }
 }
 
-/// Flat table header/row helper for Backstage recent lists (no external data source).
-/// Returns `(primary_clicked, secondary_clicked)`; the optional secondary action sits left of the primary.
-pub(crate) fn table_row(
+/// One actual Word-like recent document row. The primary target is the
+/// row (name/path/date), and the pin is a distinct non-overlapping action.
+pub(crate) fn recent_file_row(
     ui: &mut Ui,
+    id: egui::Id,
     name: &str,
-    detail: &str,
+    folder: &str,
+    full_path: &str,
     date: &str,
-    action_label: &str,
-    enabled: bool,
-    secondary_label: Option<&str>,
+    pinned: Option<bool>,
 ) -> (bool, bool) {
     let tokens = theme::tokens(ui);
-    let mut clicked = false;
-    let mut secondary_clicked = false;
-    ui.horizontal(|ui| {
-        let _ = Icon::new(crate::icons::spec(UiIcon::File)).show(ui);
-        ui.vertical(|ui| {
-            ui.label(RichText::new(name).size(theme::font::LABEL).color(tokens.text_primary));
-            if !detail.is_empty() {
-                ui.label(RichText::new(detail).size(theme::font::CAPTION).color(tokens.text_secondary));
-            }
+    let width = ui.available_width();
+    let wide = width >= 560.0;
+    let height = if wide { 54.0 } else { 64.0 };
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+    let open_rect = egui::Rect::from_min_max(rect.min, egui::pos2(rect.right() - if pinned.is_some() { 40.0 } else { 0.0 }, rect.bottom()));
+    let pin_rect = egui::Rect::from_center_size(egui::pos2(rect.right() - 20.0, rect.center().y), egui::vec2(32.0, 32.0));
+    let open = ui.interact(open_rect, id, egui::Sense::click());
+    let title = crate::i18n::tf("Open {name}", &[("name", name)]);
+    open.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title.clone()));
+    open.describe_for_accessibility(&format!("{full_path}\n{date}"));
+    let mut pin = None;
+    if let Some(is_pinned) = pinned {
+        let response = ui.interact(pin_rect, id.with("pin"), egui::Sense::click());
+        let label = crate::i18n::tf(if is_pinned { "Unpin {name}" } else { "Pin {name}" }, &[("name", name)]);
+        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, is_pinned, label.clone()));
+        let _ = ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_toggled(if is_pinned { egui::accesskit::Toggled::True } else { egui::accesskit::Toggled::False })
         });
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.add_sized([110.0, 20.0], egui::Label::new(RichText::new(date).size(theme::font::CAPTION).color(tokens.text_secondary)));
-            let response = ui
-                .add_enabled(enabled, egui::Button::new(RichText::new(action_label).size(theme::font::LABEL).color(tokens.accent_text)).frame(false));
-            if response.clicked() {
-                clicked = true;
-            }
-            if let Some(label) = secondary_label {
-                let response =
-                    ui.add_enabled(enabled, egui::Button::new(RichText::new(label).size(theme::font::LABEL).color(tokens.text_primary)).frame(false));
-                if response.clicked() {
-                    secondary_clicked = true;
-                }
-            }
-        });
-    });
-    (clicked, secondary_clicked)
+        response.describe_for_accessibility(full_path);
+        pin = Some((response, label, is_pinned));
+    }
+    let painter = ui.painter_at(rect);
+    if open.is_pointer_button_down_on() {
+        painter.rect_filled(rect, 0.0, tokens.pressed);
+    } else if open.hovered() || pin.as_ref().is_some_and(|(r, _, _)| r.hovered()) {
+        painter.rect_filled(rect, 0.0, tokens.hover);
+    }
+    if open.has_focus() {
+        painter.rect_stroke(open_rect.shrink(0.5), 1.0, egui::Stroke::new(2.0, tokens.focus_ring), egui::StrokeKind::Inside);
+    }
+    let icon_rect = egui::Rect::from_center_size(egui::pos2(rect.left() + 20.0, rect.center().y), egui::vec2(26.0, 26.0));
+    let mut icon_ui = ui.new_child(egui::UiBuilder::new().max_rect(icon_rect).layout(Layout::centered_and_justified(egui::Direction::LeftToRight)));
+    icon_ui.set_clip_rect(icon_rect.intersect(ui.clip_rect()));
+    let _ = Icon::new(crate::icons::spec(UiIcon::File)).size(ControlSize::Md).show(&mut icon_ui);
+    let text_left = rect.left() + 42.0;
+    let date_left = if wide { open_rect.right() - 128.0 } else { text_left };
+    let text_right = if wide { date_left - 12.0 } else { open_rect.right() - 8.0 };
+    let line = |text: &str, x: f32, y: f32, right: f32, size: f32, ink: egui::Color32| {
+        let w = (right - x).max(1.0);
+        let mut job = egui::text::LayoutJob::simple(text.to_owned(), egui::FontId::proportional(size), ink, w);
+        job.wrap.max_rows = 1;
+        job.wrap.break_anywhere = true;
+        let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+        let clip = egui::Rect::from_min_max(egui::pos2(x, y), egui::pos2(right.max(x + 1.0), y + size + 5.0));
+        painter.with_clip_rect(clip.intersect(ui.clip_rect())).galley(egui::pos2(x, y), galley, ink);
+    };
+    line(name, text_left, rect.top() + if wide { 9.0 } else { 6.0 }, text_right, theme::font::LABEL, tokens.text_primary);
+    line(folder, text_left, rect.top() + if wide { 27.0 } else { 24.0 }, text_right, theme::font::CAPTION, tokens.text_secondary);
+    line(
+        date,
+        date_left,
+        if wide { rect.center().y - 7.0 } else { rect.top() + 41.0 },
+        open_rect.right() - 8.0,
+        theme::font::CAPTION,
+        tokens.text_secondary,
+    );
+    painter.line_segment(
+        [egui::pos2(rect.left(), rect.bottom() - 0.5), egui::pos2(rect.right(), rect.bottom() - 0.5)],
+        egui::Stroke::new(1.0, tokens.divider),
+    );
+    let mut pinned_clicked = false;
+    if let Some((response, label, is_pinned)) = pin {
+        let fill = if response.is_pointer_button_down_on() {
+            tokens.pressed
+        } else if response.hovered() {
+            tokens.hover
+        } else if is_pinned {
+            tokens.selected
+        } else {
+            tokens.raised
+        };
+        let edge = if response.has_focus() {
+            tokens.focus_ring
+        } else if is_pinned {
+            tokens.accent_border
+        } else {
+            tokens.border
+        };
+        painter.rect(
+            pin_rect.shrink(0.5),
+            3.0,
+            fill,
+            egui::Stroke::new(if response.has_focus() { 2.0 } else { 1.0 }, edge),
+            egui::StrokeKind::Inside,
+        );
+        let glyph_rect = egui::Rect::from_center_size(pin_rect.center(), egui::vec2(18.0, 18.0));
+        let mut glyph =
+            ui.new_child(egui::UiBuilder::new().max_rect(glyph_rect).layout(Layout::centered_and_justified(egui::Direction::LeftToRight)));
+        glyph.set_clip_rect(glyph_rect.intersect(ui.clip_rect()));
+        let _ = Icon::new(crate::icons::spec(UiIcon::Pin)).size(ControlSize::Sm).show(&mut glyph);
+        pinned_clicked = response.clicked();
+        if response.gained_focus() {
+            response.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
+        }
+        let _ = response.on_hover_text(label);
+    }
+    if open.gained_focus() {
+        open.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
+    }
+    let clicked = open.clicked() && !pinned_clicked;
+    let _ = open.on_hover_text(full_path);
+    (clicked, pinned_clicked)
 }
+
 /// Original local template thumbnail kinds for the Start/New gallery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TemplatePreview {
@@ -1236,44 +1312,89 @@ pub(crate) fn template_card_preview(
 
 /// A pill chip used for Backstage Recent/Favorites/Shared filters.
 pub(crate) fn chip(ui: &mut Ui, tokens: theme::Tokens, label: &str, active: bool, enabled: bool, tooltip: &str) -> bool {
-    let color = if !enabled {
-        tokens.text_secondary
-    } else if active {
-        tokens.on_accent
-    } else {
-        tokens.text_primary
-    };
-    let fill = if active { tokens.accent } else { tokens.raised };
-    let stroke = if active { tokens.accent } else { tokens.border };
-    let response = ui.add_enabled(
-        enabled,
-        egui::Button::new(RichText::new(label).size(theme::font::LABEL).color(color))
-            .fill(fill)
-            .stroke(egui::Stroke::new(1.0, stroke))
-            .corner_radius(14.0)
-            .min_size(egui::vec2(64.0, 26.0)),
-    );
+    let response = ui
+        .add_enabled_ui(enabled, |ui| {
+            let font = egui::FontId::proportional(theme::font::LABEL);
+            let needed = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), tokens.text_primary).size().x + 18.0;
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(64.0_f32.max(needed), 28.0), egui::Sense::click());
+            response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, active, label));
+            let fill = if !enabled {
+                tokens.frame
+            } else if active && response.is_pointer_button_down_on() {
+                tokens.accent.gamma_multiply(0.82)
+            } else if active && response.hovered() {
+                tokens.accent.gamma_multiply(0.92)
+            } else if active {
+                tokens.accent
+            } else if response.is_pointer_button_down_on() {
+                tokens.pressed
+            } else if response.hovered() {
+                tokens.hover
+            } else {
+                tokens.raised
+            };
+            let edge = if enabled && response.has_focus() {
+                tokens.focus_ring
+            } else if active {
+                tokens.accent
+            } else {
+                tokens.border
+            };
+            ui.painter().rect(
+                rect.shrink(0.5),
+                14.0,
+                fill,
+                egui::Stroke::new(if enabled && response.has_focus() { 2.0 } else { 1.0 }, edge),
+                egui::StrokeKind::Inside,
+            );
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                label,
+                font,
+                if !enabled {
+                    tokens.text_secondary
+                } else if active {
+                    tokens.on_accent
+                } else {
+                    tokens.text_primary
+                },
+            );
+            response
+        })
+        .inner;
     let clicked = response.clicked();
     let _ = tip(response, enabled, tooltip);
     clicked
 }
 
-/// A rounded Backstage/toolbar search field with a leading search icon; returns the text response.
-pub(crate) fn search_field(ui: &mut Ui, tokens: theme::Tokens, query: &mut String, hint: &str, width: f32) -> egui::Response {
-    let frame = egui::Frame::new()
-        .fill(tokens.raised)
-        .stroke(egui::Stroke::new(1.0, tokens.border))
-        .corner_radius(theme::radius::SM)
-        .inner_margin(egui::Margin::symmetric(theme::spacing::SM as i8, theme::spacing::XS as i8));
-    let mut response: Option<egui::Response> = None;
-    frame.show(ui, |ui| {
-        ui.horizontal(|ui| {
-            let _ = Icon::new(crate::icons::spec(UiIcon::Search)).show(ui);
-            response =
-                Some(ui.add(egui::TextEdit::singleline(query).frame(egui::Frame::NONE).desired_width((width - 30.0).max(60.0)).hint_text(hint)));
-        });
-    });
-    response.unwrap_or_else(|| ui.interact(egui::Rect::NOTHING, ui.make_persistent_id("pho-docs-search-field"), egui::Sense::hover()))
+/// Exact-width file search with actual stable TextEdit identity and visible
+/// focus/hover border; the icon is only a visual affordance, not a fake action.
+pub(crate) fn search_field(ui: &mut Ui, tokens: theme::Tokens, query: &mut String, hint: &str, width: f32, id: egui::Id) -> egui::Response {
+    let (rect, outer) = ui.allocate_exact_size(egui::vec2(width, 32.0), egui::Sense::click());
+    ui.painter().rect_filled(rect, 4.0, tokens.raised);
+    let icon_rect = egui::Rect::from_center_size(egui::pos2(rect.left() + 16.0, rect.center().y), egui::vec2(18.0, 18.0));
+    let mut glyph = ui.new_child(egui::UiBuilder::new().max_rect(icon_rect).layout(Layout::centered_and_justified(egui::Direction::LeftToRight)));
+    glyph.set_clip_rect(icon_rect.intersect(ui.clip_rect()));
+    let _ = Icon::new(crate::icons::spec(UiIcon::Search)).size(ControlSize::Sm).show(&mut glyph);
+    let field = egui::Rect::from_min_max(egui::pos2(rect.left() + 30.0, rect.top() + 2.0), egui::pos2(rect.right() - 5.0, rect.bottom() - 2.0));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(field).layout(Layout::top_down(Align::Min)));
+    child.set_clip_rect(field.intersect(ui.clip_rect()));
+    let response =
+        child.add_sized(field.size(), egui::TextEdit::singleline(query).id(id).frame(egui::Frame::NONE).desired_width(field.width()).hint_text(hint));
+    if outer.clicked() {
+        response.request_focus();
+    }
+    let _ = ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(hint.to_owned()));
+    let edge = if response.has_focus() {
+        tokens.focus_ring
+    } else if outer.hovered() || response.hovered() {
+        tokens.accent_border
+    } else {
+        tokens.border
+    };
+    ui.painter().rect_stroke(rect.shrink(0.5), 4.0, egui::Stroke::new(if response.has_focus() { 2.0 } else { 1.0 }, edge), egui::StrokeKind::Inside);
+    response
 }
 
 /// A stacked icon-above-label rail item used by the Start/Home rail (narrow rail).

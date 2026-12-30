@@ -595,3 +595,8 @@
 	Export a PDF copy. The original document does not change.	Xuất một bản PDF. Tài liệu gốc không thay đổi.
 	Supported file extensions: .odt, .docx, .rtf, .txt	Phần mở rộng tệp được hỗ trợ: .odt, .docx, .rtf, .txt
 	PDF destination must end in .pdf	Tệp đích PDF phải có phần mở rộng .pdf
+	Open {name}	Mở {name}
+	Pin {name}	Ghim {name}
+	Unpin {name}	Bỏ ghim {name}
+	Local file history is unavailable.	Lịch sử tệp cục bộ không khả dụng.
+	Pin update failed	Không thể cập nhật mục ghim
