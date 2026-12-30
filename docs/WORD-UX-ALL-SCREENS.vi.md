@@ -111,3 +111,5 @@ See [all-screen fresh inventory](A5-INTEGRATED-STATE-COVERAGE.vi.md) and [measur
 A5 follow-up: [File Save direct](FILE-SAVE-DIRECT-A5-AUDIT.md) now returns to editor on actual successful save, routes untitled directly to real Save As, and preserves original page+notice on actual failure. Next: Options QAT two-list customization.
 
 A5 follow-up: [Options QAT](QAT-OPTIONS-A5-AUDIT.md) implements real two-list transfer/reorder/reset and compact visible OK/Cancel. Native 640/1100/1920 evidence and persisted order; next Clipboard selection authority and Focus viewport restore, no fake backend.
+
+A5 Clipboard safety: [actual native graphic loss and native Ctrl+C/X routing guard](CLIPBOARD-SAFETY-A5-AUDIT.md). Empty/non-text-only selection and failed/fenced clipboard offer cannot issue UNO Cut/Copy; actual text clipboard preserved. Visual Cut/Copy enabled state remains a separate measured milestone.

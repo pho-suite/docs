@@ -1684,8 +1684,20 @@ impl StatusCanvasInput {
             return self.events.pop_front().is_some_and(|(_, owned)| owned);
         }
         (self.keyboard
-            && matches!(event, egui::Event::Key { pressed: true, .. } | egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Paste(_)))
-            || (self.clipboard_keyboard && matches!(event, egui::Event::Key { pressed: true, .. } | egui::Event::Text(_) | egui::Event::Ime(_)))
+            && matches!(
+                event,
+                egui::Event::Key { pressed: true, .. }
+                    | egui::Event::Text(_)
+                    | egui::Event::Ime(_)
+                    | egui::Event::Paste(_)
+                    | egui::Event::Copy
+                    | egui::Event::Cut
+            ))
+            || (self.clipboard_keyboard
+                && matches!(
+                    event,
+                    egui::Event::Key { pressed: true, .. } | egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Copy | egui::Event::Cut
+                ))
     }
 
     fn has_canvas_press(&self, rect: egui::Rect) -> bool {
@@ -1884,7 +1896,7 @@ impl StatusInputFrame {
                         was_owned
                     }
                 }
-                egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Paste(_) => keyboard,
+                egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Paste(_) | egui::Event::Copy | egui::Event::Cut => keyboard,
                 _ => false,
             };
             guard.events.push_back((event, owned));
@@ -2525,7 +2537,7 @@ impl WideParagraphInputFrame {
                         was_owned
                     }
                 }
-                egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Paste(_) => keyboard,
+                egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Paste(_) | egui::Event::Copy | egui::Event::Cut => keyboard,
                 _ => false,
             };
             flags.push(owned);
@@ -3463,7 +3475,7 @@ impl WorkspacePaneRoute {
                         held
                     }
                 }
-                egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Paste(_) => keyboard,
+                egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Paste(_) | egui::Event::Copy | egui::Event::Cut => keyboard,
                 _ => false,
             };
             *owned |= pane_owned;
@@ -11410,6 +11422,10 @@ fn shortcut_allowed_in_view(read_only: bool, command: CommandId) -> bool {
     !read_only || matches!(command, CommandId::Copy | CommandId::SelectAll)
 }
 
+fn consume_native_copy_cut(ui: &Ui) {
+    ui.input_mut(|input| input.events.retain(|event| !matches!(event, egui::Event::Copy | egui::Event::Cut)));
+}
+
 fn pointer_in_mini_toolbar(pos: egui::Pos2, mini_toolbar: Option<egui::Rect>) -> bool {
     mini_toolbar.is_some_and(|rect| rect.contains(pos))
 }
@@ -11436,7 +11452,15 @@ fn process_canvas_input(
     let outside_press_id = egui::Id::unique(("pho-docs-canvas-outside-press", &document.session_id));
     let mut outside_press = ui.ctx().data(|data| data.get_temp::<[bool; 5]>(outside_press_id)).unwrap_or_default();
     let tab_popup_owned = ui.ctx().data(|d| d.get_temp::<bool>(compact_tab_input_id(document))).unwrap_or(false);
-    let shortcut = if status.blocks_shortcuts() || tab_popup_owned || insert_table_input_owned(document, ui.ctx()) {
+    let insert_popup_owned = insert_table_input_owned(document, ui.ctx());
+    let canvas_clipboard_owner = status.actual_canvas.is_some_and(|id| ui.memory(|memory| memory.has_focus(id)))
+        && ui.input(|input| input.focused)
+        && !status.blocks_shortcuts()
+        && !document.ribbon_navigation_input
+        && !tab_popup_owned
+        && !insert_popup_owned
+        && !canvas_input_blocked(document);
+    let shortcut = if status.blocks_shortcuts() || tab_popup_owned || insert_popup_owned {
         None
     } else {
         ui.input_mut(|input| {
@@ -11447,6 +11471,17 @@ fn process_canvas_input(
         })
     };
     if let Some(command) = shortcut {
+        if matches!(command, CommandId::Copy | CommandId::Cut) {
+            // A logical Key may accompany a native event already consumed
+            // by another owner. Both shapes require the same actual canvas
+            // focus; otherwise the Key must not revive the document edit.
+            if !canvas_clipboard_owner {
+                return None;
+            }
+            // The accepted shortcut owns the operation exactly once,
+            // including a simultaneous native event or discarded pass.
+            consume_native_copy_cut(ui);
+        }
         return toolbar_action_for_command(command).and_then(|action| apply_toolbar_action(document, action, ui.ctx()));
     }
 
@@ -11470,6 +11505,20 @@ fn process_canvas_input(
         if let egui::Event::PointerButton { pos, .. } = &event
             && pointer_in_mini_toolbar(*pos, blocked_pointer_rect)
         {
+            continue;
+        }
+        // The native eframe/winit integration consumes Ctrl+C/X into
+        // Event::Copy/Cut (not Key). Only an actual focused document canvas
+        // may claim them, never a text field, modal, ribbon or popup. Process
+        // at most one clipboard operation in the pass, just as Key shortcuts.
+        if matches!(event, egui::Event::Copy | egui::Event::Cut) {
+            if canvas_clipboard_owner {
+                let command = if matches!(event, egui::Event::Cut) { CommandId::Cut } else { CommandId::Copy };
+                consume_native_copy_cut(ui);
+                if shortcut_allowed_in_view(read_only, command) {
+                    return toolbar_action_for_command(command).and_then(|action| apply_toolbar_action(document, action, ui.ctx()));
+                }
+            }
             continue;
         }
         // Read Mode keeps pointer selection (drag) and Copy/Select All shortcuts, but blocks
@@ -11577,7 +11626,9 @@ fn find_owns_canvas_event(document: &DocumentWindow, event: &egui::Event) -> boo
     }
     match event {
         egui::Event::Key { key: egui::Key::Escape, .. } => true,
-        egui::Event::Text(_) | egui::Event::Key { .. } | egui::Event::Ime(_) | egui::Event::Paste(_) => document.find_text_focused,
+        egui::Event::Text(_) | egui::Event::Key { .. } | egui::Event::Ime(_) | egui::Event::Paste(_) | egui::Event::Copy | egui::Event::Cut => {
+            document.find_text_focused
+        }
         _ => false,
     }
 }
@@ -11674,7 +11725,7 @@ fn mouse_modifiers(modifiers: egui::Modifiers) -> i32 {
     value
 }
 
-fn write_clipboard_text(ctx: &egui::Context, text: &str) -> Result<(), String> {
+fn write_clipboard_text(ctx: &egui::Context, text: &str) -> Result<pho_platform::clipboard::Written, String> {
     // Synthetic regression only: the actual UI route must not cut if its
     // clipboard offer fails. This never executes in a production build.
     #[cfg(test)]
@@ -11687,7 +11738,7 @@ fn write_clipboard_text(ctx: &egui::Context, text: &str) -> Result<(), String> {
         return Err("synthetic clipboard offer failure".into());
     }
     let clipboard = pho_ui::runtime::commands::ClipboardHandle::of(ctx);
-    clipboard.offer(&[pho_ui::runtime::commands::ClipItem::Text(std::sync::Arc::from(text))]).map(|_| ()).map_err(|error| error.to_string())
+    clipboard.offer(&[pho_ui::runtime::commands::ClipItem::Text(std::sync::Arc::from(text))]).map_err(|error| error.to_string())
 }
 
 fn copy_or_cut_to_clipboard(document: &mut DocumentWindow, cut: bool, ctx: &egui::Context) {
@@ -11695,18 +11746,35 @@ fn copy_or_cut_to_clipboard(document: &mut DocumentWindow, cut: bool, ctx: &egui
         Err(error) => {
             document.handle_error(error);
         }
-        Ok(selection) => {
-            if let Some(text) = selection
-                && let Err(detail) = write_clipboard_text(ctx, &text)
-            {
-                let notice = Notice {
-                    title: i18n::t("Clipboard unavailable").to_owned(),
-                    body: i18n::tf("The system clipboard could not be updated: {detail}", &[("detail", &detail)]),
-                };
-                document.status = Some(notice.title.clone());
-                document.dialog = Some(notice);
-                ctx.request_repaint();
-                return;
+        Ok(None) => {
+            // The host clipboard supports plaintext only. In particular a
+            // selected graphic can have no text while UNO Cut still deletes
+            // the graphic. Never issue Copy/Cut without an actual successful
+            // host clipboard offer for the selected text.
+            let notice = Notice {
+                title: i18n::t("No text is selected.").to_owned(),
+                body: i18n::t("Select text to copy or cut. Pictures and other non-text selections are not supported by the plain-text clipboard; the document was not changed.").to_owned(),
+            };
+            document.status = Some(notice.title.clone());
+            document.dialog = Some(notice);
+            ctx.request_repaint();
+        }
+        Ok(Some(text)) => {
+            match write_clipboard_text(ctx, &text) {
+                Ok(pho_platform::clipboard::Written::Written) => {}
+                // A measuring/synthetic operation deliberately wrote nothing.
+                // It must have no document or notice side effect either.
+                Ok(pho_platform::clipboard::Written::Fenced) => return,
+                Err(detail) => {
+                    let notice = Notice {
+                        title: i18n::t("Clipboard unavailable").to_owned(),
+                        body: i18n::tf("The system clipboard could not be updated: {detail}", &[("detail", &detail)]),
+                    };
+                    document.status = Some(notice.title.clone());
+                    document.dialog = Some(notice);
+                    ctx.request_repaint();
+                    return;
+                }
             }
             if let Err(error) = document.finish_clipboard_command(cut) {
                 document.handle_error(error);

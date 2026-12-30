@@ -32,6 +32,7 @@ pho-ui = { package = "craft-ui", git = "https://github.com/storytold/craft-libs"
 pho-theme = { package = "craft-theme", git = "https://github.com/storytold/craft-libs", rev = "39c7c75c52aca67716e5b4bb46dd1196ae1943cc", version = "=0.1.0" }
 pho-i18n = { package = "craft-i18n", git = "https://github.com/storytold/craft-libs", rev = "39c7c75c52aca67716e5b4bb46dd1196ae1943cc", version = "=0.1.0" }
 pho-i18n-build = { package = "craft-i18n-build", git = "https://github.com/storytold/craft-libs", rev = "39c7c75c52aca67716e5b4bb46dd1196ae1943cc", version = "=0.1.0" }
+pho-platform = { package = "craft-platform", git = "https://github.com/storytold/craft-libs", rev = "39c7c75c52aca67716e5b4bb46dd1196ae1943cc", version = "=0.1.0", features = ["clipboard"] }
 pho-host = { package = "craft-host", git = "https://github.com/storytold/craft-libs", rev = "39c7c75c52aca67716e5b4bb46dd1196ae1943cc", version = "=0.1.0" }
 pho-window = { package = "craft-window", git = "https://github.com/storytold/craft-libs", rev = "39c7c75c52aca67716e5b4bb46dd1196ae1943cc", version = "=0.1.0", features = ["ui"] }
 
