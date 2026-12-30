@@ -7931,9 +7931,9 @@ fn is_combo_command(id: CommandId) -> bool {
 
 fn combo_width(id: CommandId) -> f32 {
     match id {
-        CommandId::FontFamily => 100.0,
+        CommandId::FontFamily => 120.0,
         CommandId::ParagraphStyle => 96.0,
-        CommandId::FontColor | CommandId::Highlight => 70.0,
+        CommandId::FontColor | CommandId::Highlight => 42.0,
         CommandId::LineSpacing => 38.0,
         _ => 96.0,
     }
@@ -7949,7 +7949,7 @@ fn render_combo_control(document: &DocumentWindow, ui: &mut Ui, id: CommandId, a
     let _ = render_combo_control_observed(document, ui, id, action);
 }
 
-fn paint_line_spacing_glyph(ui: &Ui, rect: egui::Rect, icon: UiIcon, color: egui::Color32) {
+fn paint_ribbon_picker_glyph(ui: &Ui, rect: egui::Rect, icon: UiIcon, color: egui::Color32) {
     let env = pho_ui::runtime::env::Env::of(ui);
     let spec = icons::spec(icon).color(pho_ui::style::StyleColor(color));
     pho_ui::primitives::paint_icon(&ui.painter_at(rect), &env.tokens, env.direction, rect, &spec);
@@ -8009,7 +8009,7 @@ fn render_combo_control_observed(
                     visuals.active.bg_fill = tokens.pressed;
                     visuals.active.weak_bg_fill = tokens.pressed;
                     let glyph = egui::Atom::paint(egui::Vec2::splat(f32::from(RIBBON_SMALL_GLYPH)), move |ui, args| {
-                        paint_line_spacing_glyph(
+                        paint_ribbon_picker_glyph(
                             ui,
                             args.rect,
                             UiIcon::LineSpacing,
@@ -8022,7 +8022,7 @@ fn render_combo_control_observed(
                         .selected_text(glyph)
                         .icon(move |ui, rect, _, _| {
                             let rect = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(f32::from(RIBBON_MENU_ARROW)));
-                            paint_line_spacing_glyph(
+                            paint_ribbon_picker_glyph(
                                 ui,
                                 rect,
                                 UiIcon::ChevronDown,
@@ -8042,7 +8042,7 @@ fn render_combo_control_observed(
                                 let checked = current == spacing;
                                 let check = egui::Atom::paint(egui::Vec2::splat(16.0), move |ui, args| {
                                     if checked {
-                                        paint_line_spacing_glyph(ui, args.rect, UiIcon::Check, tokens.accent_text);
+                                        paint_ribbon_picker_glyph(ui, args.rect, UiIcon::Check, tokens.accent_text);
                                     }
                                 });
                                 let numeric = match spacing {
@@ -8093,108 +8093,170 @@ fn render_combo_control_observed(
     None
 }
 
-// The existing Font controls retain their drawing and action order. These
-// receipts name the actual picker and option widgets, never derived guesses.
+// Scope the classic field/menu/button roles to the real Font pickers.
+// Their underlying ComboBox/popup IDs and typed ownership receipts remain.
+fn font_picker_style(ui: &mut Ui, tokens: theme::Tokens, icon_only: bool) -> Arc<egui::Style> {
+    let previous = Arc::clone(ui.style());
+    ui.spacing_mut().icon_width = 8.0;
+    ui.spacing_mut().button_padding = egui::vec2(3.0, 2.0);
+    ui.spacing_mut().interact_size.y = 24.0;
+    let visuals = &mut ui.style_mut().visuals.widgets;
+    for widget in [&mut visuals.inactive, &mut visuals.hovered, &mut visuals.active] {
+        widget.corner_radius = egui::CornerRadius::same(2);
+    }
+    if icon_only {
+        visuals.inactive.bg_fill = egui::Color32::TRANSPARENT;
+        visuals.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+        visuals.inactive.bg_stroke = egui::Stroke::NONE;
+    }
+    visuals.hovered.bg_fill = tokens.hover;
+    visuals.hovered.weak_bg_fill = tokens.hover;
+    visuals.active.bg_fill = tokens.pressed;
+    visuals.active.weak_bg_fill = tokens.pressed;
+    previous
+}
+
+fn font_picker_popup_style(base: Arc<egui::Style>) -> egui::style::StyleModifier {
+    egui::style::StyleModifier::new(move |style| {
+        *style = (*base).clone();
+        style.visuals.menu_corner_radius = egui::CornerRadius::same(3);
+    })
+}
+
+fn font_picker_focus(ui: &Ui, response: &egui::Response, tokens: theme::Tokens) {
+    if response.has_focus() {
+        ui.painter().rect_stroke(response.rect.shrink(0.5), 2.0, egui::Stroke::new(1.0, tokens.focus_ring), egui::StrokeKind::Inside);
+    }
+}
+
 fn render_font_picker(document: &DocumentWindow, ui: &mut Ui, id: CommandId, action: &mut Option<ToolbarAction>) -> FontPickerReceipt {
     let state = CommandState::for_document(document);
     let enabled = matches!(command_availability(id, state), Availability::Enabled);
     let tooltip = command_tooltip(id, state);
-    let selected = |text: &str| RichText::new(text.to_owned()).size(theme::font::LABEL);
+    let tokens = theme::tokens(ui);
+    let glyph_color = if enabled { tokens.text_primary } else { tokens.text_secondary };
     let mut popup_scope = None;
     let mut popup_leaves = Vec::new();
     let mut choice = None;
-    #[cfg(test)]
-    let mut composite_icon_rect = None;
     let kind = match id {
         CommandId::FontFamily => FontPickerKind::Family,
         CommandId::FontColor => FontPickerKind::Color,
         CommandId::Highlight => FontPickerKind::Highlight,
         _ => unreachable!("registered Font picker"),
     };
-    let combo = if kind == FontPickerKind::Family {
-        let response = ui.add_enabled_ui(enabled, |ui| {
-            let combo = egui::ComboBox::from_id_salt(("pho-docs-font-family", &document.session_id))
-                .width(combo_width(id))
-                .selected_text(selected(document.format.font_name))
-                .show_ui(ui, |ui| {
-                    popup_scope = Some(ui.unique_id());
-                    for font in FONT_FAMILIES {
-                        let option = ui.selectable_label(document.format.font_name == font, font);
-                        popup_leaves.push(option.id);
-                        if option.clicked() {
-                            let selected = ToolbarAction::FontName(font);
-                            *action = Some(selected);
-                            choice = Some(selected);
-                        }
-                    }
-                });
-            remember_ribbon_combo(document, ui.ctx(), combo.response.id);
-            combo.response.id
-        });
-        let _ = office::tip(response.response, enabled, &tooltip);
-        response.inner
-    } else {
-        let is_color = id == CommandId::FontColor;
-        let (current, values, icon) = if is_color {
-            (document.format.text_color, &TEXT_COLORS[..], UiIcon::FontColor)
-        } else {
-            (document.format.highlight, &HIGHLIGHTS[..], UiIcon::Highlight)
-        };
-        let current_value = values.iter().find(|(label, _)| *label == current).map(|(_, value)| *value).unwrap_or(-1);
-        let tokens = theme::tokens(ui);
-        let response = ui.add_enabled_ui(enabled, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                let icon_response = Icon::new(icons::spec(icon)).show(ui);
-                let rect = icon_response.rect;
-                #[cfg(test)]
-                {
-                    composite_icon_rect = Some(rect);
-                }
+    let (field, current, salt) = match kind {
+        FontPickerKind::Family => (i18n::t("Font"), document.format.font_name, "pho-docs-font-family"),
+        FontPickerKind::Color => (i18n::t("Font color"), document.format.text_color, "pho-docs-text-color"),
+        FontPickerKind::Highlight => (i18n::t("Highlight color"), document.format.highlight, "pho-docs-highlight"),
+    };
+    let icon_only = kind != FontPickerKind::Family;
+    let shown = ui.add_enabled_ui(enabled, |ui| {
+        let previous = font_picker_style(ui, tokens, icon_only);
+        let popup_base = Arc::clone(&previous);
+        let combo = egui::ComboBox::from_id_salt((salt, &document.session_id))
+            .width(combo_width(id))
+            .icon(move |ui, rect, _, _| {
+                paint_ribbon_picker_glyph(
+                    ui,
+                    egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(f32::from(RIBBON_MENU_ARROW))),
+                    UiIcon::ChevronDown,
+                    glyph_color,
+                );
+            })
+            .popup_style(font_picker_popup_style(popup_base));
+        let combo = if icon_only {
+            let (values, icon) =
+                if kind == FontPickerKind::Color { (&TEXT_COLORS[..], UiIcon::FontColor) } else { (&HIGHLIGHTS[..], UiIcon::Highlight) };
+            let current_value = values.iter().find(|(label, _)| *label == current).map(|(_, value)| *value).unwrap_or(-1);
+            combo.selected_text(egui::Atom::paint(egui::Vec2::splat(f32::from(RIBBON_SMALL_GLYPH)), move |ui, args| {
+                paint_ribbon_picker_glyph(ui, args.rect, icon, glyph_color);
                 let swatch = if current_value < 0 { tokens.sunken } else { theme::palette_color(current_value) };
-                ui.painter().rect_filled(
-                    egui::Rect::from_min_size(egui::pos2(rect.left() + 2.0, rect.bottom() - 3.5), egui::vec2((rect.width() - 4.0).max(2.0), 2.5)),
+                ui.painter_at(args.rect).rect_filled(
+                    egui::Rect::from_min_size(egui::pos2(args.rect.left() + 2.0, args.rect.bottom() - 3.5), egui::vec2(args.rect.width() - 4.0, 2.5)),
                     1.0,
                     swatch,
                 );
-                let salt = if is_color { "pho-docs-text-color" } else { "pho-docs-highlight" };
-                let combo = egui::ComboBox::from_id_salt((salt, &document.session_id)).width(18.0).selected_text("").show_ui(ui, |ui| {
-                    popup_scope = Some(ui.unique_id());
-                    for &(label, value) in values {
-                        let option = ui.selectable_label(current == label, i18n::t(label));
-                        popup_leaves.push(option.id);
-                        if option.clicked() {
-                            let selected = if is_color { ToolbarAction::FontColor(label, value) } else { ToolbarAction::Highlight(label, value) };
-                            *action = Some(selected);
-                            choice = Some(selected);
-                        }
+            }))
+        } else {
+            combo.selected_text(RichText::new(current).size(theme::font::LABEL))
+        };
+        let combo = combo.show_ui(ui, |ui| {
+            popup_scope = Some(ui.unique_id());
+            let menu_width = if icon_only { 130.0 } else { 174.0 };
+            ui.set_min_width(menu_width);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.style_mut().visuals.selection.bg_fill = tokens.hover;
+            let mut draw_row = |ui: &mut Ui, label: &'static str, value: Option<i64>| {
+                let checked = current == label;
+                let check = egui::Atom::paint(egui::Vec2::splat(16.0), move |ui, args| {
+                    if checked {
+                        paint_ribbon_picker_glyph(ui, args.rect, UiIcon::Check, tokens.accent_text);
                     }
                 });
-                remember_ribbon_combo(document, ui.ctx(), combo.response.id);
-                combo.response
-            })
-            .inner
+                let display = if icon_only { i18n::t(label) } else { label };
+                let text = RichText::new(display).size(theme::font::LABEL);
+                let option = if let Some(value) = value {
+                    let swatch = egui::Atom::paint(egui::Vec2::splat(16.0), move |ui, args| {
+                        let rect = args.rect.shrink(1.0);
+                        let painter = ui.painter_at(rect);
+                        if value >= 0 {
+                            painter.rect_filled(rect, 1.0, theme::palette_color(value));
+                        } else {
+                            painter.line_segment([rect.left_bottom(), rect.right_top()], egui::Stroke::new(1.0, tokens.text_secondary));
+                        }
+                        painter.rect_stroke(rect, 1.0, egui::Stroke::new(1.0, tokens.divider), egui::StrokeKind::Inside);
+                    });
+                    ui.add_sized([menu_width, 26.0], egui::Button::selectable(checked, (check, swatch, text, egui::Atom::grow())))
+                } else {
+                    ui.add_sized([menu_width, 26.0], egui::Button::selectable(checked, (check, text, egui::Atom::grow())))
+                };
+                option.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, option.enabled(), checked, display));
+                ui.ctx().accesskit_node_builder(option.id, |node| node.set_selected(checked));
+                popup_leaves.push(option.id);
+                if option.clicked() {
+                    let selected = match (kind, value) {
+                        (FontPickerKind::Family, None) => ToolbarAction::FontName(label),
+                        (FontPickerKind::Color, Some(value)) => ToolbarAction::FontColor(label, value),
+                        (FontPickerKind::Highlight, Some(value)) => ToolbarAction::Highlight(label, value),
+                        _ => unreachable!("actual Font picker choice"),
+                    };
+                    *action = Some(selected);
+                    choice = Some(selected);
+                }
+            };
+            match kind {
+                FontPickerKind::Family => {
+                    for font in FONT_FAMILIES {
+                        draw_row(ui, font, None);
+                    }
+                }
+                FontPickerKind::Color => {
+                    for (label, value) in TEXT_COLORS {
+                        draw_row(ui, label, Some(value));
+                    }
+                }
+                FontPickerKind::Highlight => {
+                    for (label, value) in HIGHLIGHTS {
+                        draw_row(ui, label, Some(value));
+                    }
+                }
+            }
         });
-        let field = if is_color { i18n::t("Font color") } else { i18n::t("Highlight color") };
-        response.inner.widget_info(|| {
-            let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, field);
-            info.current_text_value = Some(i18n::t(current).to_owned());
-            info
-        });
-        let combo = response.inner.id;
-        let _ = office::tip(response.response, enabled, &tooltip);
-        combo
-    };
+        ui.set_style(previous);
+        font_picker_focus(ui, &combo.response, tokens);
+        remember_ribbon_combo(document, ui.ctx(), combo.response.id);
+        combo.response
+    });
+    shown.inner.widget_info(|| {
+        let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, field);
+        info.current_text_value = Some(if icon_only { i18n::t(current) } else { current }.to_owned());
+        info
+    });
+    let combo = shown.inner.id;
+    let detail = if enabled { format!("{field}: {}", if icon_only { i18n::t(current) } else { current }) } else { tooltip };
+    let _ = office::tip(shown.inner, enabled, &detail);
     let popup_rect = popup_scope.and_then(|_| ui.memory(|m| m.area_rect(combo.with("popup"))));
-    FontPickerReceipt {
-        identity: FontPickerIdentity { kind, combo },
-        popup_scope,
-        popup_leaves,
-        popup_rect,
-        choice,
-        #[cfg(test)]
-        composite_icon_rect,
-    }
+    FontPickerReceipt { identity: FontPickerIdentity { kind, combo }, popup_scope, popup_leaves, popup_rect, choice }
 }
 
 #[derive(Clone, Copy)]
@@ -8542,11 +8604,22 @@ fn render_font_size_combo(document: &DocumentWindow, ui: &mut Ui) -> egui::Id {
     let enabled = matches!(command_availability(CommandId::FontSize, state), Availability::Enabled);
     let tooltip = command_tooltip(CommandId::FontSize, state);
     let font_size = document.format.font_size;
+    let tokens = theme::tokens(ui);
     let shown = ui.add_enabled_ui(enabled, |ui| {
+        let previous = font_picker_style(ui, tokens, false);
         let combo = egui::ComboBox::from_id_salt(("pho-docs-font-size", &document.session_id))
-            .width(58.0)
+            .width(44.0)
             .selected_text(RichText::new(font_size_text(font_size)).size(theme::font::LABEL))
+            .icon(move |ui, rect, _, _| {
+                paint_ribbon_picker_glyph(
+                    ui,
+                    egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(f32::from(RIBBON_MENU_ARROW))),
+                    UiIcon::ChevronDown,
+                    tokens.text_secondary,
+                );
+            })
             .show_ui(ui, |_ui| {});
+        ui.set_style(previous);
         remember_ribbon_combo(document, ui.ctx(), combo.response.id);
         combo.response
     });
@@ -8618,8 +8691,8 @@ fn render_font_group(
         }
     });
     ui.horizontal(|ui| {
-        // Only the eight outer gaps of the existing lower Font row change.
-        // The actual color/highlight composite still owns its original inner gap.
+        // The eight lower-row gaps may tighten on the all-fit measured
+        // alternate; the color/highlight controls are each one real target.
         ui.spacing_mut().item_spacing = egui::vec2(if dense { 2.0 } else { theme::spacing::XS }, 2.0);
         for id in row2 {
             if matches!(id, CommandId::FontColor | CommandId::Highlight) {
@@ -8647,7 +8720,7 @@ fn render_observed_font_group(
     let receipt = if let Some(scope) = dense_scope {
         office::ribbon_group_with_launcher_dense_font(ui, tokens, i18n::t(group.label), add, launcher, scope)
     } else {
-        office::ribbon_group_with_launcher(ui, tokens, i18n::t(group.label), add, launcher)
+        office::ribbon_group_with_launcher_scoped(ui, tokens, i18n::t(group.label), add, launcher, None, true)
     };
     if receipt.clicked {
         *action = Some(ToolbarAction::OpenFontDialog);
@@ -8665,7 +8738,7 @@ fn render_observed_font_group(
         rect: receipt.rect,
         scope: receipt.scope,
         dense_scope,
-        caption: receipt.legacy_caption,
+        caption: receipt.balanced_caption.or(receipt.legacy_caption),
         leaves: controls.leaves,
         bounds,
         pickers: controls.pickers,

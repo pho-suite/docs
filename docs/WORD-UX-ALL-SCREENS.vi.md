@@ -101,3 +101,4 @@ A = UI trên chức năng có thật; B = backend/contract trước UI; R = cầ
 
 - A4 Home Line Spacing: [actual Fluent icon dropdown](LINE-SPACING-A4-AUDIT.md), 86→38pt, glyph/chevron và 4 lựa chọn có thật, current check + AT value, giữ ownership/pager. Word bottom-row arrangement đã được xử lý ở lát tiếp bên dưới; chưa có ảnh Word mở menu chính xác.
 - A4 Home Paragraph: [two-row order](PARAGRAPH-ROWS-A4-AUDIT.md), actual Word reading order trên cả desktop/pager; caption giữa, một dialog launcher, 218pt đo thực tế, giữ hit/Fluent và ownership. Split menu/list variants chưa hỗ trợ, không giả thêm mũi tên.
+- A4 Home Font: [actual color/highlight/field control roles](FONT-CONTROLS-A4-AUDIT.md), family 120/size 44pt, glyph+chevron targets 42pt thay composite 60pt với glyph chết, swatch/current check/AT thật, caption giữa. Chỉ các lựa chọn thật; Font Size vẫn disabled, không giả Word split/recent/theme palette.

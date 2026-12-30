@@ -1374,9 +1374,10 @@ fn font_density_actual_geometry(
     assert!((surface.rect.width() - selected).abs() <= 1., "actual group rect {:?} / selected measured {selected}", surface.rect);
     if default_format {
         assert!(dense, "default supported fixture all-fit has actual narrower alternate");
-        assert!((original - selected - 16.).abs() <= 0.5, "actual eight 2pt gap savings, measured {original}→{selected}");
+        assert!((original - 284.).abs() <= 0.5 && (selected - 280.).abs() <= 0.5,
+            "actual dense lower row now fits the 280pt real top row, measured {original}→{selected}");
         if i18n::language() == "en" {
-            assert!((selected + page.gap - 312.).abs() <= 2., "measured Word Font divider span ~312, actual {}", selected + page.gap);
+            assert!((selected + page.gap - 288.).abs() <= 2., "actual divider span without unavailable Word split variants, actual {}", selected + page.gap);
         }
     }
     let tree = out.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("actual AT tree"));
@@ -1415,15 +1416,11 @@ fn font_density_actual_geometry(
                 CommandId::FontColor | CommandId::Highlight => {
                     assert_eq!(node.role(), Role::ComboBox);
                     assert_eq!(node.label(), Some(i18n::t(if *command == CommandId::FontColor { "Font color" } else { "Highlight color" })));
-                    let picker = surface.pickers.iter().find(|p| p.identity.combo == *id).unwrap_or_else(|| panic!("actual typed Font picker"));
-                    let icon = picker.composite_icon_rect.unwrap_or_else(|| panic!("actual existing nested swatch icon rect"));
-                    assert!(surface.rect.contains_rect(icon) && icon.is_positive());
-                    assert!(
-                        (widget.rect.left() - icon.right() - 2.).abs() <= 0.25,
-                        "actual nested swatch/chooser gap remains 2pt: {icon:?} {:?}",
-                        widget.rect
-                    );
-                    return icon.union(widget.rect);
+                    let _picker = surface.pickers.iter().find(|p| p.identity.combo == *id).unwrap_or_else(|| panic!("actual typed Font picker"));
+                    assert!((widget.interact_rect.width() - 42.).abs() <= 1. && widget.interact_rect.height() >= 24. - 0.05,
+                        "one whole actual color/swatch/chevron target {:?}", widget.interact_rect);
+                    assert_eq!(widget.rect, widget.interact_rect);
+                    return widget.rect;
                 }
                 _ => {
                     assert_eq!(node.role(), Role::Button);
@@ -1452,14 +1449,14 @@ fn font_density_actual_geometry(
     );
     let launcher = *surface.leaves.last().unwrap_or_else(|| panic!("actual Font launcher"));
     let launch = ctx.widget_rect_last_pass(launcher).unwrap_or_else(|| panic!("actual launcher rect")).interact_rect;
-    let caption_id = surface.caption.unwrap_or_else(|| panic!("actual legacy left caption"));
+    let caption_id = surface.caption.unwrap_or_else(|| panic!("actual centered caption"));
     let caption = ctx.widget_rect_last_pass(caption_id).unwrap_or_else(|| panic!("actual Font caption"));
     assert!(surface.rect.contains_rect(launch) && (launch.width() - 16.).abs() <= 0.05 && (launch.height() - 16.).abs() <= 0.05);
     assert!(
-        (caption.rect.left() - surface.rect.left()).abs() <= 1.0
+        (caption.rect.center().x - surface.rect.center().x).abs() <= 1.0
             && surface.rect.contains_rect(caption.interact_rect)
             && !caption.interact_rect.intersects(launch),
-        "legacy left natural caption and launcher {caption:?} {launch:?}"
+        "centered natural caption and launcher {caption:?} {launch:?}"
     );
     let node = &tree.nodes.iter().find(|(id, _)| *id == caption_id.accesskit_id()).unwrap_or_else(|| panic!("actual caption node")).1;
     assert_eq!(node.role(), Role::Label);
@@ -1475,7 +1472,7 @@ fn font_density_actual_geometry(
         })
         .collect::<Vec<_>>();
     assert_eq!(painted.len(), 1);
-    assert!((caption.rect.size() - painted[0]).length() <= 1., "actual natural legacy caption hit");
+    assert!((caption.rect.size() - painted[0]).length() <= 1., "actual natural centered caption hit");
     assert!(leaves.iter().all(|r| !r.intersects(launch) && !r.intersects(caption.rect)));
     println!(
         "FONT_DENSITY_VECTOR|{}|{}|{scale}|{}|row={}|gap={}|widths={:?}|adaptive=false|original_font={original}|alternate={}|dense={dense}|selected={selected}|actual={:?}|caption={:?}|launcher={launch:?}|row2_actual={:?}",
@@ -1668,20 +1665,20 @@ fn font_density_retired_pickers_never_reuse_actual_option_ids() {
 }
 
 #[test]
-fn font_density_retired_legacy_left_caption_screen_reader_focus() {
+fn font_density_retired_centered_caption_screen_reader_focus() {
     use egui::accesskit::{Action, Role};
     font_probe_fixture("font-density-reader-caption", |ctx, doc, menu, trace, time| {
         ctx.options_mut(|o| o.screen_reader = true);
         let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
         let surface = current_font_route(ctx, doc).surface.unwrap_or_else(|| panic!("actual Font surface"));
-        let old = surface.caption.unwrap_or_else(|| panic!("actual legacy Font left caption"));
+        let old = surface.caption.unwrap_or_else(|| panic!("actual centered Font caption"));
         let node = &tree.nodes.iter().find(|(id, _)| *id == old.accesskit_id()).unwrap_or_else(|| panic!("real caption AT node")).1;
         assert_eq!(node.role(), Role::Label);
         assert_eq!(node.value(), Some("Font"));
         assert!(node.supports_action(Action::Focus) && node.supports_action(Action::Click));
         let widget = ctx.widget_rect_last_pass(old).unwrap_or_else(|| panic!("real caption rect/sense"));
         assert!(widget.sense.is_focusable() && widget.sense.senses_click() && widget.sense.senses_drag());
-        assert!((widget.rect.left() - surface.rect.left()).abs() <= 1.0);
+        assert!((widget.rect.center().x - surface.rect.center().x).abs() <= 1.0);
         let before = status_input_trace(trace);
         font_probe_focus(ctx, doc, menu, time, old.accesskit_id());
         assert_eq!(status_input_trace(trace), before);
@@ -1705,9 +1702,9 @@ fn font_density_retired_legacy_left_caption_screen_reader_focus() {
             },
         );
         click_out.textures_delta.clear();
-        assert!(click_receipts.contains(&(true, true)), "actual inherited legacy caption selectable click");
+        assert!(click_receipts.contains(&(true, true)), "actual centered caption selectable click");
         let _ = wide_para_snapshot(ctx, doc, menu, time);
-        assert_eq!(status_input_trace(trace), before, "legacy selectable caption no command/input");
+        assert_eq!(status_input_trace(trace), before, "centered selectable caption no command/input");
         let _ =
             font_probe_delivery(ctx, doc, menu, time, 640., (old.accesskit_id(), Action::Focus), vec![dux1a_at(old.accesskit_id(), Action::Focus)]);
         let _ = dux1b_settled_tree(ctx, doc, menu, 640., time);
@@ -1724,8 +1721,8 @@ fn font_density_retired_legacy_left_caption_screen_reader_focus() {
             .unwrap_or_else(|| panic!("fresh Font caption"));
         assert_ne!(fresh, old);
         font_probe_focus(ctx, doc, menu, time, fresh.accesskit_id());
-        assert_eq!(status_input_trace(trace), before, "fresh actual legacy caption remains focusable without backend");
-        println!("FONT_DENSITY_CAPTION old={old:?} fresh={fresh:?} retained_legacy_caption_sense");
+        assert_eq!(status_input_trace(trace), before, "fresh actual centered caption remains focusable without backend");
+        println!("FONT_DENSITY_CAPTION old={old:?} fresh={fresh:?} retained_centered_caption_sense");
     });
 }
 
@@ -2001,4 +1998,107 @@ fn font_density_persistent_dpi_locale_and_no_gain_epoch() {
             );
         }
     });
+}
+
+#[test]
+fn font_controls_actual_whole_picker_targets_geometry_semantics_and_compact_choices() {
+    use egui::accesskit::{Action, Role};
+    let dir = TestDir::new("font-whole-picker-roles");
+    let (config, trace) = status_input_trace_config(&dir);
+    let mut ws = Workspace::new(None, Some(config));
+    let source = dir.user_doc("font-controls.odt", source_bytes());
+    let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+    let menu = ws.window_menu();
+    let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("actual doc"));
+    let font_index = ribbon_entries(RibbonTab::Home).iter().position(|entry| entry.label() == "Font").unwrap_or_else(|| panic!("actual Font group"));
+    for lang in ["en", "vi"] {
+        assert!(i18n::set_language(lang));
+        for theme_name in ["white", "black"] {
+            for scale in [1.0, 1.25] {
+                let ctx = dux1a_context();
+                theme::apply_preference(&ctx, Some(theme_name), true);
+                ctx.set_pixels_per_point(scale);
+                let mut time = 0.0;
+                for width in [640., 900., 1100., 1920.] {
+                    let mut tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                    for _ in 0..8 {
+                        let page = ctx.data(|d| d.get_temp::<RibbonPage>(ribbon_page_id(doc))).unwrap_or_else(|| panic!("actual page"));
+                        if page.range.contains(&font_index) { break; }
+                        let (next, _) = dux1b_named_node(&tree, "More ribbon groups").unwrap_or_else(|| panic!("actual pager"));
+                        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(next, Action::Click)]);
+                        tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                    }
+                    let page = ctx.data(|d| d.get_temp::<RibbonPage>(ribbon_page_id(doc))).unwrap_or_else(|| panic!("actual page"));
+                    let (size_id, _) = page.combos.iter().find_map(|id| {
+                        tree.nodes.iter().find(|(node, v)| *node == id.accesskit_id() && v.role() == Role::ComboBox && v.label() == Some(i18n::t("Font size"))).map(|(_,node)| (*id,node))
+                    }).unwrap_or_else(|| panic!("actual disabled font size"));
+                    let size_node = tree.nodes.iter().find(|(id,_)| *id == size_id.accesskit_id()).unwrap_or_else(|| panic!("size node"));
+                    assert!(size_node.1.is_disabled());
+                    assert_eq!(size_node.1.value(), Some(font_size_accessible(doc.format.font_size).as_str()));
+                    let size_hit=ctx.widget_rect_last_pass(size_id).unwrap_or_else(||panic!("actual size rect")).interact_rect;
+                    assert!((size_hit.width()-44.).abs()<=1.);
+                    if lang=="en"&&theme_name=="white"&&scale==1.0 {
+                        let before=status_input_trace(&trace);
+                        status_input_click(&ctx,doc,&menu,width,&mut time,size_hit.center());
+                        assert!(!egui::ComboBox::is_open(&ctx,size_id),"actual disabled size has no fake choices");
+                        assert_eq!(status_input_trace(&trace),before,"disabled size cannot edit canvas");
+                    }
+                    for (picker, field, values) in [
+                        (FontProbePicker::Family, "Font", FONT_FAMILIES.to_vec()),
+                        (FontProbePicker::Color, "Font color", TEXT_COLORS.iter().map(|(label,_)| *label).collect()),
+                        (FontProbePicker::Highlight, "Highlight color", HIGHLIGHTS.iter().map(|(label,_)| *label).collect()),
+                    ] {
+                        tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                        let page = ctx.data(|d| d.get_temp::<RibbonPage>(ribbon_page_id(doc))).unwrap_or_else(|| panic!("actual page"));
+                        let combo = page.combos.iter().copied().find(|id| tree.nodes.iter().any(|(node,v)|*node==id.accesskit_id() && v.role()==Role::ComboBox && v.label()==Some(i18n::t(field)))).unwrap_or_else(||panic!("actual {field} {lang}/{theme_name}/{scale}/{width}"));
+                        let node = &tree.nodes.iter().find(|(id,_)|*id==combo.accesskit_id()).unwrap_or_else(||panic!("actual picker node")).1;
+                        let current = picker.current(doc);
+                        let name = |label| if matches!(picker,FontProbePicker::Family) { label } else { i18n::t(label) };
+                        assert_eq!(node.value(),Some(name(current)));
+                        assert!(!node.is_disabled());
+                        let hit = ctx.widget_rect_last_pass(combo).unwrap_or_else(||panic!("actual whole target")).interact_rect;
+                        if matches!(picker,FontProbePicker::Family) {assert!(hit.width()>=120.-0.05);} else {assert!((hit.width()-42.).abs()<=1.);}
+                        assert!(hit.height()>=24.-0.05 && hit.left()>=0. && hit.right()<=width);
+                        let before = status_input_trace(&trace);
+                        // Click the glyph side (not arrow) on the actual pointer route.
+                        if lang=="en" && theme_name=="white" && scale==1.0 {
+                            status_input_click(&ctx,doc,&menu,width,&mut time,egui::pos2(hit.left()+9.,hit.center().y));
+                        } else {
+                            let _=dux1b_frame(&ctx,doc,&menu,width,&mut time,vec![dux1a_at(combo.accesskit_id(),Action::Click)]);
+                        }
+                        tree = dux1b_settled_tree(&ctx,doc,&menu,width,&mut time);
+                        assert!(egui::ComboBox::is_open(&ctx,combo));
+                        assert_eq!(status_input_trace(&trace),before,"opening real glyph target does not dispatch or leak");
+                        let mut rows=Vec::new();
+                        for value in values.iter().copied() {
+                            let (option,pos,popup)=wide_para_popup_node(&ctx,combo,&tree,name(value));
+                            let option_node=&tree.nodes.iter().find(|(id,_)|*id==option).unwrap_or_else(||panic!("actual row")).1;
+                            assert_eq!(option_node.is_selected(),Some(current==value));
+                            let b=option_node.bounds().unwrap_or_else(||panic!("actual row bounds"));
+                            let rect=egui::Rect::from_min_max(egui::pos2(b.x0 as f32,b.y0 as f32),egui::pos2(b.x1 as f32,b.y1 as f32));
+                            assert!(popup.contains_rect(rect)&&rect.height()>=25.&&rect.width()>=130.);
+                            rows.push((value,option,pos,rect));
+                        }
+                        assert_eq!(rows.len(),5);
+                        assert!(rows.windows(2).all(|pair|pair[0].3.bottom()<=pair[1].3.top()+0.05));
+                        if lang=="en" && theme_name=="white" && scale==1.0 {
+                            let (value,_,pos,_)=rows.iter().copied().find(|row|row.0!=current).unwrap_or_else(||panic!("different actual choice"));
+                            status_input_click(&ctx,doc,&menu,width,&mut time,pos);
+                            assert_eq!(picker.current(doc),value);
+                            let trace_rows=wide_para_trace_observe(&trace,before.len(),"real-glyph-owned-choice");
+                            assert_eq!(wide_para_command_count(&trace_rows,picker.command()),1);
+                            assert_eq!(trace_rows.len(),1);
+                        } else {
+                            let _=dux1b_frame(&ctx,doc,&menu,width,&mut time,vec![status_input_key(egui::Key::Escape,true,egui::Modifiers::NONE)]);
+                            let _=dux1b_frame(&ctx,doc,&menu,width,&mut time,vec![status_input_key(egui::Key::Escape,false,egui::Modifiers::NONE)]);
+                            assert_eq!(status_input_trace(&trace),before);
+                        }
+                        assert!(!egui::ComboBox::is_open(&ctx,combo));
+                    }
+                }
+            }
+        }
+    }
+    let _=i18n::set_language("en");
+    assert_eq!(fs::read(source).unwrap_or_else(|e|panic!("{e}")),source_bytes());
 }

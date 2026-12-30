@@ -246,8 +246,8 @@ pub(crate) fn ribbon_group_with_launcher_scoped(
     ribbon_group_with_launcher_layout(ui, tokens, label, add, launcher, layout)
 }
 
-// Font uses its own never-reused measured scope, but keeps the original left
-// caption and launcher layout. Do not inherit Paragraph's centered caption.
+// Font retains its own never-reused measured scope and real centered
+// caption/launcher, separate from the Paragraph ownership route.
 pub(crate) fn ribbon_group_with_launcher_dense_font(
     ui: &mut Ui,
     tokens: theme::Tokens,
@@ -282,7 +282,8 @@ fn ribbon_group_with_launcher_layout(
         ui.set_min_height((theme::size::RIBBON - 8.0).max(24.0));
         add(ui);
         let mut group_width = ui.min_rect().width().max(40.0);
-        let centered = matches!(scoped_layout, Some(RibbonGroupLayout::Centered | RibbonGroupLayout::BalancedParagraph(_)));
+        let centered =
+            matches!(scoped_layout, Some(RibbonGroupLayout::Centered | RibbonGroupLayout::BalancedParagraph(_) | RibbonGroupLayout::DenseFont(_)));
         let caption_galley = centered.then(|| {
             // Use the actual natural text measurement for both layout and the
             // selectable Label: do not make the whole blank lane a click target.
