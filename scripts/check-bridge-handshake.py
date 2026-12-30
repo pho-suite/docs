@@ -142,6 +142,34 @@ def expect_error(bridge, request, expected_code):
     return events
 
 
+ROUNDTRIP_EDIT_PREFIX = "xin chàoPHO Docs P0 sample"
+
+
+def receipt_callback_kinds(events):
+    """Only callback kind names, never document text/selection."""
+    return sorted(event.get("kind", "") for event in events if event.get("type") == "callback")
+
+
+def persisted_roundtrip_edit(path, ext):
+    """This synthetic fixture inserts the exact marker before the first line.
+
+    Do not accept a substring of the original greeting ('Xin chào!').
+    Inspect the actual saved artifact before testing the independent reopen.
+    """
+    if ext in ("odt", "docx"):
+        member = "content.xml" if ext == "odt" else "word/document.xml"
+        with zipfile.ZipFile(path) as archive:
+            text = "".join(ET.fromstring(archive.read(member)).itertext())
+        return text.startswith(ROUNDTRIP_EDIT_PREFIX)
+    if ext == "txt":
+        return path.read_text(encoding="utf-8-sig").startswith(ROUNDTRIP_EDIT_PREFIX)
+    if ext == "rtf":
+        # Pinned Writer serializes à as \u224 with an ANSI fallback. Accept
+        # the corresponding single-byte/escaped forms of this exact prefix.
+        return re.search(rb"xin ch(?:\\u224(?:\\'[eE]0|\?)|\\'[eE]0|\xe0)oPHO Docs P0 sample", path.read_bytes()) is not None
+    raise ValueError(f"unexpected roundtrip format {ext}")
+
+
 def run_handshake_and_open(bridge_bin, lo_program, session, tmp):
     opened = 0
     for index, session_name in enumerate(SAMPLE_FILES):
@@ -164,6 +192,9 @@ def run_handshake_and_open(bridge_bin, lo_program, session, tmp):
                 raise RuntimeError(f"tile failed for {session_name}: {tile}")
             ext = session_name.rsplit(".", 1)[1]
             source_bytes = (session / session_name).read_bytes()
+            if persisted_roundtrip_edit(session / session_name, ext):
+                raise RuntimeError(f"roundtrip {ext} marker is already present in the source fixture")
+            edit_callbacks = {}
             # A fresh document has no undo/redo history. Both legitimate no-op commands still
             # complete; a false callback status must not turn them into a core timeout/restart.
             for command in (".uno:Undo", ".uno:Redo"):
@@ -174,18 +205,23 @@ def run_handshake_and_open(bridge_bin, lo_program, session, tmp):
                     raise RuntimeError(f"fresh {ext} {command} did not complete before acknowledgement: {reply}, {matching}")
             if (session / session_name).read_bytes() != source_bytes:
                 raise RuntimeError(f"fresh {ext} no-op command changed its source")
-            reply, _, _ = bridge.request({"type": "ext_text_input", "event": "input", "text": "xin chào"})
+            reply, events, _ = bridge.request({"type": "ext_text_input", "event": "input", "text": "xin chào"})
+            edit_callbacks["input"] = receipt_callback_kinds(events)
             if reply.get("type") != "accepted":
                 raise RuntimeError(f"edit failed for {session_name}: {reply}")
-            reply, _, _ = bridge.request({"type": "ext_text_input", "event": "end", "text": ""})
+            reply, events, _ = bridge.request({"type": "ext_text_input", "event": "end", "text": ""})
+            edit_callbacks["end"] = receipt_callback_kinds(events)
             if reply.get("type") != "accepted":
                 raise RuntimeError(f"edit end failed for {session_name}: {reply}")
             out_name = f"roundtrip.{ext}"
-            reply, _, _ = bridge.request({"type": "save", "name": out_name, "format": ext})
+            reply, events, _ = bridge.request({"type": "save", "name": out_name, "format": ext})
+            edit_callbacks["save"] = receipt_callback_kinds(events)
             if reply.get("type") != "saved" or reply.get("bytes", 0) <= 0:
                 raise RuntimeError(f"save {ext} failed: {reply}")
             if (session / session_name).read_bytes() != source_bytes:
                 raise RuntimeError(f"source {session_name} was modified by bridge edit/save")
+            if not persisted_roundtrip_edit(session / out_name, ext):
+                raise RuntimeError(f"roundtrip {ext} persisted artifact lost exact edit prefix; save receipt={reply}, callbacks={edit_callbacks}")
             bridge.shutdown()
         finally:
             bridge.close()
@@ -198,12 +234,19 @@ def run_handshake_and_open(bridge_bin, lo_program, session, tmp):
             reply, _, _ = verify.request({"type": "open", "name": f"roundtrip.{ext}"})
             if reply.get("type") != "document_opened":
                 raise RuntimeError(f"reopen {ext} failed: {reply}")
-            reply, _, _ = verify.request({"type": "command", "command": ".uno:SelectAll"})
+            reply, events, _ = verify.request({"type": "command", "command": ".uno:SelectAll"})
+            verify_callbacks = receipt_callback_kinds(events)
+            matching = [json.loads(event["payload"]) for event in events if event.get("kind") == "LOK_CALLBACK_UNO_COMMAND_RESULT"]
+            matching = [receipt for receipt in matching if receipt.get("commandName") == ".uno:SelectAll"]
             if reply.get("type") != "accepted":
                 raise RuntimeError(f"verify select-all {ext} failed: {reply}")
+            if len(matching) != 1:
+                raise RuntimeError(f"verify select-all {ext} missing matching receipt: {verify_callbacks}")
             reply, _, _ = verify.request({"type": "state"})
             if reply.get("type") != "state" or "in chào" not in reply.get("selection", "").lower():
-                raise RuntimeError(f"roundtrip {ext} lost edited text: {reply}")
+                raise RuntimeError(f"roundtrip {ext} lost edited text despite persisted marker; select callbacks={verify_callbacks}, state={reply.get('type')}, selection length={len(reply.get('selection', ''))}")
+            if not reply.get("selection", "").startswith(ROUNDTRIP_EDIT_PREFIX):
+                raise RuntimeError(f"roundtrip {ext} reopened without exact prefix despite persisted marker; select callbacks={verify_callbacks}, selection length={len(reply.get('selection', ''))}")
             verify.shutdown()
         finally:
             verify.close()
@@ -475,39 +518,48 @@ def run_document_and_negative_tests(bridge, session):
         raise RuntimeError("malformed JSON was not rejected")
 
     reply, events, _ = bridge.request({"type": "command", "command": ".uno:SelectAll"})
+    state_callbacks = {"select_all": receipt_callback_kinds(events)}
     if reply.get("type") != "accepted":
         raise RuntimeError(f"SelectAll failed: {reply}")
     reply, events, _ = bridge.request(
         {"type": "command", "command": ".uno:Bold", "args": '{"Bold":{"type":"boolean","value":"true"}}'}
     )
+    state_callbacks["bold"] = receipt_callback_kinds(events)
     if reply.get("type") != "accepted":
         raise RuntimeError(f"Bold failed: {reply}")
     callback_kinds = {event.get("kind") for event in events if event.get("type") == "callback"}
     if "LOK_CALLBACK_STATE_CHANGED" not in callback_kinds:
         _, pump_events, _ = bridge.request({"type": "paint_tile", "width": 64, "height": 64, "x_twips": 0, "y_twips": 0})
+        state_callbacks["paint"] = receipt_callback_kinds(pump_events)
         callback_kinds |= {event.get("kind") for event in pump_events if event.get("type") == "callback"}
     if "LOK_CALLBACK_STATE_CHANGED" not in callback_kinds:
-        raise RuntimeError(f"expected state callback, got {callback_kinds}")
+        raise RuntimeError(f"expected state callback, got {callback_kinds}; command-stage callbacks={state_callbacks}")
 
+    input_callbacks = {}
     reply, events, _ = bridge.request({"type": "key", "event": "key_input", "char_code": 88, "key_code": 0})
+    input_callbacks["key"] = receipt_callback_kinds(events)
     if reply.get("type") != "accepted":
         raise RuntimeError(f"key failed: {reply}")
     reply, events, _ = bridge.request({"type": "ext_text_input", "event": "input", "text": "xin chào"})
+    input_callbacks["ime_input"] = receipt_callback_kinds(events)
     if reply.get("type") != "accepted":
         raise RuntimeError(f"ext text input failed: {reply}")
     reply, events, _ = bridge.request({"type": "ext_text_input", "event": "end", "text": ""})
+    input_callbacks["ime_end"] = receipt_callback_kinds(events)
     if reply.get("type") != "accepted":
         raise RuntimeError(f"ext text input end failed: {reply}")
     reply, events, _ = bridge.request({"type": "mouse", "event": "move", "x": 10, "y": 10, "count": 1, "button": 0, "modifiers": 0})
+    input_callbacks["mouse_move"] = receipt_callback_kinds(events)
     if reply.get("type") != "accepted":
         raise RuntimeError(f"mouse failed: {reply}")
     seen = {event.get("kind") for event in events if event.get("type") == "callback"}
     if not any(kind in seen for kind in ("LOK_CALLBACK_INVALIDATE_VISIBLE_CURSOR", "LOK_CALLBACK_TEXT_SELECTION", "LOK_CALLBACK_TEXT_SELECTION_START", "LOK_CALLBACK_TEXT_SELECTION_END")):
         _, pump_events, _ = bridge.request({"type": "paint_tile", "width": 64, "height": 64, "x_twips": 0, "y_twips": 0})
+        input_callbacks["paint"] = receipt_callback_kinds(pump_events)
         events.extend(pump_events)
         seen |= {event.get("kind") for event in pump_events if event.get("type") == "callback"}
     if not any(kind in seen for kind in ("LOK_CALLBACK_INVALIDATE_VISIBLE_CURSOR", "LOK_CALLBACK_TEXT_SELECTION", "LOK_CALLBACK_TEXT_SELECTION_START", "LOK_CALLBACK_TEXT_SELECTION_END")):
-        raise RuntimeError(f"expected caret/selection callback, got {seen}")
+        raise RuntimeError(f"expected caret/selection callback, got {seen}; input-stage callbacks={input_callbacks}")
     reply, _, _ = bridge.request({"type": "state"})
     if reply.get("type") != "state" or "truncated" not in reply:
         raise RuntimeError(f"state failed: {reply}")

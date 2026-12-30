@@ -1,0 +1,13 @@
+# Raw input roundtrip smoke — exact persisted fixture evidence
+
+Test-only change; no production bridge, input API, command fence, timing or retry changes.
+
+While testing an unrelated QAT UI change on the unchanged #90 core, the original full sanitizer smoke once failed "expected caret/selection callback, got set()" after the mouse-move + paint requests. A diagnostic full run also once failed RTF reopen (no inserted edit in state). The original test's temporary directory was already gone, so that specific RTF artifact could not distinguish failed persistence from fresh reopen/selection read. These failures remain unexplained, not fixed by subsequently passing runs.
+
+A concrete independent coverage gap: the old four-format roundtrip checked only the substring "in chào" in reopened state. The original DOCX/ODT/TXT sample contains an existing “Xin chào!” greeting, so that could false-pass if the newly inserted text were lost. Actual retained successful saves contain the exact prepended marker "xin chàoPHO Docs P0 sample" (RTF equivalent Unicode/ANSI escape). Assert it directly in saved ODT/DOCX XML, TXT decoded text, and RTF encoded bytes; reject an already-present source marker. Then independently retain the existing accepted SelectAll/reopen assertion, require matching SelectAll receipt and exact reopened prefix. Error differentiates missing persisted marker from reopened state/selection mismatch; log only synthetic callback kinds and receipt metadata, not selection content.
+
+The caret check still requires the original mouse/paint callback. Diagnostics retain earlier key/IME input/end callback kind names in the error instead of overwriting evidence. The bounded investigation observed legitimate cursor/selection events at different stages; raw LOK input APIs return void and their accepted bridge receipt is not a documented per-input completion notification. Do not add speculative generic fences or sleeps.
+
+Verification before this change: 2 diagnostic full smoke passes, 1 RTF failure; then 4 retained full ASan smoke passes and 6 retained four-format roundtrip passes. All 40 retained output artifacts have the exact persisted marker; all 4 unchanged original fixture files fail the marker check. The new strengthened full sanitizer smoke passed against the same unchanged core before the full gate. No claim of deterministic repair.
+
+The first full strengthened gate reached the later SelectAll/Bold state check (thus all four exact artifact/reopen prefix checks had passed) but failed "expected state callback, got set()". The original state assertion is also unchanged; add per-command SelectAll/Bold/paint callback diagnostics to distinguish delivery phases. This is another observed intermittent, not repaired by this change.
