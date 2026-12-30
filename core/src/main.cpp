@@ -7,12 +7,15 @@
 #include <LibreOfficeKit/LibreOfficeKitEnums.h>
 #include <LibreOfficeKit/LibreOfficeKitInit.h>
 
+#include "command_completion.hpp"
+
 #if defined(__linux__)
 #include "sandbox.hpp"
 #endif
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -161,7 +164,12 @@ class JsonParser {
   public:
     explicit JsonParser(const std::string &text) : text_(text) {}
 
-    bool parse_flat_object(std::map<std::string, JsonScalar> &out) {
+    bool parse_flat_object(std::map<std::string, JsonScalar> &out) { return parse_object(out, false); }
+
+    bool parse_callback_object(std::map<std::string, JsonScalar> &out) { return parse_object(out, true); }
+
+  private:
+    bool parse_object(std::map<std::string, JsonScalar> &out, bool allow_nested) {
         skip_ws();
         if (!consume('{'))
             return false;
@@ -178,8 +186,12 @@ class JsonParser {
                 return false;
             skip_ws();
             JsonScalar value;
-            if (!parse_scalar(value))
+            if (allow_nested && pos_ < text_.size() && (text_[pos_] == '{' || text_[pos_] == '[')) {
+                if (!skip_json_value(0))
+                    return false;
+            } else if (!parse_scalar(value)) {
                 return false;
+            }
             out[key] = std::move(value);
             skip_ws();
             if (consume('}'))
@@ -189,9 +201,51 @@ class JsonParser {
         }
     }
 
-  private:
     const std::string &text_;
     std::size_t pos_ = 0;
+
+    // Only trusted, size-bounded LOK callback payloads may contain nested
+    // result data. The external request parser remains strictly flat.
+    bool skip_json_value(unsigned depth) {
+        if (depth >= 16)
+            return false;
+        skip_ws();
+        if (consume('{')) {
+            skip_ws();
+            if (consume('}'))
+                return true;
+            while (true) {
+                std::string key;
+                skip_ws();
+                if (!parse_string(key))
+                    return false;
+                skip_ws();
+                if (!consume(':') || !skip_json_value(depth + 1))
+                    return false;
+                skip_ws();
+                if (consume('}'))
+                    return true;
+                if (!consume(','))
+                    return false;
+            }
+        }
+        if (consume('[')) {
+            skip_ws();
+            if (consume(']'))
+                return true;
+            while (true) {
+                if (!skip_json_value(depth + 1))
+                    return false;
+                skip_ws();
+                if (consume(']'))
+                    return true;
+                if (!consume(','))
+                    return false;
+            }
+        }
+        JsonScalar scalar;
+        return parse_scalar(scalar);
+    }
 
     bool at_end() {
         skip_ws();
@@ -420,13 +474,31 @@ struct CallbackEvent {
 
 std::mutex g_events_mutex;
 std::vector<CallbackEvent> g_events;
+pho::CommandCompletion g_command_completion;
 
 void bridge_callback(int type, const char *payload, void *) {
     std::lock_guard<std::mutex> lock(g_events_mutex);
-    if (g_events.size() >= kMaxEvents)
+    if (type != LOK_CALLBACK_UNO_COMMAND_RESULT && g_events.size() >= kMaxEvents)
         return;
-    const char *kind = lokCallbackTypeToString(type);
     std::string payload_text = bounded_prefix(payload, kMaxEventPayload);
+    bool completion_matched = false;
+    if (type == LOK_CALLBACK_UNO_COMMAND_RESULT) {
+        std::map<std::string, JsonScalar> fields;
+        std::string command;
+        if (JsonParser(payload_text).parse_callback_object(fields) && json_string(fields, "commandName", command)) {
+            // Record completion even if the bounded notification queue is full.
+            // LOK's success flag is not an authoritative document mutation result.
+            completion_matched = g_command_completion.observe(command);
+        }
+    }
+    if (g_events.size() >= kMaxEvents) {
+        if (!completion_matched)
+            return;
+        // Prefer the completion receipt to one excess general notification.
+        // The wire cap remains exactly kMaxEvents.
+        g_events.pop_back();
+    }
+    const char *kind = lokCallbackTypeToString(type);
     g_events.push_back(CallbackEvent{kind != nullptr ? kind : "LOK_CALLBACK_UNKNOWN", std::move(payload_text)});
 }
 
@@ -1417,7 +1489,22 @@ int main(int argc, char **argv) {
             }
             const auto args_it = request.find("args");
             const char *args = args_it != request.end() && args_it->second.kind == ScalarKind::String ? args_it->second.text.c_str() : nullptr;
-            state.doc->pClass->postUnoCommand(state.doc, command.c_str(), args, false);
+            // These commands are the immediate state/save ordering barriers
+            // exercised by the real selection, undo/redo and find/replace gates.
+            const bool fence = command == ".uno:SelectAll" || command == ".uno:Undo" || command == ".uno:Redo" || command == ".uno:ExecuteSearch";
+            if (fence && (state.doc->pClass->registerCallback == nullptr || !g_command_completion.begin(command))) {
+                (void)send_error("command_completion_unavailable", "command completion could not be monitored");
+                exit_code = 1;
+                break;
+            }
+            state.doc->pClass->postUnoCommand(state.doc, command.c_str(), args, fence);
+            if (fence && !g_command_completion.wait_for(std::chrono::seconds(3))) {
+                // No subsequent state or save may be presented as ordered. The
+                // serialized bridge exits so a late result cannot satisfy a later request.
+                (void)send_error("command_completion_timeout", "document command completion timed out; restart the core");
+                exit_code = 1;
+                break;
+            }
             if (!flush_events() || !send_json("{\"type\":\"accepted\",\"operation\":\"" + escape_json(command) + "\"}"))
                 exit_code = 1;
             if (exit_code != 0)

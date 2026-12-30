@@ -150,6 +150,13 @@ class Bridge:
         reply, events, _ = self.request(request)
         if reply.get("type") != "accepted":
             raise RuntimeError(f"command {command} failed: {reply}")
+        if command in {".uno:SelectAll", ".uno:Undo", ".uno:Redo", ".uno:ExecuteSearch"}:
+            receipts = [json.loads(event["payload"]) for event in events if event.get("kind") == "LOK_CALLBACK_UNO_COMMAND_RESULT"]
+            matching = [receipt for receipt in receipts if receipt.get("commandName") == command]
+            if len(matching) != 1:
+                raise RuntimeError(f"command {command} acknowledged before its unique completion receipt: {matching}")
+            # Completion orders subsequent state/save; the callback's success flag is not an integrity assertion.
+            # Preserve the existing independent decoded text, undo/redo, reopen and golden checks below.
         return events
 
     def key(self, code, modifiers=0):

@@ -419,3 +419,26 @@ fn restart_core_recovers_dirty_draft_and_discard_clears_it() {
     assert!(!clean.restart_core().unwrap_or_else(|error| panic!("restart clean: {error}")));
     assert!(!clean.is_dirty());
 }
+
+#[test]
+fn command_completion_failure_is_core_recovery_error_and_cannot_publish() {
+    let dir = TestDir::new("command-order-timeout");
+    let config = dir.config();
+    let bridge = dir.path().join("fake_bridge.py");
+    let script = fs::read_to_string(&bridge).unwrap_or_else(|e| panic!("fixture: {e}"));
+    let target = "        if command == \".uno:TestCrash\":\n";
+    assert_eq!(script.matches(target).count(), 1);
+    let replacement = format!(
+        "        if command == \".uno:Undo\":\n            send({{\"type\": \"error\", \"code\": \"command_completion_timeout\", \"message\": \"document command completion timed out; restart the core\"}})\n            break\n{target}"
+    );
+    let script = script.replace(target, &replacement);
+    fs::write(&bridge, script).unwrap_or_else(|e| panic!("fixture: {e}"));
+    let source = dir.user_doc("source.odt", source_bytes());
+    let mut session = Session::open(config, "order-timeout", &source).unwrap_or_else(|e| panic!("open: {e}"));
+    let err = session.forward(BridgeRequest::Command { command: ".uno:Undo".to_owned(), args: None }).expect_err("completion failure");
+    assert!(matches!(err,EngineError::InvalidReply(message) if message.contains("completion timed out")));
+    let dest = dir.path().join("after-timeout.pdf");
+    assert!(session.export_pdf(&dest).is_err());
+    assert!(!dest.exists());
+    assert_eq!(fs::read(&source).unwrap_or_else(|e| panic!("source: {e}")), source_bytes());
+}
