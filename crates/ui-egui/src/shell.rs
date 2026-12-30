@@ -3504,10 +3504,12 @@ fn render_compact_tabs(
 }
 
 /// Reserve an actual editor strip at the compact desktop minimum; the
-/// Word reference uses a 270pt Navigation rail and ~200pt Styles list.
+/// Word reference has a 350pt Navigation rail on a wide desktop. Keep
+/// the narrower 270pt base at 1100 and proportionally adapt both panes.
 fn workspace_pane_widths(width: f32, left: bool, styles: bool) -> (f32, f32) {
     let budget = (width - 244.0).max(0.0);
-    let left_width = if left { theme::size::NAV } else { 0.0 };
+    let wide_fraction = ((width - 1100.0) / 820.0).clamp(0.0, 1.0);
+    let left_width = if left { theme::size::NAV + (theme::size::NAV_WIDE - theme::size::NAV) * wide_fraction } else { 0.0 };
     let styles_width = if styles { 200.0 } else { 0.0 };
     let total = left_width + styles_width;
     let scale = if total > 0.0 { (budget / total).min(1.0) } else { 1.0 };
@@ -4665,7 +4667,7 @@ fn show_document_with_root_paste(
             .exact_size(left_width)
             .resizable(false)
             .show_separator_line(true)
-            .frame(egui::Frame::new().fill(tokens.chrome).inner_margin(egui::Margin::symmetric(theme::spacing::SM as i8, theme::spacing::SM as i8)))
+            .frame(egui::Frame::new().fill(tokens.workspace_pane).inner_margin(egui::Margin::symmetric(14, theme::spacing::SM as i8)))
             .show(ui, |ui| {
                 let scope = ui.scope_id();
                 ui.add_enabled_ui(pane_enabled, |ui| render_find_pane(document, ui, &mut find_action, &mut pane_leaves));
@@ -4683,7 +4685,7 @@ fn show_document_with_root_paste(
             .exact_size(left_width)
             .resizable(false)
             .show_separator_line(true)
-            .frame(egui::Frame::new().fill(tokens.chrome).inner_margin(egui::Margin::symmetric(theme::spacing::SM as i8, theme::spacing::SM as i8)))
+            .frame(egui::Frame::new().fill(tokens.workspace_pane).inner_margin(egui::Margin::symmetric(14, theme::spacing::SM as i8)))
             .show(ui, |ui| {
                 let scope = ui.scope_id();
                 ui.add_enabled_ui(pane_enabled, |ui| render_navigation_pane(document, ui, &mut find_action, &mut pane_leaves));
@@ -5209,7 +5211,8 @@ fn render_find_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Opt
         });
         (enter, input.key_pressed(egui::Key::Escape))
     });
-    let query = office::search_field(ui, tokens, &mut document.find_query, i18n::t("Find text"), ui.available_width(), id);
+    let query =
+        office::navigation_search_field(ui, tokens, &mut document.find_query, i18n::t("Find text"), (ui.available_width() - 6.0).max(60.0), id);
     leaves.push(query.id);
     if document.find_focus_query {
         query.request_focus();
@@ -5227,9 +5230,35 @@ fn render_find_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Opt
             focused = true;
         }
     }
-    ui.add_space(theme::spacing::SM);
+    // Keep the real search status and tab strip stable while switching
+    // Results/Headings/Pages. Only Results keeps its existing step actions.
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 3.0;
+        let status_width = (ui.available_width() - 46.0).max(0.0);
+        let (status_rect, _) = ui.allocate_exact_size(egui::vec2(status_width, 20.0), egui::Sense::hover());
+        if let Some(status) = &document.find_status {
+            let mut status_ui = ui.new_child(egui::UiBuilder::new().max_rect(status_rect).layout(Layout::left_to_right(Align::Center)));
+            status_ui.set_clip_rect(status_rect.intersect(ui.clip_rect()));
+            status_ui.add(egui::Label::new(RichText::new(status).size(theme::font::CAPTION).color(tokens.text_primary)).truncate());
+        }
+        if document.find_pane_tab == FindPaneTab::Results {
+            ui.add_enabled_ui(!document.find_query.trim().is_empty(), |ui| {
+                ui.horizontal(|ui| {
+                    if navigation_step_button(ui, tokens, i18n::t("Previous"), UiIcon::ChevronUp, leaves) {
+                        *action = Some(FindAction::Previous);
+                    }
+                    if navigation_step_button(ui, tokens, i18n::t("Next"), UiIcon::ChevronDown, leaves) {
+                        *action = Some(FindAction::Next);
+                    }
+                });
+            });
+        } else {
+            ui.allocate_space(egui::vec2(43.0, 20.0));
+        }
+    });
+    ui.add_space(theme::spacing::XS);
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = if ui.available_width() >= 250.0 { theme::spacing::MD } else { theme::spacing::XS };
+        ui.spacing_mut().item_spacing.x = if ui.available_width() >= 250.0 { 20.0 } else { theme::spacing::XS };
         for tab in FindPaneTab::ALL {
             if navigation_pane_tab(ui, tokens, tab, document.find_pane_tab == tab, leaves) {
                 document.find_pane_tab = tab;
@@ -5243,9 +5272,7 @@ fn render_find_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Opt
             }
         }
     });
-    ui.add_space(theme::spacing::XS);
-    ui.separator();
-    ui.add_space(theme::spacing::XS);
+    ui.add_space(theme::spacing::SM);
     match document.find_pane_tab {
         FindPaneTab::Headings => {
             ui.label(
@@ -5286,27 +5313,12 @@ fn render_find_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Opt
         }
         FindPaneTab::Pages => render_page_view_list(document, ui, action, leaves),
         FindPaneTab::Results => {
-            if let Some(status) = &document.find_status {
-                ui.label(RichText::new(status).strong().size(theme::font::LABEL).color(tokens.text_primary));
-                ui.add_space(theme::spacing::XS);
-            }
             let hint = if document.find_query.trim().is_empty() {
                 i18n::t("Type in the search box to find text. Enter goes to the next match and Shift+Enter to the previous match.")
             } else {
                 i18n::t("Press Enter to find the next match or Shift+Enter for the previous match.")
             };
-            ui.label(RichText::new(hint).color(tokens.text_secondary));
-            ui.add_space(theme::spacing::SM);
-            ui.add_enabled_ui(!document.find_query.trim().is_empty(), |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    if workspace_pane_button(ui, i18n::t("Previous"), leaves) {
-                        *action = Some(FindAction::Previous);
-                    }
-                    if workspace_pane_button(ui, i18n::t("Next"), leaves) {
-                        *action = Some(FindAction::Next);
-                    }
-                });
-            });
+            ui.label(RichText::new(hint).size(theme::font::LABEL).color(tokens.text_secondary));
         }
     }
     document.find_text_focused = focused;
@@ -11287,17 +11299,54 @@ fn workspace_pane_header<T: Copy>(
     .inner
 }
 
+fn navigation_step_button(ui: &mut Ui, tokens: theme::Tokens, label: &str, icon: UiIcon, leaves: &mut Vec<egui::Id>) -> bool {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
+    leaves.push(response.id);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), label));
+    let fill = if response.enabled() && response.is_pointer_button_down_on() {
+        tokens.pressed
+    } else if response.enabled() && response.hovered() {
+        tokens.hover
+    } else {
+        tokens.raised
+    };
+    let edge = if response.has_focus() { tokens.focus_ring } else { tokens.options_edge };
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    painter.rect(rect.shrink(0.5), 1.0, fill, egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+    paint_ribbon_picker_glyph(
+        ui,
+        egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(12.0)),
+        icon,
+        if response.enabled() { tokens.text_primary } else { tokens.options_disabled_ink },
+    );
+    let clicked = response.clicked();
+    let _ = office::tip(response, ui.is_enabled(), label);
+    clicked
+}
+
 fn navigation_pane_tab(ui: &mut Ui, tokens: theme::Tokens, tab: FindPaneTab, selected: bool, leaves: &mut Vec<egui::Id>) -> bool {
-    let color = if selected { tokens.accent_text } else { tokens.text_secondary };
-    let response = ui.add(egui::Button::new(RichText::new(tab.label()).size(theme::font::LABEL).color(color)).frame(false));
+    let color = if ui.is_enabled() { tokens.text_primary } else { tokens.text_secondary };
+    let galley = ui.painter().layout_no_wrap(tab.label().to_owned(), egui::FontId::proportional(theme::font::LABEL), color);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2((galley.size().x + 4.0).max(40.0), 27.0), egui::Sense::click());
     leaves.push(response.id);
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, response.enabled(), selected, tab.label()));
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    if response.enabled() && response.is_pointer_button_down_on() {
+        painter.rect_filled(rect, 0.0, tokens.pressed);
+    } else if response.enabled() && response.hovered() {
+        painter.rect_filled(rect, 0.0, tokens.hover);
+    }
+    let text_width = galley.size().x;
+    let pos = egui::pos2(rect.left() + 2.0, rect.center().y - galley.size().y / 2.0);
+    painter.galley(pos, galley, color);
     if selected {
-        let rect = response.rect;
-        ui.painter().line_segment(
-            [egui::pos2(rect.left() + 4.0, rect.bottom() - 1.0), egui::pos2(rect.right() - 4.0, rect.bottom() - 1.0)],
+        painter.line_segment(
+            [egui::pos2(rect.left(), rect.bottom() - 1.0), egui::pos2(rect.left() + text_width + 4.0, rect.bottom() - 1.0)],
             egui::Stroke::new(2.0, tokens.accent),
         );
+    }
+    if response.has_focus() {
+        painter.rect_stroke(rect.shrink(1.0), 0.0, egui::Stroke::new(1.0, tokens.focus_ring), egui::StrokeKind::Inside);
     }
     response.clicked()
 }
@@ -11316,67 +11365,77 @@ fn render_page_view_list(document: &DocumentWindow, ui: &mut Ui, action: &mut Op
             .color(tokens.text_secondary),
     );
     ui.add_space(theme::spacing::XS);
-    egui::ScrollArea::vertical().id_salt("physical-page-list").auto_shrink([false, false]).show(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = 2.0;
-        for (index, page) in geometry.pages.iter().copied().enumerate() {
-            let in_view = document.viewport_visible_pages.binary_search(&index).is_ok();
-            let ordinal = (index + 1).to_string();
-            let label = i18n::tf("View page {page}", &[("page", &ordinal)]);
-            let accessible = if in_view { i18n::tf("View page {page} (in view)", &[("page", &ordinal)]) } else { label.clone() };
-            ui.push_id(("physical-page", index, page.x, page.y, page.width, page.height), |ui| {
-                let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), egui::Sense::click());
-                leaves.push(response.id);
-                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), accessible.as_str()));
-                if response.clicked() && action.is_none() {
-                    // A pointer-activated row must own subsequent keyboard
-                    // traversal, rather than leaving focus on the frame/canvas.
-                    // AT/keyboard activation retains its own existing focus.
-                    if response.clicked_by(egui::PointerButton::Primary) {
-                        response.request_focus();
-                    }
-                    *action = Some(FindAction::ViewPage(index, page));
+    egui::Frame::new().fill(tokens.workspace).inner_margin(4.0).show(ui, |ui| {
+        // The default ScrollArea minimum (64pt) can exceed the actual
+        // compact residual strip after the status/tab/note rows. Bound this
+        // list to its real visible viewport so its last row can scroll into
+        // view instead of being clipped behind the fixed status bar.
+        let remaining = ui.available_height().min(ui.clip_rect().bottom() - ui.cursor().min.y - 4.0).max(0.0);
+        egui::ScrollArea::vertical().id_salt("physical-page-list").max_height(remaining).min_scrolled_height(0.0).auto_shrink([false, false]).show(
+            ui,
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                for (index, page) in geometry.pages.iter().copied().enumerate() {
+                    let in_view = document.viewport_visible_pages.binary_search(&index).is_ok();
+                    let ordinal = (index + 1).to_string();
+                    let label = i18n::tf("View page {page}", &[("page", &ordinal)]);
+                    let accessible = if in_view { i18n::tf("View page {page} (in view)", &[("page", &ordinal)]) } else { label.clone() };
+                    ui.push_id(("physical-page", index, page.x, page.y, page.width, page.height), |ui| {
+                        let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), egui::Sense::click());
+                        leaves.push(response.id);
+                        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), accessible.as_str()));
+                        if response.clicked() && action.is_none() {
+                            // A pointer-activated row must own subsequent keyboard
+                            // traversal, rather than leaving focus on the frame/canvas.
+                            // AT/keyboard activation retains its own existing focus.
+                            if response.clicked_by(egui::PointerButton::Primary) {
+                                response.request_focus();
+                            }
+                            *action = Some(FindAction::ViewPage(index, page));
+                        }
+                        let fill = if response.is_pointer_button_down_on() {
+                            tokens.pressed
+                        } else if response.hovered() {
+                            tokens.hover
+                        } else if in_view {
+                            tokens.selected
+                        } else {
+                            tokens.raised
+                        };
+                        ui.painter().rect_filled(rect, 0.0, fill);
+                        let stroke = if response.has_focus() {
+                            egui::Stroke::new(2.0, tokens.focus_ring)
+                        } else if in_view {
+                            egui::Stroke::new(2.0, tokens.accent)
+                        } else {
+                            egui::Stroke::new(1.0, tokens.border)
+                        };
+                        ui.painter().rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Inside);
+                        let color = if response.enabled() { tokens.text_primary } else { tokens.text_secondary };
+                        let painter = ui.painter_at(rect.shrink(5.0));
+                        painter.text(
+                            rect.left_center() + egui::vec2(7.0, 0.0),
+                            egui::Align2::LEFT_CENTER,
+                            label,
+                            egui::FontId::proportional(theme::font::LABEL),
+                            color,
+                        );
+                        if in_view {
+                            painter.text(
+                                rect.right_center() - egui::vec2(7.0, 0.0),
+                                egui::Align2::RIGHT_CENTER,
+                                i18n::t("In view"),
+                                egui::FontId::proportional(theme::font::CAPTION),
+                                tokens.text_secondary,
+                            );
+                        }
+                        if response.gained_focus() {
+                            response.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
+                        }
+                    });
                 }
-                let fill = if response.is_pointer_button_down_on() {
-                    tokens.pressed
-                } else if response.hovered() {
-                    tokens.hover
-                } else if in_view {
-                    tokens.selected
-                } else {
-                    tokens.raised
-                };
-                ui.painter().rect_filled(rect, 2.0, fill);
-                let stroke = if response.has_focus() {
-                    egui::Stroke::new(2.0, tokens.accent)
-                } else if in_view {
-                    egui::Stroke::new(1.0, tokens.accent_border)
-                } else {
-                    egui::Stroke::new(1.0, tokens.border)
-                };
-                ui.painter().rect_stroke(rect, 2.0, stroke, egui::StrokeKind::Inside);
-                let color = if response.enabled() { tokens.text_primary } else { tokens.text_secondary };
-                let painter = ui.painter_at(rect.shrink(5.0));
-                painter.text(
-                    rect.left_center() + egui::vec2(7.0, 0.0),
-                    egui::Align2::LEFT_CENTER,
-                    label,
-                    egui::FontId::proportional(theme::font::LABEL),
-                    color,
-                );
-                if in_view {
-                    painter.text(
-                        rect.right_center() - egui::vec2(7.0, 0.0),
-                        egui::Align2::RIGHT_CENTER,
-                        i18n::t("In view"),
-                        egui::FontId::proportional(theme::font::CAPTION),
-                        tokens.text_secondary,
-                    );
-                }
-                if response.gained_focus() {
-                    response.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
-                }
-            });
-        }
+            },
+        );
     });
 }
 
@@ -11398,6 +11457,7 @@ fn render_navigation_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &m
         return;
     }
     ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = if ui.available_width() >= 250.0 { 20.0 } else { theme::spacing::XS };
         for tab in [FindPaneTab::Headings, FindPaneTab::Pages] {
             if navigation_pane_tab(ui, tokens, tab, document.nav_show_pages == (tab == FindPaneTab::Pages), leaves) {
                 document.nav_show_pages = tab == FindPaneTab::Pages;
@@ -11405,9 +11465,7 @@ fn render_navigation_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &m
             }
         }
     });
-    ui.add_space(theme::spacing::XS);
-    ui.separator();
-    ui.add_space(theme::spacing::XS);
+    ui.add_space(theme::spacing::SM);
     if document.nav_show_pages {
         render_page_view_list(document, ui, action, leaves);
         return;
@@ -13836,6 +13894,115 @@ mod tests {
         }
         assert!(i18n::set_language("en"));
         assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
+    }
+
+    #[test]
+    fn navigation_pane_actual_reference_search_tabs_and_page_paint() {
+        let dir = TestDir::new("navigation-reference");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("find.odt", source_bytes());
+        let window = ws.open_path(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(window).unwrap_or_else(|| panic!("doc"));
+        doc.active_tab = RibbonTab::View;
+        doc.send_command(".uno:TestMixedGeometrySameExtent", None).unwrap_or_else(|e| panic!("{e}"));
+        paint_if_needed(doc);
+        doc.toggle_styles_pane();
+        let before = dux1b_trace_counts(&trace);
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for (name, choice) in [("white", theme::ThemeChoice::White), ("black", theme::ThemeChoice::Black)] {
+                let palette = theme::Tokens::from_theme(choice, true, name == "black");
+                for (width, height, scale) in [(640., 480., 1.), (1100., 800., 1.25), (1920., 1032., 1.)] {
+                    let ctx = dux1a_context();
+                    theme::apply_preference(&ctx, Some(name), true);
+                    let dims = egui::vec2(width, height);
+                    let mut time = 0.;
+                    doc.close_find();
+                    doc.find_query.clear();
+                    doc.open_find(false);
+                    let settle = |doc: &mut DocumentWindow, time: &mut f64| {
+                        for _ in 0..2 {
+                            let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, time, vec![]);
+                        }
+                        status_geometry_frame(&ctx, doc, &menu, dims, scale, time, vec![])
+                    };
+                    let output = settle(doc, &mut time);
+                    let pane = ctx.data(|d| d.get_temp::<WorkspacePaneRoute>(WorkspacePaneRoute::id(doc))).unwrap_or_default().strips[0].0;
+                    assert_eq!(pane.width(), workspace_pane_widths(width, true, true).0);
+                    let node = |tree: &egui::accesskit::TreeUpdate, label: &str, role| {
+                        let mut matches = tree.nodes.iter().filter_map(|(id, n)| {
+                            let b = n.bounds()?;
+                            let rect = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+                            (n.role() == role && n.label() == Some(label) && pane.contains_rect(rect)).then_some((
+                                *id,
+                                rect,
+                                n.is_disabled(),
+                                n.toggled(),
+                            ))
+                        });
+                        let r = matches.next().unwrap_or_else(|| panic!("{lang}/{name}/{width} actual {label}"));
+                        assert!(matches.next().is_none(), "unique actual pane leaf {label}");
+                        r
+                    };
+                    let tree = output.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("tree"));
+                    let query = node(tree, i18n::t("Find text"), egui::accesskit::Role::TextInput);
+                    assert_eq!(query.1.height(), 20.);
+                    assert!(output.shapes.iter().any(|cs| matches!(&cs.shape, egui::Shape::Rect(r) if r.rect.height()==24. && r.fill==palette.raised && r.rect.contains_rect(query.1) && r.corner_radius==egui::CornerRadius::ZERO)));
+                    assert!(
+                        output
+                            .shapes
+                            .iter()
+                            .any(|cs| matches!(&cs.shape, egui::Shape::Rect(r) if r.fill==palette.workspace_pane && r.rect.contains_rect(query.1)))
+                    );
+                    let prev = node(tree, i18n::t("Previous"), egui::accesskit::Role::Button);
+                    let next = node(tree, i18n::t("Next"), egui::accesskit::Role::Button);
+                    assert!(prev.2 && next.2);
+                    assert_eq!(prev.1.size(), egui::Vec2::splat(20.));
+                    assert_eq!(next.1.size(), egui::Vec2::splat(20.));
+                    assert!(prev.1.right() <= next.1.left() && query.1.bottom() < prev.1.top());
+                    assert_eq!(tree.focus, query.0);
+                    let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![egui::Event::Text("Hello".into())]);
+                    assert_eq!(doc.find_query, "Hello");
+                    let output = settle(doc, &mut time);
+                    let tree = output.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("tree"));
+                    let prev = node(tree, i18n::t("Previous"), egui::accesskit::Role::Button);
+                    let next = node(tree, i18n::t("Next"), egui::accesskit::Role::Button);
+                    assert!(!prev.2 && !next.2);
+                    let tabs: Vec<_> = FindPaneTab::ALL.into_iter().map(|tab| node(tree, tab.label(), egui::accesskit::Role::Button)).collect();
+                    assert!(tabs.iter().all(|t| t.1.height() == 27. && t.1.top() > next.1.bottom()));
+                    assert!(tabs.windows(2).all(|t| t[0].1.right() <= t[1].1.left()));
+                    assert_eq!(tabs[2].3, Some(egui::accesskit::Toggled::True));
+                    assert!(output.shapes.iter().any(|cs| matches!(&cs.shape, egui::Shape::LineSegment{points,stroke} if *stroke==egui::Stroke::new(2.,palette.accent) && (points[0].y-tabs[2].1.bottom()+1.).abs()<0.1 && tabs[2].1.contains(points[0]))));
+                    let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![dux1a_at(next.0, egui::accesskit::Action::Click)]);
+                    assert!(doc.find_status.is_some(), "real Next search command");
+                    let _ =
+                        status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![dux1a_at(tabs[1].0, egui::accesskit::Action::Click)]);
+                    assert_eq!(doc.find_pane_tab, FindPaneTab::Pages);
+                    let output = settle(doc, &mut time);
+                    let tree = output.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("tree"));
+                    let pages = node(tree, FindPaneTab::Pages.label(), egui::accesskit::Role::Button);
+                    assert_eq!(pages.1.top(), tabs[1].1.top(), "{lang}/{name}/{width} tabs stay anchored across Results and Pages");
+                    let current_status = doc.find_status.as_deref().unwrap_or_else(|| panic!("real status"));
+                    assert!(output.shapes.iter().any(|cs| matches!(&cs.shape, egui::Shape::Text(t) if t.galley.text()==current_status && t.pos.x >= pane.left() && t.pos.x <= query.1.left()+1.0)));
+                    assert!(!tree.nodes.iter().any(|(_, n)| n.role() == egui::accesskit::Role::Button && n.label() == Some(i18n::t("Next"))));
+                    let (_, page, _) = page_view_node(tree, 1);
+                    assert_eq!(page.height(), 26.);
+                    assert!(pane.contains_rect(page));
+                    assert!(
+                        output
+                            .shapes
+                            .iter()
+                            .any(|cs| matches!(&cs.shape, egui::Shape::Rect(r) if r.fill==palette.workspace && r.rect.contains_rect(page)))
+                    );
+                    assert_eq!(dux1b_trace_counts(&trace), before);
+                    assert!(!doc.is_dirty());
+                }
+            }
+        }
+        assert!(i18n::set_language("en"));
+        assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
     }
 
     #[test]

@@ -1442,6 +1442,52 @@ pub(crate) fn search_field(ui: &mut Ui, tokens: theme::Tokens, query: &mut Strin
     response
 }
 
+/// Navigation search field: measured 24-point rectangular editing role,
+/// with the existing actual TextEdit identity and passive right search glyph.
+/// File search retains its larger leading-glyph treatment.
+pub(crate) fn navigation_search_field(
+    ui: &mut Ui,
+    tokens: theme::Tokens,
+    query: &mut String,
+    hint: &str,
+    width: f32,
+    id: egui::Id,
+) -> egui::Response {
+    let (rect, outer) = ui.allocate_exact_size(egui::vec2(width, 24.0), egui::Sense::click());
+    ui.painter().rect_filled(rect, 0.0, tokens.raised);
+    let icon_rect = egui::Rect::from_center_size(egui::pos2(rect.right() - 12.0, rect.center().y), egui::vec2(16.0, 16.0));
+    let mut glyph = ui.new_child(egui::UiBuilder::new().max_rect(icon_rect).layout(Layout::centered_and_justified(egui::Direction::LeftToRight)));
+    glyph.set_clip_rect(icon_rect.intersect(ui.clip_rect()));
+    let _ = Icon::new(crate::icons::spec(UiIcon::Search)).size(ControlSize::Sm).show(&mut glyph);
+    let field = egui::Rect::from_min_max(rect.min + egui::vec2(5.0, 2.0), rect.max - egui::vec2(24.0, 2.0));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(field).layout(Layout::top_down(Align::Min)));
+    child.set_clip_rect(field.intersect(ui.clip_rect()));
+    child.spacing_mut().interact_size.y = 20.0;
+    let response = child.add_sized(
+        field.size(),
+        egui::TextEdit::singleline(query)
+            .id(id)
+            .frame(egui::Frame::NONE)
+            .font(egui::FontId::proportional(theme::font::LABEL))
+            .desired_width(field.width())
+            .margin(egui::Margin::symmetric(0, 1))
+            .hint_text(hint),
+    );
+    if outer.clicked() {
+        response.request_focus();
+    }
+    ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(hint.to_owned()));
+    let edge = if response.has_focus() {
+        tokens.accent
+    } else if outer.hovered() || response.hovered() {
+        tokens.accent_border
+    } else {
+        tokens.options_edge
+    };
+    ui.painter().rect_stroke(rect.shrink(0.5), 0.0, egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+    response
+}
+
 /// A stacked icon-above-label rail item used by the Start/Home rail (narrow rail).
 pub(crate) fn rail_item_stacked(
     ui: &mut Ui,
