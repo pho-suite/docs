@@ -472,7 +472,9 @@ pub(crate) fn bounded_dialog_shell<R>(
         let mut ambient_style = ui.style().as_ref().clone();
         ambient_style.visuals = egui::Visuals::light();
         ui.set_style(ambient_style);
-        Dialog::new(title)
+        let dialog = Dialog::new(title);
+        let dialog = if width < 300.0 { dialog.least_width(pho_ui::contract::LeastWidth::Popup) } else { dialog };
+        dialog
             .pad(Pad::Control)
             .backdrop(pho_ui::runtime::overlay::Backdrop::None)
             .overlay(|overlay| {
@@ -811,6 +813,39 @@ pub(crate) fn dialog_icon_action_button(ui: &mut Ui, tokens: theme::Tokens, labe
         response.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
     }
     response
+}
+
+/// Small bounded spinner arrow. The audited chevron glyph is centered
+/// in the actual 18×12 step hit; its accessible name describes the action.
+pub(crate) fn dialog_spin_step(ui: &mut Ui, tokens: theme::Tokens, label: &str, icon: UiIcon, enabled: bool) -> egui::Response {
+    ui.add_enabled_ui(enabled, |ui| {
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(18.0, 12.0), egui::Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+        let fill = if !enabled {
+            tokens.frame
+        } else if response.is_pointer_button_down_on() {
+            tokens.pressed
+        } else if response.hovered() {
+            tokens.hover
+        } else {
+            tokens.raised
+        };
+        let edge = if enabled && response.has_focus() { tokens.focus_ring } else { tokens.border };
+        ui.painter().rect(
+            rect.shrink(0.5),
+            0.0,
+            fill,
+            egui::Stroke::new(if enabled && response.has_focus() { 2.0 } else { 1.0 }, edge),
+            egui::StrokeKind::Inside,
+        );
+        let glyph = egui::Rect::from_center_size(rect.center(), egui::vec2(14.0, 12.0));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(glyph).layout(Layout::centered_and_justified(egui::Direction::LeftToRight)));
+        child.set_clip_rect(glyph.intersect(ui.clip_rect()));
+        let _ = Icon::new(crate::icons::spec(icon)).size(ControlSize::Sm).show(&mut child);
+        response
+    })
+    .inner
+    .on_hover_text(label)
 }
 
 /// Contiguous listbox rows in the Font dialog; preserve the real Button

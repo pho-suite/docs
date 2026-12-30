@@ -577,3 +577,10 @@
 	More tabs	Tab khác
 	Horizontal document scroll	Cuộn tài liệu ngang
 	Vertical document scroll	Cuộn tài liệu dọc
+	Table size	Kích thước bảng
+	AutoFit behavior	Chế độ tự điều chỉnh
+	AutoFit options are unavailable; the core uses its default table layout.	Không có tùy chọn tự điều chỉnh; lõi dùng bố cục bảng mặc định.
+	Increase columns	Tăng số cột
+	Decrease columns	Giảm số cột
+	Increase rows	Tăng số hàng
+	Decrease rows	Giảm số hàng

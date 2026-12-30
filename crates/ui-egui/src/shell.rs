@@ -1219,6 +1219,10 @@ fn apply_capture_state(document: &mut DocumentWindow, state: &str) {
         "layout" => document.active_tab = RibbonTab::Layout,
         "view" => document.active_tab = RibbonTab::View,
         "insert" | "insert-table-grid" => document.active_tab = RibbonTab::Insert,
+        "insert-table-dialog" => {
+            document.active_tab = RibbonTab::Insert;
+            document.open_insert_table();
+        }
         "review" => document.active_tab = RibbonTab::Review,
         "word-count" => {
             document.active_tab = RibbonTab::Review;
@@ -1371,6 +1375,7 @@ struct StatusInputFrame {
     dismiss_popup: bool,
     keyboard_before: bool,
     escape_from_status_modal: bool,
+    table_modal: bool,
 }
 
 /// Receipt from the actual previously rendered Font dialog; not merely an open flag
@@ -1660,7 +1665,16 @@ impl StatusInputFrame {
                             || surface.rect.translate(egui::vec2(0.0, ui.clip_rect().bottom() - surface.rect.bottom())).contains(*pos))
                     })
                 }));
-        Self { id, route, events, popup_was_open, dismiss_popup, keyboard_before, escape_from_status_modal: false }
+        Self {
+            id,
+            route,
+            events,
+            popup_was_open,
+            dismiss_popup,
+            keyboard_before,
+            escape_from_status_modal: false,
+            table_modal: matches!(document.insert_panel, Some(InsertPanel::Table { .. })),
+        }
     }
 
     /// This is called only after the existing visible modal Escape handler consumed a
@@ -1708,7 +1722,7 @@ impl StatusInputFrame {
                     let capture = &mut self.route.buttons[*button as usize];
                     if *pressed {
                         let on_status = in_status(*pos);
-                        *capture = on_status || self.popup_was_open || opened_by_press;
+                        *capture = self.table_modal || on_status || self.popup_was_open || opened_by_press;
                         opened_by_press |= popup_is_open && on_status;
                         *capture
                     } else {
@@ -1721,7 +1735,13 @@ impl StatusInputFrame {
                         if !*repeat {
                             self.route.keys.retain(|held| held != key);
                         }
-                        let owned = keyboard || (*repeat && was_owned) || (self.escape_from_status_modal && *key == egui::Key::Escape);
+                        // A numeric Table field can submit on key-down and close this pass.
+                        // Own that modal-origin generation until its matching up. Do not
+                        // adopt an existing canvas-origin physical hold on repeat.
+                        let owned = keyboard
+                            || (!*repeat && self.table_modal)
+                            || (*repeat && was_owned)
+                            || (self.escape_from_status_modal && *key == egui::Key::Escape);
                         if owned && !self.route.keys.contains(key) {
                             self.route.keys.push(*key);
                         }
@@ -5708,57 +5728,190 @@ fn run_autosave_if_due(document: &mut DocumentWindow, ui: &mut Ui) {
     }
 }
 
+fn table_dimension_step(value: &mut String, delta: i32) -> bool {
+    let Ok(current) = value.trim().parse::<i32>() else {
+        return false;
+    };
+    if !(1..=20).contains(&current) {
+        return false;
+    }
+    let next = (current + delta).clamp(1, 20);
+    if next == current {
+        return false;
+    }
+    *value = next.to_string();
+    true
+}
+
+fn table_dimension_row(
+    ui: &mut Ui,
+    tokens: theme::Tokens,
+    label: &str,
+    increment: &str,
+    decrement: &str,
+    id: &'static str,
+    value: &mut String,
+) -> bool {
+    let field_id = ui.make_persistent_id(("table-dimension", id));
+    let focused_before = ui.memory(|m| m.has_focus(field_id));
+    // Read the actual focused field's nonrepeat Up/Down before TextEdit
+    // consumes them. This changes only the local draft, never the document.
+    let delta = ui.input(|input| {
+        input.events.iter().find_map(|event| match event {
+            egui::Event::Key { key: egui::Key::ArrowUp, pressed: true, repeat: false, modifiers, .. } if modifiers.is_none() => Some(1),
+            egui::Event::Key { key: egui::Key::ArrowDown, pressed: true, repeat: false, modifiers, .. } if modifiers.is_none() => Some(-1),
+            _ => None,
+        })
+    });
+    ui.horizontal(|ui| {
+        let label_response = ui
+            .allocate_ui_with_layout(egui::vec2(114.0, 24.0), Layout::left_to_right(Align::Center), |ui| {
+                ui.set_width(114.0);
+                ui.label(RichText::new(label).color(tokens.text_primary))
+            })
+            .inner;
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let field = ui
+            .scope(|ui| {
+                ui.spacing_mut().interact_size.y = 24.0;
+                let visuals = ui.visuals_mut();
+                visuals.extreme_bg_color = tokens.raised;
+                visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, tokens.border);
+                visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(1);
+                visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, tokens.accent_border);
+                visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, tokens.focus_ring);
+                ui.add_sized([58.0, 24.0], egui::TextEdit::singleline(value).id(field_id).desired_width(58.0).margin(egui::Margin::symmetric(4, 2)))
+            })
+            .inner
+            .labelled_by(label_response.id);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+            let parsed = value.trim().parse::<u32>().ok().filter(|n| (1..=20).contains(n));
+            let up = office::dialog_spin_step(ui, tokens, increment, UiIcon::ChevronUp, parsed.is_some_and(|n| n < 20));
+            let down = office::dialog_spin_step(ui, tokens, decrement, UiIcon::ChevronDown, parsed.is_some_and(|n| n > 1));
+            if up.clicked() {
+                let _ = table_dimension_step(value, 1);
+            }
+            if down.clicked() {
+                let _ = table_dimension_step(value, -1);
+            }
+        });
+        let _ = field;
+    });
+    if focused_before && let Some(delta) = delta {
+        let _ = table_dimension_step(value, delta);
+    }
+    focused_before
+}
+
 fn show_insert_panel(document: &mut DocumentWindow, ui: &mut Ui) {
     let Some(panel) = document.insert_panel.clone() else { return };
     let mut open = true;
     let mut submit = false;
     let mut cancel = false;
     let mut edited = panel.clone();
-    let title = match panel {
-        InsertPanel::Table { .. } => i18n::t("Insert Table"),
-        InsertPanel::Picture { .. } => i18n::t("Insert Picture"),
-    };
-    let _shown = Dialog::new(title).pad(Pad::Control).opened(Bind::bound(&mut open)).show(ui, |ui, _cx| {
-        let measuring = pho_ui::runtime::measure::active(ui.ctx());
-        let draw = |ui: &mut Ui, edited: &mut InsertPanel, submit: &mut bool, cancel: &mut bool| {
-            match edited {
-                InsertPanel::Table { rows, columns } => {
-                    ui.label(i18n::t("Rows (1-20)"));
-                    ui.add(egui::TextEdit::singleline(rows).desired_width(80.0));
-                    ui.label(i18n::t("Columns (1-20)"));
-                    ui.add(egui::TextEdit::singleline(columns).desired_width(80.0));
-                }
-                InsertPanel::Picture { path } => {
-                    ui.label(i18n::t("Local image path (PNG/JPEG/GIF/BMP, absolute, <=10 MiB)"));
-                    ui.add(egui::TextEdit::singleline(path).desired_width(480.0).hint_text(i18n::t("Absolute image path")));
-                    ui.label(
-                        RichText::new(i18n::t("The image is copied into the private session before insertion."))
-                            .color(theme::tokens(ui).text_secondary),
-                    );
-                }
-            }
-            ui.add_space(theme::spacing::MD);
-            ui.horizontal(|ui| {
-                if button(ui, i18n::t("Insert"), Variant::PRIMARY) {
+    if matches!(panel, InsertPanel::Table { .. }) {
+        let tokens = theme::dialog_tokens();
+        let _ = office::bounded_dialog_shell(ui, i18n::t("Insert Table"), &mut open, 224.0, |ui| {
+            let measuring = pho_ui::runtime::measure::active(ui.ctx());
+            let draw = |ui: &mut Ui, edited: &mut InsertPanel, submit: &mut bool, cancel: &mut bool| {
+                let InsertPanel::Table { rows, columns } = edited else {
+                    return;
+                };
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
+                office::section_heading(ui, tokens, i18n::t("Table size"));
+                ui.separator();
+                let enter = ui.input(|input| {
+                    input.events.iter().any(
+                        |event| matches!(event,egui::Event::Key{key:egui::Key::Enter,pressed:true,repeat:false,modifiers,..}if modifiers.is_none()),
+                    )
+                });
+                // Same real 3×2 defaults, existing bounded dimension strings;
+                // Word orders columns before rows.
+                let columns_focused = table_dimension_row(
+                    ui,
+                    tokens,
+                    i18n::t("Columns (1-20)"),
+                    i18n::t("Increase columns"),
+                    i18n::t("Decrease columns"),
+                    "columns",
+                    columns,
+                );
+                let rows_focused =
+                    table_dimension_row(ui, tokens, i18n::t("Rows (1-20)"), i18n::t("Increase rows"), i18n::t("Decrease rows"), "rows", rows);
+                if enter && (columns_focused || rows_focused) {
                     *submit = true;
                 }
-                if button(ui, i18n::t("Cancel"), Variant::GHOST) {
-                    *cancel = true;
-                }
-            });
-        };
-        if measuring {
-            ui.push_id("measuring", |ui| {
-                let mut ignored_submit = false;
-                let mut ignored_cancel = false;
-                draw(ui, &mut edited, &mut ignored_submit, &mut ignored_cancel);
-            });
-        } else {
-            draw(ui, &mut edited, &mut submit, &mut cancel);
-        }
-        let _ = ui.allocate_space(egui::vec2(1.0, theme::spacing::MD));
-    });
-    if cancel || (!open && !submit) {
+                ui.add_space(theme::spacing::SM);
+                office::section_heading(ui, tokens, i18n::t("AutoFit behavior"));
+                ui.separator();
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(i18n::t("AutoFit options are unavailable; the core uses its default table layout."))
+                            .color(tokens.text_secondary),
+                    )
+                    .wrap(),
+                );
+                ui.add_space(theme::spacing::SM);
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if office::dialog_action_button(ui, tokens, i18n::t("Cancel"), 74.0, true, false).clicked() {
+                            *cancel = true;
+                        }
+                        if office::dialog_action_button(ui, tokens, i18n::t("OK"), 74.0, true, true).clicked() {
+                            *submit = true;
+                        }
+                    });
+                });
+            };
+            if measuring {
+                ui.push_id("measuring", |ui| {
+                    let mut scratch = edited.clone();
+                    let mut ignored_submit = false;
+                    let mut ignored_cancel = false;
+                    draw(ui, &mut scratch, &mut ignored_submit, &mut ignored_cancel);
+                });
+            } else {
+                draw(ui, &mut edited, &mut submit, &mut cancel);
+            }
+        });
+    } else {
+        // Native picture picker is a separate backend milestone. Keep the
+        // existing validated local path form and behavior unchanged.
+        let _shown = Dialog::new(i18n::t("Insert Picture")).pad(Pad::Control).opened(Bind::bound(&mut open)).show(ui, |ui, _cx| {
+            let measuring = pho_ui::runtime::measure::active(ui.ctx());
+            let draw = |ui: &mut Ui, edited: &mut InsertPanel, submit: &mut bool, cancel: &mut bool| {
+                let InsertPanel::Picture { path } = edited else {
+                    return;
+                };
+                ui.label(i18n::t("Local image path (PNG/JPEG/GIF/BMP, absolute, <=10 MiB)"));
+                ui.add(egui::TextEdit::singleline(path).desired_width(480.0).hint_text(i18n::t("Absolute image path")));
+                ui.label(
+                    RichText::new(i18n::t("The image is copied into the private session before insertion.")).color(theme::tokens(ui).text_secondary),
+                );
+                ui.add_space(theme::spacing::MD);
+                ui.horizontal(|ui| {
+                    if button(ui, i18n::t("Insert"), Variant::PRIMARY) {
+                        *submit = true;
+                    }
+                    if button(ui, i18n::t("Cancel"), Variant::GHOST) {
+                        *cancel = true;
+                    }
+                });
+            };
+            if measuring {
+                ui.push_id("measuring", |ui| {
+                    let mut ignored_submit = false;
+                    let mut ignored_cancel = false;
+                    draw(ui, &mut edited, &mut ignored_submit, &mut ignored_cancel);
+                });
+            } else {
+                draw(ui, &mut edited, &mut submit, &mut cancel);
+            }
+            let _ = ui.allocate_space(egui::vec2(1.0, theme::spacing::MD));
+        });
+    }
+    if cancel || (!open && (!submit || matches!(edited, InsertPanel::Table { .. }))) {
         document.close_insert_panel();
         return;
     }
@@ -16759,6 +16912,244 @@ mod tests {
         let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![dux1a_at(find, egui::accesskit::Action::Click)]);
         assert!(!doc.replace_dialog && doc.find_open && doc.find_query == "Hello");
         assert_eq!(status_input_trace(&trace), rows, "actual Find tab opens existing Navigation without a raw event");
+        assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+    }
+
+    fn table_dialog_members(tree: &egui::accesskit::TreeUpdate) -> (std::collections::HashSet<egui::accesskit::NodeId>, egui::Rect) {
+        let roots: Vec<_> =
+            tree.nodes.iter().filter(|(_, n)| n.role() == egui::accesskit::Role::Dialog && n.label() == Some(i18n::t("Insert Table"))).collect();
+        assert_eq!(roots.len(), 1, "actual Table dialog");
+        let b = roots[0].1.bounds().unwrap_or_else(|| panic!("dialog bounds"));
+        let rect = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+        let mut stack = vec![roots[0].0];
+        let mut seen = std::collections::HashSet::new();
+        while let Some(id) = stack.pop() {
+            if seen.insert(id)
+                && let Some((_, n)) = tree.nodes.iter().find(|(nid, _)| *nid == id)
+            {
+                stack.extend(n.children().iter().copied());
+            }
+        }
+        (seen, rect)
+    }
+
+    fn table_dialog_button(tree: &egui::accesskit::TreeUpdate, label: &'static str) -> (egui::accesskit::NodeId, egui::Rect, bool) {
+        let (members, _) = table_dialog_members(tree);
+        let mut matches = tree.nodes.iter().filter_map(|(id, n)| {
+            let b = n.bounds()?;
+            (members.contains(id) && n.role() == egui::accesskit::Role::Button && n.label() == Some(i18n::t(label))).then_some((
+                *id,
+                egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)),
+                n.is_disabled(),
+            ))
+        });
+        let result = matches.next().unwrap_or_else(|| panic!("actual Table button {label}"));
+        assert!(matches.next().is_none(), "duplicate Table button {label}");
+        result
+    }
+
+    fn table_dialog_field(tree: &egui::accesskit::TreeUpdate, label: &'static str) -> (egui::accesskit::NodeId, egui::Rect) {
+        let (members, _) = table_dialog_members(tree);
+        let mut matches = tree.nodes.iter().filter_map(|(id, n)| {
+            let b = n.bounds()?;
+            (members.contains(id)
+                && n.role() == egui::accesskit::Role::TextInput
+                && n.labelled_by().iter().any(|label_id| {
+                    tree.nodes.iter().any(|(nid, label_node)| nid == label_id && label_node.label().or(label_node.value()) == Some(i18n::t(label)))
+                }))
+            .then_some((*id, egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))))
+        });
+        let result = matches.next().unwrap_or_else(|| panic!("actual Table field {label}"));
+        assert!(matches.next().is_none());
+        result
+    }
+
+    #[test]
+    fn insert_table_dialog_actual_geometry_and_bounds_matrix() {
+        let mut value = "1".to_owned();
+        assert!(!table_dimension_step(&mut value, -1));
+        assert!(table_dimension_step(&mut value, 1));
+        assert_eq!(value, "2");
+        value = "20".to_owned();
+        assert!(!table_dimension_step(&mut value, 1));
+        assert!(table_dimension_step(&mut value, -1));
+        assert_eq!(value, "19");
+        for invalid in ["", "abc", "21", "0"] {
+            let mut s = invalid.to_owned();
+            assert!(!table_dimension_step(&mut s, 1));
+            assert_eq!(s, invalid);
+        }
+        let dir = TestDir::new("table-dialog-geometry");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("table.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        doc.active_tab = RibbonTab::Insert;
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for theme_name in ["white", "black"] {
+                for scale in [1., 1.25] {
+                    let ctx = dux1a_context();
+                    theme::apply_preference(&ctx, Some(theme_name), true);
+                    ctx.set_pixels_per_point(scale);
+                    doc.open_insert_table();
+                    let mut time = 0.;
+                    for (width, height) in [(1920., 1032.), (1366., 768.), (1100., 800.), (900., 600.), (640., 480.)] {
+                        let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                        let out = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![]);
+                        let tree = out.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("tree"));
+                        let (_, dialog) = table_dialog_members(tree);
+                        assert!(dialog.width() > 220. && dialog.width() < 285., "compact Table role {dialog:?}");
+                        let (_, col) = table_dialog_field(tree, "Columns (1-20)");
+                        let (_, row) = table_dialog_field(tree, "Rows (1-20)");
+                        assert!(
+                            (col.width() - 58.).abs() < 1.
+                                && (col.height() - 24.).abs() < 1.
+                                && (row.width() - col.width()).abs() < 1.
+                                && (row.left() - col.left()).abs() < 1.
+                                && col.bottom() < row.top()
+                        );
+                        for (up, down, field) in [("Increase columns", "Decrease columns", col), ("Increase rows", "Decrease rows", row)] {
+                            let (_, a, ad) = table_dialog_button(tree, up);
+                            let (_, b, bd) = table_dialog_button(tree, down);
+                            assert!(!ad && !bd);
+                            assert!(
+                                (a.width() - 18.).abs() < 1.
+                                    && (a.height() - 12.).abs() < 1.
+                                    && (b.width() - 18.).abs() < 1.
+                                    && (b.height() - 12.).abs() < 1.
+                            );
+                            assert!(
+                                a.left() >= field.right() - 1.
+                                    && (a.top() - field.top()).abs() <= 2.
+                                    && (a.bottom() - b.top()).abs() < 1.
+                                    && (b.bottom() - field.bottom()).abs() <= 2.
+                            );
+                        }
+                        let (_, ok, od) = table_dialog_button(tree, "OK");
+                        let (_, cancel, cd) = table_dialog_button(tree, "Cancel");
+                        assert!(
+                            !od && !cd
+                                && ok.right() < cancel.left()
+                                && (ok.top() - cancel.top()).abs() < 1.
+                                && (ok.width() - 74.).abs() < 1.
+                                && (ok.height() - 24.).abs() < 1.
+                                && cancel.right() < width
+                                && cancel.bottom() < height
+                        );
+                        fn border(shape: &egui::Shape, clip: egui::Rect, rect: egui::Rect) -> bool {
+                            match shape {
+                                egui::Shape::Rect(r) => {
+                                    (r.rect.center() - rect.center()).length() < 1.5
+                                        && (r.rect.size() - rect.shrink(0.5).size()).length() < 1.5
+                                        && r.stroke.width > 0.
+                                        && clip.expand(1.).contains_rect(r.rect)
+                                }
+                                egui::Shape::Vec(children) => children.iter().any(|s| border(s, clip, rect)),
+                                _ => false,
+                            }
+                        }
+                        for rect in [ok, cancel] {
+                            assert!(out.shapes.iter().any(|clip| border(&clip.shape, clip.clip_rect, rect)), "actual footer paint {width}");
+                        }
+                    }
+                    doc.close_insert_panel();
+                }
+            }
+        }
+        let _ = i18n::set_language("en");
+        assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
+    }
+
+    #[test]
+    fn insert_table_dialog_actual_spinner_typed_validation_and_dispatch() {
+        let dir = TestDir::new("table-dialog-actions");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("table.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        doc.active_tab = RibbonTab::Insert;
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        let before = dux1b_trace_counts(&trace);
+        let args = || {
+            fs::read_to_string(&trace)
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|l| l.strip_prefix("table-args|"))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        doc.open_insert_table();
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let up = table_dialog_button(&tree, "Increase columns").1.center();
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![egui::Event::PointerMoved(up), status_input_button(up, true)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_button(up, false)]);
+        assert!(matches!(&doc.insert_panel,Some(InsertPanel::Table{columns,rows})if columns=="4"&&rows=="2"));
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let down = table_dialog_button(&tree, "Decrease rows").0;
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(down, egui::accesskit::Action::Click)]);
+        assert!(matches!(&doc.insert_panel,Some(InsertPanel::Table{columns,rows})if columns=="4"&&rows=="1"));
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        assert!(table_dialog_button(&tree, "Decrease rows").2);
+        let col = table_dialog_field(&tree, "Columns (1-20)").1.center();
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![egui::Event::PointerMoved(col), status_input_button(col, true)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_button(col, false)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::ArrowUp, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::ArrowUp, false, egui::Modifiers::NONE)]);
+        assert!(matches!(&doc.insert_panel,Some(InsertPanel::Table{columns,rows})if columns=="5"&&rows=="1"));
+        assert!(args().is_empty() && !doc.is_dirty());
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
+        assert!(doc.insert_panel.is_none() && doc.is_dirty());
+        assert_eq!(args(), [crate::document::table_args(5, 1)]);
+        doc.open_insert_table();
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let col = table_dialog_field(&tree, "Columns (1-20)").1.center();
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![egui::Event::PointerMoved(col), status_input_button(col, true)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_button(col, false)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::A, true, egui::Modifiers::COMMAND)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::A, false, egui::Modifiers::COMMAND)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![egui::Event::Text("21".to_owned())]);
+        assert!(matches!(&doc.insert_panel,Some(InsertPanel::Table{columns,..})if columns=="21"));
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        assert!(table_dialog_button(&tree, "Increase columns").2 && table_dialog_button(&tree, "Decrease columns").2);
+        let ok = table_dialog_button(&tree, "OK").0;
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(ok, egui::accesskit::Action::Click)]);
+        assert!(doc.dialog.is_some() && doc.insert_panel.is_some());
+        assert_eq!(args(), [crate::document::table_args(5, 1)], "invalid typed dimension never dispatches");
+        let _ = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
+        assert!(doc.dialog.is_none() && doc.insert_panel.is_some(), "dismiss Notice preserves invalid form for correction");
+        // Correct through actual focused TextEdit, then deliberately Cancel.
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let col = table_dialog_field(&tree, "Columns (1-20)").1.center();
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![egui::Event::PointerMoved(col), status_input_button(col, true)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_button(col, false)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::A, true, egui::Modifiers::COMMAND)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::A, false, egui::Modifiers::COMMAND)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![egui::Event::Text("7".to_owned())]);
+        assert!(matches!(&doc.insert_panel,Some(InsertPanel::Table{columns,..})if columns=="7"));
+        for reverse in [false, true] {
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+            let ok = table_dialog_button(&tree, "OK").0;
+            let cancel = table_dialog_button(&tree, "Cancel").0;
+            let mut events = vec![dux1a_at(ok, egui::accesskit::Action::Click), dux1a_at(cancel, egui::accesskit::Action::Click)];
+            if reverse {
+                events.reverse();
+            }
+            let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, events);
+            assert!(doc.insert_panel.is_none());
+            assert_eq!(args(), [crate::document::table_args(5, 1)], "Cancel wins competing insert");
+            doc.open_insert_table();
+        }
+        doc.close_insert_panel();
+        assert_eq!(dux1b_trace_counts(&trace), before, "no raw input leak");
         assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
     }
 
