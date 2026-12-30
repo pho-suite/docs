@@ -1,0 +1,11 @@
+# Home Font / Paragraph inline plates (2026-12-30)
+
+Owner-supplied actual Word White/Black Home references show 24px inline targets, 2px rectangular corners, selected White #EBEBEB fill/#616161 edge and Black #383838/#ADADAD (measured exact pixels of Bold and Left). Native #112 Black Left used blue #273B57/#2B5F8A, selected state was not the neutral Word role.
+
+Only actual Home Font/Paragraph IconButton leaves opt into a local Craft ThemeScope with 2pt control radius and measured neutral accent-soft/edge for genuine selected state. Existing off/hover/pressed/disabled variant uses normal Fluent glyph, neutral control fill and edge; selected glyph stays normal ink, no fake selection. Paint actual inset focus only from the real response. No global theme, geometry, ID ownership policy, command mapping, popup, clipboard or document behavior changed. Source and all existing dense geometry/Font/Paragraph raw input fences unchanged.
+
+Actual 48 rendered EN/VI × White/Black × 640/1100/1920 × DPI1/1.25 × Font/Paragraph states: exact separate Craft selected fill + 1px measured stroke shape, 2px hover/held, actual focus paint and AccessKit selected/disabled role, unchanged 24px hit, nonoverlap, stable actual leaf, cancelled held press and focus zero raw/command. Existing 64 dense geometry profiles + 8 dynamic formats unchanged. Exact unchanged full security passed (324 Rust incl 279 UI, pinned native core smoke, C++ sandbox/completion, asset/MSRV/dependency) and unchanged fidelity12/12.
+
+Native Black EN 1920/1100/640 and White VI 1920/1100/640 (actual Paragraph pager): measured native selected plate pixels exactly #383838/#ADADAD and #EBEBEB/#616161. Real native Bold toggle on/off from actual selected text, Center and Ctrl+S on disposable synthetic DOCX saved all six true w:b and all three center w:jc with exact three original text runs. Actual hover/held/cancel did not write document. Native keyboard Tab-only traversal on isolated display did not reliably expose a focus outline; focus is proven by actual rendered AccessKit tests, not claimed as independent native Tab success. Original synthetic fixture unchanged.
+
+Synthetic before/after comparison docs/images/visual-polish/live/live-word-polish-home-inline-states-comparison.png; no private Word captures committed. No core/dependency changes; draft only, no merge.

@@ -130,6 +130,8 @@ pub(crate) struct Tokens {
     pub title_search_border: Color32,
     pub ribbon: Color32,
     pub ribbon_card_border: Color32,
+    pub ribbon_inline_selected: Color32,
+    pub ribbon_inline_edge: Color32,
     pub status: Color32,
     pub status_separator: Color32,
     pub ribbon_accent: Color32,
@@ -211,6 +213,8 @@ const WHITE: Tokens = Tokens {
     title_search_border: rgb(0xD6D6D6),
     ribbon: rgb(0xFFFFFF),
     ribbon_card_border: rgb(0xD2D2D2),
+    ribbon_inline_selected: rgb(0xEBEBEB),
+    ribbon_inline_edge: rgb(0x616161),
     status: rgb(0xF5F5F5),
     status_separator: rgb(0xFFFFFF),
     ribbon_accent: TRANSPARENT,
@@ -253,6 +257,8 @@ const DARK_GRAY: Tokens = Tokens {
     title_search_border: rgb(0x4C4C4C),
     ribbon: rgb(0x343434),
     ribbon_card_border: rgb(0x4C4C4C),
+    ribbon_inline_selected: rgb(0x4A4A4A),
+    ribbon_inline_edge: rgb(0xB0B0B0),
     status: rgb(0x2B2B2B),
     status_separator: rgb(0x404040),
     ribbon_accent: TRANSPARENT,
@@ -295,6 +301,8 @@ const BLACK: Tokens = Tokens {
     title_search_border: rgb(0x757575),
     ribbon: rgb(0x292929),
     ribbon_card_border: rgb(0x363636),
+    ribbon_inline_selected: rgb(0x383838),
+    ribbon_inline_edge: rgb(0xADADAD),
     status: rgb(0x141414),
     status_separator: rgb(0x3B3A39),
     ribbon_accent: TRANSPARENT,
@@ -512,6 +520,42 @@ pub(crate) fn ribbon_button_theme(choice: ThemeChoice) -> Arc<ThemeDef> {
     })
 }
 
+// Only actual Home inline IconButton leaves use this measured control
+// radius and neutral on plate. The normal theme's accent and other surfaces
+// remain unchanged; the toolkit still owns its true selected/access state.
+fn ribbon_inline_def(choice: ThemeChoice, light: Tokens, dark: Tokens) -> Arc<ThemeDef> {
+    let mut def = (*rectangular_button_def(choice, 2.0)).clone();
+    for (pins, t) in [(&mut def.pins.light, light), (&mut def.pins.dark, dark)] {
+        pin(pins, "accent.soft", t.ribbon_inline_selected);
+        pin(pins, "accent.border", t.ribbon_inline_edge);
+        pin(pins, "accent.on_soft", t.text_primary);
+    }
+    if let Some(shape) = &mut def.shape {
+        let mut radius = shape.radius.unwrap_or(pho_theme::sizes::builtin(pho_theme::Size::Comfortable).base.radius);
+        radius.control = 2.0;
+        shape.radius = Some(radius);
+        if let Some(offset) = &mut shape.radius_offset {
+            offset.control = 0.0;
+        }
+    }
+    Arc::new(def)
+}
+
+pub(crate) fn ribbon_inline_theme(choice: ThemeChoice) -> Arc<ThemeDef> {
+    static SYSTEM: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| ribbon_inline_def(ThemeChoice::System, WHITE, BLACK));
+    static WHITE_DEF: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| ribbon_inline_def(ThemeChoice::White, WHITE, WHITE));
+    static DARK_DEF: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| ribbon_inline_def(ThemeChoice::DarkGray, DARK_GRAY, DARK_GRAY));
+    static BLACK_DEF: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| ribbon_inline_def(ThemeChoice::Black, BLACK, BLACK));
+    static COLORFUL_DEF: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| ribbon_inline_def(ThemeChoice::Colorful, COLORFUL, COLORFUL));
+    Arc::clone(match choice {
+        ThemeChoice::System => &SYSTEM,
+        ThemeChoice::White => &WHITE_DEF,
+        ThemeChoice::DarkGray => &DARK_DEF,
+        ThemeChoice::Black => &BLACK_DEF,
+        ThemeChoice::Colorful => &COLORFUL_DEF,
+    })
+}
+
 /// The suite theme used by both the shell and craft-ui's own controls for an Office choice/mode.
 pub(crate) fn root_env(choice: ThemeChoice, mode: Mode) -> pho_ui::runtime::env::RootEnv {
     pho_ui::runtime::env::RootEnv::default().library_theme(Arc::clone(built_def(choice))).mode(mode)
@@ -691,6 +735,7 @@ mod tests {
                     ("primary/raised", t.text_primary, t.raised),
                     ("primary/titlebar", t.text_primary, t.titlebar),
                     ("primary/ribbon", t.text_primary, t.ribbon),
+                    ("primary/ribbon inline selected", t.text_primary, t.ribbon_inline_selected),
                     ("primary/workspace", t.text_primary, t.workspace),
                     ("primary/workspace pane", t.text_primary, t.workspace_pane),
                     ("primary/selected", t.text_primary, t.selected),
@@ -703,6 +748,7 @@ mod tests {
                     ("table grid preview edge/raised", t.table_grid_preview, t.raised),
                     ("table grid focus/raised", t.focus_ring, t.raised),
                     ("settings edge/inset", t.options_edge, t.options_inset),
+                    ("ribbon inline edge/selected", t.ribbon_inline_edge, t.ribbon_inline_selected),
                     ("settings edge/raised", t.options_edge, t.raised),
                     ("settings focus/raised", t.options_focus, t.raised),
                 ] {

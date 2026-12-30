@@ -9106,16 +9106,38 @@ fn render_compact_command_observed(
     let icon = icons::for_command_active(id, active);
     // A ribbon command is a tool, not a tiny glyph beside a caption. The
     // tool role increases its icon only; the Md control and hit ID stay put.
+    let home_inline = document.active_tab == RibbonTab::Home
+        && crate::commands::ribbon_groups(RibbonTab::Home).any(|group| matches!(group.label, "Font" | "Paragraph") && group.commands.contains(&id));
     let shown = ui.add_enabled_ui(enabled, |ui| {
-        IconButton::new(icons::spec(icon)).label(label).size(ControlSize::Md).glyphs(GlyphRole::Tool).selected(active).show(ui)
+        if home_inline {
+            let scope = pho_ui::runtime::env::ThemeScope::new().theme(theme::ribbon_inline_theme(theme::active_theme(ui.ctx())));
+            pho_ui::layout_components::Stack::new()
+                .theme(scope)
+                .show(ui, |ui, _| {
+                    IconButton::new(icons::spec(icon))
+                        .label(label)
+                        .size(ControlSize::Md)
+                        .glyphs(GlyphRole::Tool)
+                        .variant(Variant::Custom(WORD_RIBBON_INLINE))
+                        .selected(active)
+                        .show(ui)
+                })
+                .inner
+        } else {
+            Some(IconButton::new(icons::spec(icon)).label(label).size(ControlSize::Md).glyphs(GlyphRole::Tool).selected(active).show(ui))
+        }
     });
-    let leaf_id = shown.inner.response.id;
+    let actual = shown.inner?;
+    let leaf_id = actual.response.id;
     // The pointer-hover click flag is sticky across the pointer's stay. Use
     // this pass's actual button click/hold, not a previous pointer activation.
-    let focused_nonpointer = shown.inner.response.has_focus() && !shown.inner.held && !shown.inner.response.clicked_by(egui::PointerButton::Primary);
+    let focused_nonpointer = actual.response.has_focus() && !actual.held && !actual.response.clicked_by(egui::PointerButton::Primary);
+    if home_inline {
+        paint_word_ribbon_leaf_focus(ui, &actual, enabled);
+    }
     let _ = office::tip(shown.response, enabled, &tooltip);
     let mut accepted = None;
-    if shown.inner.clicked()
+    if actual.clicked()
         && enabled
         && let Some(command) = toolbar_action_for_command(id)
     {
@@ -9145,6 +9167,8 @@ fn with_ribbon_glyphs<R>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> R {
 
 // Existing Craft Button retains its real hit target/press, keyboard and AT
 // semantics. Only the opted-in stacked ribbon surface and state palette change.
+const WORD_RIBBON_INLINE: pho_theme::CustomVariant =
+    pho_theme::CustomVariant::new::<pho_ui::buttons::icon_button::IconButtonStyleKey>("pho_docs.ribbon-inline", word_ribbon_stacked_look);
 const WORD_RIBBON_STACKED: pho_theme::CustomVariant =
     pho_theme::CustomVariant::new::<pho_ui::buttons::button::ButtonStyleKey>("pho_docs.ribbon-stacked", word_ribbon_stacked_look);
 const WORD_RIBBON_STACKED_OPEN: pho_theme::CustomVariant =
@@ -19336,6 +19360,137 @@ mod tests {
                 assert!(large.windows(2).all(|pair| !pair[0].intersect(pair[1]).is_positive()));
             }
         }
+    }
+
+    #[test]
+    fn word_home_inline_actual_selected_hover_pressed_focus_and_disabled() {
+        let dir = TestDir::new("home-inline-plate");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("inline.odt", source_bytes());
+        let window = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(window).unwrap_or_else(|| panic!("document"));
+        let prior = status_input_trace(&trace);
+        // A true current formatting-state fixture; no fabricated command
+        // activation. Exact real dispatch is tested by the existing owners.
+        doc.format.bold = true;
+        doc.format.italic = false;
+        doc.format.alignment = Alignment::Left;
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for (name, choice) in [("white", theme::ThemeChoice::White), ("black", theme::ThemeChoice::Black)] {
+                let palette = theme::Tokens::from_theme(choice, true, name == "black");
+                for scale in [1., 1.25] {
+                    for (width, height) in [(640., 480.), (1100., 800.), (1920., 1032.)] {
+                        let ctx = dux1a_context();
+                        theme::apply_preference(&ctx, Some(name), true);
+                        let mut time = 0.;
+                        let dims = egui::vec2(width, height);
+                        doc.active_tab = RibbonTab::Home;
+                        retire_ribbon_page(doc, &ctx);
+                        let settle = |doc: &mut DocumentWindow, time: &mut f64| {
+                            for _ in 0..3 {
+                                let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, time, vec![]);
+                            }
+                            status_geometry_frame(&ctx, doc, &menu, dims, scale, time, vec![])
+                        };
+                        for (group, selected, off, disabled) in [
+                            ("Font", CommandId::Bold, CommandId::Italic, CommandId::TextEffects),
+                            ("Paragraph", CommandId::AlignLeft, CommandId::AlignCenter, CommandId::Sort),
+                        ] {
+                            let index =
+                                ribbon_entries(RibbonTab::Home).iter().position(|entry| entry.label() == group).unwrap_or_else(|| panic!("group"));
+                            let mut output = settle(doc, &mut time);
+                            for _ in 0..8 {
+                                let page = ctx.data(|d| d.get_temp::<RibbonPage>(ribbon_page_id(doc))).unwrap_or_else(|| panic!("page"));
+                                if page.range.contains(&index) {
+                                    break;
+                                }
+                                let tree = output.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("tree"));
+                                let (next, _) = dux1b_named_node(tree, "More ribbon groups").unwrap_or_else(|| panic!("actual pager"));
+                                let _ = status_geometry_frame(
+                                    &ctx,
+                                    doc,
+                                    &menu,
+                                    dims,
+                                    scale,
+                                    &mut time,
+                                    vec![dux1a_at(next, egui::accesskit::Action::Click)],
+                                );
+                                output = settle(doc, &mut time);
+                            }
+                            let tree = output.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("tree"));
+                            let leaf =
+                                |id| dux1b_named_node(tree, command_spec(id).label).unwrap_or_else(|| panic!("{group}/{id:?}/{lang}/{name}/{width}"));
+                            let (on_id, on) = leaf(selected);
+                            let (off_id, hit) = leaf(off);
+                            let (disabled_id, disabled_hit) = leaf(disabled);
+                            for r in [on, hit, disabled_hit] {
+                                assert!((r.size() - egui::Vec2::splat(24.)).length() < 0.2 && r.left() >= 0. && r.right() <= width);
+                            }
+                            assert!(
+                                !on.intersect(hit).is_positive()
+                                    && !on.intersect(disabled_hit).is_positive()
+                                    && !hit.intersect(disabled_hit).is_positive()
+                            );
+                            let selected_node = &tree.nodes.iter().find(|(id, _)| *id == on_id).unwrap_or_else(|| panic!("on node")).1;
+                            assert!(selected_node.is_selected() == Some(true) || selected_node.toggled() == Some(egui::accesskit::Toggled::True));
+                            assert!(tree.nodes.iter().find(|(id, _)| *id == disabled_id).unwrap_or_else(|| panic!("disabled node")).1.is_disabled());
+                            let plate = |output: &egui::FullOutput, rect: egui::Rect, fill: egui::Color32, edge: Option<egui::Color32>| {
+                                output.shapes.iter().any(|cs|matches!(&cs.shape,egui::Shape::Rect(r) if (r.rect.center()-rect.center()).length()<1.5 && (r.rect.size()-rect.size()).length()<2.5 && r.corner_radius==egui::CornerRadius::same(2) && r.fill==fill && edge.is_none_or(|color|r.stroke.color==color&&r.stroke.width>0.)))
+                            };
+                            // Craft emits separate exact fill and stroke
+                            // shapes for its actual selected plate.
+                            assert!(plate(&output, on, palette.ribbon_inline_selected, None), "selected fill {group}/{lang}/{name}/{scale}/{width}");
+                            assert!(
+                                plate(&output, on, egui::Color32::TRANSPARENT, Some(palette.ribbon_inline_edge)),
+                                "selected edge {group}/{lang}/{name}/{scale}/{width}"
+                            );
+                            assert!(!plate(&output, hit, palette.ribbon_inline_selected, None));
+                            let _ = status_geometry_frame(
+                                &ctx,
+                                doc,
+                                &menu,
+                                dims,
+                                scale,
+                                &mut time,
+                                vec![egui::Event::PointerMoved(disabled_hit.center())],
+                            );
+                            let output = settle(doc, &mut time);
+                            assert!(!plate(&output, disabled_hit, palette.hover, None), "disabled no enabled hover");
+                            let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![egui::Event::PointerMoved(hit.center())]);
+                            let output = settle(doc, &mut time);
+                            assert!(plate(&output, hit, palette.hover, None), "rectangular hover {group}/{lang}/{name}/{width}");
+                            let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![status_input_button(hit.center(), true)]);
+                            let output = settle(doc, &mut time);
+                            assert!(plate(&output, hit, palette.pressed, None), "real held rectangular paint {group}");
+                            let away = egui::pos2(width - 30., height - 40.);
+                            let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![egui::Event::PointerMoved(away)]);
+                            let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![status_input_button(away, false)]);
+                            let _ = settle(doc, &mut time);
+                            let _ = status_geometry_frame(
+                                &ctx,
+                                doc,
+                                &menu,
+                                dims,
+                                scale,
+                                &mut time,
+                                vec![dux1a_at(off_id, egui::accesskit::Action::Focus)],
+                            );
+                            let output = settle(doc, &mut time);
+                            assert!(output.shapes.iter().any(|cs|matches!(&cs.shape,egui::Shape::Rect(r) if (r.rect.center()-hit.center()).length()<2. && r.stroke.color==palette.focus_ring && r.stroke.width>0.)),"actual inset focus");
+                            let tree = output.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("tree"));
+                            assert_eq!(tree.focus, off_id);
+                            assert_eq!(dux1b_named_node(tree, command_spec(off).label).unwrap_or_else(|| panic!("stable leaf")), (off_id, hit));
+                            assert_eq!(status_input_trace(&trace), prior, "cancelled hold and focus must never dispatch or leak");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(i18n::set_language("en"));
+        assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
     }
 
     #[test]
