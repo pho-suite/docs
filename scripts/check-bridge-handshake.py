@@ -775,6 +775,7 @@ def run_document_and_negative_tests(bridge, session):
             # Completion and persisted effect are independent: the existing
             # text:list gate below still verifies the actual edit, rather
             # than treating any callback success flag as authoritative.
+        return receipt_callback_kinds(events)
 
     with zipfile.ZipFile(session / "source.odt") as baseline_odt:
         baseline = baseline_odt.read("content.xml").decode("utf-8").lower()
@@ -838,19 +839,24 @@ def run_document_and_negative_tests(bridge, session):
         raise RuntimeError("Normal/Standard style did not replace Title")
 
     # Bullet list and numbered list must create real text:list content.
-    cmd(".uno:SelectAll")
-    cmd(".uno:DefaultBullet")
-    reply, _, _ = bridge.request({"type": "save", "name": "bullet.odt", "format": "odt"})
+    list_callbacks = {"select_all": cmd(".uno:SelectAll"), "bullet": cmd(".uno:DefaultBullet")}
+    reply, events, _ = bridge.request({"type": "save", "name": "bullet.odt", "format": "odt"})
+    list_callbacks["bullet_save"] = receipt_callback_kinds(events)
     with zipfile.ZipFile(session / "bullet.odt") as odt:
         if "<text:list" not in odt.read("content.xml").decode("utf-8"):
-            raise RuntimeError("DefaultBullet did not create a text:list")
-    cmd(".uno:StyleApply", '{"Style":{"type":"string","value":"Numbering 123"},"FamilyName":{"type":"string","value":"NumberingStyles"}}')
-    reply, _, _ = bridge.request({"type": "save", "name": "numbered.odt", "format": "odt"})
+            raise RuntimeError(f"DefaultBullet did not create a text:list; save={reply.get('type')}; callbacks={list_callbacks}")
+    list_callbacks["numbering_style"] = cmd(".uno:StyleApply", '{"Style":{"type":"string","value":"Numbering 123"},"FamilyName":{"type":"string","value":"NumberingStyles"}}')
+    reply, events, _ = bridge.request({"type": "save", "name": "numbered.odt", "format": "odt"})
+    list_callbacks["numbered_save"] = receipt_callback_kinds(events)
     with zipfile.ZipFile(session / "numbered.odt") as odt:
         numbered = odt.read("content.xml").decode("utf-8")
         numbered_styles = odt.read("styles.xml").decode("utf-8")
-    if "<text:list" not in numbered or "Numbering_20_123" not in (numbered + numbered_styles):
-        raise RuntimeError("Numbering 123 style did not create a numbered text:list")
+    # A style definition alone is not evidence that the command applied it.
+    text_ns = "urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+    list_styles = [node.get(f"{{{text_ns}}}style-name") for node in ET.fromstring(numbered).iter(f"{{{text_ns}}}list")]
+    if ("<text:list" not in numbered or "Numbering_20_123" not in (numbered + numbered_styles)
+            or "Numbering_20_123" not in list_styles):
+        raise RuntimeError(f"Numbering 123 style did not create a numbered text:list; save={reply.get('type')}; actual list styles={list_styles}; callbacks={list_callbacks}")
 
     # Modifier flags map to VCL KeyCode: collapse a SelectAll then Shift+End extends a real selection.
     def key(name, code, mods=0):
