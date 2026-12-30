@@ -6815,6 +6815,104 @@ fn render_qat_options(
     ui.label(RichText::new(qat_note).color(tokens.text_secondary));
 }
 
+fn render_ribbon_options(
+    ui: &mut Ui,
+    prefs: &Arc<Mutex<UiPreferences>>,
+    file_root: Option<&Path>,
+    status: &mut Option<String>,
+    commit: bool,
+    current: &UiPreferences,
+) {
+    let tokens = theme::tokens(ui);
+    ui.horizontal(|ui| {
+        let (glyph, _) = ui.allocate_exact_size(egui::Vec2::splat(28.0), egui::Sense::hover());
+        paint_ribbon_picker_glyph(ui, glyph, UiIcon::Options, tokens.text_primary);
+        ui.label(RichText::new(i18n::t("Customize Ribbon")).size(theme::font::LABEL).color(tokens.text_primary));
+    });
+    ui.add_space(10.0);
+    let width = (ui.available_width() - 4.0).clamp(80.0, 245.0);
+    let height: f32 = if ui.available_width() >= 400.0 && ui.ctx().content_rect().height() >= 700.0 { 394.0 } else { 214.0 };
+    ui.vertical(|ui| {
+        ui.set_width(width);
+        ui.set_max_width(width);
+        ui.label(RichText::new(i18n::t("Visible ribbon tabs")).size(theme::font::LABEL).color(tokens.text_primary));
+        egui::Frame::new().fill(tokens.options_inset).stroke(egui::Stroke::new(1.0, tokens.options_edge)).corner_radius(2.0).inner_margin(1.0).show(
+            ui,
+            |ui| {
+                // Ten bounded rows belong to the outer Options scroll area; no
+                // nested viewport or unavailable command/group editor.
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for tab in RibbonTab::ALL {
+                    let key = tab_name(tab);
+                    let label = i18n::t(tab.label());
+                    let enabled = tab != RibbonTab::Home;
+                    let visible = !enabled || !current.hidden_tabs.iter().any(|hidden| hidden == key);
+                    let response = ui
+                        .push_id(("pho-docs-options-tab", key), |ui| {
+                            ui.add_enabled_ui(enabled, |ui| {
+                                let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 21.0), egui::Sense::click());
+                                let accessible = i18n::tf("Show {tab} tab", &[("tab", label)]);
+                                response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, visible, accessible.as_str()));
+                                let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+                                if enabled && response.is_pointer_button_down_on() {
+                                    painter.rect_filled(rect, 0.0, tokens.pressed);
+                                } else if enabled && response.hovered() {
+                                    painter.rect_filled(rect, 0.0, tokens.hover);
+                                }
+                                if enabled && response.has_focus() {
+                                    painter.rect_stroke(
+                                        rect.shrink(0.5),
+                                        1.0,
+                                        egui::Stroke::new(1.0, tokens.options_focus),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                }
+                                let box_rect = egui::Rect::from_center_size(egui::pos2(rect.left() + 11.0, rect.center().y), egui::Vec2::splat(13.0));
+                                let ink = if enabled { tokens.text_primary } else { tokens.options_disabled_ink };
+                                let fill = if visible && enabled { tokens.accent } else { tokens.options_inset };
+                                let edge = if visible && enabled { tokens.accent_border } else { tokens.options_edge };
+                                painter.rect(box_rect, 2.0, fill, egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+                                if visible {
+                                    let p = box_rect.center();
+                                    painter.add(egui::Shape::line(
+                                        vec![p + egui::vec2(-3.5, -0.1), p + egui::vec2(-1.0, 2.6), p + egui::vec2(4.0, -3.2)],
+                                        egui::Stroke::new(1.3, if enabled { tokens.on_accent } else { ink }),
+                                    ));
+                                }
+                                let mut job =
+                                    egui::text::LayoutJob::simple_singleline(label.to_owned(), egui::FontId::proportional(theme::font::LABEL), ink);
+                                job.wrap.max_width = (rect.width() - 24.0).max(1.0);
+                                job.wrap.max_rows = 1;
+                                job.wrap.break_anywhere = true;
+                                let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+                                painter.galley(egui::pos2(rect.left() + 22.0, rect.center().y - galley.size().y * 0.5), galley, ink);
+                                if enabled && response.gained_focus() {
+                                    response.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
+                                }
+                                response
+                            })
+                            .inner
+                        })
+                        .inner;
+                    if enabled && response.clicked() {
+                        let _ = change_option_preferences(prefs, file_root, status, commit, |next| next.set_tab_hidden(key, visible));
+                    }
+                    if !enabled {
+                        let _ = office::disabled_tip(
+                            response,
+                            i18n::t("Home stays visible; tab changes apply to open document windows and are saved locally."),
+                        );
+                    }
+                }
+                ui.add_space((height - RibbonTab::ALL.len() as f32 * 21.0).max(0.0));
+            },
+        );
+    });
+    ui.label(
+        RichText::new(i18n::t("Home stays visible; tab changes apply to open document windows and are saved locally.")).color(tokens.text_secondary),
+    );
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_options_content(
     page: OptionsPage,
@@ -6929,24 +7027,7 @@ fn render_options_content(
             let _ = office::disabled_tip(disabled.response, reason);
         }
         OptionsPage::CustomizeRibbon => {
-            ui.label(RichText::new(i18n::t("Visible ribbon tabs")).strong().color(tokens.text_primary));
-            for tab in RibbonTab::ALL.into_iter().filter(|tab| *tab != RibbonTab::Home) {
-                let key = tab_name(tab);
-                let label = i18n::t(tab.label());
-                let visible = !current.hidden_tabs.iter().any(|hidden| hidden == key);
-                let shown = pho_ui::choice::Checkbox::new(Bind::given(visible))
-                    .label(i18n::tf("Show {tab} tab", &[("tab", label)]))
-                    .id_salt(("pho-docs-options-tab", key))
-                    .show(ui);
-                let next = shown.value().copied().unwrap_or(visible);
-                if next != visible {
-                    let _ = change_option_preferences(prefs, file_root, status, commit, |next_prefs| next_prefs.set_tab_hidden(key, !next));
-                }
-            }
-            ui.label(
-                RichText::new(i18n::t("Home stays visible; tab changes apply to open document windows and are saved locally."))
-                    .color(tokens.text_secondary),
-            );
+            render_ribbon_options(ui, prefs, file_root, status, commit, &current);
         }
         OptionsPage::TrustCenter => {
             ui.label(RichText::new(i18n::t("Local security model")).strong().color(tokens.text_primary));
@@ -24246,6 +24327,80 @@ mod tests {
                 ))
             })
             .unwrap_or_else(|| panic!("Options node missing {name} {role:?}"))
+    }
+
+    #[test]
+    fn ribbon_options_actual_checked_rows_pointer_keyboard_at_staging() {
+        let dir = TestDir::new("ribbon-options-reference");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("tabs.odt", source_bytes());
+        let window = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(window).unwrap_or_else(|| panic!("doc"));
+        let before = status_input_trace(&trace);
+        let prefs_file = dir.path().join("state/pho-docs/ui/preferences.txt");
+        for (lang, theme_name, width, scale) in [("en", "white", 1920., 1.), ("vi", "black", 1100., 1.25), ("en", "black", 640., 1.)] {
+            assert!(i18n::set_language(lang));
+            let ctx = dux1a_context();
+            theme::apply_preference(&ctx, Some(theme_name), false);
+            ctx.set_pixels_per_point(scale);
+            let mut time = 0.;
+            let row = |tree: &egui::accesskit::TreeUpdate, tab: RibbonTab| {
+                options_actual_node(tree, &i18n::tf("Show {tab} tab", &[("tab", tab.label())]), egui::accesskit::Role::CheckBox)
+            };
+            doc.open_options_dialog();
+            doc.options_page = OptionsPage::CustomizeRibbon;
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let home = row(&tree, RibbonTab::Home);
+            assert!(home.2 && home.3);
+            let insert = row(&tree, RibbonTab::Insert);
+            assert!(!insert.2 && insert.3);
+            assert_eq!(insert.1.height(), 21.);
+            assert_eq!(insert.1.top() - home.1.top(), 21.);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(home.0, egui::accesskit::Action::Click)]);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(insert.0, egui::accesskit::Action::Focus)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(tree.focus, insert.0);
+            let _ = dux1b_frame(
+                &ctx,
+                doc,
+                &menu,
+                width,
+                &mut time,
+                vec![dux1a_key(egui::Key::Space, egui::Modifiers::NONE), egui::Event::Text(" ".into())],
+            );
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Space, false, egui::Modifiers::NONE)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert!(!row(&tree, RibbonTab::Insert).3);
+            assert!(doc.options_draft.as_ref().is_some_and(|d| d.hidden_tabs == ["Insert"]));
+            assert!(doc.prefs.lock().unwrap_or_else(|e| e.into_inner()).hidden_tabs.is_empty());
+            assert!(!prefs_file.exists());
+            let cancel = options_actual_node(&tree, i18n::t("Cancel"), egui::accesskit::Role::Button).0;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(cancel, egui::accesskit::Action::Click)]);
+            assert!(!doc.options_dialog && !prefs_file.exists());
+        }
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        doc.open_options_dialog();
+        doc.options_page = OptionsPage::CustomizeRibbon;
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1100., &mut time);
+        let insert = options_actual_node(&tree, &i18n::tf("Show {tab} tab", &[("tab", RibbonTab::Insert.label())]), egui::accesskit::Role::CheckBox);
+        let pos = insert.1.center();
+        let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![egui::Event::PointerMoved(pos), status_input_button(pos, true)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![status_input_button(pos, false)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1100., &mut time);
+        assert!(doc.options_draft.as_ref().is_some_and(|d| d.hidden_tabs == ["Insert"]));
+        let ok = options_actual_node(&tree, i18n::t("OK"), egui::accesskit::Role::Button).0;
+        let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![dux1a_at(ok, egui::accesskit::Action::Click)]);
+        assert!(!doc.options_dialog);
+        let persisted = state::load_preferences(&dir.path().join("state"));
+        assert_eq!(persisted.hidden_tabs, ["Insert"]);
+        assert!(!visible_ribbon_tabs(&persisted.hidden_tabs).contains(&RibbonTab::Insert));
+        assert!(visible_ribbon_tabs(&persisted.hidden_tabs).contains(&RibbonTab::Home));
+        assert_eq!(status_input_trace(&trace), before);
+        assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
     }
 
     #[test]
