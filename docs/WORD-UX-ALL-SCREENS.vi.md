@@ -66,3 +66,7 @@ A = UI trên chức năng có thật; B = backend/contract trước UI; R = cầ
 4. **A4 all supported ribbon/popups/buttons/chrome**: Home/Insert/Layout/Review/View as above, QAT/search/mini/context, verify icon role/states.
 5. **A5 integrated sweep**: toàn 45 mapped states + contextual/empty/disabled/overlay states, end-to-end Start→type/select→format→save→open/restore/export, native OS and AT; coverage manifest/gap list, không score giả.
 6. **B1 native picker**: [R3 design](R3-NATIVE-PICKER.vi.md), actual OS path/cancel/overwrite/security. **B2 layout/print**: page style/per-page geometry/roundtrip, rồi margins/columns/rulers/print. **B3 common editing**: Format Painter, formatting/objects/fields/metadata, actual selection/undo/roundtrip. **B4 review**: dictionary/comments/revisions/stats/recovery correctness. **B5 advanced**: accessibility, shortcuts, Draw/Design/Mailings/Help capability. Tách từng milestone; không thêm giả lập cloud/account.
+
+## Tiến độ A1
+- Options: [responsive modal and measured button roles](OPTIONS-RESPONSIVE-AUDIT.md), PR #69.
+- Font: [compact modal, list and button role polish](FONT-DIALOG-AUDIT.md), milestone tiếp #69. Giữ immediate apply/Close, không giả OK/Cancel; Paragraph/Replace độc lập tiếp theo.
