@@ -1496,3 +1496,56 @@ fn balanced_paragraph_screen_reader_caption_retired_focus() {
     assert_eq!(status_input_trace(&trace), before, "caption focus never invokes document action");
     assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
 }
+
+
+#[test]
+fn line_spacing_actual_icon_dropdown_geometry_semantics_and_all_choices() {
+    let dir=TestDir::new("line-spacing-role");let (config,trace)=status_input_trace_config(&dir);
+    let mut ws=Workspace::new(None,Some(config));let source=dir.user_doc("line-spacing.odt",source_bytes());
+    let id=ws.open_path_from_root(&source).unwrap_or_else(|e|panic!("{e}"));let menu=ws.window_menu();let doc=ws.windows.get_mut(id).unwrap_or_else(||panic!("doc"));
+    let paragraph_index=ribbon_entries(RibbonTab::Home).iter().position(|entry|entry.label()=="Paragraph").unwrap_or_else(||panic!("paragraph"));
+    for lang in ["en","vi"] {assert!(i18n::set_language(lang));for theme_name in ["white","black"] {for scale in [1.,1.25] {let ctx=dux1a_context();theme::apply_preference(&ctx,Some(theme_name),true);ctx.set_pixels_per_point(scale);let mut time=0.;for width in [640.,900.,1100.,1920.] {
+        let mut tree=dux1b_settled_tree(&ctx,doc,&menu,width,&mut time);
+        for _ in 0..8 {
+            let page=ctx.data(|d|d.get_temp::<RibbonPage>(ribbon_page_id(doc))).unwrap_or_else(||panic!("actual page"));
+            if page.range.contains(&paragraph_index){break;}
+            let (next,_)=dux1b_named_node(&tree,"More ribbon groups").unwrap_or_else(||panic!("actual pager"));
+            let _=dux1b_frame(&ctx,doc,&menu,width,&mut time,vec![dux1a_at(next,egui::accesskit::Action::Click)]);
+            tree=dux1b_settled_tree(&ctx,doc,&menu,width,&mut time);
+        }
+        let page=ctx.data(|d|d.get_temp::<RibbonPage>(ribbon_page_id(doc))).unwrap_or_else(||panic!("actual page"));
+        let combo=page.combos.iter().copied().find(|combo|tree.nodes.iter().any(|(id,node)|*id==combo.accesskit_id()&&node.role()==egui::accesskit::Role::ComboBox&&node.label()==Some(i18n::t("Line spacing"))&&node.value()==Some(doc.format.line_spacing.label()))).unwrap_or_else(||panic!("line spacing {lang}/{theme_name}/{scale}/{width}"));
+        let hit=ctx.widget_rect_last_pass(combo).unwrap_or_else(||panic!("actual combo hit")).interact_rect;
+        assert!((hit.width()-38.).abs()<=2.&&hit.height()>=24.-0.05,"actual small role {hit:?}");
+        let before=status_input_trace(&trace);
+        let _=dux1b_frame(&ctx,doc,&menu,width,&mut time,vec![dux1a_at(combo.accesskit_id(),egui::accesskit::Action::Click)]);
+        tree=dux1b_settled_tree(&ctx,doc,&menu,width,&mut time);
+        let mut rows=Vec::new();
+        for spacing in LineSpacing::ALL {
+            let (option,_,popup)=wide_para_popup_node(&ctx,combo,&tree,spacing.label());
+            let node=tree.nodes.iter().find(|(id,_)|*id==option).unwrap_or_else(||panic!("option")).1.clone();
+            let b=node.bounds().unwrap_or_else(||panic!("option bounds"));let rect=egui::Rect::from_min_max(egui::pos2(b.x0 as f32,b.y0 as f32),egui::pos2(b.x1 as f32,b.y1 as f32));
+            assert!(popup.contains_rect(rect)&&rect.width()>=120.&&rect.height()>=25.,"actual row {rect:?} popup {popup:?}");
+            assert_eq!(node.is_selected(),Some(spacing==doc.format.line_spacing));
+            rows.push(rect);
+        }
+        assert!(rows.windows(2).all(|pair|pair[0].bottom()<=pair[1].top()+0.05));
+        // Every one of the four existing options is actually selected in the
+        // EN/White/100% matrix at each width; other cases test open/dismiss.
+        if lang=="en"&&theme_name=="white"&&scale==1.0 {
+            let spacing=match width as i32 {640=>LineSpacing::OneAndFifteen,900=>LineSpacing::OneAndHalf,1100=>LineSpacing::Double,_=>LineSpacing::Single};
+            let (option,_,_)=wide_para_popup_node(&ctx,combo,&tree,spacing.label());
+            let _=dux1b_frame(&ctx,doc,&menu,width,&mut time,vec![dux1a_at(option,egui::accesskit::Action::Click)]);
+            assert_eq!(doc.format.line_spacing,spacing);
+            let rows=wide_para_trace_observe(&trace,before.len(),"actual-small-spacing-choice");
+            assert_eq!(wide_para_command_count(&rows,spacing.command()),1);
+            assert!(rows.iter().all(|row|!row.starts_with("key|")&&!row.starts_with("ext_text_input|")&&!row.starts_with("mouse|")));
+        } else {
+            let _=dux1b_frame(&ctx,doc,&menu,width,&mut time,vec![status_input_key(egui::Key::Escape,true,egui::Modifiers::NONE)]);
+            let _=dux1b_frame(&ctx,doc,&menu,width,&mut time,vec![status_input_key(egui::Key::Escape,false,egui::Modifiers::NONE)]);
+            assert_eq!(status_input_trace(&trace),before);
+        }
+        assert!(!egui::ComboBox::is_open(&ctx,combo));
+    }}}}
+    let _=i18n::set_language("en");assert_eq!(fs::read(&source).unwrap_or_else(|e|panic!("source: {e}")),source_bytes());
+}

@@ -7934,7 +7934,7 @@ fn combo_width(id: CommandId) -> f32 {
         CommandId::FontFamily => 100.0,
         CommandId::ParagraphStyle => 96.0,
         CommandId::FontColor | CommandId::Highlight => 70.0,
-        CommandId::LineSpacing => 86.0,
+        CommandId::LineSpacing => 38.0,
         _ => 96.0,
     }
 }
@@ -7947,6 +7947,12 @@ struct LineSpacingReceipt {
 
 fn render_combo_control(document: &DocumentWindow, ui: &mut Ui, id: CommandId, action: &mut Option<ToolbarAction>) {
     let _ = render_combo_control_observed(document, ui, id, action);
+}
+
+fn paint_line_spacing_glyph(ui: &Ui, rect: egui::Rect, icon: UiIcon, color: egui::Color32) {
+    let env = pho_ui::runtime::env::Env::of(ui);
+    let spec = icons::spec(icon).color(pho_ui::style::StyleColor(color));
+    pho_ui::primitives::paint_icon(&ui.painter_at(rect), &env.tokens, env.direction, rect, &spec);
 }
 
 fn render_combo_control_observed(
@@ -7982,27 +7988,105 @@ fn render_combo_control_observed(
             let _ = office::tip(response.response, enabled, &tooltip);
         }
         CommandId::LineSpacing => {
+            // Word's Home line-spacing control is an icon dropdown, not a
+            // wide value field. Keep the exact ComboBox/popup identity and
+            // existing paragraph ownership receipts; only its paint/roles change.
             let mut popup_scope = None;
             let mut popup_leaves = Vec::new();
-            let response = ui.add_enabled_ui(enabled, |ui| {
-                let combo = egui::ComboBox::from_id_salt(("pho-docs-line-spacing", &document.session_id))
-                    .width(width)
-                    .selected_text(selected(document.format.line_spacing.label()))
-                    .show_ui(ui, |ui| {
-                        popup_scope = Some(ui.unique_id());
-                        for spacing in LineSpacing::ALL {
-                            let option = ui.selectable_label(document.format.line_spacing == spacing, spacing.label());
-                            popup_leaves.push(option.id);
-                            if option.clicked() {
-                                *action = Some(ToolbarAction::LineSpacing(spacing));
-                            }
-                        }
+            let tokens = theme::tokens(ui);
+            let current = document.format.line_spacing;
+            let shown = ui
+                .add_enabled_ui(enabled, |ui| {
+                    let previous = Arc::clone(ui.style());
+                    ui.spacing_mut().icon_width = 8.0;
+                    ui.spacing_mut().button_padding = egui::vec2(3.0, 2.0);
+                    let visuals = &mut ui.style_mut().visuals.widgets;
+                    visuals.inactive.bg_fill = egui::Color32::TRANSPARENT;
+                    visuals.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+                    visuals.inactive.bg_stroke = egui::Stroke::NONE;
+                    visuals.hovered.bg_fill = tokens.hover;
+                    visuals.hovered.weak_bg_fill = tokens.hover;
+                    visuals.active.bg_fill = tokens.pressed;
+                    visuals.active.weak_bg_fill = tokens.pressed;
+                    let glyph = egui::Atom::paint(egui::Vec2::splat(f32::from(RIBBON_SMALL_GLYPH)), move |ui, args| {
+                        paint_line_spacing_glyph(
+                            ui,
+                            args.rect,
+                            UiIcon::LineSpacing,
+                            if enabled { tokens.text_primary } else { tokens.text_secondary },
+                        );
                     });
-                remember_ribbon_combo(document, ui.ctx(), combo.response.id);
-                combo.response.id
+                    let popup_base = Arc::clone(&previous);
+                    let combo = egui::ComboBox::from_id_salt(("pho-docs-line-spacing", &document.session_id))
+                        .width(width)
+                        .selected_text(glyph)
+                        .icon(move |ui, rect, _, _| {
+                            let rect = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(f32::from(RIBBON_MENU_ARROW)));
+                            paint_line_spacing_glyph(
+                                ui,
+                                rect,
+                                UiIcon::ChevronDown,
+                                if enabled { tokens.text_primary } else { tokens.text_secondary },
+                            );
+                        })
+                        .popup_style(egui::style::StyleModifier::new(move |style| {
+                            *style = (*popup_base).clone();
+                            style.visuals.menu_corner_radius = egui::CornerRadius::same(3);
+                        }))
+                        .show_ui(ui, |ui| {
+                            popup_scope = Some(ui.unique_id());
+                            ui.set_min_width(124.0);
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            ui.style_mut().visuals.selection.bg_fill = tokens.hover;
+                            for spacing in LineSpacing::ALL {
+                                let checked = current == spacing;
+                                let check = egui::Atom::paint(egui::Vec2::splat(16.0), move |ui, args| {
+                                    if checked {
+                                        paint_line_spacing_glyph(ui, args.rect, UiIcon::Check, tokens.accent_text);
+                                    }
+                                });
+                                let numeric = match spacing {
+                                    LineSpacing::Single => "1.0",
+                                    LineSpacing::OneAndFifteen => "1.15",
+                                    LineSpacing::OneAndHalf => "1.5",
+                                    LineSpacing::Double => "2.0",
+                                };
+                                let option = ui.add_sized(
+                                    [124.0, 26.0],
+                                    egui::Button::selectable(checked, (check, RichText::new(numeric).size(theme::font::LABEL), egui::Atom::grow())),
+                                );
+                                // Preserve the actual semantic names used by keyboard/AT,
+                                // even where the visual menu uses Word-style numeric labels.
+                                option.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, option.enabled(), checked, spacing.label()));
+                                ui.ctx().accesskit_node_builder(option.id, |node| node.set_selected(checked));
+                                popup_leaves.push(option.id);
+                                if option.clicked() {
+                                    *action = Some(ToolbarAction::LineSpacing(spacing));
+                                }
+                            }
+                        });
+                    ui.set_style(previous);
+                    if combo.response.has_focus() {
+                        ui.painter().rect_stroke(
+                            combo.response.rect.shrink(0.5),
+                            2.0,
+                            egui::Stroke::new(1.0, tokens.focus_ring),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    remember_ribbon_combo(document, ui.ctx(), combo.response.id);
+                    combo.response
+                })
+                .inner;
+            shown.widget_info(|| {
+                let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, i18n::t("Line spacing"));
+                info.current_text_value = Some(current.label().to_owned());
+                info
             });
-            let _ = office::tip(response.response, enabled, &tooltip);
-            return Some(LineSpacingReceipt { combo: response.inner, popup_scope, popup_leaves });
+            let combo = shown.id;
+            let detail = if enabled { format!("{}: {}", i18n::t("Line spacing"), current.label()) } else { tooltip };
+            let _ = office::tip(shown, enabled, &detail);
+            return Some(LineSpacingReceipt { combo, popup_scope, popup_leaves });
         }
         _ => {}
     }

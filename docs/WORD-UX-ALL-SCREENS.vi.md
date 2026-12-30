@@ -98,3 +98,5 @@ A = UI trên chức năng có thật; B = backend/contract trước UI; R = cầ
 - Command Search: [anchored real local command palette](COMMAND-SEARCH-A4-AUDIT.md), popup 368pt tại titlebar giữ paper y195, Fluent result rows, keyboard/AT/focus/click-away ownership và disabled đúng thực tế. Find in Document chuyển đúng query tới local Find và thực thi tìm thật; không giả Help hoặc document match count; Ctrl+F giữ hành vi cũ.
 
 - Core reliability prerequisite (sau A4 Search): [command completion ordering](CORE-COMMAND-ORDER-AUDIT.md). SelectAll/Undo/Redo/ExecuteSearch phải có receipt khớp trước state/save; không suy luận mutation success từ callback flag, không giảm golden/integrity. Các UNO/key/text khác cần audit riêng trước khi tuyên bố toàn bộ edit-order ổn định.
+
+- A4 Home Line Spacing: [actual Fluent icon dropdown](LINE-SPACING-A4-AUDIT.md), 86→38pt, glyph/chevron và 4 lựa chọn có thật, current check + AT value, giữ ownership/pager. Word bottom-row arrangement còn là gap riêng; chưa có ảnh Word mở menu chính xác.
