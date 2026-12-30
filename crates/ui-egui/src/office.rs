@@ -699,7 +699,11 @@ pub(crate) fn options_dialog(
     // Craft caps modal content against the physical viewport; reserve its
     // title band, padding and footer before budgeting the two scroll panes.
     let width = (view.width() * 0.94 - 30.0).clamp(300.0, 802.0);
-    let body_height = (view.height() * 0.91 - 84.0).clamp(160.0, 604.0);
+    // On a small native viewport the capped dialog's actual content
+    // rectangle excludes the shell/title band as well. Reserve the footer
+    // before budgeting either scroll pane; otherwise OK/Cancel can be
+    // clipped even when their un-clipped accessibility bounds fit the view.
+    let body_height = if view.height() < 900.0 { view.height() * 0.86 - 120.0 } else { view.height() * 0.91 - 84.0 }.clamp(160.0, 604.0);
     let rail_width = if width < 650.0 { 146.0 } else { 140.0 };
     let mut accepted = false;
     let mut chosen_nav = None;

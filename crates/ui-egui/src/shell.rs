@@ -6269,6 +6269,286 @@ fn render_options_page(
     render_options_content(*page, ui, prefs, file_root, status, ctx, on_ruler, commit);
 }
 
+#[derive(Clone, Copy, Default)]
+struct QatOptionsSelection {
+    available: Option<CommandId>,
+    current: Option<CommandId>,
+}
+
+#[derive(Clone, Copy)]
+enum QatOptionsAction {
+    Add(CommandId),
+    Remove(CommandId),
+    Move(CommandId, bool),
+    Reset,
+}
+
+fn qat_options_list(
+    ui: &mut Ui,
+    label: &str,
+    scope: &'static str,
+    commands: &[CommandId],
+    selection: &mut Option<CommandId>,
+    width: f32,
+    height: f32,
+) {
+    let tokens = theme::tokens(ui);
+    ui.vertical(|ui| {
+        ui.set_width(width);
+        ui.set_max_width(width);
+        ui.label(RichText::new(label).size(theme::font::LABEL).color(tokens.text_primary));
+        egui::Frame::new().fill(tokens.frame).stroke(egui::Stroke::new(1.0, tokens.border)).inner_margin(2.0).show(ui, |ui| {
+            let mut style = egui::style::ScrollStyle::solid();
+            style.bar_inner_margin = 2.0;
+            style.bar_outer_margin = 2.0;
+            style.foreground_color = true;
+            style.fade.strength = 0.0;
+            ui.spacing_mut().scroll = style;
+            let visibility = if commands.len() as f32 * 26.0 > height {
+                egui::scroll_area::ScrollBarVisibility::AlwaysVisible
+            } else {
+                egui::scroll_area::ScrollBarVisibility::AlwaysHidden
+            };
+            egui::ScrollArea::vertical()
+                .id_salt(scope)
+                .max_height(height)
+                .min_scrolled_height(height)
+                .scroll_bar_visibility(visibility)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    let mut row_ids = Vec::with_capacity(commands.len());
+                    let mut keyboard_selection = None;
+                    for (index, &command) in commands.iter().enumerate() {
+                        ui.push_id((scope, command as usize), |ui| {
+                            let label = i18n::t(command_spec(command).label);
+                            let selected = *selection == Some(command);
+                            let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), egui::Sense::click());
+                            row_ids.push(response.id);
+                            if response.has_focus() {
+                                if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)) {
+                                    keyboard_selection = Some(index.saturating_sub(1));
+                                } else if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)) {
+                                    keyboard_selection = Some((index + 1).min(commands.len() - 1));
+                                }
+                            }
+                            response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label));
+                            ui.ctx().accesskit_node_builder(response.id, |node| node.set_selected(selected));
+                            let fill = if response.is_pointer_button_down_on() {
+                                Some(tokens.pressed)
+                            } else if response.hovered() || selected {
+                                Some(tokens.hover)
+                            } else {
+                                None
+                            };
+                            let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+                            if let Some(fill) = fill {
+                                painter.rect_filled(rect, 0.0, fill);
+                            }
+                            if selected || response.has_focus() {
+                                painter.rect_stroke(
+                                    rect.shrink(0.5),
+                                    1.0,
+                                    egui::Stroke::new(
+                                        if response.has_focus() { 2.0 } else { 1.0 },
+                                        if response.has_focus() { tokens.focus_ring } else { tokens.text_secondary },
+                                    ),
+                                    egui::StrokeKind::Inside,
+                                );
+                            }
+                            let icon_rect = egui::Rect::from_center_size(egui::pos2(rect.left() + 13.0, rect.center().y), egui::Vec2::splat(16.0));
+                            paint_ribbon_picker_glyph(ui, icon_rect, icons::for_command(command), tokens.text_secondary);
+                            let mut job = egui::text::LayoutJob::simple_singleline(
+                                label.to_owned(),
+                                egui::FontId::proportional(theme::font::LABEL),
+                                tokens.text_primary,
+                            );
+                            job.wrap.max_width = (rect.width() - 32.0).max(1.0);
+                            job.wrap.max_rows = 1;
+                            job.wrap.break_anywhere = true;
+                            let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+                            let origin = egui::pos2(rect.left() + 26.0, rect.center().y - galley.size().y * 0.5);
+                            painter.galley(origin, galley, tokens.text_primary);
+                            if response.gained_focus() {
+                                response.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
+                            }
+                            if response.clicked() {
+                                *selection = Some(command);
+                            }
+                            let _ = office::tip(response, true, label);
+                        });
+                    }
+                    if let Some(index) = keyboard_selection {
+                        *selection = Some(commands[index]);
+                        // Egui also recorded cardinal navigation at begin_pass;
+                        // this focused list owns the arrow, not global focus.
+                        ui.memory_mut(|memory| {
+                            memory.move_focus(egui::FocusDirection::None);
+                            memory.request_focus(row_ids[index]);
+                        });
+                    }
+                    ui.set_min_height(height);
+                });
+        });
+    });
+}
+
+fn qat_reorder_button(ui: &mut Ui, tokens: theme::Tokens, label: &str, icon: UiIcon, enabled: bool) -> egui::Response {
+    let response = ui
+        .add_enabled_ui(enabled, |ui| {
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 24.0), egui::Sense::click());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+            let fill = if !enabled {
+                tokens.frame
+            } else if response.is_pointer_button_down_on() {
+                tokens.pressed
+            } else if response.hovered() {
+                tokens.hover
+            } else {
+                tokens.raised
+            };
+            let edge = if enabled && response.has_focus() { tokens.focus_ring } else { tokens.border };
+            ui.painter().rect(
+                rect.shrink(0.5),
+                3.0,
+                fill,
+                egui::Stroke::new(if enabled && response.has_focus() { 2.0 } else { 1.0 }, edge),
+                egui::StrokeKind::Inside,
+            );
+            paint_ribbon_picker_glyph(
+                ui,
+                egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(12.0)),
+                icon,
+                if enabled { tokens.text_primary } else { tokens.text_secondary.gamma_multiply(0.6) },
+            );
+            response
+        })
+        .inner;
+    office::tip(response, enabled, label)
+}
+
+fn render_qat_options(
+    ui: &mut Ui,
+    prefs: &Arc<Mutex<UiPreferences>>,
+    file_root: Option<&Path>,
+    status: &mut Option<String>,
+    commit: bool,
+    current: &UiPreferences,
+) {
+    let tokens = theme::tokens(ui);
+    ui.label(RichText::new(i18n::t("Quick Access Toolbar")).strong().color(tokens.text_primary));
+    let available: Vec<_> = crate::commands::COMMAND_SPECS
+        .iter()
+        .filter(|spec| spec.implemented && command_actionable(spec.id) && !current.qat.contains(&spec.id))
+        .map(|spec| spec.id)
+        .collect();
+    let id = ui.make_persistent_id("pho-docs-options-qat-selection");
+    let mut selection = ui.ctx().data(|d| d.get_temp::<QatOptionsSelection>(id)).unwrap_or_default();
+    if !selection.available.is_some_and(|command| available.contains(&command)) {
+        selection.available = available.first().copied();
+    }
+    if !selection.current.is_some_and(|command| current.qat.contains(&command)) {
+        selection.current = None;
+    }
+    let wide = ui.available_width() >= 535.0;
+    let width = if wide { ((ui.available_width() - 160.0) / 2.0).min(244.0) } else { (ui.available_width() - 8.0).max(100.0) };
+    let height = if wide { 398.0 } else { 138.0 };
+    let mut action = None;
+    let transfer = |ui: &mut Ui, selection: &QatOptionsSelection, action: &mut Option<QatOptionsAction>| {
+        let add_enabled = selection.available.is_some() && current.qat.len() < state::MAX_QAT;
+        if office::dialog_action_button(ui, tokens, i18n::t("Add >>"), 80.0, add_enabled, false).clicked()
+            && let Some(command) = selection.available.filter(|_| add_enabled)
+        {
+            action.get_or_insert(QatOptionsAction::Add(command));
+        }
+        if office::dialog_action_button(ui, tokens, i18n::t("<< Remove"), 80.0, selection.current.is_some(), false).clicked()
+            && let Some(command) = selection.current
+        {
+            action.get_or_insert(QatOptionsAction::Remove(command));
+        }
+    };
+    let reorder = |ui: &mut Ui, selection: &QatOptionsSelection, action: &mut Option<QatOptionsAction>| {
+        let index = selection.current.and_then(|command| current.qat.iter().position(|id| *id == command));
+        for (up, label, icon, enabled) in [
+            (true, i18n::t("Move up"), UiIcon::ChevronUp, index.is_some_and(|i| i > 0)),
+            (false, i18n::t("Move down"), UiIcon::ChevronDown, index.is_some_and(|i| i + 1 < current.qat.len())),
+        ] {
+            if qat_reorder_button(ui, tokens, label, icon, enabled).clicked()
+                && let Some(command) = selection.current.filter(|_| enabled)
+            {
+                action.get_or_insert(QatOptionsAction::Move(command, up));
+            }
+        }
+    };
+    if wide {
+        ui.horizontal_top(|ui| {
+            qat_options_list(ui, i18n::t("Available commands"), "qat-available", &available, &mut selection.available, width, height);
+            ui.vertical(|ui| {
+                ui.add_space(height / 2.0 - 10.0);
+                transfer(ui, &selection, &mut action);
+            });
+            qat_options_list(ui, i18n::t("Current toolbar"), "qat-current", &current.qat, &mut selection.current, width, height);
+            ui.vertical(|ui| {
+                ui.add_space(height / 2.0 - 10.0);
+                reorder(ui, &selection, &mut action);
+            });
+        });
+    } else {
+        qat_options_list(ui, i18n::t("Available commands"), "qat-available", &available, &mut selection.available, width, height);
+        ui.horizontal_wrapped(|ui| transfer(ui, &selection, &mut action));
+        qat_options_list(ui, i18n::t("Current toolbar"), "qat-current", &current.qat, &mut selection.current, width, height);
+        ui.horizontal(|ui| reorder(ui, &selection, &mut action));
+    }
+    ui.label(RichText::new(i18n::tf("Add a command (maximum {count})", &[("count", &state::MAX_QAT.to_string())])).color(tokens.text_secondary));
+    if office::dialog_action_button(ui, tokens, i18n::t("Reset Quick Access Toolbar"), 80.0, true, false).clicked() {
+        action.get_or_insert(QatOptionsAction::Reset);
+    }
+    if let Some(action) = action {
+        let changed = change_option_preferences(prefs, file_root, status, commit, |next| match action {
+            QatOptionsAction::Add(id) => {
+                next.add_qat(id);
+            }
+            QatOptionsAction::Remove(id) => {
+                next.remove_qat(id);
+            }
+            QatOptionsAction::Move(id, up) => {
+                if let Some(index) = next.qat.iter().position(|entry| *entry == id) {
+                    if up && index > 0 {
+                        next.qat.swap(index, index - 1);
+                    } else if !up && index + 1 < next.qat.len() {
+                        next.qat.swap(index, index + 1);
+                    }
+                }
+            }
+            QatOptionsAction::Reset => next.qat = UiPreferences::default().qat,
+        });
+        if changed.is_some() {
+            match action {
+                QatOptionsAction::Add(id) => {
+                    selection.current = Some(id);
+                    selection.available = None;
+                }
+                QatOptionsAction::Remove(id) => {
+                    selection.available = Some(id);
+                    selection.current = None;
+                }
+                QatOptionsAction::Move(..) => {}
+                QatOptionsAction::Reset => {
+                    selection.current = None;
+                    selection.available = None;
+                }
+            }
+        }
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(id, selection));
+    let qat_note = if commit {
+        i18n::t("Quick Access Toolbar changes apply to open document windows and are saved locally.")
+    } else {
+        i18n::t("Quick Access Toolbar changes apply when Options is accepted.")
+    };
+    ui.label(RichText::new(qat_note).color(tokens.text_secondary));
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_options_content(
     page: OptionsPage,
@@ -6369,52 +6649,7 @@ fn render_options_content(
             );
         }
         OptionsPage::Keyboard => {
-            let tokens = theme::tokens(ui);
-            ui.label(RichText::new(i18n::t("Quick Access Toolbar")).strong().color(tokens.text_primary));
-            for command in &current.qat {
-                ui.horizontal(|ui| {
-                    let label = i18n::t(command_spec(*command).label);
-                    ui.label(label);
-                    if button(ui, i18n::t("Remove"), Variant::GHOST) {
-                        let _ = change_option_preferences(prefs, file_root, status, commit, |next| {
-                            next.remove_qat(*command);
-                        });
-                    }
-                });
-            }
-            if button(ui, i18n::t("Reset Quick Access Toolbar"), Variant::GHOST) {
-                let _ = change_option_preferences(prefs, file_root, status, commit, |next| next.qat = UiPreferences::default().qat);
-            }
-            ui.separator();
-            let at_limit = current.qat.len() >= state::MAX_QAT;
-            ui.label(
-                RichText::new(i18n::tf("Add a command (maximum {count})", &[("count", &state::MAX_QAT.to_string())])).color(tokens.text_secondary),
-            );
-            egui::ScrollArea::vertical().id_salt("pho-docs-options-qat-add").max_height(180.0).auto_shrink([false, true]).show(ui, |ui| {
-                for spec in crate::commands::COMMAND_SPECS {
-                    if !spec.implemented || current.qat.contains(&spec.id) || !command_actionable(spec.id) {
-                        continue;
-                    }
-                    let enabled = !at_limit;
-                    let response = ui.add_enabled_ui(enabled, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(i18n::t(spec.label));
-                            button(ui, i18n::t("Add"), Variant::GHOST)
-                        })
-                    });
-                    if response.inner.inner {
-                        let _ = change_option_preferences(prefs, file_root, status, commit, |next| {
-                            next.add_qat(spec.id);
-                        });
-                    }
-                }
-            });
-            let qat_note = if commit {
-                i18n::t("Quick Access Toolbar changes apply to open document windows and are saved locally.")
-            } else {
-                i18n::t("Quick Access Toolbar changes apply when Options is accepted.")
-            };
-            ui.label(RichText::new(qat_note).color(tokens.text_secondary));
+            render_qat_options(ui, prefs, file_root, status, commit, &current);
         }
         OptionsPage::Proofing => {
             let reason = i18n::t("Local proofing is unavailable: no offline dictionary engine is wired and network proofing is never used.");
@@ -21023,6 +21258,150 @@ mod tests {
                 ))
             })
             .unwrap_or_else(|| panic!("Options node missing {name} {role:?}"))
+    }
+
+    #[test]
+    fn qat_options_actual_two_lists_transfer_reorder_cancel_commit() {
+        let row = |tree: &egui::accesskit::TreeUpdate, command: CommandId| {
+            tree.nodes
+                .iter()
+                .find_map(|(id, node)| {
+                    let b = node.bounds()?;
+                    let selected = node.is_selected()?;
+                    (node.role() == egui::accesskit::Role::Button && node.label() == Some(i18n::t(command_spec(command).label))).then_some((
+                        *id,
+                        egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)),
+                        selected,
+                    ))
+                })
+                .unwrap_or_else(|| panic!("QAT row {command:?}"))
+        };
+        let button_node =
+            |tree: &egui::accesskit::TreeUpdate, name: &'static str| options_actual_node(tree, i18n::t(name), egui::accesskit::Role::Button);
+        for (width, lang, chrome, scale) in [(640., "en", "white", 1.), (1100., "vi", "black", 1.25), (1920., "en", "white", 1.)] {
+            let dir = TestDir::new("qat-options-live");
+            let (config, trace) = dux1b_traced_config(&dir);
+            let mut ws = Workspace::new(None, Some(config));
+            let source = dir.user_doc("qat.odt", source_bytes());
+            let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+            let menu = ws.window_menu();
+            let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+            let ctx = dux1a_context();
+            assert!(i18n::set_language(lang));
+            theme::apply_preference(&ctx, Some(chrome), false);
+            ctx.set_pixels_per_point(scale);
+            let mut time = 0.;
+            let before = dux1b_trace_counts(&trace);
+            let defaults = UiPreferences::default().qat;
+            let prefs_file = dir.path().join("state/pho-docs/ui/preferences.txt");
+            doc.open_options_dialog();
+            doc.options_page = OptionsPage::Keyboard;
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let (_, available_rect, _) = row(&tree, CommandId::SaveAs);
+            let (_, current_rect, _) = row(&tree, CommandId::Save);
+            assert_eq!(available_rect.height(), 26.);
+            assert_eq!(current_rect.height(), 26.);
+            if width == 640. {
+                assert!(current_rect.top() > available_rect.bottom());
+            } else {
+                assert!(current_rect.left() > available_rect.right() && (current_rect.top() - available_rect.top()).abs() <= 1.);
+            }
+            assert!(button_node(&tree, "<< Remove").2 && button_node(&tree, "Move up").2 && button_node(&tree, "Move down").2);
+            let bold = row(&tree, CommandId::Bold).0;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(bold, egui::accesskit::Action::Focus)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(tree.focus, bold);
+            let italic = row(&tree, CommandId::Italic).0;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_key(egui::Key::ArrowDown, egui::Modifiers::NONE)]);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::ArrowDown, false, egui::Modifiers::NONE)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(tree.focus, italic);
+            assert!(row(&tree, CommandId::Italic).2);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_key(egui::Key::ArrowUp, egui::Modifiers::NONE)]);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::ArrowUp, false, egui::Modifiers::NONE)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(tree.focus, bold);
+            assert!(row(&tree, CommandId::Bold).2);
+            let _ = dux1b_frame(
+                &ctx,
+                doc,
+                &menu,
+                width,
+                &mut time,
+                vec![dux1a_key(egui::Key::Space, egui::Modifiers::NONE), egui::Event::Text(" ".into())],
+            );
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Space, false, egui::Modifiers::NONE)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert!(row(&tree, CommandId::Bold).2);
+            let add = button_node(&tree, "Add >>");
+            assert!(!add.2 && add.1.height() == 24.);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(add.0, egui::accesskit::Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let current = doc.options_draft.as_ref().unwrap_or_else(|| panic!("draft")).qat.clone();
+            assert_eq!(current, [CommandId::Save, CommandId::Undo, CommandId::Redo, CommandId::Bold]);
+            assert!(row(&tree, CommandId::Bold).2);
+            assert!(button_node(&tree, "Move down").2);
+            let up = button_node(&tree, "Move up");
+            assert!(!up.2 && up.1.size() == egui::vec2(28., 24.));
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(up.0, egui::accesskit::Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(
+                doc.options_draft.as_ref().unwrap_or_else(|| panic!("draft")).qat,
+                [CommandId::Save, CommandId::Undo, CommandId::Bold, CommandId::Redo]
+            );
+            assert!(row(&tree, CommandId::Bold).2);
+            let down = button_node(&tree, "Move down");
+            assert!(!down.2);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(down.0, egui::accesskit::Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(doc.options_draft.as_ref().unwrap_or_else(|| panic!("draft")).qat, current);
+            let remove = button_node(&tree, "<< Remove");
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(remove.0, egui::accesskit::Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(doc.options_draft.as_ref().unwrap_or_else(|| panic!("draft")).qat, defaults);
+            assert!(row(&tree, CommandId::Bold).2);
+            let add = button_node(&tree, "Add >>").0;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(add, egui::accesskit::Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(doc.options_draft.as_ref().unwrap_or_else(|| panic!("draft")).qat, current);
+            assert_eq!(doc.qat_commands(), defaults);
+            assert!(!prefs_file.exists(), "selection/draft must not persist");
+            let cancel = button_node(&tree, "Cancel").0;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(cancel, egui::accesskit::Action::Click)]);
+            assert!(!doc.options_dialog && doc.qat_commands() == defaults);
+            doc.open_options_dialog();
+            doc.options_page = OptionsPage::Keyboard;
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let bold = row(&tree, CommandId::Bold).0;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(bold, egui::accesskit::Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let add = button_node(&tree, "Add >>").0;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(add, egui::accesskit::Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let up = button_node(&tree, "Move up").0;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(up, egui::accesskit::Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let ok = button_node(&tree, "OK").0;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(ok, egui::accesskit::Action::Click)]);
+            assert!(!doc.options_dialog);
+            let ordered = vec![CommandId::Save, CommandId::Undo, CommandId::Bold, CommandId::Redo];
+            assert_eq!(doc.qat_commands(), ordered);
+            assert_eq!(state::load_preferences(&dir.path().join("state")).qat, ordered);
+            doc.open_options_dialog();
+            doc.options_page = OptionsPage::Keyboard;
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let reset = button_node(&tree, "Reset Quick Access Toolbar").0;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(reset, egui::accesskit::Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(doc.options_draft.as_ref().unwrap_or_else(|| panic!("draft")).qat, defaults);
+            let ok = button_node(&tree, "OK").0;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(ok, egui::accesskit::Action::Click)]);
+            assert_eq!(doc.qat_commands(), defaults);
+            assert_eq!(state::load_preferences(&dir.path().join("state")).qat, defaults);
+            assert_eq!(dux1b_trace_counts(&trace), before);
+            assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
+        }
+        assert!(i18n::set_language("en"));
     }
 
     #[test]

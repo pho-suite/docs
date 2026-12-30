@@ -629,3 +629,10 @@
 	Find text: {query}	Tìm văn bản: {query}
 	Open text Find	Mở tìm văn bản
 	Find and Replace are unavailable in this view.	Tìm và thay thế không khả dụng trong chế độ này.
+
+	Available commands	Lệnh có sẵn
+	Current toolbar	Thanh công cụ hiện tại
+	Add >>	Thêm >>
+	<< Remove	<< Gỡ
+	Move up	Di chuyển lên
+	Move down	Di chuyển xuống
