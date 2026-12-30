@@ -407,6 +407,39 @@ fn built_def(choice: ThemeChoice) -> &'static Arc<ThemeDef> {
     }
 }
 
+/// Scope the rectangular Word notice button role to actual Alerts; the pinned
+/// Craft Alert API owns its alert-dialog, default action and focus semantics.
+fn notice_def(choice: ThemeChoice) -> Arc<ThemeDef> {
+    let mut def = (**built_def(choice)).clone();
+    let shape = def.shape.get_or_insert(pho_theme::ShapeSeed {
+        radius: None,
+        radius_offset: None,
+        button_radius: None,
+        edge: None,
+        knob: None,
+        wells: None,
+        grip: None,
+        locator: None,
+    });
+    shape.button_radius = Some(3.0);
+    Arc::new(def)
+}
+
+pub(crate) fn notice_theme(choice: ThemeChoice) -> Arc<ThemeDef> {
+    static SYSTEM: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| notice_def(ThemeChoice::System));
+    static WHITE: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| notice_def(ThemeChoice::White));
+    static DARK: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| notice_def(ThemeChoice::DarkGray));
+    static BLACK: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| notice_def(ThemeChoice::Black));
+    static COLORFUL: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| notice_def(ThemeChoice::Colorful));
+    Arc::clone(match choice {
+        ThemeChoice::System => &SYSTEM,
+        ThemeChoice::White => &WHITE,
+        ThemeChoice::DarkGray => &DARK,
+        ThemeChoice::Black => &BLACK,
+        ThemeChoice::Colorful => &COLORFUL,
+    })
+}
+
 /// The suite theme used by both the shell and craft-ui's own controls for an Office choice/mode.
 pub(crate) fn root_env(choice: ThemeChoice, mode: Mode) -> pho_ui::runtime::env::RootEnv {
     pho_ui::runtime::env::RootEnv::default().library_theme(Arc::clone(built_def(choice))).mode(mode)

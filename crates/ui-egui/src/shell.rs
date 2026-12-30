@@ -11,7 +11,7 @@ use pho_docs_protocol::{KeyEventKind, MouseEventKind};
 use pho_theme::ControlSize;
 use pho_ui::buttons::{Arrangement, Button, ControlPlace, IconButton, RibbonLook};
 use pho_ui::contract::{Bind, Pad, PopupKind, Props as _, Show as _, ShowContainer as _};
-use pho_ui::dialog::{Alert, Dialog};
+use pho_ui::dialog::Dialog;
 use pho_ui::display::Icon;
 use pho_ui::shell::embed::CloseDecision;
 use pho_ui::style::{GlyphRole, Variant};
@@ -202,8 +202,7 @@ impl Workspace {
         root_competing |= self.show_documents(&ctx, root_paste.is_some() && !root_competing);
         if let Some(notice) = self.root_dialog.clone() {
             root_competing = true;
-            let output = Alert::new(notice.title, notice.body).show(ui);
-            if output.closed.is_some() {
+            if office::show_notice(ui, &notice.title, &notice.body) {
                 self.root_dialog = None;
             }
         }
@@ -1223,6 +1222,11 @@ fn apply_capture_state(document: &mut DocumentWindow, state: &str) {
             document.active_tab = RibbonTab::Insert;
             document.open_insert_table();
         }
+        "unsaved" => document.close_dialog = true,
+        "recovery" => document.recovery_dialog = true,
+        "notice" => {
+            document.handle_error(EngineError::InvalidDocument("table columns and rows must be whole numbers 1..=20".into()));
+        }
         "review" => document.active_tab = RibbonTab::Review,
         "word-count" => {
             document.active_tab = RibbonTab::Review;
@@ -1375,7 +1379,7 @@ struct StatusInputFrame {
     dismiss_popup: bool,
     keyboard_before: bool,
     escape_from_status_modal: bool,
-    table_modal: bool,
+    local_confirmation_modal: bool,
 }
 
 /// Receipt from the actual previously rendered Font dialog; not merely an open flag
@@ -1673,7 +1677,10 @@ impl StatusInputFrame {
             dismiss_popup,
             keyboard_before,
             escape_from_status_modal: false,
-            table_modal: matches!(document.insert_panel, Some(InsertPanel::Table { .. })),
+            local_confirmation_modal: document.close_dialog
+                || document.recovery_dialog
+                || document.dialog.is_some()
+                || matches!(document.insert_panel, Some(InsertPanel::Table { .. })),
         }
     }
 
@@ -1722,7 +1729,7 @@ impl StatusInputFrame {
                     let capture = &mut self.route.buttons[*button as usize];
                     if *pressed {
                         let on_status = in_status(*pos);
-                        *capture = self.table_modal || on_status || self.popup_was_open || opened_by_press;
+                        *capture = self.local_confirmation_modal || on_status || self.popup_was_open || opened_by_press;
                         opened_by_press |= popup_is_open && on_status;
                         *capture
                     } else {
@@ -1735,11 +1742,11 @@ impl StatusInputFrame {
                         if !*repeat {
                             self.route.keys.retain(|held| held != key);
                         }
-                        // A numeric Table field can submit on key-down and close this pass.
+                        // A Table or confirmation field/button can close this pass.
                         // Own that modal-origin generation until its matching up. Do not
                         // adopt an existing canvas-origin physical hold on repeat.
                         let owned = keyboard
-                            || (!*repeat && self.table_modal)
+                            || (!*repeat && self.local_confirmation_modal)
                             || (*repeat && was_owned)
                             || (self.escape_from_status_modal && *key == egui::Key::Escape);
                         if owned && !self.route.keys.contains(key) {
@@ -6694,11 +6701,10 @@ fn show_overlays(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction
     if let Some(close) = show_paragraph_dialog(document, ui) {
         return Some(close);
     }
-    if let Some(notice) = document.dialog.clone() {
-        let output = Alert::new(notice.title, notice.body).show(ui);
-        if output.closed.is_some() {
-            document.dialog = None;
-        }
+    if let Some(notice) = document.dialog.clone()
+        && office::show_notice(ui, &notice.title, &notice.body)
+    {
+        document.dialog = None;
     }
     None
 }
@@ -9971,84 +9977,80 @@ enum RecoveryReply {
 
 fn show_recovery_dialog(document: &DocumentWindow, ui: &mut Ui) -> RecoveryReply {
     let mut open = true;
-    let mut picked: Option<RecoveryReply> = None;
+    let mut choices = [false; 3];
     let title = i18n::t("Recovery draft available");
     let message =
         i18n::tf("A recovery draft exists for {name}. Restore it into the editor, discard it, or keep it for later.", &[("name", &document.name)]);
-    let shown = Dialog::new(title).pad(Pad::Control).opened(Bind::bound(&mut open)).show(ui, |ui, _cx| {
+    let closed = office::confirmation_dialog_shell(ui, title, &mut open, |ui| {
+        let tokens = theme::tokens(ui);
         let measuring = pho_ui::runtime::measure::active(ui.ctx());
-        let draw = |ui: &mut Ui, picked: &mut Option<RecoveryReply>| {
-            ui.label(message.clone());
-            ui.add_space(theme::spacing::MD);
-            ui.horizontal(|ui| {
-                if button(ui, i18n::t("Restore"), Variant::PRIMARY) {
-                    *picked = Some(RecoveryReply::Restore);
-                }
-                if button(ui, i18n::t("Discard"), Variant::GHOST) {
-                    *picked = Some(RecoveryReply::Discard);
-                }
-                if button(ui, i18n::t("Keep draft"), Variant::GHOST) {
-                    *picked = Some(RecoveryReply::Keep);
-                }
-            });
+        office::confirmation_heading(ui, tokens, i18n::t("Restore your recovery draft?"));
+        ui.label(egui::RichText::new(&message).color(tokens.text_primary));
+        ui.add_space(theme::spacing::MD);
+        office::confirmation_metadata(ui, tokens, i18n::t("File name"), &document.name);
+        ui.add_space(theme::spacing::MD);
+        ui.separator();
+        let draw = |ui: &mut Ui, picked: &mut [bool; 3]| {
+            *picked = office::confirmation_action_row(
+                ui,
+                tokens,
+                [(i18n::t("Restore"), 70.0), (i18n::t("Discard recovery draft"), 86.0), (i18n::t("Keep draft"), 74.0)],
+            );
         };
         if measuring {
-            ui.push_id("measuring", |ui| {
-                let mut ignored = None;
-                draw(ui, &mut ignored);
-            });
+            ui.push_id("measuring", |ui| draw(ui, &mut [false; 3]));
         } else {
-            draw(ui, &mut picked);
+            draw(ui, &mut choices);
         }
-        let _ = ui.allocate_space(egui::vec2(1.0, theme::spacing::MD));
     });
-    if let Some(choice) = picked {
-        choice
-    } else if !open || shown.output.closed.is_some() {
-        RecoveryReply::Dismissed
-    } else {
-        RecoveryReply::Open
+    // Keep/title close wins over any simultaneous destructive action; if two
+    // incompatible choices arrive in one pass we require a new deliberate choice.
+    match (open && !closed, choices) {
+        (false, _) => RecoveryReply::Dismissed,
+        (true, [_, _, true]) => RecoveryReply::Keep,
+        (true, [true, false, false]) => RecoveryReply::Restore,
+        (true, [false, true, false]) => RecoveryReply::Discard,
+        _ => RecoveryReply::Open,
     }
 }
 
 fn show_unsaved_dialog(document: &DocumentWindow, ui: &mut Ui) -> CloseReply {
     let mut open = true;
-    let mut picked: Option<UnsavedChoice> = None;
+    let mut choices = [false; 3];
     let title = i18n::t("Unsaved changes");
     let message = i18n::tf("Save changes to {name} before closing?", &[("name", &document.name)]);
-    let shown = Dialog::new(title).pad(Pad::Control).opened(Bind::bound(&mut open)).show(ui, |ui, _cx| {
+    let destination = if document.is_untitled() {
+        i18n::t("Choose a destination when saving.").to_owned()
+    } else {
+        document.destination_path().parent().map(|path| path.to_string_lossy().into_owned()).unwrap_or_else(|| document.destination_display())
+    };
+    let closed = office::confirmation_dialog_shell(ui, title, &mut open, |ui| {
+        let tokens = theme::tokens(ui);
         let measuring = pho_ui::runtime::measure::active(ui.ctx());
-        let draw = |ui: &mut Ui, picked: &mut Option<UnsavedChoice>| {
-            ui.label(message.clone());
-            ui.add_space(theme::spacing::MD);
-            ui.horizontal(|ui| {
-                if button(ui, i18n::t("Save"), Variant::PRIMARY) {
-                    *picked = Some(UnsavedChoice::Save);
-                }
-                if button(ui, i18n::t("Discard"), Variant::GHOST) {
-                    *picked = Some(UnsavedChoice::Discard);
-                }
-                if button(ui, i18n::t("Cancel"), Variant::GHOST) {
-                    *picked = Some(UnsavedChoice::Cancel);
-                }
-            });
+        office::confirmation_heading(ui, tokens, i18n::t("Save your changes to this file?"));
+        ui.label(RichText::new(&message).color(tokens.text_primary));
+        ui.add_space(theme::spacing::MD);
+        office::confirmation_metadata(ui, tokens, i18n::t("File name"), &document.name);
+        ui.add_space(theme::spacing::MD);
+        office::confirmation_metadata(ui, tokens, i18n::t("Save location"), &destination);
+        ui.add_space(theme::spacing::MD);
+        ui.separator();
+        let draw = |ui: &mut Ui, picked: &mut [bool; 3]| {
+            *picked =
+                office::confirmation_action_row(ui, tokens, [(i18n::t("Save"), 70.0), (i18n::t("Don't Save"), 86.0), (i18n::t("Cancel"), 70.0)]);
         };
         if measuring {
-            ui.push_id("measuring", |ui| {
-                let mut ignored = None;
-                draw(ui, &mut ignored);
-            });
+            ui.push_id("measuring", |ui| draw(ui, &mut [false; 3]));
         } else {
-            draw(ui, &mut picked);
+            draw(ui, &mut choices);
         }
-        let _ = ui.allocate_space(egui::vec2(1.0, theme::spacing::MD));
     });
-    if let Some(choice) = picked {
-        CloseReply::Picked(choice)
-    } else if !open || shown.output.closed.is_some() {
-        CloseReply::Dismissed
-    } else {
-        CloseReply::Open
+    match (open && !closed, choices) {
+        (false, _) => CloseReply::Dismissed,
+        (true, [_, _, true]) => CloseReply::Picked(UnsavedChoice::Cancel),
+        (true, [true, false, false]) => CloseReply::Picked(UnsavedChoice::Save),
+        (true, [false, true, false]) => CloseReply::Picked(UnsavedChoice::Discard),
+        _ => CloseReply::Open,
     }
 }
 
@@ -16912,6 +16914,312 @@ mod tests {
         let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![dux1a_at(find, egui::accesskit::Action::Click)]);
         assert!(!doc.replace_dialog && doc.find_open && doc.find_query == "Hello");
         assert_eq!(status_input_trace(&trace), rows, "actual Find tab opens existing Navigation without a raw event");
+        assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+    }
+
+    fn confirmation_actual_buttons(tree: &egui::accesskit::TreeUpdate, recovery: bool) -> [(egui::accesskit::NodeId, egui::Rect); 3] {
+        let (title, labels) = if recovery {
+            ("Recovery draft available", ["Restore", "Discard recovery draft", "Keep draft"])
+        } else {
+            ("Unsaved changes", ["Save", "Don't Save", "Cancel"])
+        };
+        let root = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.role() == egui::accesskit::Role::Dialog && n.label() == Some(i18n::t(title)))
+            .unwrap_or_else(|| panic!("actual {title}"));
+        let mut todo = vec![root.0];
+        let mut members = std::collections::HashSet::new();
+        while let Some(id) = todo.pop() {
+            if members.insert(id)
+                && let Some((_, n)) = tree.nodes.iter().find(|(nid, _)| *nid == id)
+            {
+                todo.extend(n.children().iter().copied());
+            }
+        }
+        labels.map(|label| {
+            let mut matches = tree.nodes.iter().filter_map(|(id, n)| {
+                let bounds = n.bounds()?;
+                (members.contains(id) && n.role() == egui::accesskit::Role::Button && n.label() == Some(i18n::t(label)) && !n.is_disabled())
+                    .then_some((
+                        *id,
+                        egui::Rect::from_min_max(egui::pos2(bounds.x0 as f32, bounds.y0 as f32), egui::pos2(bounds.x1 as f32, bounds.y1 as f32)),
+                    ))
+            });
+            let one = matches.next().unwrap_or_else(|| panic!("actual confirmation button {label}"));
+            assert!(matches.next().is_none());
+            one
+        })
+    }
+
+    #[test]
+    fn confirmation_actual_geometry_states() {
+        let dir = TestDir::new("confirmation-geometry");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("A-long-document-name-with-nontrivial-segments-and-an-extra-wide-text.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for theme_name in ["white", "black"] {
+                for scale in [1., 1.25] {
+                    let ctx = dux1a_context();
+                    theme::apply_preference(&ctx, Some(theme_name), true);
+                    ctx.set_pixels_per_point(scale);
+                    let mut time = 0.;
+                    for recovery in [false, true] {
+                        doc.close_dialog = !recovery;
+                        doc.recovery_dialog = recovery;
+                        for width in [1920., 1366., 1100., 900., 640.] {
+                            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                            let output = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![]);
+                            let tree = output.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("tree"));
+                            let buttons = confirmation_actual_buttons(tree, recovery);
+                            let [(_, a), (_, b), (_, c)] = buttons;
+                            assert!(a.right() < b.left() && b.right() < c.left() && (a.top() - b.top()).abs() < 1. && (b.top() - c.top()).abs() < 1.);
+                            for (_, r) in buttons {
+                                assert!(
+                                    (r.height() - 24.).abs() < 1.
+                                        && r.left() > 0.
+                                        && r.right() < width
+                                        && r.top() > 60.
+                                        && r.bottom() < if width <= 640. { 480. } else { 1032. },
+                                    "confirmation {lang}/{theme_name}/{scale}/{width}/{recovery}: {r:?}"
+                                );
+                                fn painted(shape: &egui::Shape, clip: egui::Rect, rect: egui::Rect) -> bool {
+                                    match shape {
+                                        egui::Shape::Rect(r) => {
+                                            (r.rect.center() - rect.center()).length() < 1.5
+                                                && (r.rect.size() - rect.shrink(0.5).size()).length() < 1.5
+                                                && clip.expand(1.).contains_rect(r.rect)
+                                        }
+                                        egui::Shape::Vec(children) => children.iter().any(|s| painted(s, clip, rect)),
+                                        _ => false,
+                                    }
+                                }
+                                assert!(output.shapes.iter().any(|s| painted(&s.shape, s.clip_rect, r)), "actual visible footer {r:?}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let _ = i18n::set_language("en");
+        assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+    }
+
+    #[test]
+    fn confirmation_actual_unsaved_cancel_save_discard_and_untitled() {
+        let dir = TestDir::new("confirmation-unsaved");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("unsaved.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        doc.insert_text("dirty fixture").unwrap_or_else(|e| panic!("{e}"));
+        doc.last_edit = Some(Instant::now() - AUTOSAVE_DELAY);
+        assert!(doc.autosave_if_due(Instant::now()).unwrap_or_else(|e| panic!("{e}")));
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        let before = dux1b_trace_counts(&trace);
+        doc.close_dialog = true;
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let buttons = confirmation_actual_buttons(&tree, false);
+        status_input_click(&ctx, doc, &menu, 640., &mut time, buttons[2].1.center());
+        assert!(
+            !doc.close_dialog && doc.is_dirty() && doc.recovery_draft_exists(),
+            "pointer cancel {:?} open={} dirty={} draft={}",
+            buttons[2].1,
+            doc.close_dialog,
+            doc.is_dirty(),
+            doc.recovery_draft_exists()
+        );
+        doc.close_dialog = true;
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let cancel = confirmation_actual_buttons(&tree, false)[2].0;
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(cancel, egui::accesskit::Action::Focus)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Space, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Space, false, egui::Modifiers::NONE)]);
+        assert!(!doc.close_dialog && doc.is_dirty() && doc.recovery_draft_exists(), "keyboard focused Cancel");
+        for reverse in [false, true] {
+            doc.close_dialog = true;
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+            let buttons = confirmation_actual_buttons(&tree, false);
+            let mut events = vec![dux1a_at(buttons[1].0, egui::accesskit::Action::Click), dux1a_at(buttons[2].0, egui::accesskit::Action::Click)];
+            if reverse {
+                events.reverse();
+            }
+            let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, events);
+            assert!(!doc.close_dialog && doc.is_dirty() && doc.recovery_draft_exists());
+        }
+        doc.close_dialog = true;
+        let _ = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
+        assert!(!doc.close_dialog && doc.is_dirty() && doc.recovery_draft_exists());
+        assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+        assert_eq!(dux1b_trace_counts(&trace), before, "modal input must not leak");
+        doc.close_dialog = true;
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let buttons = confirmation_actual_buttons(&tree, false);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(buttons[1].0, egui::accesskit::Action::Click)]);
+        assert!(!doc.close_dialog && !doc.recovery_draft_exists());
+        assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+        let saves_before = fs::read_to_string(&trace).unwrap_or_default().lines().filter(|l| *l == "save|").count();
+        let another = dir.user_doc("save.odt", source_bytes());
+        let save_id = ws.open_path_from_root(&another).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(save_id).unwrap_or_else(|| panic!("document"));
+        doc.insert_text("save fixture").unwrap_or_else(|e| panic!("{e}"));
+        doc.close_dialog = true;
+        let ctx = dux1a_context();
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let button = confirmation_actual_buttons(&tree, false)[0].0;
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(button, egui::accesskit::Action::Click)]);
+        assert!(!doc.close_dialog && !doc.is_dirty());
+        // The synthetic core intentionally copies the same ODT fixture bytes
+        // on Save; verify the actual save request and clean state, not fake edits.
+        assert_eq!(fs::read(&another).unwrap_or_default(), source_bytes());
+        assert_eq!(fs::read_to_string(&trace).unwrap_or_default().lines().filter(|l| *l == "save|").count(), saves_before + 1);
+        let id = ws.open_blank().unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        doc.insert_text("untitled fixture").unwrap_or_else(|e| panic!("{e}"));
+        doc.close_dialog = true;
+        let ctx = dux1a_context();
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let button = confirmation_actual_buttons(&tree, false)[0].0;
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(button, egui::accesskit::Action::Click)]);
+        assert!(!doc.close_dialog && doc.is_dirty() && doc.is_untitled() && doc.backstage == Some(BackstagePage::SaveAs));
+    }
+
+    #[test]
+    fn confirmation_actual_recovery_keep_restore_and_discard() {
+        let dir = TestDir::new("confirmation-recovery");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let source = dir.user_doc("recover.odt", source_bytes());
+        let mut ws = Workspace::new(None, Some(config.clone()));
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        doc.insert_text("recover fixture").unwrap_or_else(|e| panic!("{e}"));
+        doc.last_edit = Some(Instant::now() - AUTOSAVE_DELAY);
+        assert!(doc.autosave_if_due(Instant::now()).unwrap_or_else(|e| panic!("{e}")));
+        drop(ws);
+        let mut ws = Workspace::new(None, Some(config.clone()));
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(doc.recovery_dialog && doc.recovery_draft_exists() && !doc.is_dirty());
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        let before = dux1b_trace_counts(&trace);
+        for reverse in [false, true] {
+            doc.recovery_dialog = true;
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+            let buttons = confirmation_actual_buttons(&tree, true);
+            let mut events = vec![dux1a_at(buttons[1].0, egui::accesskit::Action::Click), dux1a_at(buttons[2].0, egui::accesskit::Action::Click)];
+            if reverse {
+                events.reverse();
+            }
+            let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, events);
+            assert!(!doc.recovery_dialog && doc.recovery_draft_exists() && !doc.is_dirty());
+        }
+        doc.recovery_dialog = true;
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let button = confirmation_actual_buttons(&tree, true)[2].1.center();
+        status_input_click(&ctx, doc, &menu, 640., &mut time, button);
+        assert!(!doc.recovery_dialog && doc.recovery_draft_exists() && !doc.is_dirty());
+        assert_eq!(dux1b_trace_counts(&trace), before);
+        drop(ws);
+        let mut ws = Workspace::new(None, Some(config.clone()));
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(doc.recovery_dialog);
+        let ctx = dux1a_context();
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let button = confirmation_actual_buttons(&tree, true)[0].0;
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(button, egui::accesskit::Action::Click)]);
+        assert!(!doc.recovery_dialog && doc.recovery_draft_exists() && doc.is_dirty());
+        assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+        drop(ws);
+        let mut ws = Workspace::new(None, Some(config));
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(doc.recovery_dialog);
+        let ctx = dux1a_context();
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let button = confirmation_actual_buttons(&tree, true)[1].0;
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(button, egui::accesskit::Action::Click)]);
+        assert!(!doc.recovery_dialog && !doc.recovery_draft_exists() && !doc.is_dirty());
+        assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+    }
+
+    #[test]
+    fn confirmation_actual_notice_role_button_and_dismissal() {
+        let dir = TestDir::new("confirmation-notice");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("notice.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let before = dux1b_trace_counts(&trace);
+        for theme_name in ["white", "black"] {
+            for key in [None, Some(egui::Key::Enter), Some(egui::Key::Escape)] {
+                let ctx = dux1a_context();
+                theme::apply_preference(&ctx, Some(theme_name), true);
+                let mut time = 0.;
+                let notice = doc.handle_error(EngineError::InvalidDocument("table size must be 1..=20".into()));
+                let _ = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+                let output = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![]);
+                let tree = output.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("tree"));
+                let alerts: Vec<_> = tree.nodes.iter().filter(|(_, n)| n.role() == egui::accesskit::Role::AlertDialog).collect();
+                assert_eq!(alerts.len(), 1);
+                assert_eq!(alerts[0].1.label(), Some(notice.title.as_str()));
+                assert_eq!(alerts[0].1.description(), Some(notice.body.as_str()));
+                let b = alerts[0].1.bounds().unwrap_or_else(|| panic!("alert bounds"));
+                let modal = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+                let (_, r) = dux1b_named_node(tree, "OK").unwrap_or_else(|| panic!("actual alert OK"));
+                assert!(modal.contains_rect(r) && modal.right() - r.right() < 20., "Alert footer should be trailing: {modal:?} {r:?}");
+                fn painted(shape: &egui::Shape, clip: egui::Rect, rect: egui::Rect) -> bool {
+                    match shape {
+                        egui::Shape::Rect(r) => {
+                            (r.rect.center() - rect.center()).length() < 2.
+                                && (r.rect.size() - rect.size()).length() < 4.
+                                && clip.expand(1.).contains_rect(r.rect)
+                                && r.corner_radius.nw <= 3
+                                && r.corner_radius.ne <= 3
+                                && r.corner_radius.sw <= 3
+                                && r.corner_radius.se <= 3
+                                && r.fill != egui::Color32::TRANSPARENT
+                        }
+                        egui::Shape::Vec(children) => children.iter().any(|s| painted(s, clip, rect)),
+                        _ => false,
+                    }
+                }
+                assert!(output.shapes.iter().any(|s| painted(&s.shape, s.clip_rect, r)), "actual Alert OK rectangular fill {theme_name} {r:?}");
+                if let Some(key) = key {
+                    let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(key, true, egui::Modifiers::NONE)]);
+                    let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(key, false, egui::Modifiers::NONE)]);
+                } else {
+                    status_input_click(&ctx, doc, &menu, 640., &mut time, r.center());
+                }
+                assert!(
+                    doc.dialog.is_none() && !doc.is_dirty(),
+                    "Notice {theme_name} {key:?} rect {r:?} open={} dirty={}",
+                    doc.dialog.is_some(),
+                    doc.is_dirty()
+                );
+            }
+        }
+        assert_eq!(dux1b_trace_counts(&trace), before, "Notice press/release remains local");
         assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
     }
 

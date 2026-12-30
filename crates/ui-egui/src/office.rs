@@ -8,7 +8,7 @@ use egui::{Align, Layout, RichText, Ui};
 use pho_theme::ControlSize;
 use pho_ui::buttons::{Arrangement, Button};
 use pho_ui::contract::{Bind, Pad, Props as _, Show as _, ShowContainer as _};
-use pho_ui::dialog::Dialog;
+use pho_ui::dialog::{Alert, Dialog};
 use pho_ui::display::Icon;
 use pho_ui::runtime::env::ThemeScope;
 use pho_ui::shell::{Caption, CaptionButton, CaptionEnd, CaptionPlan, Captions};
@@ -493,6 +493,102 @@ pub(crate) fn bounded_dialog_shell<R>(
     });
     theme::end_dialog_theme(ui.ctx(), previous);
     result
+}
+
+/// Preserve Craft's true AlertDialog role and close/default behavior, with
+/// the modern theme-specific rectangular Office button role. The existing
+/// pinned Alert API does not expose its own backdrop or header layout.
+pub(crate) fn show_notice(ui: &mut Ui, title: &str, body: &str) -> bool {
+    let mut closed = false;
+    pho_ui::layout_components::Stack::new().fill_width().theme(ThemeScope::new().theme(theme::notice_theme(theme::active_theme(ui.ctx())))).show(
+        ui,
+        |ui, _cx| {
+            closed = Alert::new(title.to_owned(), body.to_owned()).show(ui).closed.is_some();
+        },
+    );
+    closed
+}
+
+/// Modern Word confirmation role: ambient light/dark theme, bounded prompt,
+/// no visual scrim. The Craft modal retains the actual input trap.
+pub(crate) fn confirmation_dialog_shell(ui: &mut Ui, title: &'static str, open: &mut bool, mut body: impl FnMut(&mut Ui)) -> bool {
+    let shown = Dialog::prompt(title)
+        .pad(Pad::Control)
+        .backdrop(pho_ui::runtime::overlay::Backdrop::None)
+        .overlay(|overlay| {
+            overlay.fit(pho_ui::contract::overlay::OverlayFit::ContentCapped(pho_ui::contract::overlay::ViewportShare::new(0.94, 0.96)))
+        })
+        .opened(Bind::bound(open))
+        .show(ui, |ui, _cx| {
+            let width = 420.0_f32.min(ui.ctx().content_rect().width() - 48.0).max(220.0);
+            ui.set_min_width(width);
+            ui.set_max_width(width);
+            egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 8)).show(ui, |ui| body(ui));
+            let _ = ui.allocate_space(egui::vec2(1.0, theme::spacing::SM));
+        });
+    shown.output.closed.is_some()
+}
+
+pub(crate) fn confirmation_heading(ui: &mut Ui, tokens: theme::Tokens, label: &str) {
+    ui.label(RichText::new(label).size(18.0).strong().color(tokens.accent_text));
+}
+
+/// The confirmation's known metadata is static, not a location chooser.
+pub(crate) fn confirmation_metadata(ui: &mut Ui, tokens: theme::Tokens, label: &str, value: &str) {
+    ui.label(RichText::new(label).size(theme::font::LABEL).color(tokens.text_primary));
+    egui::Frame::new()
+        .fill(tokens.sunken)
+        .stroke(egui::Stroke::new(1.0, tokens.border))
+        .corner_radius(2.0)
+        .inner_margin(egui::Margin::symmetric(8, 4))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.add(egui::Label::new(RichText::new(value).color(tokens.text_primary)).truncate()).on_hover_text(value);
+        });
+}
+
+pub(crate) fn confirmation_action_row(ui: &mut Ui, tokens: theme::Tokens, labels: [(&str, f32); 3]) -> [bool; 3] {
+    let mut picked = [false; 3];
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let font = egui::FontId::proportional(theme::font::LABEL);
+        let width = labels
+            .iter()
+            .map(|(label, min)| min.max(ui.painter().layout_no_wrap((*label).to_owned(), font.clone(), tokens.text_primary).size().x + 14.0))
+            .sum::<f32>()
+            + 16.0;
+        let gap = (ui.available_width() - width - 8.0).max(0.0);
+        if gap > 0.0 {
+            ui.add_space(gap);
+        }
+        for (index, (label, min)) in labels.into_iter().enumerate() {
+            picked[index] = confirmation_action_button(ui, tokens, label, min, index == 0).clicked();
+        }
+    });
+    picked
+}
+
+/// Unlike legacy editing forms, modern confirmation has a filled primary
+/// action and outlined text-only secondary actions of the same hit height.
+pub(crate) fn confirmation_action_button(ui: &mut Ui, tokens: theme::Tokens, label: &str, width: f32, primary: bool) -> egui::Response {
+    if !primary {
+        return dialog_action_button(ui, tokens, label, width, true, false);
+    }
+    let font = egui::FontId::proportional(theme::font::LABEL);
+    let needed = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), tokens.text_primary).size().x + 14.0;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width.max(needed), 24.0), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    let fill = if response.is_pointer_button_down_on() {
+        tokens.accent.gamma_multiply(0.82)
+    } else if response.hovered() {
+        tokens.accent.gamma_multiply(0.92)
+    } else {
+        tokens.accent
+    };
+    let stroke = if response.has_focus() { egui::Stroke::new(2.0, tokens.focus_ring) } else { egui::Stroke::NONE };
+    ui.painter().rect(rect.shrink(0.5), 3.0, fill, stroke, egui::StrokeKind::Inside);
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, font, tokens.on_accent);
+    response
 }
 
 /// Compact, read-only statistics modal. Craft owns focus and title/Escape dismissal.

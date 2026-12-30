@@ -74,3 +74,5 @@ A = UI trên chức năng có thật; B = backend/contract trước UI; R = cầ
 - Find and Replace: [native-reference geometry and keyboard behavior](REPLACE-DIALOG-AUDIT.md). Sửa Cancel clipped + actual Enter không gửi tìm/thay thế vì TextEdit mất focus; giữ empty query disabled và local validator. Dark reference cần user bổ sung. Dependency-security patch tách riêng trước milestone mới.
 
 - Insert Table: [compact number controls and actual insertion route](INSERT-TABLE-DIALOG-AUDIT.md). Word reference có thật; sửa thứ tự cột/hàng, spinner, OK/Cancel; không giả AutoFit/Remember. Tiếp theo Unsaved/Error/Recovery và Windows capture R.
+
+- Unsaved, Recovery, Notice: [modern confirmation roles and safe real flows](CONFIRMATION-DIALOGS-AUDIT.md). Word Unsaved có ref đúng; Recovery banner không tương đương pre-restore; Alert giữ role thật, button bo góc 3 và ở phải, còn heading/icon/backdrop cần upstream. A1 checkpoint; tiếp A2 Start/File, gồm inline overwrite và Save As.
