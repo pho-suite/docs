@@ -454,6 +454,11 @@ impl Session {
                 FrameKind::Json => {
                     let response: BridgeResponse = frame.decode_json()?;
                     if let BridgeResponse::Error { code, message } = response {
+                        if matches!(code.as_str(), "command_completion_timeout" | "command_completion_unavailable") {
+                            // These ordered-command failures terminate the bridge; its document state is no longer
+                            // trustworthy. Use the existing core recovery path, not an ordinary rejected command.
+                            return Err(EngineError::InvalidReply(message));
+                        }
                         return Err(EngineError::Bridge { code, message });
                     }
                     if let BridgeResponse::Tile { width, height, tile_mode, byte_len } = response {
