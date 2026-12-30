@@ -76,3 +76,6 @@ A = UI trên chức năng có thật; B = backend/contract trước UI; R = cầ
 - Insert Table: [compact number controls and actual insertion route](INSERT-TABLE-DIALOG-AUDIT.md). Word reference có thật; sửa thứ tự cột/hàng, spinner, OK/Cancel; không giả AutoFit/Remember. Tiếp theo Unsaved/Error/Recovery và Windows capture R.
 
 - Unsaved, Recovery, Notice: [modern confirmation roles and safe real flows](CONFIRMATION-DIALOGS-AUDIT.md). Word Unsaved có ref đúng; Recovery banner không tương đương pre-restore; Alert giữ role thật, button bo góc 3 và ở phải, còn heading/icon/backdrop cần upstream. A1 checkpoint; tiếp A2 Start/File, gồm inline overwrite và Save As.
+
+## Tiến độ A2
+- Save As/Export: [bounded path and guarded overwrite](BACKSTAGE-DESTINATION-AUDIT.md). Sửa nút bị cắt ở 640; field/outline button thật, Enter, từ chối ghi đè/đi đường dẫn khác; lỗi lặp lại Notice đã sửa bằng binding trạng thái thật, không đổi core. Tiếp Start/File Recent/pinned/search.

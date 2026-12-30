@@ -1210,6 +1210,8 @@ fn apply_capture_state(document: &mut DocumentWindow, state: &str) {
         "open" => document.open_backstage(BackstagePage::Open),
         "recent" => document.open_backstage(BackstagePage::Recent),
         "info" => document.open_backstage(BackstagePage::Info),
+        "save-as" => document.open_backstage(BackstagePage::SaveAs),
+        "export-pdf" => document.open_backstage(BackstagePage::ExportPdf),
         "options" => document.open_options_dialog(),
         "find" => document.open_find(false),
         "replace" => document.open_find(true),
@@ -4565,6 +4567,7 @@ fn apply_find_action(document: &mut DocumentWindow, action: FindAction) {
 
 fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut Ui, menu: &WindowMenu) -> Option<DocAction> {
     let tokens = theme::tokens(ui);
+    let overlay_at_entry = document_modal_open(document);
     let mut leave = false;
     let mut new_page: Option<BackstagePage> = None;
     let mut focus: Option<WindowId> = None;
@@ -4702,6 +4705,12 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
             }
             ui.add_space(8.0);
         });
+    if overlay_at_entry {
+        // A live modal owns File navigation too; stale rail AT cannot leave
+        // the pending error before it can actually be dismissed.
+        leave = false;
+        new_page = None;
+    }
     if leave {
         ui.ctx().data_mut(|d| d.remove::<BackstagePage>(rail_page_id));
         document.leave_backstage();
@@ -5661,46 +5670,112 @@ fn render_options_content(
     }
 }
 
+fn destination_field(ui: &mut Ui, tokens: theme::Tokens, value: &mut String, id: egui::Id, label_id: egui::Id, width: f32) {
+    let _ = ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = 26.0;
+        let visuals = ui.visuals_mut();
+        visuals.extreme_bg_color = tokens.raised;
+        visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, tokens.border);
+        visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(1);
+        visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, tokens.accent_border);
+        visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, tokens.focus_ring);
+        ui.add_sized(
+            [width, 26.0],
+            egui::TextEdit::singleline(value)
+                .id(id)
+                .desired_width(width)
+                .margin(egui::Margin::symmetric(6, 3))
+                .hint_text(i18n::t("Absolute destination path")),
+        )
+        .labelled_by(label_id)
+    });
+}
+
 fn render_backstage_path(document: &mut DocumentWindow, page: BackstagePage, ui: &mut Ui) {
     let tokens = theme::tokens(ui);
-    let hint = i18n::t("Absolute destination path");
-    let (submit_label, is_save_as) = match page {
-        BackstagePage::SaveAs => (i18n::t("Save"), true),
-        _ => (i18n::t("Export PDF"), false),
+    let (submit_label, icon, is_save_as) = match page {
+        BackstagePage::SaveAs => (i18n::t("Save"), UiIcon::SaveAs, true),
+        _ => (i18n::t("Export PDF"), UiIcon::ExportPdf, false),
     };
     let expected = if is_save_as { PathPanelKind::SaveAs } else { PathPanelKind::ExportPdf };
     let needs_panel = !matches!(&document.action_panel, Some(panel) if panel.kind == expected);
     if needs_panel {
         document.prepare_backstage_page(page);
     }
-    if !is_save_as {
-        ui.label(
-            RichText::new(i18n::t("Export format: PDF (implemented). Other export formats and options are planned for P4c3."))
-                .color(tokens.text_secondary),
-        );
-        ui.add_space(theme::spacing::SM);
-    }
+    let blocked = document_modal_open(document);
     let panel = document.action_panel.take();
     if let Some(mut panel) = panel {
         let mut submit = false;
         let mut cancel = false;
-        if panel.overwrite.is_some() {
-            ui.label(i18n::t("This file already exists. Replace it?"));
-            ui.label(panel.text.trim());
-            ui.horizontal(|ui| {
-                cancel = button(ui, i18n::t("Cancel"), Variant::GHOST);
-                submit = button(ui, i18n::t("Replace file"), Variant::PRIMARY);
+        let mut choose_another = false;
+        let field_id = ui.make_persistent_id(("backstage-destination-field", &document.session_id, is_save_as));
+        let width = ui.available_width().min(704.0);
+        ui.scope(|ui| {
+            ui.set_min_width(width);
+            ui.set_max_width(width);
+            ui.add_enabled_ui(!blocked, |ui| {
+                if panel.overwrite.is_some() {
+                    office::confirmation_heading(ui,tokens,i18n::t("This file already exists. Replace it?"));
+                    ui.add(egui::Label::new(RichText::new(i18n::t("Replacement is blocked if another application changes the destination before writing.")).color(tokens.text_secondary)).wrap());
+                    ui.add_space(theme::spacing::MD);
+                    office::confirmation_metadata(ui,tokens,i18n::t("Absolute destination path"),panel.text.trim());
+                    ui.add_space(theme::spacing::MD);
+                    ui.separator();
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        choose_another = office::confirmation_action_button(ui,tokens,i18n::t("Choose another path"),100.0,true).clicked();
+                        submit = office::dialog_action_button(ui,tokens,i18n::t("Replace file"),90.0,true,false).clicked();
+                        cancel = office::dialog_action_button(ui,tokens,i18n::t("Cancel"),74.0,true,false).clicked();
+                    });
+                } else {
+                    let help = if is_save_as {
+                        i18n::t("Save this document to a local destination. The new file becomes its save location.")
+                    } else {
+                        i18n::t("Export a PDF copy. The original document does not change.")
+                    };
+                    ui.add(egui::Label::new(RichText::new(help).color(tokens.text_secondary)).wrap());
+                    ui.add_space(theme::spacing::MD);
+                    let label = ui.label(RichText::new(i18n::t("Absolute destination path")).strong().color(tokens.text_primary));
+                    // Read actual focus and a fresh plain Enter before TextEdit
+                    // can surrender focus. Never auto-confirm the later overwrite screen.
+                    let enter = ui.memory(|m| m.has_focus(field_id)) && ui.input(|input| {
+                        input.events.iter().any(|event|matches!(event,egui::Event::Key{key:egui::Key::Enter,pressed:true,repeat:false,modifiers,..}if modifiers.is_none()))
+                    });
+                    let draw_actions = |ui: &mut Ui, submit: &mut bool, cancel: &mut bool| {
+                        *submit |= office::dialog_icon_action_button(ui,tokens,submit_label,icon).clicked();
+                        *cancel |= office::dialog_action_button(ui,tokens,i18n::t("Cancel"),74.0,true,false).clicked();
+                    };
+                    if width >= 600.0 {
+                        let font=egui::FontId::proportional(theme::font::LABEL);
+                        let measured=|label:&str|ui.painter().layout_no_wrap(label.to_owned(),font.clone(),tokens.text_primary).size().x;
+                        let actions=(measured(submit_label)+38.0).max(80.0)+(measured(i18n::t("Cancel"))+14.0).max(74.0)+24.0;
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            destination_field(ui,tokens,&mut panel.text,field_id,label.id,width-actions);
+                            draw_actions(ui,&mut submit,&mut cancel);
+                        });
+                    } else {
+                        destination_field(ui,tokens,&mut panel.text,field_id,label.id,width);
+                        ui.add_space(theme::spacing::XS);
+                        ui.horizontal(|ui| {ui.spacing_mut().item_spacing.x=8.0; draw_actions(ui,&mut submit,&mut cancel);});
+                    }
+                    submit |= enter;
+                    ui.add_space(theme::spacing::XS);
+                    ui.label(RichText::new(if is_save_as {i18n::t("Supported file extensions: .odt, .docx, .rtf, .txt")}
+                        else {i18n::t("PDF destination must end in .pdf")}).color(tokens.text_secondary));
+                }
             });
-        } else {
-            ui.label(RichText::new(i18n::t("Absolute destination path")).color(tokens.text_secondary));
-            ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut panel.text).desired_width(520.0).hint_text(hint));
-                submit = button(ui, submit_label, Variant::PRIMARY);
-                cancel = button(ui, i18n::t("Cancel"), Variant::GHOST);
-            });
-        }
-        if cancel {
+        });
+        // A live Notice or another modal must not let a background AT event
+        // or a key submit a file destination. Keep the actual pending draft.
+        if blocked {
+            document.action_panel = Some(panel);
+        } else if cancel {
             document.leave_backstage();
+        } else if choose_another {
+            // A refusal drops the exact overwrite token, not the editable path.
+            panel.overwrite = None;
+            document.action_panel = Some(panel);
         } else if submit {
             let path = PathBuf::from(panel.text.trim());
             let confirmed = panel.overwrite.take();
@@ -16917,6 +16992,298 @@ mod tests {
         assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
     }
 
+    fn destination_actual_field(tree: &egui::accesskit::TreeUpdate) -> (egui::accesskit::NodeId, egui::Rect) {
+        tree.nodes
+            .iter()
+            .find_map(|(id, n)| {
+                let b = n.bounds()?;
+                (n.role() == egui::accesskit::Role::TextInput
+                    && n.labelled_by().iter().any(|lid| {
+                        tree.nodes.iter().any(|(nid, ln)| nid == lid && ln.label().or(ln.value()) == Some(i18n::t("Absolute destination path")))
+                    }))
+                .then_some((*id, egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))))
+            })
+            .unwrap_or_else(|| panic!("actual labelled destination field"))
+    }
+
+    fn destination_actual_button(tree: &egui::accesskit::TreeUpdate, label: &'static str) -> (egui::accesskit::NodeId, egui::Rect, bool) {
+        let mut matches = tree.nodes.iter().filter_map(|(id, n)| {
+            let b = n.bounds()?;
+            (n.role() == egui::accesskit::Role::Button && n.label() == Some(i18n::t(label)) && b.x0 > 180.).then_some((
+                *id,
+                egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)),
+                n.is_disabled(),
+            ))
+        });
+        let one = matches.next().unwrap_or_else(|| panic!("actual destination action {label}"));
+        assert!(matches.next().is_none(), "duplicate destination action {label}");
+        one
+    }
+
+    fn destination_actual_type(ctx: &egui::Context, doc: &mut DocumentWindow, menu: &WindowMenu, time: &mut f64, value: &str) {
+        let tree = dux1b_settled_tree(ctx, doc, menu, 640., time);
+        let field = destination_actual_field(&tree).1.center();
+        status_input_click(ctx, doc, menu, 640., time, field);
+        let _ = dux1b_frame(ctx, doc, menu, 640., time, vec![status_input_key(egui::Key::A, true, egui::Modifiers::COMMAND)]);
+        let _ = dux1b_frame(ctx, doc, menu, 640., time, vec![status_input_key(egui::Key::A, false, egui::Modifiers::COMMAND)]);
+        let _ = dux1b_frame(ctx, doc, menu, 640., time, vec![egui::Event::Text(value.to_owned())]);
+        assert!(doc.action_panel.as_ref().is_some_and(|p| p.text == value && p.overwrite.is_none()), "actual typed path {value}");
+    }
+    fn destination_actual_enter(ctx: &egui::Context, doc: &mut DocumentWindow, menu: &WindowMenu, time: &mut f64) {
+        let _ = dux1b_frame(ctx, doc, menu, 640., time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(ctx, doc, menu, 640., time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
+    }
+    fn destination_actual_notice_dismiss(ctx: &egui::Context, doc: &mut DocumentWindow, menu: &WindowMenu, time: &mut f64) {
+        let tree = dux1b_settled_tree(ctx, doc, menu, 640., time);
+        assert!(tree.nodes.iter().any(|(_, n)| n.role() == egui::accesskit::Role::AlertDialog), "actual Notice missing: {:?}", doc.dialog);
+        let ok = dux1b_named_node(&tree, "OK").unwrap_or_else(|| panic!("actual Notice OK")).0;
+        let _ = dux1b_frame(ctx, doc, menu, 640., time, vec![dux1a_at(ok, egui::accesskit::Action::Click)]);
+        assert!(doc.dialog.is_none());
+    }
+
+    #[test]
+    fn destination_actual_geometry_and_paint() {
+        let dir = TestDir::new("destination-geometry");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("base.odt", source_bytes());
+        let save_target = dir.user_doc("existing.odt", source_bytes());
+        let pdf_target = dir.user_doc("existing.pdf", b"%PDF-1.4\nexisting\n");
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        let save_guard = match doc.save_as(&save_target, None) {
+            Err(EngineError::OverwriteRequired(g)) => g,
+            other => panic!("{other:?}"),
+        };
+        let pdf_guard = match doc.export_pdf(&pdf_target, None) {
+            Err(EngineError::OverwriteRequired(g)) => g,
+            other => panic!("{other:?}"),
+        };
+        fn paint(shape: &egui::Shape, clip: egui::Rect, rect: egui::Rect) -> bool {
+            match shape {
+                egui::Shape::Rect(r) => {
+                    (r.rect.center() - rect.center()).length() < 1.5
+                        && (r.rect.size() - rect.shrink(0.5).size()).length() < 1.5
+                        && clip.expand(1.).contains_rect(r.rect)
+                }
+                egui::Shape::Vec(children) => children.iter().any(|s| paint(s, clip, rect)),
+                _ => false,
+            }
+        }
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for tm in ["white", "black"] {
+                for scale in [1., 1.25] {
+                    let ctx = dux1a_context();
+                    theme::apply_preference(&ctx, Some(tm), true);
+                    ctx.set_pixels_per_point(scale);
+                    let mut time = 0.;
+                    for (page, target, guard, submit) in [
+                        (BackstagePage::SaveAs, &save_target, &save_guard, "Save"),
+                        (BackstagePage::ExportPdf, &pdf_target, &pdf_guard, "Export PDF"),
+                    ] {
+                        doc.open_backstage(page);
+                        for guarded in [false, true] {
+                            let panel = doc.action_panel.as_mut().unwrap_or_else(|| panic!("path panel"));
+                            panel.text = target.to_string_lossy().into_owned();
+                            panel.overwrite = guarded.then(|| (*guard).clone());
+                            for width in [1920., 1366., 1100., 900., 640.] {
+                                let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                                let out = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![]);
+                                let tree = out.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("actual tree"));
+                                let mut buttons = vec![destination_actual_button(tree, "Cancel")];
+                                if guarded {
+                                    buttons.push(destination_actual_button(tree, "Choose another path"));
+                                    buttons.push(destination_actual_button(tree, "Replace file"));
+                                } else {
+                                    let field = destination_actual_field(tree).1;
+                                    buttons.push(destination_actual_button(tree, submit));
+                                    let action = buttons[1].1;
+                                    assert!(
+                                        field.left() >= 180.
+                                            && field.right() < width
+                                            && field.height() > 24.
+                                            && field.height() <= 28.
+                                            && field.top() > 50.
+                                    );
+                                    assert!(
+                                        if width >= 900. {
+                                            (field.center().y - action.center().y).abs() < 4. && field.right() < action.left()
+                                        } else {
+                                            field.bottom() <= action.top() + 1.
+                                        },
+                                        "responsive {width} {field:?} {action:?}"
+                                    );
+                                }
+                                for (_, r, disabled) in &buttons {
+                                    assert!(
+                                        !disabled
+                                            && r.left() > 180.
+                                            && r.right() < width
+                                            && r.top() > 50.
+                                            && r.bottom() < if width <= 640. { 480. } else { 1032. },
+                                        "destination {page:?}/{width}/{guarded}: {r:?}"
+                                    );
+                                    assert!(out.shapes.iter().any(|s| paint(&s.shape, s.clip_rect, *r)), "fully painted destination action {r:?}");
+                                }
+                                for (i, a) in buttons.iter().enumerate() {
+                                    for b in buttons.iter().skip(i + 1) {
+                                        assert!(!a.1.intersects(b.1));
+                                    }
+                                }
+                            }
+                        }
+                        doc.leave_backstage();
+                    }
+                }
+            }
+        }
+        let _ = i18n::set_language("en");
+        assert_eq!(fs::read(&save_target).unwrap_or_default(), source_bytes());
+        assert_eq!(fs::read(&pdf_target).unwrap_or_default(), b"%PDF-1.4\nexisting\n");
+    }
+
+    #[test]
+    fn destination_actual_save_as_error_guard_and_untitled() {
+        let dir = TestDir::new("destination-save");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("base.odt", source_bytes());
+        let existing = dir.user_doc("exists.odt", b"existing protected bytes");
+        let saved = dir.path().join("saved.odt");
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        doc.insert_text("dirty fixture").unwrap_or_else(|e| panic!("{e}"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        let before = dux1b_trace_counts(&trace);
+        doc.open_backstage(BackstagePage::SaveAs);
+        destination_actual_type(&ctx, doc, &menu, &mut time, "relative.odt");
+        destination_actual_enter(&ctx, doc, &menu, &mut time);
+        assert!(doc.dialog.is_some() && doc.backstage == Some(BackstagePage::SaveAs) && doc.is_dirty());
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let disabled = destination_actual_button(&tree, "Save");
+        assert!(disabled.2);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(disabled.0, egui::accesskit::Action::Click)]);
+        assert!(doc.dialog.is_some() && doc.is_dirty());
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let back = dux1b_named_node(&tree, "Back").unwrap_or_else(|| panic!("actual File Back")).0;
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(back, egui::accesskit::Action::Click)]);
+        assert!(doc.dialog.is_some() && doc.backstage == Some(BackstagePage::SaveAs), "background rail cannot dismiss pending error");
+        destination_actual_notice_dismiss(&ctx, doc, &menu, &mut time);
+        for reverse in [false, true] {
+            destination_actual_type(&ctx, doc, &menu, &mut time, &existing.to_string_lossy());
+            destination_actual_enter(&ctx, doc, &menu, &mut time);
+            assert!(doc.action_panel.as_ref().is_some_and(|p| p.overwrite.is_some()));
+            assert_eq!(fs::read(&existing).unwrap_or_default(), b"existing protected bytes");
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+            let replace = destination_actual_button(&tree, "Replace file").0;
+            let choose = destination_actual_button(&tree, "Choose another path").0;
+            let mut events = vec![dux1a_at(replace, egui::accesskit::Action::Click), dux1a_at(choose, egui::accesskit::Action::Click)];
+            if reverse {
+                events.reverse();
+            }
+            let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, events);
+            assert!(doc.action_panel.as_ref().is_some_and(|p| p.overwrite.is_none() && p.text == existing.to_string_lossy()));
+            assert_eq!(fs::read(&existing).unwrap_or_default(), b"existing protected bytes");
+        }
+        destination_actual_type(&ctx, doc, &menu, &mut time, &existing.to_string_lossy());
+        destination_actual_enter(&ctx, doc, &menu, &mut time);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let replace = destination_actual_button(&tree, "Replace file").0;
+        fs::write(&existing, b"external newer bytes").unwrap_or_else(|e| panic!("{e}"));
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(replace, egui::accesskit::Action::Click)]);
+        assert!(doc.dialog.is_some() && doc.action_panel.as_ref().is_some_and(|p| p.overwrite.is_none()) && doc.is_dirty());
+        assert_eq!(fs::read(&existing).unwrap_or_default(), b"external newer bytes");
+        assert_eq!(doc.destination_path(), source.as_path());
+        destination_actual_notice_dismiss(&ctx, doc, &menu, &mut time);
+        destination_actual_type(&ctx, doc, &menu, &mut time, &saved.to_string_lossy());
+        destination_actual_enter(&ctx, doc, &menu, &mut time);
+        assert!(doc.backstage.is_none() && !doc.is_dirty() && doc.destination_path() == saved.as_path() && saved.is_file());
+        assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+        assert_eq!(dux1b_trace_counts(&trace), before, "no raw editor event leaks across destination field/Notice/close");
+        let id = ws.open_blank().unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+        let seed = doc.untitled_seed.clone().unwrap_or_else(|| panic!("seed"));
+        doc.insert_text("new fixture").unwrap_or_else(|e| panic!("{e}"));
+        doc.open_backstage(BackstagePage::SaveAs);
+        assert!(doc.action_panel.as_ref().is_some_and(|p| p.text != seed.to_string_lossy()));
+        let destination = dir.path().join("new.odt");
+        let ctx = dux1a_context();
+        destination_actual_type(&ctx, doc, &menu, &mut time, &destination.to_string_lossy());
+        destination_actual_enter(&ctx, doc, &menu, &mut time);
+        assert!(!doc.is_untitled() && !doc.is_dirty() && !seed.exists() && destination.is_file() && doc.destination_path() == destination.as_path());
+    }
+
+    #[test]
+    fn destination_actual_export_guard_cancel_and_success() {
+        let dir = TestDir::new("destination-export");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("base.odt", source_bytes());
+        let existing = dir.user_doc("existing.pdf", b"%PDF-1.4\nprotected\n");
+        let output = dir.path().join("export.pdf");
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+        doc.insert_text("dirty fixture").unwrap_or_else(|e| panic!("{e}"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        let before = dux1b_trace_counts(&trace);
+        doc.open_backstage(BackstagePage::ExportPdf);
+        let wrong = dir.path().join("wrong.txt");
+        destination_actual_type(&ctx, doc, &menu, &mut time, &wrong.to_string_lossy());
+        destination_actual_enter(&ctx, doc, &menu, &mut time);
+        assert!(doc.dialog.is_some() && !wrong.exists());
+        destination_actual_notice_dismiss(&ctx, doc, &menu, &mut time);
+        destination_actual_type(&ctx, doc, &menu, &mut time, &existing.to_string_lossy());
+        destination_actual_enter(&ctx, doc, &menu, &mut time);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let replace = destination_actual_button(&tree, "Replace file").0;
+        let cancel = destination_actual_button(&tree, "Cancel").0;
+        let _ = dux1b_frame(
+            &ctx,
+            doc,
+            &menu,
+            640.,
+            &mut time,
+            vec![dux1a_at(replace, egui::accesskit::Action::Click), dux1a_at(cancel, egui::accesskit::Action::Click)],
+        );
+        assert!(doc.backstage.is_none());
+        assert_eq!(fs::read(&existing).unwrap_or_default(), b"%PDF-1.4\nprotected\n");
+        doc.open_backstage(BackstagePage::ExportPdf);
+        destination_actual_type(&ctx, doc, &menu, &mut time, &existing.to_string_lossy());
+        destination_actual_enter(&ctx, doc, &menu, &mut time);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let replace = destination_actual_button(&tree, "Replace file").0;
+        fs::write(&existing, b"%PDF-1.4\nnewer\n").unwrap_or_else(|e| panic!("{e}"));
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(replace, egui::accesskit::Action::Click)]);
+        assert!(doc.dialog.is_some());
+        assert_eq!(fs::read(&existing).unwrap_or_default(), b"%PDF-1.4\nnewer\n");
+        destination_actual_notice_dismiss(&ctx, doc, &menu, &mut time);
+        // A fresh deliberate confirmation of the newly observed baseline is
+        // allowed. It is not a reuse of the refused overwrite token.
+        destination_actual_type(&ctx, doc, &menu, &mut time, &existing.to_string_lossy());
+        destination_actual_enter(&ctx, doc, &menu, &mut time);
+        assert!(doc.action_panel.as_ref().is_some_and(|p| p.overwrite.is_some()));
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let replace = destination_actual_button(&tree, "Replace file").0;
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(replace, egui::accesskit::Action::Click)]);
+        assert!(doc.backstage.is_none() && doc.is_dirty());
+        assert_eq!(fs::read(&existing).unwrap_or_default(), b"%PDF-1.4\nfake\n");
+        doc.open_backstage(BackstagePage::ExportPdf);
+        destination_actual_type(&ctx, doc, &menu, &mut time, &output.to_string_lossy());
+        destination_actual_enter(&ctx, doc, &menu, &mut time);
+        assert!(doc.backstage.is_none() && doc.is_dirty() && doc.destination_path() == source.as_path());
+        assert!(fs::read(&output).unwrap_or_default().starts_with(b"%PDF-"));
+        assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+        assert_eq!(dux1b_trace_counts(&trace), before);
+    }
+
     fn confirmation_actual_buttons(tree: &egui::accesskit::TreeUpdate, recovery: bool) -> [(egui::accesskit::NodeId, egui::Rect); 3] {
         let (title, labels) = if recovery {
             ("Recovery draft available", ["Restore", "Discard recovery draft", "Keep draft"])
@@ -17172,10 +17539,10 @@ mod tests {
         assert!(i18n::set_language("en"));
         let before = dux1b_trace_counts(&trace);
         for theme_name in ["white", "black"] {
+            let ctx = dux1a_context();
+            theme::apply_preference(&ctx, Some(theme_name), true);
+            let mut time = 0.;
             for key in [None, Some(egui::Key::Enter), Some(egui::Key::Escape)] {
-                let ctx = dux1a_context();
-                theme::apply_preference(&ctx, Some(theme_name), true);
-                let mut time = 0.;
                 let notice = doc.handle_error(EngineError::InvalidDocument("table size must be 1..=20".into()));
                 let _ = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
                 let output = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![]);

@@ -22,3 +22,5 @@ Safety: actual existing save, discard, restore and keep code paths are unchanged
 **Remaining A1/A2 handoff:** native Word unsaved/recovery additional state captures as requested; Alert exact title/icon/backdrop upstream, native Windows/macOS chooser B1, Backstage inline overwrite confirmation/Save As path controls explicitly move to A2 (actual checked overwrite guard must remain). No change to backend or Cargo.lock.
 
 Full local `scripts/ui-check.sh`: **268 tests (226 UI)**, formatting/lint and font/icon/i18n gates passed. Native build passed, `scripts/check-msrv.py` and fresh online `cargo deny --locked check` passed. C++ local toolchain lacks clang-format/tidy (no C++ changes); remote CI remains authoritative and pending. No merge.
+
+**Follow-up A2:** the repeated same-slot Notice issue is now fixed through the caller-bound open state; see [A2 destination audit](BACKSTAGE-DESTINATION-AUDIT.md) for sequential same-context regression and actual native repeat-refusal evidence.

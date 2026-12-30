@@ -290,7 +290,6 @@
 	Enable local recovery autosave	Bật tự lưu khôi phục cục bộ
 	Exit Focus	Thoát Tiêu điểm
 	Exit Read Mode	Thoát chế độ Đọc
-	Export format: PDF (implemented). Other export formats and options are planned for P4c3.	Định dạng xuất: PDF (đã hỗ trợ). Các định dạng và tùy chọn xuất khác dự kiến ở P4c3.
 	Focus mode	Chế độ Tiêu điểm
 	Footnote and endnote insertion is disabled: pinned LibreOfficeKit exposes interactive-dialog-only commands with no non-interactive schema (P4c1 probe).	Chèn chú thích cuối trang/cuối tài liệu bị tắt: LibreOfficeKit được ghim chỉ có lệnh dialog tương tác, không có schema phi tương tác (thăm dò P4c1).
 	Home stays visible; tab changes apply to open document windows and are saved locally.	Tab Home luôn hiện; thay đổi tab áp dụng cho các cửa sổ tài liệu đang mở và được lưu cục bộ.
@@ -590,3 +589,9 @@
 	Save location	Vị trí lưu
 	Don't Save	Không lưu
 	Restore your recovery draft?	Khôi phục bản nháp của bạn?
+	Replacement is blocked if another application changes the destination before writing.	Không thể ghi đè nếu ứng dụng khác thay đổi tệp đích trước khi ghi.
+	Choose another path	Chọn đường dẫn khác
+	Save this document to a local destination. The new file becomes its save location.	Lưu tài liệu này vào một vị trí cục bộ. Tệp mới sẽ trở thành vị trí lưu của tài liệu.
+	Export a PDF copy. The original document does not change.	Xuất một bản PDF. Tài liệu gốc không thay đổi.
+	Supported file extensions: .odt, .docx, .rtf, .txt	Phần mở rộng tệp được hỗ trợ: .odt, .docx, .rtf, .txt
+	PDF destination must end in .pdf	Tệp đích PDF phải có phần mở rộng .pdf

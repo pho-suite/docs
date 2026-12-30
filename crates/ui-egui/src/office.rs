@@ -500,13 +500,17 @@ pub(crate) fn bounded_dialog_shell<R>(
 /// pinned Alert API does not expose its own backdrop or header layout.
 pub(crate) fn show_notice(ui: &mut Ui, title: &str, body: &str) -> bool {
     let mut closed = false;
+    // The caller's pending Notice is the authoritative open state. Craft's
+    // own unbound prompt memory otherwise stays closed when a later error
+    // reuses the same slot, even with a different title/message.
+    let mut open = true;
     pho_ui::layout_components::Stack::new().fill_width().theme(ThemeScope::new().theme(theme::notice_theme(theme::active_theme(ui.ctx())))).show(
         ui,
         |ui, _cx| {
-            closed = Alert::new(title.to_owned(), body.to_owned()).show(ui).closed.is_some();
+            closed = Alert::new(title.to_owned(), body.to_owned()).opened(Bind::bound(&mut open)).show(ui).closed.is_some();
         },
     );
-    closed
+    closed || !open
 }
 
 /// Modern Word confirmation role: ambient light/dark theme, bounded prompt,
