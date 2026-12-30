@@ -1,4 +1,5 @@
-#pragma once
+#ifndef PHO_DOCS_COMMAND_COMPLETION_HPP
+#define PHO_DOCS_COMMAND_COMPLETION_HPP
 
 #include <chrono>
 #include <condition_variable>
@@ -48,3 +49,4 @@ class CommandCompletion {
 };
 
 } // namespace pho
+#endif
