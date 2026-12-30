@@ -72,16 +72,7 @@ fn clipboard_probe_drain(
 }
 
 fn clipboard_probe_geometry(out: &egui::FullOutput, doc: &DocumentWindow) -> (egui::Rect, egui::Rect) {
-    let (w, h) = doc.rendered_extent_px();
-    let size = egui::vec2(w as f32 * doc.zoom, h as f32 * doc.zoom);
-    let tokens = theme::Tokens::from_theme(theme::ThemeChoice::White, true, false);
-    out.shapes
-        .iter()
-        .find_map(|cs| match &cs.shape {
-            egui::Shape::Rect(r) if r.fill == tokens.page && (r.rect.size() - size).length() < 0.05 => Some((r.rect, cs.clip_rect)),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("actual scrolled physical page {:?} zoom {}", size, doc.zoom))
+    status_actual_atlas_shape(out, doc)
 }
 
 fn clipboard_input_route(ctx: &egui::Context, doc: &DocumentWindow) -> WideClipboardRoute {

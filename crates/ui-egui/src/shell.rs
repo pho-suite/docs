@@ -11516,9 +11516,22 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
             let mini_state = if blocked { None } else { mini_toolbar_state(document, page_rect, visible_page) };
 
             let paper_painter = ui.painter_at(outer_rect);
-            // The Word desktop page is a flat square-edged sheet. The border
-            // lives outside the tile rectangle, so it cannot cover document pixels.
-            paper_painter.rect_filled(page_rect, 0.0, tokens.page);
+            // The canvas is a single tile atlas, not a physical sheet. Paint
+            // only validated current Writer page rectangles beneath the unchanged
+            // atlas; transparent inter-page padding exposes the workspace. When
+            // geometry is stale/unavailable, the actual tile remains visible
+            // without a fabricated sheet or a content-clipping mask.
+            if let Some(geometry) = &document.page_geometry {
+                let scale = document.zoom / TWIPS_PER_PIXEL as f32;
+                for page in &geometry.pages {
+                    let sheet = egui::Rect::from_min_size(
+                        page_rect.min + egui::vec2(page.x as f32, page.y as f32) * scale,
+                        egui::vec2(page.width as f32, page.height as f32) * scale,
+                    );
+                    paper_painter.rect_filled(sheet, 0.0, tokens.page);
+                    paper_painter.rect_stroke(sheet, 0.0, egui::Stroke::new(1.0, tokens.page_border), egui::StrokeKind::Outside);
+                }
+            }
             let painter = ui.painter_at(page_rect);
             let page_color = tokens.page_recolor.then_some(tokens.page);
             for (index, tile) in document.tiles.iter_mut().enumerate() {
@@ -11542,7 +11555,6 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
                     painter.rect_filled(selected, 0.0, selection_fill);
                 }
             }
-            paper_painter.rect_stroke(page_rect, 0.0, egui::Stroke::new(1.0, tokens.page_border), egui::StrokeKind::Outside);
             if response.clicked() {
                 response.request_focus();
             }
@@ -15212,6 +15224,7 @@ mod tests {
         time: &mut f64,
         events: Vec<egui::Event>,
     ) -> egui::FullOutput {
+        ensure_test_texture_context(ctx, document);
         *time += 0.045;
         let height = if width <= 640.0 {
             480.0
@@ -17903,6 +17916,7 @@ mod tests {
         time: &mut f64,
         events: Vec<egui::Event>,
     ) -> egui::FullOutput {
+        ensure_test_texture_context(ctx, document);
         *time += 0.045;
         let mut input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, dimensions)),
@@ -18014,20 +18028,12 @@ mod tests {
                 _ => None,
             })
             .unwrap_or_else(|| panic!("actual central workspace ends at corrected status edge"));
-        let (width, height) = document.rendered_extent_px();
-        let physical = egui::vec2(width as f32 * document.zoom, height as f32 * document.zoom);
-        let page = output
-            .shapes
-            .iter()
-            .find_map(|shape| match &shape.shape {
-                egui::Shape::Rect(r) if r.fill == tokens.page && (r.rect.size() - physical).length() < 0.05 && r.rect.top() > 0.0 => {
-                    assert!(shape.clip_rect.bottom() <= top + 0.01, "page render clip crosses status");
-                    Some(r.rect)
-                }
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("actual fixed document physical page rect {physical:?}"));
-        (central, page)
+        // The former single paper shape conflated the atlas with the page.
+        // Measure the actual uploaded tile meshes to retain the independent
+        // status-boundary, fixed atlas extent and clipping assertions.
+        let (atlas, clip) = status_actual_atlas_shape(output, document);
+        assert!(clip.bottom() <= top + 0.01, "tile render clip crosses status");
+        (central, atlas)
     }
 
     fn status_geometry_named_rects(tree: &egui::accesskit::TreeUpdate, surface: &StatusSurface) -> Vec<(egui::accesskit::NodeId, egui::Rect, bool)> {
@@ -18259,9 +18265,78 @@ mod tests {
         }
     }
 
-    fn status_actual_page_shape(output: &egui::FullOutput, document: &DocumentWindow, tokens: theme::Tokens) -> (egui::Rect, egui::Rect) {
+    fn ensure_test_texture_context(ctx: &egui::Context, document: &mut DocumentWindow) {
+        // Test matrix recreates entire egui Contexts for one document. GPU
+        // texture ids belong to their actual Context, so do not carry a stale
+        // synthetic upload into a different one (a native document has one).
+        let texture_context_id = egui::Id::unique(("status-geometry-texture-context", &document.session_id));
+        if !ctx.data(|data| data.get_temp::<bool>(texture_context_id)).unwrap_or(false) {
+            for tile in &mut document.tiles {
+                tile.clear_cached_texture();
+            }
+            ctx.data_mut(|data| data.insert_temp(texture_context_id, true));
+        }
+    }
+
+    fn status_actual_atlas_shape(output: &egui::FullOutput, document: &DocumentWindow) -> (egui::Rect, egui::Rect) {
+        // The final UI action can refresh tiles *after* a frame has rendered;
+        // its cached texture ids then refer to the next frame or are absent.
+        // Identify the full ordered set of actual uploaded image meshes in
+        // this output, with exact tile sizes, offsets and a single atlas clip.
+        // No inferred paper rectangle is used to locate the raw input surface.
+        let meshes: Vec<_> = output
+            .shapes
+            .iter()
+            .enumerate()
+            .filter_map(|(index, shape)| match &shape.shape {
+                egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() && mesh.vertices.len() == 4 && mesh.indices.len() == 6 => {
+                    Some((index, mesh.calc_bounds(), shape.clip_rect))
+                }
+                _ => None,
+            })
+            .collect();
+        let first = document.tiles.first().unwrap_or_else(|| panic!("actual rendered tiles"));
+        let zoom = document.zoom;
+        let bounds = |origin: egui::Pos2, tile: &crate::document::RenderedTile| {
+            egui::Rect::from_min_size(
+                origin + egui::vec2(tile.x_px as f32, tile.y_px as f32) * zoom,
+                egui::vec2(tile.width as f32, tile.height as f32) * zoom,
+            )
+        };
+        let close = |a: egui::Rect, b: egui::Rect| (a.min - b.min).length() < 0.05 && (a.max - b.max).length() < 0.05;
+        let mut matches = Vec::new();
+        for &(index, rect, clip) in &meshes {
+            let origin = rect.min - egui::vec2(first.x_px as f32, first.y_px as f32) * zoom;
+            if !close(rect, bounds(origin, first)) {
+                continue;
+            }
+            let mut atlas = rect;
+            let mut previous = index;
+            let mut valid = true;
+            for tile in &document.tiles[1..] {
+                let expected = bounds(origin, tile);
+                let Some(&(idx, actual, _)) = meshes.iter().find(|(idx, actual, c)| *idx > previous && *c == clip && close(*actual, expected)) else {
+                    valid = false;
+                    break;
+                };
+                previous = idx;
+                atlas = atlas.union(actual);
+            }
+            if valid && atlas.intersect(clip).is_positive() {
+                matches.push((atlas, clip));
+            }
+        }
+        assert_eq!(matches.len(), 1, "one exact full rendered tile atlas and common clip, zoom {zoom}");
+        let (atlas, clip) = matches[0];
         let (width, height) = document.rendered_extent_px();
-        let size = egui::vec2(width as f32 * document.zoom, height as f32 * document.zoom);
+        let extent = egui::vec2(width as f32, height as f32) * zoom;
+        assert!((atlas.size() - extent).length() < 0.05, "unchanged fixed atlas extent");
+        (atlas, clip)
+    }
+
+    fn status_actual_page_shape(output: &egui::FullOutput, document: &DocumentWindow, tokens: theme::Tokens) -> (egui::Rect, egui::Rect) {
+        let page = document.page_geometry.as_ref().unwrap_or_else(|| panic!("validated page geometry")).pages[0];
+        let size = egui::vec2(page.width as f32, page.height as f32) * (document.zoom / TWIPS_PER_PIXEL as f32);
         output
             .shapes
             .iter()
@@ -18272,6 +18347,94 @@ mod tests {
                 _ => None,
             })
             .unwrap_or_else(|| panic!("actual document page shape and clip"))
+    }
+
+    #[test]
+    fn actual_mixed_sheet_chrome_under_unchanged_atlas_and_selection() {
+        let dir = TestDir::new("actual-mixed-sheet-chrome");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("sheet.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        doc.send_command(".uno:TestMixedGeometrySameExtent", None).unwrap_or_else(|e| panic!("{e}"));
+        paint_if_needed(doc);
+        let page_twips = [[284., 284., 8391., 11906.], [284., 12474., 16838., 11906.], [284., 24664., 16838., 11906.]];
+        let selection = [1000, 1000, 800, 200];
+        let before = status_input_trace(&trace);
+        for (name, choice, keep, dimensions, dpi, zoom) in [
+            ("white", theme::ThemeChoice::White, true, egui::vec2(640., 480.), 1., 0.1),
+            ("black", theme::ThemeChoice::Black, true, egui::vec2(1100., 800.), 1.25, 0.2),
+            ("black", theme::ThemeChoice::Black, false, egui::vec2(1920., 1032.), 1.5, 0.25),
+        ] {
+            let ctx = dux1a_context();
+            theme::apply_preference(&ctx, Some(name), keep);
+            let tokens = theme::Tokens::from_theme(choice, keep, true);
+            doc.zoom = zoom;
+            doc.zoom_preset = None;
+            doc.selection_rectangles = vec![selection];
+            let mut time = 0.;
+            for _ in 0..3 {
+                let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, dpi, &mut time, vec![]);
+            }
+            let output = status_geometry_frame(&ctx, doc, &menu, dimensions, dpi, &mut time, vec![]);
+            let (atlas, clip) = status_actual_atlas_shape(&output, doc);
+            assert!(clip.is_positive());
+            let ids = doc.tiles.iter().filter_map(|tile| tile.cached_texture_id()).collect::<Vec<_>>();
+            let first_tile = output
+                .shapes
+                .iter()
+                .position(|shape| matches!(&shape.shape, egui::Shape::Mesh(mesh) if ids.contains(&mesh.texture_id)))
+                .unwrap_or_else(|| panic!("first tile"));
+            let last_tile = output
+                .shapes
+                .iter()
+                .rposition(|shape| matches!(&shape.shape, egui::Shape::Mesh(mesh) if ids.contains(&mesh.texture_id)))
+                .unwrap_or_else(|| panic!("last tile"));
+            let scale = zoom / 15.;
+            let expected = page_twips.map(|[x, y, w, h]| egui::Rect::from_min_size(atlas.min + egui::vec2(x, y) * scale, egui::vec2(w, h) * scale));
+            let close = |a: egui::Rect, b: egui::Rect| (a.min - b.min).length() < 0.05 && (a.max - b.max).length() < 0.05;
+            for sheet in expected {
+                let fill = output.shapes.iter().position(|shape| matches!(&shape.shape, egui::Shape::Rect(r) if r.fill == tokens.page && close(r.rect,sheet) && r.corner_radius == egui::CornerRadius::ZERO)).unwrap_or_else(|| panic!("actual sheet fill {sheet:?}"));
+                let border = output.shapes.iter().position(|shape| matches!(&shape.shape, egui::Shape::Rect(r) if r.stroke == egui::Stroke::new(1.,tokens.page_border) && r.stroke_kind == egui::StrokeKind::Outside && close(r.rect,sheet) && r.corner_radius == egui::CornerRadius::ZERO)).unwrap_or_else(|| panic!("actual sheet edge {sheet:?}"));
+                assert!(fill < border && border < first_tile, "paper and border must precede every actual tile, never cover content");
+            }
+            assert!(
+                !output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(r) if r.fill == tokens.page && close(r.rect,atlas))),
+                "no continuous atlas sheet"
+            );
+            let actual_selection =
+                egui::Rect::from_min_size(atlas.min + egui::vec2(1000., 1000.) * scale, egui::vec2(800., 200.) * scale).intersect(clip);
+            let selection_tokens = if tokens.page_recolor { tokens } else { theme::dialog_tokens() };
+            let fill = selection_tokens.text_secondary.gamma_multiply(0.26);
+            let selection_idx = output
+                .shapes
+                .iter()
+                .position(|shape| matches!(&shape.shape, egui::Shape::Rect(r) if r.fill == fill && close(r.rect,actual_selection)))
+                .unwrap_or_else(|| panic!("unchanged real selection overlay"));
+            assert!(selection_idx > last_tile, "selection remains above unchanged texture atlas");
+            assert!(!doc.is_dirty());
+        }
+        assert_eq!(status_input_trace(&trace), before, "paper chrome must not issue document input");
+        // Simulated missing authoritative geometry retains the exact same tile
+        // atlas and leaves no fabricated sheet behind. The source is untouched.
+        doc.send_command(".uno:TestMixedGeometryMissing", None).unwrap_or_else(|e| panic!("{e}"));
+        assert!(doc.page_geometry.is_none());
+        paint_if_needed(doc);
+        assert!(doc.page_geometry.is_none());
+        let ctx = dux1a_context();
+        theme::apply_preference(&ctx, Some("white"), true);
+        let tokens = theme::Tokens::from_theme(theme::ThemeChoice::White, false, true);
+        let mut time = 0.;
+        let dimensions = egui::vec2(1920., 1032.);
+        let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, 1., &mut time, vec![]);
+        let output = status_geometry_frame(&ctx, doc, &menu, dimensions, 1., &mut time, vec![]);
+        let (atlas, _) = status_actual_atlas_shape(&output, doc);
+        let scale = doc.zoom / 15.;
+        let sheets = page_twips.map(|[x, y, w, h]| egui::Rect::from_min_size(atlas.min + egui::vec2(x, y) * scale, egui::vec2(w, h) * scale));
+        assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(r) if (r.fill == tokens.page || r.stroke == egui::Stroke::new(1.,tokens.page_border)) && (r.rect == atlas || sheets.iter().any(|sheet| (r.rect.min-sheet.min).length()<0.05 && (r.rect.max-sheet.max).length()<0.05)))));
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
     }
 
     #[test]
@@ -18423,7 +18586,7 @@ mod tests {
             set(doc);
             let out = status_geometry_frame(&ctx, doc, &menu, dimensions, 1.25, &mut time, vec![]);
             let _ = status_geometry_measure(&ctx, doc, &out, dimensions, tokens, false);
-            let page_before = status_actual_page_shape(&out, doc, tokens);
+            let page_before = status_actual_atlas_shape(&out, doc);
             let tree = dux1a_tree(out);
             let surface = status_input_surface(&ctx, doc);
             status_assert_horizontal(&tree, &surface, dimensions.x);
@@ -18505,7 +18668,7 @@ mod tests {
             }
             set(doc);
             let scroll_output = status_geometry_frame(&ctx, doc, &menu, dimensions, 1.25, &mut time, vec![]);
-            assert_eq!(status_actual_page_shape(&scroll_output, doc, tokens), page_before, "popup wheel changed real document page rect or clip");
+            assert_eq!(status_actual_atlas_shape(&scroll_output, doc), page_before, "popup wheel changed real tile atlas rect or clip");
             let scrolled = dux1a_tree(scroll_output);
             assert!(node_rect(&scrolled, &notice).top() < old_notice.top() - 1.0, "details scroll must actually move the long label");
             assert_eq!(node_rect(&scrolled, i18n::t("Document canvas")), page, "popup wheel moved the underlying document canvas");

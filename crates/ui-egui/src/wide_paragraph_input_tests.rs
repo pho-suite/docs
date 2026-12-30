@@ -10,17 +10,8 @@ fn wide_para_snapshot(
         let _ = dux1b_frame(ctx, doc, menu, 1920.0, time, vec![]);
     }
     let out = dux1b_frame(ctx, doc, menu, 1920.0, time, vec![]);
-    let tokens = theme::Tokens::from_theme(theme::ThemeChoice::White, true, false);
-    let (w, h) = doc.rendered_extent_px();
-    let size = egui::vec2(w as f32 * doc.zoom, h as f32 * doc.zoom);
-    let (page, clip) = out
-        .shapes
-        .iter()
-        .find_map(|shape| match &shape.shape {
-            egui::Shape::Rect(r) if r.fill == tokens.page && (r.rect.size() - size).length() < 0.05 => Some((r.rect, shape.clip_rect)),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("actual page shape, zoom {} {size:?}", doc.zoom));
+    // The raw input route follows the tile atlas, not paper chrome.
+    let (page, clip) = status_actual_atlas_shape(&out, doc);
     let ribbon = ctx.data(|d| d.get_temp::<RibbonPage>(ribbon_page_id(doc))).unwrap_or_else(|| panic!("actual wide ribbon state"));
     assert_eq!(doc.active_tab, RibbonTab::Home);
     assert!(ribbon.visible && !ribbon.adaptive && ribbon.range == (0..ribbon_entries(RibbonTab::Home).len()), "actual *all-fit* wide route");
@@ -1123,7 +1114,7 @@ fn balanced_paragraph_actual_geometry(
     width: f32,
     height: f32,
     scale: f32,
-    theme_name: &str,
+    _theme_name: &str,
 ) -> (bool, f32, f32) {
     let page = ctx.data(|d| d.get_temp::<RibbonPage>(ribbon_page_id(doc))).unwrap_or_else(|| panic!("actual current RibbonPage"));
     assert!(page.visible && page.tab == RibbonTab::Home);
@@ -1138,19 +1129,8 @@ fn balanced_paragraph_actual_geometry(
     let tree = out.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("actual AT tree"));
     let (render_w, render_h) = doc.rendered_extent_px();
     let expected_page_size = egui::vec2(render_w as f32 * doc.zoom, render_h as f32 * doc.zoom);
-    let tokens = theme::Tokens::from_theme(
-        if theme_name == "black" { theme::ThemeChoice::Black } else { theme::ThemeChoice::White },
-        true,
-        theme_name == "black",
-    );
-    let physical = out
-        .shapes
-        .iter()
-        .find_map(|cs| match &cs.shape {
-            egui::Shape::Rect(r) if r.fill == tokens.page && (r.rect.size() - expected_page_size).length() < 0.05 => Some((r.rect, cs.clip_rect)),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("actual unchanged fixed physical page shape"));
+    let physical = status_actual_atlas_shape(out, doc);
+    assert!((physical.0.size() - expected_page_size).length() < 0.05, "actual unchanged fixed physical tile atlas");
     assert!(physical.0.intersect(physical.1).is_positive());
     assert_eq!(doc.zoom, 1.0);
     assert_eq!(status_input_surface(ctx, doc).rect.bottom(), height);

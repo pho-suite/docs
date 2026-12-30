@@ -53,6 +53,16 @@ fn recolor_page_bytes(pixels: &[u8], page: Color32) -> Vec<u8> {
 }
 
 impl RenderedTile {
+    #[cfg(test)]
+    pub(crate) fn cached_texture_id(&self) -> Option<TextureId> {
+        self.texture.as_ref().map(|(texture, _)| texture.id())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn clear_cached_texture(&mut self) {
+        self.texture = None;
+    }
+
     /// Uploads/refreshes the tile texture and returns its egui id. `page_color` applies the
     /// Office dark/black page recolor transform; `None` keeps the rendered paper unchanged.
     pub(crate) fn texture_id(&mut self, ctx: &egui::Context, name: String, page_color: Option<Color32>) -> TextureId {
