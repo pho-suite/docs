@@ -9214,7 +9214,38 @@ fn render_ribbon_group(
         i18n::t(group.label),
         |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
-            if combos.is_empty() && commands.len() <= 4 {
+            if is_paragraph {
+                // Identical actual command order on desktop and pager pages.
+                // No speculative split arrows: unsupported list variants,
+                // sorting, shading and borders remain their existing honest
+                // disabled buttons, and the one real dialog uses the launcher.
+                for (row, commands) in commands.chunks(7).enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
+                        for (column, command) in commands.iter().copied().enumerate() {
+                            if (row == 0 && matches!(column, 3 | 5)) || (row == 1 && matches!(column, 4 | 5)) {
+                                ui.add_space(6.0);
+                            }
+                            if command == CommandId::LineSpacing {
+                                if observe_paragraph.is_some() {
+                                    line_spacing = render_combo_control_observed(document, ui, command, action);
+                                } else {
+                                    render_combo_control(document, ui, command, action);
+                                }
+                            } else if observe_paragraph.is_some() {
+                                if let Some(leaf) = render_compact_command_observed(document, ui, command, action) {
+                                    paragraph_leaves.push(leaf.id);
+                                    if leaf.accepted.is_some() {
+                                        activated_leaf = Some(leaf);
+                                    }
+                                }
+                            } else {
+                                render_compact_command(document, ui, command, action);
+                            }
+                        }
+                    });
+                }
+            } else if combos.is_empty() && commands.len() <= 4 {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
                     for command in commands {
@@ -9225,43 +9256,18 @@ fn render_ribbon_group(
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
                     for command in &combos {
-                        if is_paragraph && observe_paragraph.is_some() && *command == CommandId::LineSpacing {
-                            line_spacing = render_combo_control_observed(document, ui, *command, action);
-                        } else {
-                            render_combo_control(document, ui, *command, action);
-                        }
+                        render_combo_control(document, ui, *command, action);
                     }
-                    // Keep the existing flattened keyboard/command order;
-                    // only the all-fit balanced Paragraph wraps five icons
-                    // after LineSpacing instead of leaving twelve below.
-                    let take = icons.len().min(if is_paragraph && balanced_scope.is_some() { 5 } else { 2 });
+                    let take = icons.len().min(2);
                     for command in icons.drain(..take) {
-                        if observe_paragraph.is_some() {
-                            if let Some(leaf) = render_compact_command_observed(document, ui, command, action) {
-                                paragraph_leaves.push(leaf.id);
-                                if leaf.accepted.is_some() {
-                                    activated_leaf = Some(leaf);
-                                }
-                            }
-                        } else {
-                            render_compact_command(document, ui, command, action);
-                        }
+                        render_compact_command(document, ui, command, action);
                     }
                 });
                 if !icons.is_empty() {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
                         for command in icons.drain(..) {
-                            if observe_paragraph.is_some() {
-                                if let Some(leaf) = render_compact_command_observed(document, ui, command, action) {
-                                    paragraph_leaves.push(leaf.id);
-                                    if leaf.accepted.is_some() {
-                                        activated_leaf = Some(leaf);
-                                    }
-                                }
-                            } else {
-                                render_compact_command(document, ui, command, action);
-                            }
+                            render_compact_command(document, ui, command, action);
                         }
                     });
                 }
@@ -9286,6 +9292,7 @@ fn render_ribbon_group(
         },
         launcher,
         balanced_scope,
+        is_paragraph,
     );
     if group_receipt.clicked && is_paragraph {
         *action = Some(ToolbarAction::OpenParagraphDialog);
@@ -9441,9 +9448,9 @@ fn measure_ribbon(document: &DocumentWindow, live: &Ui, tab: RibbonTab, entries:
                     }
                 });
             });
-            // Measure the actual alternate group separately in this input-free
-            // context; never add a duplicate group to the live tree or change
-            // the baseline page packing measurements.
+            // Measure the independently scoped full-width Paragraph in this
+            // input-free context; its content and centered caption now match
+            // the actual pager group. Do not add a duplicate live group.
             if tab == RibbonTab::Home
                 && let Some((index, RibbonEntry::Registered(group))) = entries.iter().copied().enumerate().find(|(_, e)| e.label() == "Paragraph")
             {
@@ -9545,8 +9552,8 @@ struct RibbonPage {
     range: std::ops::Range<usize>,
     visible: bool,
     adaptive: bool,
-    // Only the independently measured all-fit alternate is selected. Original
-    // widths/ranges remain the source of the compact threshold and pager.
+    // Only the independently measured all-fit epoch scope is selected.
+    // Actual common group widths/ranges remain the source of the pager.
     balanced_paragraph: Option<f32>,
     dense_font: Option<f32>,
     row: f32,

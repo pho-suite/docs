@@ -227,12 +227,12 @@ pub(crate) fn ribbon_group_with_launcher(
     add: impl FnOnce(&mut Ui),
     launcher: Option<(&'static str, &'static str)>,
 ) -> RibbonGroupReceipt {
-    ribbon_group_with_launcher_scoped(ui, tokens, label, add, launcher, None)
+    ribbon_group_with_launcher_scoped(ui, tokens, label, add, launcher, None, false)
 }
 
-/// Balanced wide Paragraph uses a distinct actual group scope with the same
-/// outer parent allocation as the legacy vertical group. Other groups keep
-/// their original IDs and the legacy caption/render path unchanged.
+/// Paragraph uses the same centered caption on all pages, with a distinct
+/// epoch scope on the all-fit observed route. Other groups retain their
+/// original IDs and legacy caption/render path.
 pub(crate) fn ribbon_group_with_launcher_scoped(
     ui: &mut Ui,
     tokens: theme::Tokens,
@@ -240,8 +240,10 @@ pub(crate) fn ribbon_group_with_launcher_scoped(
     add: impl FnOnce(&mut Ui),
     launcher: Option<(&'static str, &'static str)>,
     balanced_scope: Option<egui::Id>,
+    centered: bool,
 ) -> RibbonGroupReceipt {
-    ribbon_group_with_launcher_layout(ui, tokens, label, add, launcher, balanced_scope.map(RibbonGroupLayout::BalancedParagraph))
+    let layout = balanced_scope.map(RibbonGroupLayout::BalancedParagraph).or_else(|| centered.then_some(RibbonGroupLayout::Centered));
+    ribbon_group_with_launcher_layout(ui, tokens, label, add, launcher, layout)
 }
 
 // Font uses its own never-reused measured scope, but keeps the original left

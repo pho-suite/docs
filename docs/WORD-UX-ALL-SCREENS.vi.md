@@ -99,4 +99,5 @@ A = UI trên chức năng có thật; B = backend/contract trước UI; R = cầ
 
 - Core reliability prerequisite (sau A4 Search): [command completion ordering](CORE-COMMAND-ORDER-AUDIT.md). SelectAll/Undo/Redo/ExecuteSearch phải có receipt khớp trước state/save; không suy luận mutation success từ callback flag, không giảm golden/integrity. Các UNO/key/text khác cần audit riêng trước khi tuyên bố toàn bộ edit-order ổn định.
 
-- A4 Home Line Spacing: [actual Fluent icon dropdown](LINE-SPACING-A4-AUDIT.md), 86→38pt, glyph/chevron và 4 lựa chọn có thật, current check + AT value, giữ ownership/pager. Word bottom-row arrangement còn là gap riêng; chưa có ảnh Word mở menu chính xác.
+- A4 Home Line Spacing: [actual Fluent icon dropdown](LINE-SPACING-A4-AUDIT.md), 86→38pt, glyph/chevron và 4 lựa chọn có thật, current check + AT value, giữ ownership/pager. Word bottom-row arrangement đã được xử lý ở lát tiếp bên dưới; chưa có ảnh Word mở menu chính xác.
+- A4 Home Paragraph: [two-row order](PARAGRAPH-ROWS-A4-AUDIT.md), actual Word reading order trên cả desktop/pager; caption giữa, một dialog launcher, 218pt đo thực tế, giữ hit/Fluent và ownership. Split menu/list variants chưa hỗ trợ, không giả thêm mũi tên.
