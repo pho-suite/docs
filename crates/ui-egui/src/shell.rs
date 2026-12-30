@@ -7582,7 +7582,7 @@ fn show_paragraph_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<D
     let mut close = false;
     let mut pending: Option<ToolbarAction> = None;
     let view = ui.ctx().input(|input| input.viewport_rect());
-    let width = (view.width() * 0.94 - 24.0).clamp(300.0, 488.0);
+    let width = (view.width() * 0.94 - 24.0).clamp(300.0, 400.0);
     let body_height = (view.height() * 0.96 - 154.0).clamp(180.0, 390.0);
     let _ = office::bounded_dialog_shell(ui, i18n::t("Paragraph"), &mut open, width, |ui| {
         ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
@@ -7597,18 +7597,46 @@ fn show_paragraph_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<D
             ui.add_space(theme::spacing::XS);
             office::section_heading(ui, tokens, i18n::t("General"));
             ui.separator();
-            ui.label(RichText::new(i18n::t("Alignment:")).color(tokens.text_primary));
             ui.horizontal_wrapped(|ui| {
-                for (label, value) in [
+                ui.label(RichText::new(i18n::t("Alignment:")).color(tokens.text_primary));
+                let labels = [
                     (i18n::t("Left"), Alignment::Left),
                     (i18n::t("Center"), Alignment::Center),
                     (i18n::t("Right"), Alignment::Right),
                     (i18n::t("Justify"), Alignment::Justify),
-                ] {
-                    if office::dialog_choice_button(ui, tokens, label, 92.0, alignment == value).clicked() && alignment != value {
-                        pending = Some(ToolbarAction::Align(value));
-                    }
-                }
+                ];
+                let current = labels.iter().find(|(_, value)| *value == alignment).map_or(i18n::t("Left"), |(label, _)| *label);
+                let combo = ui
+                    .scope(|ui| {
+                        let _ = font_picker_style(ui, tokens, false);
+                        let widgets = &mut ui.visuals_mut().widgets;
+                        widgets.inactive.bg_fill = tokens.raised;
+                        widgets.inactive.weak_bg_fill = tokens.raised;
+                        for widget in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active] {
+                            widget.bg_stroke = egui::Stroke::new(1.0, tokens.border);
+                        }
+                        egui::ComboBox::from_id_salt("pho-docs-paragraph-alignment")
+                            .width(92.0)
+                            .selected_text(current)
+                            .popup_style(font_picker_popup_style(Arc::clone(ui.style())))
+                            .show_ui(ui, |ui| {
+                                for (label, value) in labels {
+                                    if office::dialog_choice_button(ui, tokens, label, 92.0, alignment == value).clicked() {
+                                        if alignment != value {
+                                            pending = Some(ToolbarAction::Align(value));
+                                        }
+                                        ui.close();
+                                    }
+                                }
+                            })
+                            .response
+                    })
+                    .inner;
+                combo.widget_info(|| {
+                    let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, i18n::t("Alignment:"));
+                    info.current_text_value = Some(current.to_owned());
+                    info
+                });
             });
             ui.add_space(theme::spacing::SM);
             office::section_heading(ui, tokens, i18n::t("Indentation"));
@@ -7639,16 +7667,22 @@ fn show_paragraph_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<D
                     visuals.widgets.inactive.weak_bg_fill = tokens.raised;
                     visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, tokens.border);
                     visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(3);
-                    egui::ComboBox::from_id_salt("pho-docs-paragraph-line-spacing").width(112.0).selected_text(line_spacing.label()).show_ui(
-                        ui,
-                        |ui| {
+                    let combo = egui::ComboBox::from_id_salt("pho-docs-paragraph-line-spacing")
+                        .width(112.0)
+                        .selected_text(line_spacing.label())
+                        .popup_style(font_picker_popup_style(Arc::clone(ui.style())))
+                        .show_ui(ui, |ui| {
                             for spacing in LineSpacing::ALL {
                                 if ui.selectable_label(line_spacing == spacing, spacing.label()).clicked() && line_spacing != spacing {
                                     pending = Some(ToolbarAction::LineSpacing(spacing));
                                 }
                             }
-                        },
-                    );
+                        });
+                    combo.response.widget_info(|| {
+                        let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, true, i18n::t("Line spacing:"));
+                        info.current_text_value = Some(line_spacing.label().to_owned());
+                        info
+                    });
                 });
             });
             let spacing_note =
@@ -21419,6 +21453,32 @@ mod tests {
         result
     }
 
+    fn paragraph_combo(tree: &egui::accesskit::TreeUpdate, label: &'static str) -> (egui::accesskit::NodeId, egui::Rect, String) {
+        let members = paragraph_modal_members(tree);
+        let (id, node) = tree
+            .nodes
+            .iter()
+            .find(|(id, node)| members.contains(id) && node.role() == egui::accesskit::Role::ComboBox && node.label() == Some(i18n::t(label)))
+            .unwrap_or_else(|| panic!("actual Paragraph combo {label}"));
+        let b = node.bounds().unwrap_or_else(|| panic!("combo bounds"));
+        assert!(!node.is_disabled());
+        (
+            *id,
+            egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)),
+            node.value().unwrap_or_default().to_owned(),
+        )
+    }
+
+    fn paragraph_alignment_option(tree: &egui::accesskit::TreeUpdate, label: &'static str) -> (egui::accesskit::NodeId, egui::Rect) {
+        let (id, node) = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some(i18n::t(label)) && node.supports_action(egui::accesskit::Action::Click) && node.bounds().is_some())
+            .unwrap_or_else(|| panic!("actual alignment option {label}"));
+        let b = node.bounds().unwrap_or_else(|| panic!("option bounds"));
+        (*id, egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)))
+    }
+
     #[test]
     fn paragraph_actual_adaptive_roles_geometry_and_scroll() {
         let dir = TestDir::new("paragraph-adaptive");
@@ -21451,16 +21511,9 @@ mod tests {
                         );
                         let (_, _, inactive, _) = paragraph_modal_button(tree, "Line and Page Breaks", true);
                         assert!(inactive);
-                        let mut aligned = Vec::new();
-                        let mut selected = 0;
-                        for label in ["Left", "Center", "Right", "Justify"] {
-                            let (_, rect, disabled, active) = paragraph_modal_button(tree, label, true);
-                            assert!(!disabled && (rect.height() - 24.).abs() < 1. && rect.right() < width && rect.bottom() < close.top());
-                            selected += usize::from(active);
-                            aligned.push(rect);
-                        }
-                        assert_eq!(selected, 1);
-                        assert!(aligned.windows(2).all(|p| p[0].right() <= p[1].left() || p[0].bottom() <= p[1].top()));
+                        let (_, alignment, value) = paragraph_combo(tree, "Alignment:");
+                        assert!(alignment.width() >= 92. && alignment.right() < width && alignment.bottom() < close.top());
+                        assert_eq!(value, i18n::t("Left"));
                         // Actual painted footer border is present within the modal
                         // clip rather than an offscreen AccessKit-only control.
                         fn border(shape: &egui::Shape, clip: egui::Rect, rect: egui::Rect) -> bool {
@@ -21485,7 +21538,7 @@ mod tests {
                         assert!(!decrease.intersects(increase) && !increase.intersects(hanging) && !decrease.intersects(hanging));
                     }
                     let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
-                    let pos = paragraph_modal_button(&tree, "Right", true).1.center();
+                    let pos = paragraph_combo(&tree, "Alignment:").1.center();
                     let wheel = egui::Event::MouseWheel {
                         unit: egui::MouseWheelUnit::Point,
                         delta: egui::vec2(0., -380.),
@@ -21535,12 +21588,18 @@ mod tests {
         doc.paragraph_dialog = true;
         let before = status_input_trace(&trace).len();
         let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
-        let center = paragraph_modal_button(&tree, "Center", true).1.center();
+        let combo = paragraph_combo(&tree, "Alignment:").1.center();
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![egui::Event::PointerMoved(combo), status_input_button(combo, true)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_button(combo, false)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let options = ["Left", "Center", "Right", "Justify"].map(|label| paragraph_alignment_option(&tree, label).1);
+        assert!(options.windows(2).all(|rows| rows[0].bottom() <= rows[1].top()));
+        let center = options[1].center();
         let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![egui::Event::PointerMoved(center), status_input_button(center, true)]);
         let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_button(center, false)]);
         assert_eq!(doc.format.alignment, Alignment::Center);
         let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
-        assert!(paragraph_modal_button(&tree, "Center", true).3);
+        assert_eq!(paragraph_combo(&tree, "Alignment:").2, i18n::t("Center"));
         let inc = paragraph_modal_button(&tree, "Increase Indent", false).0;
         let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(inc, egui::accesskit::Action::Click)]);
         let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
@@ -21549,16 +21608,7 @@ mod tests {
         let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Space, true, egui::Modifiers::NONE)]);
         let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Space, false, egui::Modifiers::NONE)]);
         let tree = dux1b_settled_tree(&ctx, doc, &menu, 1100., &mut time);
-        let members = paragraph_modal_members(&tree);
-        let combo = tree
-            .nodes
-            .iter()
-            .find_map(|(id, n)| {
-                let b = n.bounds()?;
-                (members.contains(id) && n.role() == egui::accesskit::Role::ComboBox)
-                    .then_some(egui::pos2((b.x0 + b.x1) as f32 / 2., (b.y0 + b.y1) as f32 / 2.))
-            })
-            .unwrap_or_else(|| panic!("actual Paragraph spacing combo"));
+        let combo = paragraph_combo(&tree, "Line spacing:").1.center();
         let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![egui::Event::PointerMoved(combo), status_input_button(combo, true)]);
         let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![status_input_button(combo, false)]);
         let tree = dux1b_settled_tree(&ctx, doc, &menu, 1100., &mut time);
@@ -21593,7 +21643,11 @@ mod tests {
         for reverse in [false, true] {
             doc.paragraph_dialog = true;
             let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
-            let right = paragraph_modal_button(&tree, "Right", true).0;
+            let combo = paragraph_combo(&tree, "Alignment:").1.center();
+            let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![egui::Event::PointerMoved(combo), status_input_button(combo, true)]);
+            let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_button(combo, false)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+            let right = paragraph_alignment_option(&tree, "Right").0;
             let close = paragraph_modal_button(&tree, "Close", false).0;
             let mut events = vec![dux1a_at(right, egui::accesskit::Action::Click), dux1a_at(close, egui::accesskit::Action::Click)];
             if reverse {
