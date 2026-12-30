@@ -9058,7 +9058,21 @@ fn with_word_ribbon_stacked<R>(ui: &mut Ui, mut body: impl FnMut(&mut Ui) -> R) 
     with_ribbon_glyphs(ui, |ui| pho_ui::layout_components::Stack::new().theme(scope).show(ui, |ui, _| body(ui)).inner)
 }
 
-fn render_stacked_command(document: &DocumentWindow, ui: &mut Ui, id: CommandId, action: &mut Option<ToolbarAction>) -> ClipboardLeafReceipt {
+/// Keep the focus cue inside an actual standalone ribbon leaf. The
+/// toolkit container clips its external ring at compact leaf bounds.
+/// This reads the real response only; it does not move or consume focus.
+fn paint_word_ribbon_leaf_focus(ui: &Ui, actual: &pho_ui::buttons::ButtonOutput, enabled: bool) {
+    if enabled && actual.response.has_focus() && !actual.held && !actual.response.clicked_by(egui::PointerButton::Primary) {
+        ui.painter_at(actual.response.rect).rect_stroke(
+            actual.response.rect.shrink(1.0),
+            2.0,
+            egui::Stroke::new(1.0, theme::tokens(ui).focus_ring),
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
+fn render_stacked_command(document: &DocumentWindow, ui: &mut Ui, id: CommandId, action: &mut Option<ToolbarAction>) -> Option<ClipboardLeafReceipt> {
     let state = CommandState::for_document(document);
     let availability = command_availability(id, state);
     let enabled = matches!(availability, Availability::Enabled);
@@ -9066,25 +9080,35 @@ fn render_stacked_command(document: &DocumentWindow, ui: &mut Ui, id: CommandId,
     let active = command_active(document, id);
     let label = i18n::t(command_spec(id).label);
     let icon = icons::for_command_active(id, active);
-    let variant = if active { Variant::PRIMARY } else { Variant::GHOST };
+    let variant = if id == CommandId::Paste {
+        word_ribbon_stacked_variant(false)
+    } else if active {
+        Variant::PRIMARY
+    } else {
+        Variant::GHOST
+    };
     let shown = ui.add_enabled_ui(enabled, |ui| {
         let show = |ui: &mut Ui| {
             Button::new(label).icon(icons::spec(icon)).variant(variant).size(ControlSize::Sm).arrangement(Arrangement::Stacked).show(ui)
         };
-        if id == CommandId::Paste { with_ribbon_glyphs(ui, show) } else { show(ui) }
+        if id == CommandId::Paste { with_word_ribbon_stacked(ui, show) } else { Some(show(ui)) }
     });
-    let leaf_id = shown.inner.response.id;
-    let focused_nonpointer = shown.inner.response.has_focus() && !shown.inner.held && !shown.inner.response.clicked_by(egui::PointerButton::Primary);
+    let actual = shown.inner?;
+    let leaf_id = actual.response.id;
+    let focused_nonpointer = actual.response.has_focus() && !actual.held && !actual.response.clicked_by(egui::PointerButton::Primary);
+    if id == CommandId::Paste {
+        paint_word_ribbon_leaf_focus(ui, &actual, enabled);
+    }
     let _ = office::tip(shown.response, enabled, &tooltip);
     let mut accepted = None;
-    if shown.inner.clicked()
+    if actual.clicked()
         && enabled
         && let Some(command) = toolbar_action_for_command(id)
     {
         *action = Some(command);
         accepted = Some(command);
     }
-    ClipboardLeafReceipt { id: leaf_id, accepted, focused_nonpointer }
+    Some(ClipboardLeafReceipt { id: leaf_id, accepted, focused_nonpointer })
 }
 
 fn render_disabled_placeholder(ui: &mut Ui, label: &'static str, icon: UiIcon, tooltip: &str) {
@@ -9334,8 +9358,10 @@ fn render_observed_clipboard_group(
             ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
-                if let Some(paste) = group.commands.first() {
-                    record(render_stacked_command(document, ui, *paste, action));
+                if let Some(paste) = group.commands.first()
+                    && let Some(leaf) = render_stacked_command(document, ui, *paste, action)
+                {
+                    record(leaf);
                 }
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, 2.0);
@@ -10034,10 +10060,10 @@ fn render_review_group(document: &DocumentWindow, ui: &mut Ui, group: &crate::co
             for id in group.commands.iter().copied() {
                 let enabled = matches!(command_availability(id, state), Availability::Enabled);
                 let label = i18n::t(command_spec(id).label);
-                let shown = with_ribbon_glyphs(ui, |ui| {
+                let Some(shown) = with_word_ribbon_stacked(ui, |ui| {
                     let mut button = Button::new(label)
                         .icon(icons::spec(icons::for_command(id)))
-                        .variant(Variant::GHOST)
+                        .variant(word_ribbon_stacked_variant(false))
                         .size(ControlSize::Sm)
                         .arrangement(Arrangement::Stacked)
                         .enabled(enabled);
@@ -10047,7 +10073,10 @@ fn render_review_group(document: &DocumentWindow, ui: &mut Ui, group: &crate::co
                         button = button.painted(format!("{first}\n{rest}"));
                     }
                     button.show(ui)
-                });
+                }) else {
+                    continue;
+                };
+                paint_word_ribbon_leaf_focus(ui, &shown, enabled);
                 if shown.clicked() && enabled {
                     *action = toolbar_action_for_command(id);
                 }
@@ -10065,10 +10094,16 @@ fn render_view_tool(document: &DocumentWindow, ui: &mut Ui, id: CommandId, arran
     let active = command_active(document, id);
     let label = i18n::t(command_spec(id).label);
     let icon = icons::for_command_active(id, active);
-    let shown = with_ribbon_glyphs(ui, |ui| {
+    let show = |ui: &mut Ui| {
         let mut button = Button::new(label)
             .icon(icons::spec(icon))
-            .variant(if active { Variant::PRIMARY } else { Variant::GHOST })
+            .variant(if arrangement == Arrangement::Stacked {
+                word_ribbon_stacked_variant(active)
+            } else if active {
+                Variant::PRIMARY
+            } else {
+                Variant::GHOST
+            })
             .size(if arrangement == Arrangement::Stacked { ControlSize::Sm } else { ControlSize::Md })
             .selected(active)
             .enabled(enabled)
@@ -10078,7 +10113,14 @@ fn render_view_tool(document: &DocumentWindow, ui: &mut Ui, id: CommandId, arran
             button = button.painted("100%");
         }
         button.show(ui)
-    });
+    };
+    let Some(shown) = (if arrangement == Arrangement::Stacked { with_word_ribbon_stacked(ui, show) } else { Some(with_ribbon_glyphs(ui, show)) })
+    else {
+        return;
+    };
+    if arrangement == Arrangement::Stacked {
+        paint_word_ribbon_leaf_focus(ui, &shown, enabled);
+    }
     if shown.clicked() && enabled {
         *action = toolbar_action_for_command(id);
     }
@@ -10289,7 +10331,7 @@ fn render_ribbon_group(
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
                     for command in commands {
-                        render_stacked_command(document, ui, *command, action);
+                        let _ = render_stacked_command(document, ui, *command, action);
                     }
                 });
             } else if !combos.is_empty() {
@@ -19100,6 +19142,132 @@ mod tests {
                                 vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)],
                             );
                             let _ = settle(doc, &mut time);
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(dux1b_trace_counts(&trace), before);
+        assert!(!doc.is_dirty() && fs::read(source).unwrap_or_default() == source_bytes());
+        assert!(i18n::set_language("en"));
+    }
+
+    #[test]
+    fn word_stacked_ribbon_remaining_actual_roles_focus_and_cancelled_press() {
+        let dir = TestDir::new("stacked-remaining-paint");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("ribbon.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+        let before = dux1b_trace_counts(&trace);
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for (theme_name, choice) in [("white", theme::ThemeChoice::White), ("black", theme::ThemeChoice::Black)] {
+                let palette = theme::Tokens::from_theme(choice, true, theme_name == "black");
+                for scale in [1., 1.25] {
+                    for (width, height) in [(640., 480.), (1100., 800.), (1920., 1032.)] {
+                        let ctx = dux1a_context();
+                        theme::apply_preference(&ctx, Some(theme_name), true);
+                        let dims = egui::vec2(width, height);
+                        let mut time = 0.;
+                        let settle = |doc: &mut DocumentWindow, time: &mut f64| {
+                            for _ in 0..3 {
+                                let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, time, vec![]);
+                            }
+                            status_geometry_frame(&ctx, doc, &menu, dims, scale, time, vec![])
+                        };
+                        for (tab, command) in [
+                            (RibbonTab::Home, CommandId::Paste),
+                            (RibbonTab::Review, CommandId::WordCountDialog),
+                            (RibbonTab::View, CommandId::FocusMode),
+                            (RibbonTab::View, CommandId::ZoomDialog),
+                            (RibbonTab::View, CommandId::ZoomReset),
+                        ] {
+                            doc.active_tab = tab;
+                            retire_ribbon_page(doc, &ctx);
+                            let label = i18n::t(command_spec(command).label);
+                            let (node, hit) = {
+                                let mut found = None;
+                                for _ in 0..ribbon_entries(tab).len() {
+                                    let tree = dux1a_tree(settle(doc, &mut time));
+                                    if let Some(target) = dux1b_leaf_nodes(&tree).into_iter().find(|(_, name, _)| name == label) {
+                                        found = Some((target.0, target.2));
+                                        break;
+                                    }
+                                    let (next, _) =
+                                        dux1b_named_node(&tree, "More ribbon groups").unwrap_or_else(|| panic!("unreachable {label}/{lang}/{width}"));
+                                    let _ = status_geometry_frame(
+                                        &ctx,
+                                        doc,
+                                        &menu,
+                                        dims,
+                                        scale,
+                                        &mut time,
+                                        vec![dux1a_at(next, egui::accesskit::Action::Click)],
+                                    );
+                                }
+                                found.unwrap_or_else(|| panic!("actual {label}"))
+                            };
+                            assert!(
+                                hit.width() >= 32.
+                                    && hit.height() >= 58.
+                                    && hit.left() >= 0.
+                                    && hit.right() <= width
+                                    && hit.top() >= 0.
+                                    && hit.bottom() <= height
+                            );
+                            let surface = |out: &egui::FullOutput, fill| {
+                                out.shapes.iter().any(|cs|matches!(&cs.shape,egui::Shape::Rect(r) if (r.rect.center()-hit.center()).length()<=1.5&&(r.rect.size()-hit.size()).length()<=2.5&&r.corner_radius==egui::CornerRadius::same(2)&&r.fill==fill))
+                            };
+                            let _ =
+                                status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![dux1a_at(node, egui::accesskit::Action::Focus)]);
+                            let output = settle(doc, &mut time);
+                            let focus_shapes: Vec<_> = output
+                                .shapes
+                                .iter()
+                                .filter_map(|cs| match &cs.shape {
+                                    egui::Shape::Rect(r) if (r.rect.center() - hit.center()).length() < 4. => {
+                                        Some((r.rect, r.stroke, r.fill, r.corner_radius, cs.clip_rect))
+                                    }
+                                    _ => None,
+                                })
+                                .collect();
+                            let actual_focus = focus_shapes.iter().any(|(rect, stroke, _, _, _)| {
+                                (rect.center() - hit.center()).length() < 2. && stroke.color == palette.focus_ring && stroke.width > 0.
+                            });
+                            let tree = dux1a_tree(output);
+                            assert!(
+                                actual_focus,
+                                "actual focus paint {command:?}/{lang}/{theme_name}/{width}; tree focus {:?} target {node:?}, hit {hit:?}; shapes {focus_shapes:?}",
+                                tree.focus
+                            );
+                            assert_eq!(tree.focus, node);
+                            let (actual, _, bounds) =
+                                dux1b_leaf_nodes(&tree).into_iter().find(|(_, name, _)| name == label).unwrap_or_else(|| panic!("stable {label}"));
+                            assert_eq!((actual, bounds), (node, hit));
+                            let all = dux1b_leaf_nodes(&tree);
+                            assert!(
+                                all.iter().filter(|(other, _, _)| *other != node).all(|(_, _, other)| !hit.intersect(*other).is_positive()),
+                                "no neighbouring hit regression {label}"
+                            );
+                            let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![egui::Event::PointerMoved(hit.center())]);
+                            let output = settle(doc, &mut time);
+                            assert!(surface(&output, palette.hover), "actual 2pt hover {command:?}/{lang}/{theme_name}/{scale}/{width}");
+                            let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![status_input_button(hit.center(), true)]);
+                            let output = settle(doc, &mut time);
+                            assert!(surface(&output, palette.pressed), "actual 2pt held {command:?}");
+                            // Move off the actual leaf before release: a held visual
+                            // state is not an action, especially for Paste and Focus.
+                            let away = egui::pos2(hit.center().x, hit.bottom() + 4.);
+                            let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![egui::Event::PointerMoved(away)]);
+                            let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![status_input_button(away, false)]);
+                            let _ = settle(doc, &mut time);
+                            assert!(
+                                !doc.is_dirty() && !doc.focus_mode && !doc.word_count_dialog && doc.zoom_dialog.is_none(),
+                                "cancelled held press activated {command:?}"
+                            );
                         }
                     }
                 }
