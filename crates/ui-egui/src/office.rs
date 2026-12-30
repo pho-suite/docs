@@ -456,30 +456,8 @@ pub(crate) fn backstage_rail_separator(ui: &mut Ui, tokens: theme::Tokens, heigh
     );
 }
 
-/// Modal Office dialog frame (craft-ui focus trap + Escape/close handling), with a body width.
-pub(crate) fn dialog_shell<R>(ui: &mut Ui, title: &'static str, open: &mut bool, width: f32, mut body: impl FnMut(&mut Ui) -> R) -> Option<R> {
-    let mut result = None;
-    let previous = theme::begin_dialog_theme(ui.ctx());
-    pho_ui::layout_components::Stack::new().theme(ThemeScope::new().theme(theme::dialog_theme())).show(ui, |ui, _cx| {
-        let mut ambient_style = ui.style().as_ref().clone();
-        ambient_style.visuals = egui::Visuals::light();
-        ui.set_style(ambient_style);
-        Dialog::new(title).pad(Pad::Control).opened(Bind::bound(open)).show(ui, |ui, _cx| {
-            let mut style = ui.style().as_ref().clone();
-            style.visuals = egui::Visuals::light();
-            ui.set_style(style);
-            ui.set_min_width(width);
-            ui.set_max_width(width);
-            result = Some(body(ui));
-            let _ = ui.allocate_space(egui::vec2(1.0, theme::spacing::SM));
-        });
-    });
-    theme::end_dialog_theme(ui.ctx(), previous);
-    result
-}
-
 /// Bounded legacy Office modal for local immediate-action forms. It uses
-/// the same Craft modal trap and light legacy role as the existing shell;
+/// the existing Craft modal trap and light legacy role;
 /// only the sizing/backdrop change for callers with a pinned footer.
 pub(crate) fn bounded_dialog_shell<R>(
     ui: &mut Ui,

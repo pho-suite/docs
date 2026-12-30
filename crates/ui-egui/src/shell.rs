@@ -6336,6 +6336,42 @@ fn show_options_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<Doc
     None
 }
 
+fn replace_field_row(ui: &mut Ui, tokens: theme::Tokens, label: &str, hint: &str, id: &'static str, value: &mut String) -> (egui::Response, bool) {
+    // Resolve the field ID before TextEdit handles Enter (which can
+    // surrender focus). Use that real prior focus as the submit owner.
+    let field_id = ui.make_persistent_id(("replace-field", id));
+    let focused_before = ui.memory(|memory| memory.has_focus(field_id));
+    let response = ui
+        .horizontal(|ui| {
+            let label_response = ui
+                .allocate_ui_with_layout(egui::vec2(96.0, 24.0), Layout::left_to_right(Align::Center), |ui| {
+                    ui.set_min_width(96.0);
+                    ui.set_max_width(96.0);
+                    ui.label(RichText::new(label).size(theme::font::LABEL).color(tokens.text_primary))
+                })
+                .inner;
+            let response = ui
+                .scope(|ui| {
+                    ui.spacing_mut().interact_size.y = 24.0;
+                    let visuals = ui.visuals_mut();
+                    visuals.extreme_bg_color = tokens.raised;
+                    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, tokens.border);
+                    visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(1);
+                    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, tokens.accent_border);
+                    visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, tokens.focus_ring);
+                    let width = (ui.available_width() - 2.0).max(80.0);
+                    ui.add_sized(
+                        [width, 24.0],
+                        egui::TextEdit::singleline(value).id(field_id).desired_width(width).margin(egui::Margin::symmetric(4, 2)).hint_text(hint),
+                    )
+                })
+                .inner;
+            response.labelled_by(label_response.id)
+        })
+        .inner;
+    (response, focused_before)
+}
+
 fn show_replace_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction> {
     if !document.replace_dialog {
         return None;
@@ -6345,91 +6381,91 @@ fn show_replace_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<Doc
     let mut close = false;
     let mut action: Option<FindAction> = None;
     let mut switch_to_find = false;
-    let _ = office::dialog_shell(ui, i18n::t("Find and Replace"), &mut open, 560.0, |ui| {
-        ui.spacing_mut().item_spacing.x = theme::spacing::MD;
+    let view = ui.ctx().input(|input| input.viewport_rect());
+    let width = (view.width() * 0.94 - 24.0).clamp(300.0, 548.0);
+    let _ = office::bounded_dialog_shell(ui, i18n::t("Find and Replace"), &mut open, width, |ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
         ui.horizontal(|ui| {
-            if ui.add(egui::Button::new(RichText::new(i18n::t("Find")).size(theme::font::LABEL).color(tokens.text_primary)).frame(false)).clicked() {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            if office::dialog_tab(ui, tokens, i18n::t("Find"), false, true).clicked() {
                 switch_to_find = true;
             }
-            let active = ui.add(egui::Button::new(RichText::new(i18n::t("Replace")).size(theme::font::LABEL).color(tokens.accent_text)).frame(false));
-            let rect = active.rect;
-            ui.painter().line_segment(
-                [egui::pos2(rect.left() + 4.0, rect.bottom() - 1.0), egui::pos2(rect.right() - 4.0, rect.bottom() - 1.0)],
-                egui::Stroke::new(2.0, tokens.accent),
-            );
-            let goto = ui.add_enabled_ui(false, |ui| {
-                Button::new(i18n::t("Go To")).icon(icons::spec(UiIcon::GoToPage)).variant(Variant::GHOST).size(ControlSize::Sm).show(ui)
-            });
+            let _ = office::dialog_tab(ui, tokens, i18n::t("Replace"), true, true);
+            let goto = office::dialog_tab(ui, tokens, i18n::t("Go To"), false, false);
             let _ = office::disabled_tip(
-                goto.response,
+                goto,
                 i18n::t("Go To is unavailable: pinned LibreOfficeKit's GoToPage command had no non-interactive document effect."),
             );
         });
         ui.separator();
-        ui.add_space(theme::spacing::SM);
-        ui.label(RichText::new(i18n::t("Find what")).size(theme::font::LABEL).color(tokens.text_primary));
-        let query = ui.add(egui::TextEdit::singleline(&mut document.find_query).desired_width(f32::INFINITY).hint_text(i18n::t("Find text")));
+        ui.add_space(6.0);
+        let enter = ui.input(|input| {
+            input.events.iter().any(|event| {
+                matches!(event,
+            egui::Event::Key {key:egui::Key::Enter,pressed:true,repeat:false,modifiers,..} if modifiers.is_none())
+            })
+        });
+        let query_label = format!("{}:", i18n::t("Find what"));
+        let (query, query_focused) =
+            replace_field_row(ui, tokens, &query_label, i18n::t("Find text"), "pho-docs-replace-query", &mut document.find_query);
         if document.find_focus_query {
             query.request_focus();
             document.find_focus_query = false;
         }
-        let query_focused = query.has_focus();
-        ui.add_space(theme::spacing::SM);
-        ui.label(RichText::new(i18n::t("Replace with")).size(theme::font::LABEL).color(tokens.text_primary));
-        let replacement =
-            ui.add(egui::TextEdit::singleline(&mut document.find_replacement).desired_width(f32::INFINITY).hint_text(i18n::t("Replace with")));
-        let replacement_focused = replacement.has_focus();
-        if query_focused && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+        ui.add_space(24.0);
+        let replacement_label = format!("{}:", i18n::t("Replace with"));
+        let (_, replacement_focused) =
+            replace_field_row(ui, tokens, &replacement_label, i18n::t("Replace with"), "pho-docs-replace-value", &mut document.find_replacement);
+        // Empty query cannot search; do not trim a legitimate literal space
+        // query or reject an empty replacement (delete the matched text).
+        // Nonempty invalid inputs still use existing backend validation.
+        let can_find = !document.find_query.is_empty();
+        if can_find && query_focused && enter {
             action = Some(FindAction::Next);
-        } else if replacement_focused && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+        } else if can_find && replacement_focused && enter {
             action = Some(FindAction::Replace);
         }
         if let Some(status) = &document.find_status {
             ui.add_space(theme::spacing::XS);
-            ui.label(RichText::new(status).strong().color(tokens.text_primary));
+            ui.label(RichText::new(status).color(tokens.text_secondary));
+        } else {
+            ui.add_space(14.0);
         }
-        ui.add_space(theme::spacing::MD);
+        ui.add_space(8.0);
         ui.horizontal(|ui| {
-            let more = ui.add_enabled_ui(false, |ui| {
-                Button::new(i18n::t("More >>")).icon(icons::spec(UiIcon::More)).variant(Variant::GHOST).size(ControlSize::Sm).show(ui)
-            });
+            let more = office::dialog_action_button(ui, tokens, i18n::t("More >>"), 74.0, false, false);
             let _ = office::disabled_tip(
-                more.response,
+                more,
                 i18n::t("Advanced search options (match case, whole words, wildcards) are not available in this prototype."),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if Button::new(i18n::t("Cancel")).icon(icons::spec(UiIcon::Close)).variant(Variant::GHOST).size(ControlSize::Sm).show(ui).clicked() {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if office::dialog_action_button(ui, tokens, i18n::t("Cancel"), 74.0, true, false).clicked() {
                     close = true;
                 }
-                if Button::new(i18n::t("Find Next")).icon(icons::spec(UiIcon::Find)).variant(Variant::GHOST).size(ControlSize::Sm).show(ui).clicked()
-                {
+                if office::dialog_action_button(ui, tokens, i18n::t("Find Next"), 74.0, can_find, true).clicked() {
                     action = Some(FindAction::Next);
                 }
-                if Button::new(i18n::t("Replace All"))
-                    .icon(icons::spec(UiIcon::Replace))
-                    .variant(Variant::GHOST)
-                    .size(ControlSize::Sm)
-                    .show(ui)
-                    .clicked()
-                {
+                if office::dialog_action_button(ui, tokens, i18n::t("Replace All"), 74.0, can_find, false).clicked() {
                     action = Some(FindAction::ReplaceAll);
                 }
-                if Button::new(i18n::t("Replace")).icon(icons::spec(UiIcon::Replace)).variant(Variant::GHOST).size(ControlSize::Sm).show(ui).clicked()
-                {
+                if office::dialog_action_button(ui, tokens, i18n::t("Replace"), 74.0, can_find, false).clicked() {
                     action = Some(FindAction::Replace);
                 }
             });
         });
     });
-    if switch_to_find {
+    // Cancel and title close win in the same pass, without undoing
+    // replacement actions from earlier passes.
+    if close || !open {
+        document.close_find();
+    } else if switch_to_find {
         document.replace_dialog = false;
         document.find_replace = false;
         document.find_open = true;
         document.find_pane_tab = FindPaneTab::Results;
         document.find_focus_query = true;
         document.find_status = None;
-    } else if close || !open {
-        document.close_find();
     } else if let Some(action) = action {
         apply_find_action(document, action);
         ui.ctx().request_repaint();
@@ -16517,6 +16553,212 @@ mod tests {
             assert!(!doc.paragraph_dialog && doc.format.alignment == Alignment::Center);
             assert_eq!(status_input_trace(&trace), rows, "same-pass Close wins without rolling back previous commands");
         }
+        assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+    }
+
+    fn replace_modal_members(tree: &egui::accesskit::TreeUpdate) -> std::collections::HashSet<egui::accesskit::NodeId> {
+        let roots: Vec<_> =
+            tree.nodes.iter().filter(|(_, n)| n.role() == egui::accesskit::Role::Dialog && n.label() == Some(i18n::t("Find and Replace"))).collect();
+        assert_eq!(roots.len(), 1, "actual Replace modal");
+        let mut stack = vec![roots[0].0];
+        let mut seen = std::collections::HashSet::new();
+        while let Some(id) = stack.pop() {
+            if seen.insert(id)
+                && let Some((_, n)) = tree.nodes.iter().find(|(nid, _)| *nid == id)
+            {
+                stack.extend(n.children().iter().copied());
+            }
+        }
+        seen
+    }
+
+    fn replace_modal_button(tree: &egui::accesskit::TreeUpdate, label: &'static str, tab: bool) -> (egui::accesskit::NodeId, egui::Rect, bool, bool) {
+        let members = replace_modal_members(tree);
+        let mut found = tree.nodes.iter().filter_map(|(id, n)| {
+            let b = n.bounds()?;
+            let r = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+            (members.contains(id) && n.role() == egui::accesskit::Role::Button && n.label() == Some(i18n::t(label)) && (n.toggled().is_some() == tab))
+                .then_some((*id, r, n.is_disabled(), n.toggled() == Some(egui::accesskit::Toggled::True)))
+        });
+        let result = found.next().unwrap_or_else(|| panic!("actual Replace button {label} tab={tab}"));
+        assert!(found.next().is_none(), "duplicate Replace button {label}");
+        result
+    }
+
+    fn replace_modal_field(tree: &egui::accesskit::TreeUpdate, label: &'static str) -> (egui::accesskit::NodeId, egui::Rect) {
+        let members = replace_modal_members(tree);
+        let wanted = format!("{}:", i18n::t(label));
+        let mut found = tree.nodes.iter().filter_map(|(id, n)| {
+            let b = n.bounds()?;
+            (members.contains(id)
+                && n.role() == egui::accesskit::Role::TextInput
+                && n.labelled_by().iter().any(|label_id| {
+                    tree.nodes.iter().any(|(nid, label)| nid == label_id && label.label().or(label.value()) == Some(wanted.as_str()))
+                }))
+            .then_some((*id, egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))))
+        });
+        let result = found.next().unwrap_or_else(|| panic!("actual labelled field {wanted}"));
+        assert!(found.next().is_none(), "duplicate field");
+        result
+    }
+
+    #[test]
+    fn replace_actual_two_fields_footer_roles_and_disabled_matrix() {
+        let dir = TestDir::new("replace-geometry");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("replace.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for theme_name in ["white", "black"] {
+                for scale in [1., 1.25] {
+                    let ctx = dux1a_context();
+                    theme::apply_preference(&ctx, Some(theme_name), true);
+                    ctx.set_pixels_per_point(scale);
+                    doc.close_find();
+                    doc.open_find(true);
+                    let mut time = 0.;
+                    for (width, height) in [(1920., 1032.), (1366., 768.), (1100., 800.), (900., 600.), (640., 480.)] {
+                        for query in ["", " "] {
+                            doc.find_query = query.to_owned();
+                            doc.find_replacement.clear();
+                            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                            let out = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![]);
+                            let tree = out.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("tree"));
+                            let (_, q) = replace_modal_field(tree, "Find what");
+                            let (_, r) = replace_modal_field(tree, "Replace with");
+                            assert!(
+                                (q.left() - r.left()).abs() < 1. && (q.width() - r.width()).abs() < 1. && q.width() > 300.,
+                                "fields {lang}/{theme_name}/{scale}/{width}: {q:?} {r:?}"
+                            );
+                            assert!(
+                                (q.height() - 24.).abs() < 1.
+                                    && (r.height() - 24.).abs() < 1.
+                                    && q.top() > 0.
+                                    && q.right() < width
+                                    && r.top() > q.bottom()
+                            );
+                            let (_, _, go_disabled, _) = replace_modal_button(tree, "Go To", true);
+                            assert!(go_disabled && replace_modal_button(tree, "Replace", true).3);
+                            let mut prev: Option<egui::Rect> = None;
+                            for label in ["More >>", "Replace", "Replace All", "Find Next", "Cancel"] {
+                                let (_, rect, disabled, _) = replace_modal_button(tree, label, false);
+                                assert_eq!(
+                                    disabled,
+                                    label == "More >>" || (query.is_empty() && matches!(label, "Replace" | "Replace All" | "Find Next"))
+                                );
+                                assert!(
+                                    (rect.height() - 24.).abs() < 1.
+                                        && rect.width() >= 74.
+                                        && rect.left() > 0.
+                                        && rect.right() < width
+                                        && rect.bottom() < height
+                                        && rect.top() > r.bottom()
+                                );
+                                if let Some(p) = prev {
+                                    assert!(p.right() < rect.left() && (p.top() - rect.top()).abs() < 1., "footer overlap {label}");
+                                }
+                                prev = Some(rect);
+                                fn border(shape: &egui::Shape, clip: egui::Rect, rect: egui::Rect) -> bool {
+                                    match shape {
+                                        egui::Shape::Rect(r) => {
+                                            (r.rect.center() - rect.center()).length() < 1.5
+                                                && (r.rect.size() - rect.shrink(0.5).size()).length() < 1.5
+                                                && r.stroke.width > 0.
+                                                && clip.expand(1.).contains_rect(r.rect)
+                                        }
+                                        egui::Shape::Vec(children) => children.iter().any(|s| border(s, clip, rect)),
+                                        _ => false,
+                                    }
+                                }
+                                assert!(
+                                    out.shapes.iter().any(|clip| border(&clip.shape, clip.clip_rect, rect)),
+                                    "actual full painted {label} at {width}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let _ = i18n::set_language("en");
+        doc.close_find();
+        assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
+    }
+
+    #[test]
+    fn replace_actual_query_and_replace_keyboard_at_cancel_routes() {
+        let dir = TestDir::new("replace-actions");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("replace.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        doc.open_find(true);
+        let before = status_input_trace(&trace).len();
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let q = replace_modal_field(&tree, "Find what").0;
+        assert_eq!(tree.focus, q, "actual query initial keyboard focus");
+        assert!(replace_modal_button(&tree, "Find Next", false).2);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
+        assert_eq!(status_input_trace(&trace).len(), before);
+        assert!(doc.dialog.is_none() && doc.replace_dialog);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let query = replace_modal_field(&tree, "Find what").1.center();
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![egui::Event::PointerMoved(query), status_input_button(query, true)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_button(query, false)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![egui::Event::Text("Hello".to_owned())]);
+        assert_eq!(doc.find_query, "Hello");
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
+        assert_eq!(doc.find_status.as_deref(), Some("Match found"));
+        assert!(!doc.is_dirty());
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let replacement = replace_modal_field(&tree, "Replace with").1.center();
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![egui::Event::PointerMoved(replacement), status_input_button(replacement, true)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_button(replacement, false)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![egui::Event::Text("Hi".to_owned())]);
+        assert_eq!(doc.find_replacement, "Hi");
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
+        assert_eq!(doc.find_status.as_deref(), Some("Replaced 1 match"));
+        assert!(doc.is_dirty());
+        // Empty replacement is a real supported delete-match action.
+        doc.find_replacement.clear();
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let (all, _, disabled, _) = replace_modal_button(&tree, "Replace All", false);
+        assert!(!disabled);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(all, egui::accesskit::Action::Click)]);
+        assert_eq!(doc.find_status.as_deref(), Some("Replaced all matches"));
+        let rows = status_input_trace(&trace);
+        let actual = &rows[before..];
+        assert_eq!(actual.len(), 3, "Find/Replace/Replace All once each, no raw input: {actual:?}");
+        assert!(actual.iter().all(|row| row.contains(".uno:ExecuteSearch")));
+        for reverse in [false, true] {
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+            let all = replace_modal_button(&tree, "Replace All", false).0;
+            let cancel = replace_modal_button(&tree, "Cancel", false).0;
+            let mut events = vec![dux1a_at(all, egui::accesskit::Action::Click), dux1a_at(cancel, egui::accesskit::Action::Click)];
+            if reverse {
+                events.reverse();
+            }
+            let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, events);
+            assert!(!doc.replace_dialog && doc.is_dirty());
+            assert_eq!(status_input_trace(&trace), rows, "Cancel wins competing replacement");
+            doc.open_find(true);
+        }
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1100., &mut time);
+        let find = replace_modal_button(&tree, "Find", true).0;
+        let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![dux1a_at(find, egui::accesskit::Action::Click)]);
+        assert!(!doc.replace_dialog && doc.find_open && doc.find_query == "Hello");
+        assert_eq!(status_input_trace(&trace), rows, "actual Find tab opens existing Navigation without a raw event");
         assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
     }
 

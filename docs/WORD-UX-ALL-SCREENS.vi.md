@@ -71,3 +71,4 @@ A = UI trên chức năng có thật; B = backend/contract trước UI; R = cầ
 - Options: [responsive modal and measured button roles](OPTIONS-RESPONSIVE-AUDIT.md), PR #69.
 - Font: [compact modal, list and button role polish](FONT-DIALOG-AUDIT.md), milestone tiếp #69. Giữ immediate apply/Close, không giả OK/Cancel; Paragraph/Replace độc lập tiếp theo.
 - Paragraph: [compact dialog and common button roles](PARAGRAPH-DIALOG-AUDIT.md). Không có ảnh Word Paragraph riêng; chỉ đối chiếu shared legacy role và PHO before/after. Close và nội dung compact đã sửa; Find/Replace là lát A1 tiếp.
+- Find and Replace: [native-reference geometry and keyboard behavior](REPLACE-DIALOG-AUDIT.md). Sửa Cancel clipped + actual Enter không gửi tìm/thay thế vì TextEdit mất focus; giữ empty query disabled và local validator. Dark reference cần user bổ sung. Dependency-security patch tách riêng trước milestone mới.
