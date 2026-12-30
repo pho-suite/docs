@@ -2041,11 +2041,31 @@ fn font_controls_actual_whole_picker_targets_geometry_semantics_and_compact_choi
                             assert_eq!(option_node.is_selected(),Some(current==value));
                             let b=option_node.bounds().unwrap_or_else(||panic!("actual row bounds"));
                             let rect=egui::Rect::from_min_max(egui::pos2(b.x0 as f32,b.y0 as f32),egui::pos2(b.x1 as f32,b.y1 as f32));
-                            assert!(popup.contains_rect(rect)&&rect.height()>=25.&&rect.width()>=130.);
+                            assert!(popup.contains_rect(rect));
+                            if matches!(picker,FontProbePicker::Family) { assert!(rect.height()>=28.-0.05&&rect.width()>=268.-0.05); }
+                            else if value=="None" { assert!(rect.height()>=28.-0.05&&rect.width()>=148.-0.05); }
+                            else { assert!((rect.size()-egui::Vec2::splat(28.)).length()<=0.05); }
                             rows.push((value,option,pos,rect));
                         }
                         assert_eq!(rows.len(),5);
-                        assert!(rows.windows(2).all(|pair|pair[0].3.bottom()<=pair[1].3.top()+0.05));
+                        if matches!(picker,FontProbePicker::Family) {
+                            assert!(rows.windows(2).all(|pair|pair[0].3.bottom()<=pair[1].3.top()+0.05));
+                        } else {
+                            let cells:Vec<_>=rows.iter().filter(|row|row.0!="None").collect();
+                            assert!(cells.windows(2).all(|pair|pair[0].3.right()<=pair[1].3.left()+0.05 && (pair[0].3.top()-pair[1].3.top()).abs()<0.05));
+                            if let Some(clear)=rows.iter().find(|row|row.0=="None") {
+                                assert!(cells.iter().all(|cell|cell.3.bottom()<=clear.3.top()));
+                            }
+                            // Wait for the real popup area fade to complete;
+                            // exact palette RGB must be tested at full opacity.
+                            for _ in 0..6 { let _=dux1b_frame(&ctx,doc,&menu,width,&mut time,vec![]); }
+                            let output=dux1b_frame(&ctx,doc,&menu,width,&mut time,vec![]);
+                            let palette=if matches!(picker,FontProbePicker::Color) {&TEXT_COLORS[..]} else {&HIGHLIGHTS[..]};
+                            for cell in cells {
+                                let (_,value)=palette.iter().find(|(label,_)|*label==cell.0).unwrap_or_else(||panic!("actual color"));
+                                assert!(output.shapes.iter().any(|cs|matches!(&cs.shape,egui::Shape::Rect(r) if (r.rect.size()-egui::Vec2::splat(24.)).length()<0.1 && r.fill==theme::palette_color(*value) && cell.3.contains_rect(r.rect))), "{lang}/{theme_name}/{scale}/{width}: {} {:?}; matching ink {:?}", cell.0, cell.3, output.shapes.iter().filter_map(|cs|if let egui::Shape::Rect(r)=&cs.shape { (r.fill==theme::palette_color(*value)).then_some(r.rect) } else {None}).collect::<Vec<_>>());
+                            }
+                        }
                         if lang=="en" && theme_name=="white" && scale==1.0 {
                             let (value,_,pos,_)=rows.iter().copied().find(|row|row.0!=current).unwrap_or_else(||panic!("different actual choice"));
                             status_input_click(&ctx,doc,&menu,width,&mut time,pos);

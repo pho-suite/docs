@@ -8968,8 +8968,8 @@ fn render_font_picker(document: &DocumentWindow, ui: &mut Ui, id: CommandId, act
                 paint_ribbon_picker_glyph(ui, args.rect, icon, glyph_color);
                 let swatch = if current_value < 0 { tokens.sunken } else { theme::palette_color(current_value) };
                 ui.painter_at(args.rect).rect_filled(
-                    egui::Rect::from_min_size(egui::pos2(args.rect.left() + 2.0, args.rect.bottom() - 3.5), egui::vec2(args.rect.width() - 4.0, 2.5)),
-                    1.0,
+                    egui::Rect::from_min_size(egui::pos2(args.rect.left() + 1.0, args.rect.bottom() - 3.5), egui::vec2(args.rect.width() - 2.0, 3.0)),
+                    0.0,
                     swatch,
                 );
             }))
@@ -8978,34 +8978,13 @@ fn render_font_picker(document: &DocumentWindow, ui: &mut Ui, id: CommandId, act
         };
         let combo = combo.show_ui(ui, |ui| {
             popup_scope = Some(ui.unique_id());
-            let menu_width = if icon_only { 130.0 } else { 174.0 };
+            let menu_width = if icon_only { 148.0 } else { 268.0 };
             ui.set_min_width(menu_width);
             ui.spacing_mut().item_spacing.y = 0.0;
             ui.style_mut().visuals.selection.bg_fill = tokens.hover;
-            let mut draw_row = |ui: &mut Ui, label: &'static str, value: Option<i64>| {
+            let mut register = |ui: &Ui, option: egui::Response, label: &'static str, value: Option<i64>| {
                 let checked = current == label;
-                let check = egui::Atom::paint(egui::Vec2::splat(16.0), move |ui, args| {
-                    if checked {
-                        paint_ribbon_picker_glyph(ui, args.rect, UiIcon::Check, tokens.accent_text);
-                    }
-                });
                 let display = if icon_only { i18n::t(label) } else { label };
-                let text = RichText::new(display).size(theme::font::LABEL);
-                let option = if let Some(value) = value {
-                    let swatch = egui::Atom::paint(egui::Vec2::splat(16.0), move |ui, args| {
-                        let rect = args.rect.shrink(1.0);
-                        let painter = ui.painter_at(rect);
-                        if value >= 0 {
-                            painter.rect_filled(rect, 1.0, theme::palette_color(value));
-                        } else {
-                            painter.line_segment([rect.left_bottom(), rect.right_top()], egui::Stroke::new(1.0, tokens.text_secondary));
-                        }
-                        painter.rect_stroke(rect, 1.0, egui::Stroke::new(1.0, tokens.divider), egui::StrokeKind::Inside);
-                    });
-                    ui.add_sized([menu_width, 26.0], egui::Button::selectable(checked, (check, swatch, text, egui::Atom::grow())))
-                } else {
-                    ui.add_sized([menu_width, 26.0], egui::Button::selectable(checked, (check, text, egui::Atom::grow())))
-                };
                 option.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, option.enabled(), checked, display));
                 ui.ctx().accesskit_node_builder(option.id, |node| node.set_selected(checked));
                 popup_leaves.push(option.id);
@@ -9019,22 +8998,64 @@ fn render_font_picker(document: &DocumentWindow, ui: &mut Ui, id: CommandId, act
                     *action = Some(selected);
                     choice = Some(selected);
                 }
+                let _ = option.on_hover_text(display);
             };
-            match kind {
-                FontPickerKind::Family => {
-                    for font in FONT_FAMILIES {
-                        draw_row(ui, font, None);
-                    }
+            if kind == FontPickerKind::Family {
+                for font in FONT_FAMILIES {
+                    let option = ui.add_sized(
+                        [menu_width, 28.0],
+                        egui::Button::selectable(
+                            current == font,
+                            (RichText::new(font).size(theme::font::LABEL).color(tokens.text_primary), egui::Atom::grow()),
+                        ),
+                    );
+                    register(ui, option, font, None);
                 }
-                FontPickerKind::Color => {
-                    for (label, value) in TEXT_COLORS {
-                        draw_row(ui, label, Some(value));
+            } else {
+                ui.label(RichText::new(field).strong().size(theme::font::CAPTION).color(tokens.text_primary));
+                ui.add_space(4.0);
+                let values = if kind == FontPickerKind::Color { &TEXT_COLORS[..] } else { &HIGHLIGHTS[..] };
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for &(label, value) in values.iter().filter(|(_, value)| *value >= 0) {
+                        let (rect, option) = ui.allocate_exact_size(egui::Vec2::splat(28.0), egui::Sense::click());
+                        let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+                        if option.is_pointer_button_down_on() {
+                            painter.rect_filled(rect, 1.0, tokens.pressed);
+                        } else if option.hovered() || current == label {
+                            painter.rect_filled(rect, 1.0, tokens.hover);
+                        }
+                        // Actual supported RGB well, not a fabricated theme
+                        // palette or a colour inferred from the icon.
+                        let swatch = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(24.0));
+                        painter.rect(swatch, 0.0, theme::palette_color(value), egui::Stroke::new(1.0, tokens.options_edge), egui::StrokeKind::Inside);
+                        if current == label || option.has_focus() || option.hovered() {
+                            painter.rect_stroke(
+                                rect.shrink(0.5),
+                                1.0,
+                                egui::Stroke::new(
+                                    if option.has_focus() { 2.0 } else { 1.0 },
+                                    if option.has_focus() { tokens.focus_ring } else { tokens.text_primary },
+                                ),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+                        register(ui, option, label, Some(value));
                     }
-                }
-                FontPickerKind::Highlight => {
-                    for (label, value) in HIGHLIGHTS {
-                        draw_row(ui, label, Some(value));
-                    }
+                });
+                if kind == FontPickerKind::Highlight {
+                    ui.add_space(4.0);
+                    ui.separator();
+                    let no_color = ui.add_sized(
+                        [menu_width, 28.0],
+                        egui::Button::selectable(
+                            current == "None",
+                            (RichText::new(i18n::t("No Color")).size(theme::font::LABEL).color(tokens.text_primary), egui::Atom::grow()),
+                        ),
+                    );
+                    // Preserve the current semantic name and exact -1 clear
+                    // action, even though the visual wording follows Word.
+                    register(ui, no_color, "None", Some(-1));
                 }
             }
         });
