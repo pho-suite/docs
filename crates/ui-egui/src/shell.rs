@@ -9682,7 +9682,8 @@ fn render_page_setup(document: &DocumentWindow, ui: &mut Ui, action: &mut Option
 // grid is only a second UI entry to the existing validated insert_table path.
 const TABLE_GRID_COLUMNS: u32 = 10;
 const TABLE_GRID_ROWS: u32 = 8;
-const TABLE_GRID_CELL: f32 = 22.0;
+const TABLE_GRID_CELL: f32 = 27.0;
+const TABLE_GRID_VISIBLE_CELL: f32 = 24.0;
 
 #[derive(Clone, Copy)]
 struct InsertTableMenuState {
@@ -9707,14 +9708,14 @@ fn table_dimension_label(columns: u32, rows: u32) -> String {
 }
 
 fn table_preview_label(columns: u32, rows: u32) -> String {
-    i18n::tf("{columns} × {rows} Table", &[("columns", &columns.to_string()), ("rows", &rows.to_string())])
+    i18n::tf("{columns}x{rows} Table", &[("columns", &columns.to_string()), ("rows", &rows.to_string())])
 }
 
 fn render_table_grid(ui: &mut Ui, keyboard_open: bool, action: &mut Option<ToolbarAction>) {
     let tokens = theme::tokens(ui);
     let width = TABLE_GRID_COLUMNS as f32 * TABLE_GRID_CELL;
     let height = TABLE_GRID_ROWS as f32 * TABLE_GRID_CELL;
-    let (heading_rect, heading_response) = ui.allocate_exact_size(egui::vec2(width, 22.0), egui::Sense::hover());
+    let (heading_rect, heading_response) = ui.allocate_exact_size(egui::vec2(width, 26.0), egui::Sense::hover());
     let (grid, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
     let cell_id = |columns, rows| ui.make_persistent_id(("table-grid-cell", columns, rows));
     let focused = (1..=TABLE_GRID_ROWS)
@@ -9774,11 +9775,15 @@ fn render_table_grid(ui: &mut Ui, keyboard_open: bool, action: &mut Option<Toolb
     });
     let preview = if keyboard_preview { keyboard_target.or(focused).or(hover) } else { hover.or(focused) };
     let heading = preview.map_or_else(|| i18n::t("Insert Table").to_owned(), |(columns, rows)| table_preview_label(columns, rows));
-    ui.painter().text(
-        heading_rect.left_center(),
-        egui::Align2::LEFT_CENTER,
-        &heading,
-        egui::FontId::proportional(theme::font::LABEL),
+    let heading_galley = egui::WidgetText::from(RichText::new(&heading).strong().size(theme::font::LABEL).color(tokens.text_primary)).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Extend),
+        width,
+        egui::FontSelection::Default,
+    );
+    ui.painter().galley(
+        egui::pos2(heading_rect.left() + 10.0, heading_rect.center().y - heading_galley.size().y * 0.5),
+        heading_galley,
         tokens.text_primary,
     );
     heading_response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &heading));
@@ -9793,23 +9798,45 @@ fn render_table_grid(ui: &mut Ui, keyboard_open: bool, action: &mut Option<Toolb
                 response.request_focus();
             }
             let selected = preview.is_some_and(|(c, r)| columns <= c && rows <= r);
-            let fill = if selected { tokens.selected } else { tokens.raised };
-            let line = if response.has_focus() || selected { tokens.focus_ring } else { tokens.table_grid_border };
-            ui.painter().rect(
-                rect.shrink(1.5),
-                1.0,
-                fill,
-                egui::Stroke::new(if response.has_focus() { 1.5 } else { 1.0 }, line),
-                egui::StrokeKind::Inside,
-            );
+            let cell = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(TABLE_GRID_VISIBLE_CELL));
+            let line = if selected { tokens.table_grid_preview } else { tokens.table_grid_border };
+            ui.painter().rect(cell, 0.0, tokens.raised, egui::Stroke::new(1.0, line), egui::StrokeKind::Inside);
+            // The orange rectangle describes dimensions; the independent inner
+            // focus outline identifies the one keyboard/AT-owned cell.
+            if response.has_focus() {
+                ui.painter().rect_stroke(cell.shrink(2.0), 0.0, egui::Stroke::new(1.0, tokens.focus_ring), egui::StrokeKind::Inside);
+            }
             if response.clicked() && action.is_none() {
                 *action = Some(ToolbarAction::InsertTableSize { columns, rows });
                 ui.close();
             }
         }
     }
-    ui.separator();
-    let dialog = ui.button(i18n::t("Insert Table…"));
+    ui.add_space(8.0);
+    let (divider, _) = ui.allocate_exact_size(egui::vec2(width, 1.0), egui::Sense::hover());
+    ui.painter().hline(divider.x_range(), divider.center().y, egui::Stroke::new(1.0, tokens.border));
+    let label = i18n::t("Insert Table…");
+    let (rect, dialog) = ui.allocate_exact_size(egui::vec2(width, 28.0), egui::Sense::click());
+    dialog.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    if dialog.is_pointer_button_down_on() || dialog.hovered() {
+        ui.painter().rect_filled(rect, 0.0, if dialog.is_pointer_button_down_on() { tokens.pressed } else { tokens.hover });
+    }
+    paint_ribbon_picker_glyph(
+        ui,
+        egui::Rect::from_center_size(egui::pos2(rect.left() + 17.0, rect.center().y), egui::Vec2::splat(16.0)),
+        UiIcon::Table,
+        tokens.text_primary,
+    );
+    ui.painter().text(
+        egui::pos2(rect.left() + 34.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(theme::font::LABEL),
+        tokens.text_primary,
+    );
+    if dialog.has_focus() {
+        ui.painter().rect_stroke(rect.shrink(0.5), 1.0, egui::Stroke::new(1.0, tokens.focus_ring), egui::StrokeKind::Inside);
+    }
     if tab_to_dialog {
         dialog.request_focus();
     }
@@ -9863,9 +9890,24 @@ fn render_insert_table_menu(document: &DocumentWindow, ui: &mut Ui, action: &mut
     } else {
         let keyboard_open = activated && !was_open && !response.clicked_by(egui::PointerButton::Primary);
         let command = if capture { Some(egui::SetOpenCommand::Bool(true)) } else { activated.then_some(egui::SetOpenCommand::Toggle) };
-        egui::Popup::menu(&response).open_memory(command).width(TABLE_GRID_COLUMNS as f32 * TABLE_GRID_CELL).show(|ui| {
-            ui.push_id(("table-grid", epoch), |ui| render_table_grid(ui, keyboard_open, action));
-        });
+        let width = TABLE_GRID_COLUMNS as f32 * TABLE_GRID_CELL;
+        let tokens = theme::tokens(ui);
+        egui::Popup::menu(&response)
+            .open_memory(command)
+            .width(width)
+            .frame(
+                egui::Frame::new()
+                    .fill(tokens.raised)
+                    .stroke(egui::Stroke::new(1.0, tokens.border))
+                    .corner_radius(3.0)
+                    .inner_margin(egui::Margin::same(3)),
+            )
+            .show(|ui| {
+                ui.set_min_width(width);
+                ui.set_max_width(width);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.push_id(("table-grid", epoch), |ui| render_table_grid(ui, keyboard_open, action));
+            });
     }
     if action.is_some() {
         egui::Popup::close_id(ui.ctx(), response.id.with("popup"));
@@ -18273,7 +18315,7 @@ mod tests {
             let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
             assert_eq!(args(), expected);
             // Outside a grid click is consumed and can't edit the canvas.
-            let pos = egui::pos2(width / 2., 370.);
+            let pos = egui::pos2(width - 30., 370.);
             let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(pos), click(pos, true)]);
             let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![click(pos, false)]);
             let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
@@ -18321,6 +18363,108 @@ mod tests {
         assert_eq!(dux1b_trace_counts(&trace), before, "table interactions leaked raw canvas input");
         assert!(doc.is_dirty(), "actual quick table insertion edits the session");
         assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+    }
+
+    #[test]
+    fn insert_table_grid_actual_word_preview_paint_and_compact_matrix() {
+        let dir = TestDir::new("table-grid-paint");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("insert.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        doc.active_tab = RibbonTab::Insert;
+        let before = fs::read_to_string(&trace).unwrap_or_default();
+        let raw_before = dux1b_trace_counts(&trace);
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for (theme_name, choice) in [("white", theme::ThemeChoice::White), ("black", theme::ThemeChoice::Black)] {
+                let palette = theme::Tokens::from_theme(choice, true, theme_name == "black");
+                for dpi in [1., 1.25] {
+                    let ctx = dux1a_context();
+                    theme::apply_preference(&ctx, Some(theme_name), true);
+                    let mut time = 0.;
+                    for (width, height) in [(640., 480.), (1100., 800.), (1920., 1032.)] {
+                        let dims = egui::vec2(width, height);
+                        let settle = |doc: &mut DocumentWindow, time: &mut f64| {
+                            for _ in 0..2 {
+                                let _ = status_geometry_frame(&ctx, doc, &menu, dims, dpi, time, vec![]);
+                            }
+                            status_geometry_frame(&ctx, doc, &menu, dims, dpi, time, vec![])
+                        };
+                        let tree = dux1a_tree(settle(doc, &mut time));
+                        let (launch, _) = dux1b_named_node(&tree, i18n::t("Table")).unwrap_or_else(|| panic!("Table"));
+                        let _ = status_geometry_frame(&ctx, doc, &menu, dims, dpi, &mut time, vec![dux1a_at(launch, egui::accesskit::Action::Click)]);
+                        let tree = dux1a_tree(settle(doc, &mut time));
+                        let cells: Vec<_> = (1..=TABLE_GRID_ROWS)
+                            .flat_map(|r| (1..=TABLE_GRID_COLUMNS).map(move |c| (c, r)))
+                            .map(|(c, r)| {
+                                let label = table_dimension_label(c, r);
+                                let (_, node) = tree
+                                    .nodes
+                                    .iter()
+                                    .find(|(_, node)| node.label() == Some(&label) && node.supports_action(egui::accesskit::Action::Click))
+                                    .unwrap_or_else(|| panic!("actual cell {c}x{r}"));
+                                let b = node.bounds().unwrap_or_else(|| panic!("cell bounds"));
+                                let rect = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+                                assert_eq!(rect.size(), egui::Vec2::splat(TABLE_GRID_CELL));
+                                assert!(rect.left() >= 0. && rect.top() >= 0. && rect.right() <= width && rect.bottom() <= height);
+                                (c, r, rect)
+                            })
+                            .collect();
+                        let (_, advanced) = dux1b_named_node(&tree, i18n::t("Insert Table…")).unwrap_or_else(|| panic!("advanced"));
+                        assert_eq!(advanced.size(), egui::vec2(270., 28.));
+                        assert!(advanced.bottom() <= height);
+                        let hover = cells.iter().find(|(c, r, _)| *c == 4 && *r == 4).unwrap_or_else(|| panic!("4x4")).2.center();
+                        let _ = status_geometry_frame(&ctx, doc, &menu, dims, dpi, &mut time, vec![egui::Event::PointerMoved(hover)]);
+                        let output = settle(doc, &mut time);
+                        for (c, r, hit) in cells {
+                            let edge = if c <= 4 && r <= 4 { palette.table_grid_preview } else { palette.table_grid_border };
+                            assert!(
+                                output.shapes.iter().any(|shape| matches!(&shape.shape,egui::Shape::Rect(rect)
+                                if (rect.rect.center()-hit.center()).length() < 0.1
+                                && rect.rect.size()==egui::Vec2::splat(TABLE_GRID_VISIBLE_CELL)
+                                && rect.stroke==egui::Stroke::new(1.,edge)
+                                && rect.fill==palette.raised && rect.corner_radius==egui::CornerRadius::ZERO)),
+                                "actual painted cell {c}x{r}/{lang}/{theme_name}/{dpi}/{width}"
+                            );
+                        }
+                        let tree = dux1a_tree(output);
+                        assert!(tree.nodes.iter().any(|(_, node)| node.value() == Some(&table_preview_label(4, 4))));
+                        let _ = status_geometry_frame(
+                            &ctx,
+                            doc,
+                            &menu,
+                            dims,
+                            dpi,
+                            &mut time,
+                            vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)],
+                        );
+                        let _ = status_geometry_frame(
+                            &ctx,
+                            doc,
+                            &menu,
+                            dims,
+                            dpi,
+                            &mut time,
+                            vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)],
+                        );
+                        let _ = settle(doc, &mut time);
+                        assert!(!insert_table_popup_open(doc, &ctx));
+                    }
+                }
+            }
+        }
+        let after = fs::read_to_string(&trace).unwrap_or_default();
+        assert_eq!(
+            before.lines().filter(|line| line.starts_with("table-args|")).count(),
+            after.lines().filter(|line| line.starts_with("table-args|")).count()
+        );
+        assert_eq!(dux1b_trace_counts(&trace), raw_before, "hover and Escape must not leak raw canvas input");
+        assert!(!doc.is_dirty(), "dimension hover must never edit the document");
+        assert_eq!(fs::read(source).unwrap_or_default(), source_bytes());
+        assert!(i18n::set_language("en"));
     }
 
     fn zoom_modal_node(tree: &egui::accesskit::TreeUpdate, role: egui::accesskit::Role, label: &str) -> (egui::accesskit::NodeId, egui::Rect, bool) {
