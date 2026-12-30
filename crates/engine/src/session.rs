@@ -495,7 +495,8 @@ impl Session {
             | BridgeRequest::Mouse { .. }
             | BridgeRequest::ExtTextInput { .. }
             | BridgeRequest::Command { .. }
-            | BridgeRequest::State => self.bridge_request(request),
+            | BridgeRequest::State
+            | BridgeRequest::PageGeometry => self.bridge_request(request),
             _ => Err(EngineError::InvalidReply("request is not relayable through forward".into())),
         }
     }

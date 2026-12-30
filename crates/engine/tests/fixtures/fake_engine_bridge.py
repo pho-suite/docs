@@ -10,6 +10,8 @@ truncated_state = False
 selected_text = "fake"
 control_codes = False
 fail_insert_graphic = False
+document_size = [12808, 16408]
+geometry_pages = None
 args = sys.argv[1:]
 i = 0
 while i < len(args):
@@ -77,6 +79,11 @@ while True:
         else:
             shutil.copyfile(source, session_dir / name)
         send({"type": "saved", "name": name, "format": fmt, "bytes": (session_dir / name).stat().st_size})
+    elif mtype == "page_geometry":
+        width, height = document_size
+        pages = [{"x": 0, "y": 0, "width": width, "height": height}] if geometry_pages is None else geometry_pages
+        geometry = {"width_twips": width, "height_twips": height, "pages": pages} if pages else None
+        send({"type": "page_geometry", "geometry": geometry})
     elif mtype == "paint_tile":
         width = int(message.get("width", 0))
         height = int(message.get("height", 0))
@@ -116,7 +123,16 @@ while True:
         if command == ".uno:ControlCodes":
             control_codes = not control_codes
             send({"type": "callback", "kind": "LOK_CALLBACK_STATE_CHANGED", "payload": f".uno:ControlCodes={'true' if control_codes else 'false'}"}, kind=2)
+        if command in (".uno:TestMixedGeometry", ".uno:TestMixedGeometrySameExtent", ".uno:TestMixedGeometryMissing"):
+            document_size = [17406, 36854]
+            width = 16838 if command == ".uno:TestMixedGeometry" else 8391
+            geometry_pages = [{"x": 284, "y": 284, "width": width, "height": 11906}, {"x": 284, "y": 12474, "width": 16838, "height": 11906}, {"x": 284, "y": 24664, "width": 16838, "height": 11906}]
+            if command == ".uno:TestMixedGeometryMissing":
+                geometry_pages = []
+            send({"type": "callback", "kind": "LOK_CALLBACK_INVALIDATE_TILES", "payload": "0, 0, 17406, 36854"}, kind=2)
+            send({"type": "callback", "kind": "LOK_CALLBACK_DOCUMENT_SIZE_CHANGED", "payload": "17406, 36854"}, kind=2)
         if command == ".uno:TestDocumentSize":
+            document_size = [16408, 12808]
             send({"type": "callback", "kind": "LOK_CALLBACK_DOCUMENT_SIZE_CHANGED", "payload": "16408, 12808"}, kind=2)
         if command == ".uno:TestRulerUpdate":
             send({"type": "callback", "kind": "LOK_CALLBACK_RULER_UPDATE", "payload": "{ \"margin1\": 1440, \"margin2\": 1440, \"pageWidth\": 12240, \"unit\": \"inch\" }"}, kind=2)

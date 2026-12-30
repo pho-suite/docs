@@ -266,6 +266,7 @@
 	Open a document to see local Inspect Document information.	Mở một tài liệu để xem thông tin Kiểm tra tài liệu cục bộ.
 	PHO Docs prototype: clean-room Office-style shell over LibreOfficeKit, local-first with no network access.	Bản thử nghiệm PHO Docs: giao diện kiểu Office thiết kế sạch trên LibreOfficeKit, ưu tiên cục bộ và không truy cập mạng.
 	Page Width	Rộng trang
+	Page geometry is unavailable; use manual zoom.	Chưa có dữ liệu kích thước trang; hãy thu phóng thủ công.
 	Manage Document	Quản lý tài liệu
 	Canvas size	Cỡ vùng vẽ
 	Document core	Lõi tài liệu

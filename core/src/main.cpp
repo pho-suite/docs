@@ -35,6 +35,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -56,6 +57,9 @@ constexpr std::size_t kMaxFileNameBytes = 128;
 constexpr std::size_t kMaxEvents = 64;
 constexpr std::size_t kMaxEventPayload = 4096;
 constexpr std::size_t kMaxSelectionBytes = std::size_t{256} * 1024;
+constexpr std::size_t kMaxPages = 1024;
+constexpr std::size_t kMaxPageGeometryBytes = kMaxPages * 64;
+constexpr long kMaxGeometryTwips = 1000000;
 
 // The framed protocol uses logical indices; LibreOfficeKit expects button flags
 // (postMouseEvent: 1 left, 2 middle, 4 right). Never forward an index verbatim.
@@ -64,6 +68,82 @@ static_assert(lok_mouse_button(0) == 1);
 static_assert(lok_mouse_button(1) == 2);
 static_assert(lok_mouse_button(2) == 4);
 static_assert(lok_mouse_button(-1) == 0 && lok_mouse_button(3) == 0);
+
+// Writer's LOK page rectangle list uses semicolon-separated x,y,w,h in
+// document twips. Reject unsupported (e.g. overlapping/spread) snapshots, never
+// truncate to a partial page list or forward the raw library string.
+std::string page_geometry_json(LibreOfficeKit *office, LibreOfficeKitDocument *doc) {
+    std::string unavailable = "{\"type\":\"page_geometry\",\"geometry\":null}";
+    if (doc->pClass->getPartPageRectangles == nullptr || doc->pClass->getDocumentSize == nullptr || doc->pClass->getParts == nullptr ||
+        office->pClass->freeError == nullptr)
+        return unavailable;
+    long width = 0;
+    long height = 0;
+    doc->pClass->getDocumentSize(doc, &width, &height);
+    if (width <= 0 || height <= 0 || width > kMaxGeometryTwips || height > kMaxGeometryTwips)
+        return unavailable;
+    const int count = doc->pClass->getParts(doc);
+    if (count <= 0 || static_cast<std::size_t>(count) > kMaxPages)
+        return unavailable;
+    char *raw = doc->pClass->getPartPageRectangles(doc);
+    if (raw == nullptr)
+        return unavailable;
+    std::size_t length = 0;
+    while (length <= kMaxPageGeometryBytes && raw[length] != '\0')
+        ++length;
+    const std::string owned = length <= kMaxPageGeometryBytes ? std::string(raw, length) : std::string();
+    office->pClass->freeError(raw);
+    long confirmed_width = 0;
+    long confirmed_height = 0;
+    doc->pClass->getDocumentSize(doc, &confirmed_width, &confirmed_height);
+    if (width != confirmed_width || height != confirmed_height || count != doc->pClass->getParts(doc))
+        return unavailable;
+    std::string_view input(owned);
+    const auto trim = [&input]() {
+        while (!input.empty() && input.front() == ' ')
+            input.remove_prefix(1);
+    };
+    const auto number = [&input, &trim](long &out) {
+        trim();
+        if (input.empty())
+            return false;
+        const auto parsed = std::from_chars(input.data(), input.data() + input.size(), out);
+        if (parsed.ec != std::errc{} || out < 0 || out > kMaxGeometryTwips)
+            return false;
+        input.remove_prefix(static_cast<std::size_t>(parsed.ptr - input.data()));
+        return true;
+    };
+    const auto separator = [&input, &trim](char expected) {
+        trim();
+        if (input.empty() || input.front() != expected)
+            return false;
+        input.remove_prefix(1);
+        return true;
+    };
+    std::string pages;
+    long previous_bottom = 0;
+    for (int i = 0; i < count; ++i) {
+        long x = 0;
+        long y = 0;
+        long w = 0;
+        long h = 0;
+        if (!number(x) || !separator(',') || !number(y) || !separator(',') || !number(w) || !separator(',') || !number(h) || w == 0 || h == 0 ||
+            y < previous_bottom || x + w > width || y + h > height)
+            return unavailable;
+        previous_bottom = y + h;
+        if (i > 0)
+            pages += ',';
+        pages += "{\"x\":" + std::to_string(x) + ",\"y\":" + std::to_string(y) + ",\"width\":" + std::to_string(w) +
+                 ",\"height\":" + std::to_string(h) + "}";
+        if (i + 1 < count && !separator(';'))
+            return unavailable;
+    }
+    trim();
+    if (!input.empty())
+        return unavailable;
+    return "{\"type\":\"page_geometry\",\"geometry\":{\"width_twips\":" + std::to_string(width) + ",\"height_twips\":" + std::to_string(height) +
+           ",\"pages\":[" + pages + "]}}";
+}
 
 struct IncomingFrame {
     std::string payload;
@@ -1552,6 +1632,22 @@ int main(int argc, char **argv) {
                 break;
             }
             if (!flush_events() || !send_json("{\"type\":\"accepted\",\"operation\":\"" + escape_json(command) + "\"}"))
+                exit_code = 1;
+            if (exit_code != 0)
+                break;
+            continue;
+        }
+        if (type == "page_geometry") {
+            if (state.doc == nullptr) {
+                (void)send_error("no_document", "no document is open");
+                continue;
+            }
+            if (request.size() != 1) {
+                (void)send_error("bad_page_geometry_request", "page geometry accepts no arguments");
+                continue;
+            }
+            const std::string reply = page_geometry_json(office, state.doc);
+            if (!flush_events() || !send_json(reply))
                 exit_code = 1;
             if (exit_code != 0)
                 break;

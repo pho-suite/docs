@@ -8,6 +8,7 @@ use egui::{Color32, ColorImage, TextureHandle, TextureId, TextureOptions};
 use pho_docs_engine::{BridgeReply, Command, CommandResult, EngineConfig, EngineError, Overwrite, Session, TileData};
 use pho_docs_protocol::{
     BridgeEvent, BridgeRequest, BridgeResponse, ExtTextInputKind, KeyEventKind, MAX_EXT_TEXT_BYTES, MAX_SELECTION_BYTES, MouseEventKind,
+    PageGeometry, PageRect,
 };
 
 use crate::commands::SelectionContext;
@@ -840,6 +841,11 @@ pub(crate) struct DocumentWindow {
     pub(crate) selection_rectangles: Vec<[i32; 4]>,
     pub(crate) mini_selection: MiniSelectionOrigin,
     pub(crate) zoom_preset: Option<ZoomPreset>,
+    pub(crate) page_geometry: Option<PageGeometry>,
+    pub(crate) viewport_page_index: usize,
+    pub(crate) zoom_target_page: usize,
+    pub(crate) zoom_anchor_requested: bool,
+    pub(crate) canvas_scroll_offset: egui::Vec2,
     pub(crate) command_search_open: bool,
     pub(crate) command_search_query: String,
     pub(crate) command_search_focus: bool,
@@ -983,6 +989,11 @@ impl DocumentWindow {
             selection_rectangles: Vec::new(),
             mini_selection: MiniSelectionOrigin::default(),
             zoom_preset: None,
+            page_geometry: None,
+            viewport_page_index: 0,
+            zoom_target_page: 0,
+            zoom_anchor_requested: false,
+            canvas_scroll_offset: egui::Vec2::ZERO,
             command_search_open: false,
             command_search_query: String::new(),
             command_search_focus: false,
@@ -1096,11 +1107,79 @@ impl DocumentWindow {
         }
         self.tiles = tiles;
         self.tile_truncated = truncated;
+        self.refresh_page_geometry()?;
         Ok(())
+    }
+
+    fn refresh_page_geometry(&mut self) -> Result<(), EngineError> {
+        self.page_geometry = None;
+        let reply = match self.session.forward(BridgeRequest::PageGeometry) {
+            Ok(reply) => reply,
+            // An older protocol-1 bridge does not know this optional query.
+            Err(EngineError::Bridge { code, .. }) if code == "unknown_request" || code == "unsupported" => {
+                self.clear_zoom_preset();
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
+        let invalidated_during_query = reply
+            .events
+            .iter()
+            .any(|BridgeEvent::Callback { kind, .. }| kind == "LOK_CALLBACK_DOCUMENT_SIZE_CHANGED" || kind == "LOK_CALLBACK_INVALIDATE_TILES");
+        self.apply_events(reply.events);
+        let BridgeResponse::PageGeometry { geometry } = reply.response else {
+            return Err(EngineError::InvalidReply("unexpected page geometry reply".into()));
+        };
+        if let Some(geometry) = geometry {
+            if !geometry.is_valid() || self.tile_truncated {
+                // An invalid optional geometry snapshot cannot change zoom,
+                // but must not cause recovery/reopen of a valid unsaved edit.
+                self.clear_zoom_preset();
+                return Ok(());
+            }
+            if !invalidated_during_query
+                && pixels_for_twips(i64::from(geometry.width_twips))? == self.document_width_px
+                && pixels_for_twips(i64::from(geometry.height_twips))? == self.document_height_px
+            {
+                self.viewport_page_index = self.viewport_page_index.min(geometry.pages.len() - 1);
+                self.zoom_target_page = self.zoom_target_page.min(geometry.pages.len() - 1);
+                self.page_geometry = Some(geometry);
+            }
+        } else {
+            self.clear_zoom_preset();
+        }
+        Ok(())
+    }
+
+    pub(crate) fn target_page(&self) -> Option<PageRect> {
+        self.page_geometry.as_ref()?.pages.get(self.zoom_target_page).copied()
+    }
+
+    /// Determine the page most visible in the actual rendered viewport, not
+    /// Writer's getPart (always zero) or an assumed equal-height page index.
+    pub(crate) fn observe_visible_page(&mut self, canvas: egui::Rect, visible: egui::Rect) {
+        let Some(geometry) = &self.page_geometry else { return };
+        let scale = self.zoom / TWIPS_PER_PIXEL as f32;
+        let mut best = 0.0;
+        for (index, page) in geometry.pages.iter().enumerate() {
+            let rect = egui::Rect::from_min_size(
+                canvas.min + egui::vec2(page.x as f32, page.y as f32) * scale,
+                egui::vec2(page.width as f32, page.height as f32) * scale,
+            )
+            .intersect(visible);
+            let area = if rect.is_positive() { rect.area() } else { 0.0 };
+            if area > best {
+                best = area;
+                self.viewport_page_index = index;
+            }
+        }
     }
 
     fn apply_events(&mut self, events: Vec<BridgeEvent>) {
         for BridgeEvent::Callback { kind, payload } in events {
+            if kind == "LOK_CALLBACK_DOCUMENT_SIZE_CHANGED" || kind == "LOK_CALLBACK_INVALIDATE_TILES" {
+                self.page_geometry = None;
+            }
             if kind == "LOK_CALLBACK_STATE_CHANGED" {
                 self.apply_state_payload(&payload);
             }
@@ -1187,6 +1266,7 @@ impl DocumentWindow {
     }
 
     pub(crate) fn mark_edited(&mut self) {
+        self.page_geometry = None;
         self.invalidate_print_preview();
         self.mini_selection.clear();
         if self.text_fallback {
@@ -1265,6 +1345,7 @@ impl DocumentWindow {
         let height = pixels_for_twips(info.height_twips)?;
         self.document_width_px = width;
         self.document_height_px = height;
+        self.page_geometry = None;
         self.tiles.clear();
         self.needs_paint = true;
         self.refresh_tiles()
@@ -1560,16 +1641,23 @@ impl DocumentWindow {
     }
 
     pub(crate) fn set_zoom_preset(&mut self, preset: ZoomPreset) {
+        if self.page_geometry.is_none() {
+            self.status = Some(i18n::t("Page geometry is unavailable; use manual zoom.").to_owned());
+            return;
+        }
+        self.zoom_target_page = self.viewport_page_index;
+        self.zoom_anchor_requested = true;
         self.zoom_preset = Some(preset);
     }
 
     pub(crate) fn clear_zoom_preset(&mut self) {
         self.zoom_preset = None;
+        self.zoom_anchor_requested = false;
     }
 
     pub(crate) fn reset_zoom(&mut self) {
         self.zoom = 1.0;
-        self.zoom_preset = None;
+        self.clear_zoom_preset();
     }
 
     pub(crate) fn open_insert_table(&mut self) {
