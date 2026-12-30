@@ -85,3 +85,5 @@ A = UI trên chức năng có thật; B = backend/contract trước UI; R = cầ
 - File Info / Version History: [local metadata, path copy and actual snapshot identity](INFO-HISTORY-A2-AUDIT.md). Giữ layout #64; properties thật, không lộ seed untitled, action outline Fluent, restore copy theo snapshot ID thật, modal/same-pass guard. A2 checkpoint; tiếp A3 Navigation/Find/Styles panes và các view có backend thật.
 
 - A3 Workspace Navigation/Find/Styles: [native pane and actual input-route audit](WORKSPACE-PANES-A3-AUDIT.md). Compact center editor ≥244pt, desktop 270/200pt pane widths, real Close/Refresh, actual five style rows and real Find forward/backward focus, no raw canvas leak. No fake headings/pages/style options. Next A3 supported views/ruler/selection or actual print preview.
+
+- A3 actual text selection and mini/context toolbar: [pinned-core input and native audit](SELECTION-MINI-A3-AUDIT.md). Sửa logical mouse→LOK button flags và tiled init (giữ allowlist); selection thật từ callback geometry; mini toolbar chỉ pointer-origin, Find/keyboard không tự bật; context action và Escape ownership thật. Tiếp A3 views/ruler/print preview có backend.

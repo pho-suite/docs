@@ -459,6 +459,29 @@ fn selection_payload_active(payload: &str) -> bool {
     !payload.trim().is_empty()
 }
 
+/// LOK selection callbacks provide actual semicolon-separated rectangles in
+/// document twips. Ignore malformed/incomplete/out-of-bounds geometry; never
+/// fabricate a selection rectangle from its text or caret.
+fn parse_selection_rectangles(payload: &str) -> Vec<[i32; 4]> {
+    payload
+        .split(';')
+        .take(128)
+        .filter_map(|part| {
+            let mut values = part.split(',').map(|value| value.trim().parse::<i32>().ok());
+            let rect = [values.next()??, values.next()??, values.next()??, values.next()??];
+            let [x, y, w, h] = rect;
+            (values.next().is_none()
+                && x >= 0
+                && y >= 0
+                && w > 0
+                && h > 0
+                && x.checked_add(w).is_some_and(|right| right <= 10_000_000)
+                && y.checked_add(h).is_some_and(|bottom| bottom <= 10_000_000))
+            .then_some(rect)
+        })
+        .collect()
+}
+
 fn parse_caret_position(payload: &str) -> Option<(i32, i32)> {
     let mut parts = payload.split(',').map(str::trim);
     let x = parts.next()?.parse::<i32>().ok()?;
@@ -603,6 +626,62 @@ pub(crate) struct PathPanel {
     pub(crate) text: String,
 }
 
+/// UI origin of a selection, independently of the engine's actual selection.
+/// Search/Find, document reads, and keyboard selection still have real LOK
+/// selections; only an accepted canvas pointer selection may show the mini bar.
+#[derive(Default)]
+pub(crate) struct MiniSelectionOrigin {
+    gesture: Option<MiniSelectionGesture>,
+    pub(crate) anchor: Option<(i32, i32)>,
+}
+
+struct MiniSelectionGesture {
+    start: (i32, i32),
+    moved: bool,
+    saw_clear: bool,
+    fresh_selection: bool,
+}
+
+impl MiniSelectionOrigin {
+    pub(crate) fn clear(&mut self) {
+        self.gesture = None;
+        self.anchor = None;
+    }
+
+    pub(crate) fn gesture_active(&self) -> bool {
+        self.gesture.is_some()
+    }
+
+    pub(crate) fn begin(&mut self, start: (i32, i32), previously_selected: bool) {
+        self.anchor = None;
+        self.gesture = Some(MiniSelectionGesture { start, moved: false, saw_clear: !previously_selected, fresh_selection: false });
+    }
+
+    pub(crate) fn move_to(&mut self, pos: (i32, i32)) {
+        if let Some(gesture) = &mut self.gesture {
+            gesture.moved |= gesture.start.0.abs_diff(pos.0) > 30 || gesture.start.1.abs_diff(pos.1) > 30;
+        }
+    }
+
+    pub(crate) fn finish(&mut self, pos: (i32, i32)) {
+        self.move_to(pos);
+        self.anchor = self.gesture.take().filter(|gesture| gesture.moved || gesture.fresh_selection).map(|_| pos);
+    }
+
+    fn selection_changed(&mut self, active: bool) {
+        if !active {
+            self.anchor = None;
+        }
+        if let Some(gesture) = &mut self.gesture {
+            if active && gesture.saw_clear {
+                gesture.fresh_selection = true;
+            } else if !active {
+                gesture.saw_clear = true;
+            }
+        }
+    }
+}
+
 /// A document window owns one engine session (one core process, A4) and its tile grid.
 pub(crate) struct DocumentWindow {
     pub(crate) session_id: String,
@@ -683,6 +762,8 @@ pub(crate) struct DocumentWindow {
     pub(crate) paragraph_dialog: bool,
     pub(crate) word_count_dialog: bool,
     pub(crate) has_text_selection: bool,
+    pub(crate) selection_rectangles: Vec<[i32; 4]>,
+    pub(crate) mini_selection: MiniSelectionOrigin,
     pub(crate) zoom_preset: Option<ZoomPreset>,
     pub(crate) command_search_open: bool,
     pub(crate) command_search_query: String,
@@ -819,6 +900,8 @@ impl DocumentWindow {
             paragraph_dialog: false,
             word_count_dialog: false,
             has_text_selection: false,
+            selection_rectangles: Vec::new(),
+            mini_selection: MiniSelectionOrigin::default(),
             zoom_preset: None,
             command_search_open: false,
             command_search_query: String::new(),
@@ -946,6 +1029,12 @@ impl DocumentWindow {
             }
             if kind == "LOK_CALLBACK_TEXT_SELECTION" {
                 let active = selection_payload_active(&payload);
+                self.mini_selection.selection_changed(active);
+                let rectangles = parse_selection_rectangles(&payload);
+                if rectangles != self.selection_rectangles {
+                    self.selection_rectangles = rectangles;
+                    self.repaint_requested = true;
+                }
                 if active != self.has_text_selection {
                     self.has_text_selection = active;
                     self.repaint_requested = true;
@@ -999,6 +1088,7 @@ impl DocumentWindow {
     }
 
     pub(crate) fn mark_edited(&mut self) {
+        self.mini_selection.clear();
         if self.text_fallback {
             self.leave_text_fallback();
         }
@@ -1031,6 +1121,9 @@ impl DocumentWindow {
 
     /// Relays one non-text key (Backspace, Delete, arrows, Enter, ...) with a VCL key code and modifier flags.
     pub(crate) fn send_key(&mut self, event: KeyEventKind, key_code: u32, edits: bool, modifiers: u32) -> Result<(), EngineError> {
+        if event == KeyEventKind::KeyInput {
+            self.mini_selection.clear();
+        }
         let reply = self.session.forward(BridgeRequest::Key { event, char_code: 0, key_code, modifiers })?;
         let events = expect_accepted(reply)?;
         self.apply_events(events);
@@ -1052,6 +1145,9 @@ impl DocumentWindow {
 
     /// Relays one allowlisted `.uno:*` command (Copy/Cut/Undo/Redo/SelectAll/Bold/Italic/Underline).
     pub(crate) fn send_command(&mut self, command: &str, args: Option<String>) -> Result<(), EngineError> {
+        if matches!(command, ".uno:ExecuteSearch" | ".uno:SelectAll") {
+            self.mini_selection.clear();
+        }
         let reply = self.session.forward(BridgeRequest::Command { command: command.to_owned(), args })?;
         let events = expect_accepted(reply)?;
         self.apply_events(events);
@@ -1117,6 +1213,9 @@ impl DocumentWindow {
         if !self.session.restore_draft()? {
             return Err(EngineError::InvalidDocument("no recovery draft is available".into()));
         }
+        self.has_text_selection = false;
+        self.selection_rectangles.clear();
+        self.mini_selection.clear();
         self.recovery_dialog = false;
         self.recovery_draft_present = true;
         self.last_edit = None;
@@ -1413,6 +1512,7 @@ impl DocumentWindow {
     }
 
     pub(crate) fn open_find(&mut self, replace: bool) {
+        self.mini_selection.clear();
         if self.read_only_view || self.focus_mode || self.outline_view || self.draft_view {
             self.close_find();
             return;
@@ -1609,6 +1709,7 @@ impl DocumentWindow {
     /// Opens a Backstage (File) page and prepares its path field when needed.
     /// Options is a modal dialog over the editor (Word flow), not a Backstage page.
     pub(crate) fn open_backstage(&mut self, page: BackstagePage) {
+        self.mini_selection.clear();
         if page == BackstagePage::Options {
             self.open_options_dialog();
             return;
@@ -1794,6 +1895,9 @@ impl DocumentWindow {
                 Notice { title: i18n::t("Source file changed").to_owned(), body: body.to_owned() }
             }
             EngineError::Core(_) | EngineError::Protocol(_) | EngineError::InvalidReply(_) => {
+                self.has_text_selection = false;
+                self.selection_rectangles.clear();
+                self.mini_selection.clear();
                 let allowed = self.session.record_core_crash();
                 if allowed {
                     match self.session.restart_core() {
@@ -2158,6 +2262,28 @@ mod tests {
         assert!(key_edits(egui::Key::Backspace));
         assert!(!key_edits(egui::Key::ArrowLeft));
     }
+    #[test]
+    fn selection_geometry_and_origin_are_bounded_and_truthful() {
+        assert_eq!(parse_selection_rectangles("1724, 1724, 1912, 331; 0, 8, 12, 20"), [[1724, 1724, 1912, 331], [0, 8, 12, 20]]);
+        assert!(parse_selection_rectangles("EMPTY; -1,2,3,4; 1,2,0,4; 2147483647,1,50,1; 1,2,3; 1,2,3,4,5").is_empty());
+        assert_eq!(parse_selection_rectangles(&"1,2,3,4;".repeat(200)).len(), 128);
+        let mut origin = MiniSelectionOrigin::default();
+        origin.selection_changed(true);
+        assert!(origin.anchor.is_none(), "programmatic selection cannot qualify");
+        origin.begin((10, 20), true);
+        origin.selection_changed(true);
+        origin.finish((10, 20));
+        assert!(origin.anchor.is_none(), "stale search selection must not be promoted by a click");
+        origin.begin((10, 20), true);
+        origin.selection_changed(false);
+        origin.move_to((90, 20));
+        origin.selection_changed(true);
+        origin.finish((90, 20));
+        assert_eq!(origin.anchor, Some((90, 20)));
+        origin.selection_changed(false);
+        assert!(origin.anchor.is_none());
+    }
+
     #[test]
     fn selection_payload_activity_is_trimmed_nonempty() {
         assert!(!selection_payload_active(""));

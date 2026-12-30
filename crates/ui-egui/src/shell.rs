@@ -3366,7 +3366,11 @@ impl WorkspacePaneRoute {
     }
 
     fn focused_before(document: &DocumentWindow, ctx: &egui::Context) -> bool {
-        ctx.data(|d| d.get_temp::<Self>(Self::id(document))).is_some_and(|route| {
+        Self::focused_before_at(ctx, Self::id(document))
+    }
+
+    fn focused_before_at(ctx: &egui::Context, id: egui::Id) -> bool {
+        ctx.data(|d| d.get_temp::<Self>(id)).is_some_and(|route| {
             ctx.memory(|m| route.leaves.iter().any(|id| m.has_focus(*id) || m.had_focus_last_frame(*id)))
                 || ctx.memory(|m| m.focused()).is_some_and(|focus| route.strips.iter().any(|(_, scope)| status_scope_contains(ctx, *scope, focus)))
         })
@@ -3380,7 +3384,18 @@ impl WorkspacePaneRoute {
         leaves: Vec<egui::Id>,
         status: &mut StatusCanvasInput,
     ) {
-        let id = Self::id(document);
+        Self::include_at(ctx, Self::id(document), focused_before, strips, leaves, false, status);
+    }
+
+    fn include_at(
+        ctx: &egui::Context,
+        id: egui::Id,
+        focused_before: bool,
+        strips: Vec<(egui::Rect, egui::Id)>,
+        leaves: Vec<egui::Id>,
+        popup_open_before: bool,
+        status: &mut StatusCanvasInput,
+    ) {
         let mut route = ctx.data(|d| d.get_temp::<Self>(id)).unwrap_or_default();
         let in_pane = |pos| strips.iter().chain(&route.strips).any(|(rect, _)| rect.contains(pos));
         let pane_focus = ctx.memory(|m| leaves.iter().any(|id| m.has_focus(*id) || m.had_focus_last_frame(*id)))
@@ -3388,6 +3403,8 @@ impl WorkspacePaneRoute {
                 .memory(|m| m.focused())
                 .is_some_and(|focus| strips.iter().chain(&route.strips).any(|(_, scope)| status_scope_contains(ctx, *scope, focus)));
         let keyboard = focused_before
+            || popup_open_before
+            || route.buttons.iter().any(|held| *held)
             || pane_focus
             || status.events.iter().any(|(event, _)| matches!(event, egui::Event::PointerButton { pos, pressed: true, .. } if in_pane(*pos)));
         for (event, owned) in &mut status.events {
@@ -3395,7 +3412,7 @@ impl WorkspacePaneRoute {
                 egui::Event::PointerButton { pos, button, pressed, .. } => {
                     let capture = &mut route.buttons[*button as usize];
                     if *pressed {
-                        *capture = in_pane(*pos);
+                        *capture = popup_open_before || in_pane(*pos);
                         *capture
                     } else {
                         std::mem::take(capture)
@@ -9841,19 +9858,27 @@ fn render_vertical_ruler(document: &DocumentWindow, ui: &mut Ui, ruler_rect: egu
     }
 }
 
+fn selection_pixel_rect(page: egui::Rect, zoom: f32, [x, y, w, h]: [i32; 4]) -> egui::Rect {
+    let scale = zoom / TWIPS_PER_PIXEL as f32;
+    egui::Rect::from_min_size(page.min + egui::vec2(x as f32 * scale, y as f32 * scale), egui::vec2(w as f32 * scale, h as f32 * scale))
+}
+
 struct MiniToolbarState {
     pos: egui::Pos2,
     entries: Vec<(CommandId, bool, bool, String)>,
 }
 
 fn mini_toolbar_estimate_width(entries: usize) -> f32 {
-    // Generous upper bound for icon + label buttons (including Vietnamese labels) plus frame padding.
-    entries as f32 * 112.0 + 32.0
+    entries as f32 * 32.0 + 16.0
 }
 
-fn mini_toolbar_state(document: &DocumentWindow, canvas_rect: egui::Rect, ctx: &egui::Context) -> Option<MiniToolbarState> {
-    let (caret_x, caret_y) = document.caret_position?;
-    if !document.has_text_selection {
+fn mini_toolbar_input_id(document: &DocumentWindow) -> egui::Id {
+    egui::Id::unique(("pho-docs-selection-mini-input", &document.session_id))
+}
+
+fn mini_toolbar_state(document: &DocumentWindow, canvas_rect: egui::Rect, visible_page: egui::Rect) -> Option<MiniToolbarState> {
+    let (x, y) = document.mini_selection.anchor?;
+    if !document.has_text_selection || document.find_text_focused || !visible_page.is_positive() {
         return None;
     }
     let read_only = document.read_only_view;
@@ -9866,45 +9891,65 @@ fn mini_toolbar_state(document: &DocumentWindow, canvas_rect: egui::Rect, ctx: &
             (*id, matches!(command_availability(*id, state), Availability::Enabled), command_active(document, *id), command_tooltip(*id, state))
         })
         .collect();
-    let doc_pos = canvas_rect.min
-        + egui::vec2(caret_x.max(0) as f32 / TWIPS_PER_PIXEL as f32 * document.zoom, caret_y.max(0) as f32 / TWIPS_PER_PIXEL as f32 * document.zoom);
-    let screen = ctx.content_rect();
+    let doc_pos = canvas_rect.min + egui::vec2(x as f32 / TWIPS_PER_PIXEL as f32 * document.zoom, y as f32 / TWIPS_PER_PIXEL as f32 * document.zoom);
     let width = mini_toolbar_estimate_width(entries.len());
+    if !visible_page.contains(doc_pos) || visible_page.width() < width + 8.0 || visible_page.height() < 46.0 {
+        return None;
+    }
+    let above = doc_pos.y - 42.0;
+    let y = if above >= visible_page.top() + 4.0 { above } else { doc_pos.y + 12.0 };
     let pos = egui::pos2(
-        doc_pos.x.clamp(screen.left() + 4.0, (screen.right() - width - 4.0).max(screen.left() + 4.0)),
-        (doc_pos.y - 34.0).max(screen.top() + 4.0),
+        (doc_pos.x + 8.0).clamp(visible_page.left() + 4.0, visible_page.right() - width - 4.0),
+        y.clamp(visible_page.top() + 4.0, visible_page.bottom() - 40.0),
     );
     Some(MiniToolbarState { pos, entries })
 }
 
-fn show_mini_toolbar(ctx: &egui::Context, mini: &MiniToolbarState, session_id: &str) -> (egui::Rect, Option<ToolbarAction>) {
-    let mut mini_action: Option<ToolbarAction> = None;
+struct MiniToolbarResponse {
+    rect: egui::Rect,
+    scope: egui::Id,
+    leaves: Vec<egui::Id>,
+    action: Option<ToolbarAction>,
+}
+
+fn show_mini_toolbar(ctx: &egui::Context, mini: &MiniToolbarState, session_id: &str) -> MiniToolbarResponse {
+    let mut action = None;
+    let mut leaves = Vec::new();
     let area = egui::Area::new(egui::Id::unique(("pho-docs-selection-mini-toolbar", session_id)))
         .order(egui::Order::Foreground)
         .fixed_pos(mini.pos)
         .show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    for (id, enabled, active, tooltip) in &mini.entries {
-                        let variant = if *active { Variant::PRIMARY } else { Variant::GHOST };
-                        let label = i18n::t(command_spec(*id).label);
-                        let added = ui.add_enabled_ui(*enabled, |ui| {
-                            Button::new(label)
-                                .icon(icons::spec(icons::for_command_active(*id, *active)))
-                                .variant(variant)
-                                .size(ControlSize::Sm)
-                                .show(ui)
-                        });
-                        let clicked = added.inner.clicked();
-                        let _ = office::tip(added.response, *enabled, tooltip);
-                        if clicked && *enabled {
-                            mini_action = toolbar_action_for_command(*id);
+            let scope = ui.scope_id();
+            let tokens = theme::tokens(ui);
+            egui::Frame::new()
+                .fill(tokens.raised)
+                .stroke(egui::Stroke::new(1.0, tokens.border))
+                .corner_radius(3.0)
+                .inner_margin(egui::Margin::same(4))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        for (id, enabled, active, tooltip) in &mini.entries {
+                            let label = i18n::t(command_spec(*id).label);
+                            let shown = ui.add_enabled_ui(*enabled, |ui| {
+                                IconButton::new(icons::spec(icons::for_command_active(*id, *active)))
+                                    .label(label)
+                                    .size(ControlSize::Md)
+                                    .selected(*active)
+                                    .show(ui)
+                            });
+                            leaves.push(shown.inner.response.id);
+                            let clicked = shown.inner.clicked();
+                            let _ = office::tip(shown.inner.response, *enabled, tooltip);
+                            if clicked && *enabled {
+                                action = toolbar_action_for_command(*id);
+                            }
                         }
-                    }
+                    });
                 });
-            });
+            scope
         });
-    (area.response.rect, mini_action)
+    MiniToolbarResponse { rect: area.response.rect, scope: area.inner, leaves, action }
 }
 
 fn render_outline_view(document: &mut DocumentWindow, ui: &mut Ui) {
@@ -10044,7 +10089,13 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
             let blocked = canvas_input_blocked(document);
             #[cfg(test)]
             tests::root_paste_test_observe_canvas(&ctx, &response, page_rect, blocked);
-            let mini_state = if blocked { None } else { mini_toolbar_state(document, page_rect, &ctx) };
+            let mini_id = mini_toolbar_input_id(document);
+            let mini_focused_before = WorkspacePaneRoute::focused_before_at(&ctx, mini_id);
+            let context_open_before = response.context_menu_opened();
+            if blocked || context_open_before || response.secondary_clicked() {
+                document.mini_selection.clear();
+            }
+            let mini_state = if blocked { None } else { mini_toolbar_state(document, page_rect, visible_page) };
 
             let paper_painter = ui.painter_at(outer_rect);
             // The Word desktop page is a flat square-edged sheet. The border
@@ -10063,6 +10114,16 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
                     theme::image_tint(),
                 );
             }
+            // Tiled LOK deliberately sends selection separately from the tile.
+            // Paint only real callback rectangles, clipped to the actual page.
+            let selection_tokens = if tokens.page_recolor { tokens } else { theme::dialog_tokens() };
+            let selection_fill = selection_tokens.text_secondary.gamma_multiply(0.26);
+            for rect in &document.selection_rectangles {
+                let selected = selection_pixel_rect(page_rect, document.zoom, *rect).intersect(visible_page);
+                if selected.is_positive() {
+                    painter.rect_filled(selected, 0.0, selection_fill);
+                }
+            }
             paper_painter.rect_stroke(page_rect, 0.0, egui::Stroke::new(1.0, tokens.page_border), egui::StrokeKind::Outside);
             if response.clicked() {
                 response.request_focus();
@@ -10071,39 +10132,68 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
             if status.restore_paragraph_canvas_focus && !blocked && response.enabled() && ctx.memory(|m| m.focused()).is_none() {
                 response.request_focus();
             }
-            let mut mini_rect: Option<egui::Rect> = None;
-            let mut mini_action: Option<ToolbarAction> = None;
-            if let Some(mini) = &mini_state {
-                let (rect, action) = show_mini_toolbar(&ctx, mini, &document.session_id);
-                mini_rect = Some(rect);
-                mini_action = action;
-            }
-            if !blocked {
-                doc_action = process_canvas_input(document, ui, page_rect, visible_page, mini_rect, status);
-            }
-            if let Some(action) = mini_action {
-                let result = apply_toolbar_action(document, action, &ctx);
-                if result.is_some() {
-                    doc_action = result;
-                }
-            }
+            let mini = mini_state.as_ref().map(|mini| show_mini_toolbar(&ctx, mini, &document.session_id));
+            let mini_rect = mini.as_ref().map(|shown| shown.rect);
+            let mini_action = mini.as_ref().and_then(|shown| shown.action);
+            let (mut strips, mut leaves) = mini.map_or_else(|| (Vec::new(), Vec::new()), |shown| (vec![(shown.rect, shown.scope)], shown.leaves));
             let mut menu_action: Option<ToolbarAction> = None;
             let read_only = document.read_only_view;
-            response.context_menu(|ui| {
-                ui.label(RichText::new(i18n::t("Clipboard")).size(theme::font::CAPTION).strong().color(theme::tokens(ui).text_secondary));
+            let mut menu_scope = None;
+            if blocked {
+                egui::Popup::close_id(&ctx, egui::Popup::context_menu(&response).get_id());
+            } else if let Some(popup) = response.context_menu(|ui| {
+                menu_scope = Some(ui.scope_id());
+                // Word right-click explicitly opens formatting chrome even
+                // without a mouse-selection origin. Keep only our genuine
+                // existing editable formatting commands in this context row.
                 if !read_only {
-                    if icon_text_button(ui, i18n::t("Cut"), UiIcon::Cut, Variant::GHOST) {
-                        menu_action = Some(ToolbarAction::Cut);
+                    let state = CommandState::for_document(document);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        for id in [CommandId::Bold, CommandId::Italic, CommandId::Underline] {
+                            let enabled = matches!(command_availability(id, state), Availability::Enabled);
+                            let active = command_active(document, id);
+                            let shown = ui.add_enabled_ui(enabled, |ui| {
+                                IconButton::new(icons::spec(icons::for_command_active(id, active)))
+                                    .label(i18n::t(command_spec(id).label))
+                                    .size(ControlSize::Md)
+                                    .selected(active)
+                                    .show(ui)
+                            });
+                            leaves.push(shown.inner.response.id);
+                            if shown.inner.clicked() && enabled {
+                                menu_action = toolbar_action_for_command(id);
+                                ui.close();
+                            }
+                            let _ = office::tip(shown.inner.response, enabled, &command_tooltip(id, state));
+                        }
+                    });
+                    ui.separator();
+                }
+                ui.label(RichText::new(i18n::t("Clipboard")).size(theme::font::CAPTION).strong().color(theme::tokens(ui).text_secondary));
+                let mut row = |ui: &mut Ui, label: &'static str, icon: UiIcon, action: ToolbarAction| {
+                    let shown = Button::new(label).icon(icons::spec(icon)).variant(Variant::GHOST).size(ControlSize::Sm).show(ui);
+                    leaves.push(shown.response.id);
+                    if shown.clicked() {
+                        menu_action = Some(action);
+                        ui.close();
                     }
-                    if icon_text_button(ui, i18n::t("Copy"), UiIcon::Copy, Variant::GHOST) {
-                        menu_action = Some(ToolbarAction::Copy);
-                    }
-                    if icon_text_button(ui, i18n::t("Paste"), UiIcon::Paste, Variant::GHOST) {
-                        menu_action = Some(ToolbarAction::Paste);
-                    }
-                    ui.menu_button(i18n::t("Paste options"), |ui| {
-                        if button(ui, i18n::t("Keep Text Only"), Variant::GHOST) {
+                };
+                if !read_only {
+                    row(ui, i18n::t("Cut"), UiIcon::Cut, ToolbarAction::Cut);
+                    row(ui, i18n::t("Copy"), UiIcon::Copy, ToolbarAction::Copy);
+                    row(ui, i18n::t("Paste"), UiIcon::Paste, ToolbarAction::Paste);
+                } else {
+                    row(ui, i18n::t("Copy"), UiIcon::Copy, ToolbarAction::Copy);
+                }
+                row(ui, i18n::t("Select All"), UiIcon::SelectAll, ToolbarAction::SelectAll);
+                if !read_only {
+                    let menu = ui.menu_button(i18n::t("Paste options"), |ui| {
+                        let keep = Button::new(i18n::t("Keep Text Only")).variant(Variant::GHOST).size(ControlSize::Sm).show(ui);
+                        leaves.push(keep.response.id);
+                        if keep.clicked() {
                             menu_action = Some(ToolbarAction::Paste);
+                            ui.close();
                         }
                         let blocked = ui.add_enabled_ui(false, |ui| button(ui, i18n::t("Keep Source Formatting"), Variant::GHOST));
                         let _ = office::disabled_tip(
@@ -10111,17 +10201,85 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
                             i18n::t("Rich HTML/RTF paste is disabled: it requires a sanitized R3 clipboard backend."),
                         );
                     });
-                } else if button(ui, i18n::t("Copy"), Variant::GHOST) {
-                    menu_action = Some(ToolbarAction::Copy);
+                    leaves.push(menu.response.id);
                 }
-                if icon_text_button(ui, i18n::t("Select All"), UiIcon::SelectAll, Variant::GHOST) {
-                    menu_action = Some(ToolbarAction::SelectAll);
+            }) && let Some(scope) = menu_scope
+            {
+                strips.push((popup.response.rect, scope));
+            }
+            WorkspacePaneRoute::include_at(&ctx, mini_id, mini_focused_before, strips, leaves, context_open_before, status);
+            // Craft's actual Cancel receipt can consume Escape before egui's
+            // raw snapshot. Only a live mini/context surface claims it.
+            let escape_held = pho_ui::runtime::keys::held(&ctx).iter().any(|key| key.to_egui() == egui::Key::Escape);
+            let escape_state_id = mini_id.with("escape-held");
+            let escape_was_held = ctx.data(|d| d.get_temp::<bool>(escape_state_id)).unwrap_or(false);
+            ctx.data_mut(|d| d.insert_temp(escape_state_id, escape_held));
+            let owned_held_press =
+                ctx.data(|d| d.get_temp::<WorkspacePaneRoute>(mini_id)).is_some_and(|route| route.buttons.iter().any(|held| *held));
+            let retained_escape = (mini_rect.is_some() || context_open_before)
+                && !escape_was_held
+                && escape_held
+                && pho_ui::runtime::keys::keyed(&ctx)
+                && (pho_ui::runtime::keys::escape_mods(&ctx).is_some_and(|mods| mods.is_none())
+                    // A held Craft button handles Escape as press cancellation
+                    // before creating a Cancel intent. Require the actually
+                    // owned held press and plain modifier state in this case.
+                    || (owned_held_press && ctx.input(|input| input.modifiers == egui::Modifiers::NONE)));
+            if retained_escape {
+                // A pressed Craft control may already have consumed Cancel to
+                // cancel its own interaction. The actual fresh Escape receipt
+                // still retires this live selection surface.
+                let _ = pho_ui::runtime::keys::with_window_intents(&ctx, false, |intents| intents.take(pho_ui::runtime::keys::Intent::Cancel));
+            }
+            let raw_escape = status.events.iter().any(|(event, _)| matches!(event, egui::Event::Key { key: egui::Key::Escape, pressed: true, .. }));
+            if retained_escape {
+                // The stripped physical down never reached the document. Keep
+                // its corresponding raw up owned after the surface disappears.
+                ctx.data_mut(|d| {
+                    let mut route = d.get_temp::<WorkspacePaneRoute>(mini_id).unwrap_or_default();
+                    if !route.keys.contains(&egui::Key::Escape) {
+                        route.keys.push(egui::Key::Escape);
+                    }
+                    d.insert_temp(mini_id, route);
+                });
+            }
+            if (retained_escape || raw_escape) && context_open_before {
+                egui::Popup::close_id(&ctx, egui::Popup::context_menu(&response).get_id());
+                menu_action = None;
+            }
+            if (retained_escape || raw_escape) && (mini_focused_before || owned_held_press || context_open_before) && !blocked {
+                response.request_focus();
+            }
+            // Egui may also consume a button event while painting foreground
+            // controls; the original receipt retires its held UI origin.
+            let dismiss = retained_escape
+                || status.events.iter().any(|(event, _)| {
+                    matches!(event, egui::Event::Key { key: egui::Key::Escape, pressed: true, .. } | egui::Event::WindowFocused(false))
+                        || matches!(event, egui::Event::PointerButton { pos, pressed: true, .. } if !pointer_in_mini_toolbar(*pos, mini_rect))
+                });
+            if dismiss {
+                if document.mini_selection.anchor.is_some() {
+                    ctx.request_repaint();
                 }
-            });
-            if let Some(action) = menu_action {
+                document.mini_selection.clear();
+            }
+            if !blocked {
+                doc_action = process_canvas_input(document, ui, page_rect, visible_page, mini_rect, status);
+            }
+            // At most one visible selection/context action can win the pass.
+            if let Some(action) = if context_open_before || response.context_menu_opened() || menu_action.is_some() {
+                menu_action
+            } else if !dismiss {
+                mini_action
+            } else {
+                None
+            } {
                 let result = apply_toolbar_action(document, action, &ctx);
                 if result.is_some() {
                     doc_action = result;
+                }
+                if !canvas_input_blocked(document) {
+                    response.request_focus();
                 }
             }
             if status.root_paste_capture && !blocked && mini_action.is_none() && menu_action.is_none() && !response.context_menu_opened() {
@@ -10246,11 +10404,33 @@ fn process_canvas_input(
                     Ok(())
                 }
             }
-            egui::Event::PointerButton { pos, button, pressed, modifiers } if if pressed { visible.contains(pos) } else { rect.contains(pos) } => {
+            egui::Event::PointerButton { pos, button, pressed, modifiers }
+                if mouse_button(button).is_some() && (if pressed { visible.contains(pos) } else { rect.contains(pos) }) =>
+            {
                 let (x, y) = twips_from_pos(rect.min, pos, document.zoom);
                 let event = if pressed { MouseEventKind::ButtonDown } else { MouseEventKind::ButtonUp };
-                let modifiers = mouse_modifiers(modifiers);
-                document.send_mouse(event, x, y, 1, mouse_button(button), modifiers)
+                if button == egui::PointerButton::Primary && pressed {
+                    document.mini_selection.begin((x, y), document.has_text_selection);
+                } else if button != egui::PointerButton::Primary && pressed {
+                    document.mini_selection.clear();
+                }
+                let result = document.send_mouse(event, x, y, 1, mouse_button(button).unwrap_or_default(), mouse_modifiers(modifiers));
+                if result.is_ok() && button == egui::PointerButton::Primary && !pressed {
+                    document.mini_selection.finish((x, y));
+                    ui.ctx().request_repaint();
+                }
+                result
+            }
+            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers }
+                if document.mini_selection.gesture_active() =>
+            {
+                // A real canvas press can be released outside the document.
+                // Finish that matching engine generation at the page edge,
+                // but do not open a floating toolbar outside the visible page.
+                let clamped = egui::pos2(pos.x.clamp(rect.left(), rect.right()), pos.y.clamp(rect.top(), rect.bottom()));
+                let (x, y) = twips_from_pos(rect.min, clamped, document.zoom);
+                document.mini_selection.clear();
+                document.send_mouse(MouseEventKind::ButtonUp, x, y, 1, 0, mouse_modifiers(modifiers))
             }
             _ => Ok(()),
         };
@@ -10269,6 +10449,7 @@ fn process_canvas_input(
         && !pointer_in_mini_toolbar(pos, blocked_pointer_rect)
     {
         let (x, y) = twips_from_pos(rect.min, pos, document.zoom);
+        document.mini_selection.move_to((x, y));
         let modifiers = mouse_modifiers(ui.input(|input| input.modifiers));
         if let Err(error) = document.send_mouse(MouseEventKind::Move, x, y, 1, 0, modifiers) {
             document.handle_error(error);
@@ -10347,12 +10528,12 @@ fn twips_from_pos(origin: egui::Pos2, pos: egui::Pos2, zoom: f32) -> (i32, i32) 
     (x, y)
 }
 
-fn mouse_button(button: egui::PointerButton) -> i32 {
+fn mouse_button(button: egui::PointerButton) -> Option<i32> {
     match button {
-        egui::PointerButton::Primary => 0,
-        egui::PointerButton::Middle => 1,
-        egui::PointerButton::Secondary => 2,
-        _ => 0,
+        egui::PointerButton::Primary => Some(0),
+        egui::PointerButton::Middle => Some(1),
+        egui::PointerButton::Secondary => Some(2),
+        _ => None,
     }
 }
 
@@ -12341,6 +12522,165 @@ mod tests {
     }
 
     #[test]
+    fn selection_mini_actual_origin_commands_and_context_input_ownership() {
+        let dir = TestDir::new("selection-mini-actual");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let bridge = dir.path().join("fake_bridge.py");
+        let script = fs::read_to_string(&bridge).unwrap_or_else(|e| panic!("fixture: {e}"));
+        let mouse = "        send({\"type\": \"accepted\", \"operation\": \"mouse\"})";
+        let search = "            send({\"type\": \"accepted\", \"operation\": \"command\"})\n            continue";
+        let key = "        send({\"type\": \"accepted\", \"operation\": \"key\"})";
+        assert_eq!(script.matches(mouse).count(), 1);
+        assert_eq!(script.matches(search).count(), 1);
+        assert_eq!(script.matches(key).count(), 1);
+        // Instrument only this synthetic fixture with real-shaped selection
+        // callbacks on a moved primary drag, keyboard selection, and search.
+        let mouse_hook = format!(
+            "        if message.get('button') == 0:\n            event=message.get('event')\n            if event=='button_down':\n                pointer_anchor=(message.get('x'),message.get('y'))\n                selected_text=''\n                send({{'type':'callback','kind':'LOK_CALLBACK_TEXT_SELECTION','payload':''}},kind=2)\n            elif event=='move' and pointer_anchor is not None and abs(message.get('x')-pointer_anchor[0])>30:\n                selected_text='pointer selection'\n                send({{'type':'callback','kind':'LOK_CALLBACK_TEXT_SELECTION','payload':'1724, 1724, 1912, 331'}},kind=2)\n            elif event=='button_up':\n                pointer_anchor=None\n{mouse}"
+        );
+        let search_hook = format!(
+            "            send({{'type':'callback','kind':'LOK_CALLBACK_TEXT_SELECTION','payload':'1724, 1724, 1912, 331' if selected_text else ''}},kind=2)\n{search}"
+        );
+        let key_hook = format!(
+            "        if message.get('event')=='key_input' and message.get('modifiers')==1:\n            selected_text='keyboard selection'\n            send({{'type':'callback','kind':'LOK_CALLBACK_TEXT_SELECTION','payload':'1724, 1724, 1912, 331'}},kind=2)\n{key}"
+        );
+        fs::write(
+            &bridge,
+            script
+                .replace("selected_text = \"fake\"", "selected_text = \"fake\"\npointer_anchor=None")
+                .replace(mouse, &mouse_hook)
+                .replace(search, &search_hook)
+                .replace(key, &key_hook),
+        )
+        .unwrap_or_else(|e| panic!("fixture: {e}"));
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("selection.odt", source_bytes());
+        let id = ws.open_path(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let document = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        document.active_tab = RibbonTab::View;
+        let ctx = dux1a_context();
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("pho-docs-test-root-paste-observe"), true));
+        let mut time = 0.0;
+        let width = 1100.0;
+        let route = |ctx: &egui::Context, document: &DocumentWindow| {
+            ctx.data(|d| d.get_temp::<WorkspacePaneRoute>(mini_toolbar_input_id(document))).unwrap_or_default()
+        };
+        document.open_find(false);
+        let _ = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
+        let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![egui::Event::Text("Hello".into())]);
+        let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
+        assert!(document.has_text_selection && !document.selection_rectangles.is_empty());
+        assert!(document.mini_selection.anchor.is_none() && route(&ctx, document).strips.is_empty());
+        let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
+        let _ = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
+        assert!(!document.find_open && route(&ctx, document).strips.is_empty(), "closing Find must not promote match selection");
+        let canvas = ctx
+            .data(|d| d.get_temp::<RootPasteTestCanvas>(root_paste_test_canvas_key(egui::ViewportId::ROOT)))
+            .unwrap_or_else(|| panic!("real canvas"));
+        let start = canvas.visible.left_top() + egui::vec2(120.0, 130.0);
+        let end = start + egui::vec2(110.0, 0.0);
+        let drag = |ctx: &egui::Context, document: &mut DocumentWindow, time: &mut f64| {
+            let _ = dux1b_frame(ctx, document, &menu, width, time, vec![egui::Event::PointerMoved(start), status_input_button(start, true)]);
+            let _ = dux1b_frame(ctx, document, &menu, width, time, vec![egui::Event::PointerMoved(end)]);
+            assert!(route(ctx, document).strips.is_empty(), "no mini toolbar during held drag");
+            let _ = dux1b_frame(ctx, document, &menu, width, time, vec![status_input_button(end, false)]);
+            dux1b_settled_tree(ctx, document, &menu, width, time)
+        };
+        let tree = drag(&ctx, document, &mut time);
+        assert!(document.mini_selection.anchor.is_some() && document.has_text_selection);
+        let rect = route(&ctx, document).strips[0].0;
+        assert!(canvas.visible.contains_rect(rect), "mini toolbar must stay in visible page");
+        let (bold, _) = dux1b_named_node(&tree, "Bold").unwrap_or_else(|| panic!("actual mini Bold"));
+        let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![dux1a_at(bold, egui::accesskit::Action::Focus)]);
+        let before = dux1b_trace_counts(&trace);
+        let _ = dux1b_frame(
+            &ctx,
+            document,
+            &menu,
+            width,
+            &mut time,
+            vec![status_input_key(egui::Key::Space, true, egui::Modifiers::NONE), egui::Event::Text(" ".into())],
+        );
+        let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![status_input_key(egui::Key::Space, false, egui::Modifiers::NONE)]);
+        let after = dux1b_trace_counts(&trace);
+        assert_eq!(after[0], before[0] + 1);
+        assert_eq!(&after[1..], &before[1..], "mini keyboard leaked raw document input");
+        assert!(document.mini_selection.anchor.is_none());
+        let _ = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
+        let tree = drag(&ctx, document, &mut time);
+        let (_, bounds) = dux1b_named_node(&tree, "Bold").unwrap_or_else(|| panic!("mini Bold reopen"));
+        // Pointer-only held press (no prior AT focus) matches the native path.
+        let before = dux1b_trace_counts(&trace);
+        let _ = dux1b_frame(
+            &ctx,
+            document,
+            &menu,
+            width,
+            &mut time,
+            vec![egui::Event::PointerMoved(bounds.center()), status_input_button(bounds.center(), true)],
+        );
+        let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(
+            &ctx,
+            document,
+            &menu,
+            width,
+            &mut time,
+            vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE), egui::Event::PointerMoved(end), status_input_button(end, false)],
+        );
+        let _ = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
+        assert!(
+            document.mini_selection.anchor.is_none() && route(&ctx, document).strips.is_empty(),
+            "after Escape anchor={:?} strips={:?}",
+            document.mini_selection.anchor,
+            route(&ctx, document).strips
+        );
+        assert_eq!(dux1b_trace_counts(&trace), before, "hidden mini toolbar leaked owned key/pointer release");
+        // Keyboard selection remains real, but does not open an unsolicited mini toolbar.
+        let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![status_input_key(egui::Key::End, true, egui::Modifiers::SHIFT)]);
+        let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![status_input_key(egui::Key::End, false, egui::Modifiers::SHIFT)]);
+        assert!(document.has_text_selection && document.mini_selection.anchor.is_none());
+        let _ = drag(&ctx, document, &mut time);
+        let secondary =
+            |pressed| egui::Event::PointerButton { pos: start, button: egui::PointerButton::Secondary, pressed, modifiers: egui::Modifiers::NONE };
+        let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![egui::Event::PointerMoved(start), secondary(true)]);
+        let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![secondary(false)]);
+        let tree = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
+        assert!(document.mini_selection.anchor.is_none());
+        let (_, copy) = dux1b_named_node(&tree, "Copy").unwrap_or_else(|| panic!("actual context Copy"));
+        let before = dux1b_trace_counts(&trace);
+        status_input_click(&ctx, document, &menu, width, &mut time, copy.center());
+        assert_eq!(dux1b_trace_counts(&trace), before, "actual context pointer leaked document input");
+        let _ = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
+        // All three protocol-approved logical buttons preserve their indices;
+        // extra platform buttons must never masquerade as real primary input.
+        assert_eq!(mouse_button(egui::PointerButton::Primary), Some(0));
+        assert_eq!(mouse_button(egui::PointerButton::Middle), Some(1));
+        assert_eq!(mouse_button(egui::PointerButton::Secondary), Some(2));
+        assert_eq!(mouse_button(egui::PointerButton::Extra1), None);
+        assert_eq!(mouse_button(egui::PointerButton::Extra2), None);
+        let extra =
+            |pressed| egui::Event::PointerButton { pos: start, button: egui::PointerButton::Extra1, pressed, modifiers: egui::Modifiers::NONE };
+        let before = dux1b_trace_counts(&trace);
+        let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![egui::Event::PointerMoved(start), extra(true)]);
+        let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![extra(false)]);
+        assert_eq!(dux1b_trace_counts(&trace), before);
+        // Genuine canvas press released outside the actual page gets its
+        // matching engine up, but no toolbar outside the editor.
+        let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![egui::Event::PointerMoved(start), status_input_button(start, true)]);
+        let before_up = dux1b_trace_counts(&trace);
+        let outside = egui::pos2(4.0, 8.0);
+        let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![egui::Event::PointerMoved(outside), status_input_button(outside, false)]);
+        assert_eq!(dux1b_trace_counts(&trace)[3], before_up[3] + 1, "canvas-origin matching up must reach engine");
+        assert!(!document.mini_selection.gesture_active() && document.mini_selection.anchor.is_none());
+        assert_eq!(fs::read(&source).unwrap_or_else(|e| panic!("source: {e}")), source_bytes());
+    }
+
+    #[test]
     fn p5d_mini_toolbar_actual_rect_is_blocked_at_edges_including_vietnamese() {
         let _ = i18n::set_language("vi");
         let entries: Vec<(CommandId, bool, bool, String)> =
@@ -12355,9 +12695,9 @@ mod tests {
         let mut actual = egui::Rect::NOTHING;
         let mut action = Some(ToolbarAction::Save);
         let mut output = ctx.run_ui(input, |_ui| {
-            let (rect, picked) = show_mini_toolbar(&ctx, &state, "mini-test");
-            actual = rect;
-            action = picked;
+            let shown = show_mini_toolbar(&ctx, &state, "mini-test");
+            actual = shown.rect;
+            action = shown.action;
         });
         output.textures_delta.clear();
         assert_eq!(action, None);

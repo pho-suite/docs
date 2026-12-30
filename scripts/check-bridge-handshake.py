@@ -200,6 +200,43 @@ def run_handshake_and_open(bridge_bin, lo_program, session, tmp):
     return opened
 
 
+def run_pointer_selection_test(bridge_bin, lo_program, session, tmp):
+    # Real pinned-core integration: the bundled DOCX starts on the first line
+    # near (1724, 1724) twips. Exercise actual logical-left input, not SelectAll.
+    bridge = Bridge(bridge_bin, lo_program, session, tmp / "profile-pointer-selection")
+    try:
+        reply, _, _ = bridge.request({"type": "hello", "protocol": 1, "client": "pho-docs-pointer-smoke"})
+        if reply.get("type") != "hello":
+            raise RuntimeError(f"pointer hello failed: {reply}")
+        reply, _, _ = bridge.request({"type": "open", "name": "source.docx"})
+        if reply.get("type") != "document_opened":
+            raise RuntimeError(f"pointer open failed: {reply}")
+
+        def pump():
+            return bridge.request({"type": "paint_tile", "width": 64, "height": 64, "x_twips": 0, "y_twips": 0})[1]
+
+        pump()
+        seen = set()
+        for event, x in (("button_down", 1750), ("move", 2300), ("move", 3600), ("button_up", 3600)):
+            reply, events, _ = bridge.request({"type": "mouse", "event": event, "x": x, "y": 1800, "count": 1, "button": 0, "modifiers": 0})
+            if reply.get("type") != "accepted":
+                raise RuntimeError(f"pointer {event} failed: {reply}")
+            seen.update(e.get("kind") for e in events + pump() if e.get("type") == "callback")
+        reply, _, _ = bridge.request({"type": "state"})
+        if reply.get("selection") != "PHO Docs P0 sample" or "LOK_CALLBACK_TEXT_SELECTION" not in seen:
+            raise RuntimeError(f"real pointer drag did not select the expected text: {reply}, callbacks={seen}")
+        # The same single logical-index allowlist remains enforced.
+        for button in (1, 2):
+            reply, _, _ = bridge.request({"type": "mouse", "event": "move", "x": 1750, "y": 1800, "count": 1, "button": button, "modifiers": 0})
+            if reply.get("type") != "accepted":
+                raise RuntimeError(f"approved logical mouse button {button} rejected: {reply}")
+        for bad in (-1, 3, 4):
+            expect_error(bridge, {"type": "mouse", "event": "move", "x": 1750, "y": 1800, "count": 1, "button": bad, "modifiers": 0}, "bad_mouse_event")
+        bridge.shutdown()
+    finally:
+        bridge.close()
+
+
 def run_document_and_negative_tests(bridge, session):
     reply, _, _ = bridge.request({"type": "hello", "protocol": 1, "client": "pho-docs-smoke/0.1.0"})
     if reply.get("type") != "hello":
@@ -812,6 +849,7 @@ def main():
             shutil.copy(samples / source, session / target)
         try:
             opened = run_handshake_and_open(bridge_bin, lo_program, session, tmp)
+            run_pointer_selection_test(bridge_bin, lo_program, session, tmp)
             other = Bridge(bridge_bin, lo_program, session, tmp / "profile-edit")
             try:
                 run_document_and_negative_tests(other, session)
@@ -836,7 +874,7 @@ def main():
             run_blank_document_test(bridge_bin, lo_program, session, tmp)
             run_p4b1_tests(bridge_bin, lo_program, session, tmp)
             print(
-                f"BRIDGE LOK SMOKE PASS: opened/edited/saved/reopened {opened} formats + find/replace + blank seed/page break + P4b1 table/picture/layout/home gaps, tile/command/input/save-negative checks passed"
+                f"BRIDGE LOK SMOKE PASS: opened/edited/saved/reopened {opened} formats + actual pointer selection + find/replace + blank seed/page break + P4b1 table/picture/layout/home gaps, tile/command/input/save-negative checks passed"
             )
             return 0
         except Exception as error:
