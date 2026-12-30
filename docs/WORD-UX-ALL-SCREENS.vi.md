@@ -83,3 +83,5 @@ A = UI trên chức năng có thật; B = backend/contract trước UI; R = cầ
 - Start/File Recent, Pin, Search, Open: [shared responsive local history and actual open path](RECENT-WORKFLOW-AUDIT.md). Row thật, icon Fluent, đầy đủ path accessible, pin persistence chung qua Workspace, compact Open/sample và search không bị cắt. Tiếp File Info/version metadata và các gap có backend thật.
 
 - File Info / Version History: [local metadata, path copy and actual snapshot identity](INFO-HISTORY-A2-AUDIT.md). Giữ layout #64; properties thật, không lộ seed untitled, action outline Fluent, restore copy theo snapshot ID thật, modal/same-pass guard. A2 checkpoint; tiếp A3 Navigation/Find/Styles panes và các view có backend thật.
+
+- A3 Workspace Navigation/Find/Styles: [native pane and actual input-route audit](WORKSPACE-PANES-A3-AUDIT.md). Compact center editor ≥244pt, desktop 270/200pt pane widths, real Close/Refresh, actual five style rows and real Find forward/backward focus, no raw canvas leak. No fake headings/pages/style options. Next A3 supported views/ruler/selection or actual print preview.
