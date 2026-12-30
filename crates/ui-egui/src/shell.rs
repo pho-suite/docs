@@ -1516,6 +1516,8 @@ struct StatusInputFrame {
     dismiss_popup: bool,
     keyboard_before: bool,
     escape_from_status_modal: bool,
+    /// A fresh plain raw Escape actually consumed by the real Replace handler.
+    replace_escape_owned: bool,
     local_confirmation_modal: bool,
 }
 
@@ -1827,6 +1829,7 @@ impl StatusInputFrame {
             dismiss_popup,
             keyboard_before,
             escape_from_status_modal: false,
+            replace_escape_owned: false,
             local_confirmation_modal: document.close_dialog
                 || document.recovery_dialog
                 || document.dialog.is_some()
@@ -1839,6 +1842,17 @@ impl StatusInputFrame {
     /// of the canvas when this modal took input ownership from the status controls.
     fn note_modal_escape(&mut self) {
         self.escape_from_status_modal = self.route.modal_from_status.take().is_some();
+    }
+
+    /// The early Replace handler consumed a real raw plain Escape press.
+    /// Carry only that fresh generation through the existing ordered raw
+    /// key route, so its matching up cannot reach the newly exposed editor.
+    /// A repeat of a prior canvas-held Escape is not a new modal owner.
+    fn note_replace_escape(&mut self) {
+        self.replace_escape_owned = self.events.iter().any(|event| {
+            matches!(event,
+            egui::Event::Key { key: egui::Key::Escape, pressed: true, repeat: false, modifiers, .. } if !modifiers.any())
+        });
     }
 
     fn finish(mut self, ctx: &egui::Context, mut surface: Option<StatusSurface>) -> StatusCanvasInput {
@@ -1898,7 +1912,8 @@ impl StatusInputFrame {
                         let owned = keyboard
                             || (!*repeat && self.local_confirmation_modal)
                             || (*repeat && was_owned)
-                            || (self.escape_from_status_modal && *key == egui::Key::Escape);
+                            || (self.escape_from_status_modal && *key == egui::Key::Escape)
+                            || (self.replace_escape_owned && !*repeat && *key == egui::Key::Escape);
                         if owned && !self.route.keys.contains(key) {
                             self.route.keys.push(*key);
                         }
@@ -3524,6 +3539,21 @@ impl WorkspacePaneRoute {
         Self::include_at(ctx, Self::id(document), focused_before, strips, leaves, false, status);
     }
 
+    /// Actual command-strip leaves own raw input while focused, but the
+    /// established explicit global command shortcut path is not changed.
+    fn include_command_strip(
+        ctx: &egui::Context,
+        id: egui::Id,
+        focused_before: bool,
+        hits: Vec<(egui::Rect, egui::Id)>,
+        status: &mut StatusCanvasInput,
+    ) {
+        let leaves = hits.iter().map(|(_, id)| *id).collect();
+        let previous_shortcuts = status.shortcut_blocked;
+        Self::include_at(ctx, id, focused_before, hits, leaves, false, status);
+        status.shortcut_blocked = previous_shortcuts;
+    }
+
     fn include_at(
         ctx: &egui::Context,
         id: egui::Id,
@@ -3606,6 +3636,14 @@ fn show_document_with_root_paste(
             || pho_ui::runtime::keys::held(ui.ctx()).iter().any(|key| key.to_egui() == egui::Key::Escape);
     }
     let pane_focused_before = WorkspacePaneRoute::focused_before(document, ui.ctx()) || document.find_open && document.find_text_focused;
+    // QAT is a real keyboard-owning control strip. Its Craft activation can
+    // consume Space but leave the accompanying raw Text event for the canvas.
+    let qat_route_id = egui::Id::unique(("pho-docs-qat-input-route", &document.session_id));
+    let qat_focused_before = WorkspacePaneRoute::focused_before_at(ui.ctx(), qat_route_id);
+    let mut qat_strips = Vec::new();
+    let editing_route_id = egui::Id::unique(("pho-docs-editing-input-route", &document.session_id));
+    let editing_focused_before = WorkspacePaneRoute::focused_before_at(ui.ctx(), editing_route_id);
+    let mut editing_strips = Vec::new();
     let mut status_input = StatusInputFrame::begin(document, ui);
     let font_modal_pointer = FontModalPointerRoute::begin(document, ui.ctx(), &status_input.events);
     let mut wide_paragraph = WideParagraphInputFrame::begin(document, ui, &status_input.events);
@@ -3709,6 +3747,7 @@ fn show_document_with_root_paste(
         if document.options_dialog {
             document.cancel_options_dialog();
         } else if document.replace_dialog {
+            status_input.note_replace_escape();
             document.close_find();
         } else if document.font_dialog {
             wide_font.note_modal_escape();
@@ -3910,6 +3949,8 @@ fn show_document_with_root_paste(
                                 .show(ui)
                         });
                         let response_rect = shown.response.rect;
+                        let leaf = shown.inner.response.id;
+                        qat_strips.push((response_rect, leaf));
                         if enabled {
                             let _ = office::tip(shown.response, true, &tooltip);
                         } else {
@@ -4204,7 +4245,7 @@ fn show_document_with_root_paste(
             &mut toolbar,
             ribbon_display,
             retiring,
-            (&mut wide_paragraph, &mut wide_font, &mut wide_clipboard, &mut root_paste_origin),
+            (&mut wide_paragraph, &mut wide_font, &mut wide_clipboard, &mut root_paste_origin, &mut editing_strips),
         ) {
             ribbon_display_change = Some(mode);
         }
@@ -4650,6 +4691,12 @@ fn show_document_with_root_paste(
         pane_strips.push((pane.response.rect, pane.inner));
     }
     WorkspacePaneRoute::include(document, ui.ctx(), pane_focused_before, pane_strips, pane_leaves, &mut status_canvas);
+    // Reuse the actual surface/leaf and matching key/button generations, not
+    // a blanket titlebar fence. Explicit existing global shortcuts still use
+    // their established path; only raw events owned by the focused QAT leaf
+    // are prevented from leaking into the editor.
+    WorkspacePaneRoute::include_command_strip(ui.ctx(), qat_route_id, qat_focused_before, qat_strips, &mut status_canvas);
+    WorkspacePaneRoute::include_command_strip(ui.ctx(), editing_route_id, editing_focused_before, editing_strips, &mut status_canvas);
     if search_owns_background {
         toolbar = None;
     }
@@ -8762,7 +8809,7 @@ fn render_disabled_placeholder(ui: &mut Ui, label: &'static str, icon: UiIcon, t
 }
 
 fn render_horizontal_command(document: &DocumentWindow, ui: &mut Ui, id: CommandId, action: &mut Option<ToolbarAction>) -> ClipboardLeafReceipt {
-    render_horizontal_command_with_room(document, ui, id, action, None)
+    render_horizontal_command_with_room(document, ui, id, action, None).0
 }
 
 fn render_horizontal_command_with_room(
@@ -8771,7 +8818,7 @@ fn render_horizontal_command_with_room(
     id: CommandId,
     action: &mut Option<ToolbarAction>,
     room: Option<&'static str>,
-) -> ClipboardLeafReceipt {
+) -> (ClipboardLeafReceipt, egui::Rect) {
     let state = CommandState::for_document(document);
     let availability = command_availability(id, state);
     let enabled = matches!(availability, Availability::Enabled);
@@ -8792,6 +8839,7 @@ fn render_horizontal_command_with_room(
         }
     });
     let leaf_id = shown.inner.response.id;
+    let rect = shown.response.rect;
     let focused_nonpointer = shown.inner.response.has_focus() && !shown.inner.held && !shown.inner.response.clicked_by(egui::PointerButton::Primary);
     let _ = office::tip(shown.response, enabled, &tooltip);
     let mut accepted = None;
@@ -8802,7 +8850,7 @@ fn render_horizontal_command_with_room(
         *action = Some(command);
         accepted = Some(command);
     }
-    ClipboardLeafReceipt { id: leaf_id, accepted, focused_nonpointer }
+    (ClipboardLeafReceipt { id: leaf_id, accepted, focused_nonpointer }, rect)
 }
 
 fn render_style_gallery(document: &DocumentWindow, ui: &mut Ui, action: &mut Option<ToolbarAction>) {
@@ -9677,6 +9725,37 @@ fn render_view_group(document: &DocumentWindow, ui: &mut Ui, group: &crate::comm
     });
 }
 
+fn render_editing_group(
+    document: &DocumentWindow,
+    ui: &mut Ui,
+    group: &crate::commands::RibbonGroup,
+    action: &mut Option<ToolbarAction>,
+) -> Vec<(egui::Rect, egui::Id)> {
+    let tokens = theme::tokens(ui);
+    let room = group
+        .commands
+        .iter()
+        .map(|id| i18n::t(command_spec(*id).label))
+        .max_by(|left, right| {
+            let width = |label: &str| {
+                ui.painter().layout_no_wrap(label.to_owned(), egui::FontId::proportional(theme::font::LABEL), tokens.text_primary).size().x
+            };
+            width(left).total_cmp(&width(right))
+        })
+        .unwrap_or_default();
+    let mut hits = Vec::new();
+    office::ribbon_group_centered(ui, tokens, i18n::t(group.label), |ui| {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, 2.0);
+            for command in group.commands {
+                let (leaf, rect) = render_horizontal_command_with_room(document, ui, *command, action, Some(room));
+                hits.push((rect, leaf.id));
+            }
+        });
+    });
+    hits
+}
+
 fn render_ribbon_group(
     document: &DocumentWindow,
     ui: &mut Ui,
@@ -9710,26 +9789,7 @@ fn render_ribbon_group(
         return;
     }
     if group.tab == RibbonTab::Home && group.label == "Editing" {
-        let tokens = theme::tokens(ui);
-        let room = group
-            .commands
-            .iter()
-            .map(|id| i18n::t(command_spec(*id).label))
-            .max_by(|left, right| {
-                let width = |label: &str| {
-                    ui.painter().layout_no_wrap(label.to_owned(), egui::FontId::proportional(theme::font::LABEL), tokens.text_primary).size().x
-                };
-                width(left).total_cmp(&width(right))
-            })
-            .unwrap_or_default();
-        office::ribbon_group_centered(ui, tokens, i18n::t(group.label), |ui| {
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, 2.0);
-                for command in group.commands {
-                    render_horizontal_command_with_room(document, ui, *command, action, Some(room));
-                }
-            });
-        });
+        let _ = render_editing_group(document, ui, group, action);
         return;
     }
     if group.tab == RibbonTab::Home && group.label == "Font" {
@@ -10206,6 +10266,14 @@ fn retire_ribbon_page(document: &mut DocumentWindow, ctx: &egui::Context) {
     }
 }
 
+type RibbonInputFrames<'a> = (
+    &'a mut WideParagraphInputFrame,
+    &'a mut WideFontInputFrame,
+    &'a mut WideClipboardInputFrame,
+    &'a mut Option<RootRibbonPasteOrigin>,
+    &'a mut Vec<(egui::Rect, egui::Id)>,
+);
+
 // Compact widths use a labelled inline pager instead of copying individual command handlers
 // into an overflow menu. The original full group is rendered on its selected page.
 fn render_ribbon(
@@ -10215,12 +10283,7 @@ fn render_ribbon(
     action: &mut Option<ToolbarAction>,
     display: RibbonDisplay,
     retiring: bool,
-    (wide_paragraph, wide_font, wide_clipboard, root_paste_origin): (
-        &mut WideParagraphInputFrame,
-        &mut WideFontInputFrame,
-        &mut WideClipboardInputFrame,
-        &mut Option<RootRibbonPasteOrigin>,
-    ),
+    (wide_paragraph, wide_font, wide_clipboard, root_paste_origin, editing_strips): RibbonInputFrames<'_>,
 ) -> Option<RibbonDisplay> {
     let tokens = theme::tokens(ui);
     let entries = ribbon_entries(tab);
@@ -10397,6 +10460,18 @@ fn render_ribbon(
                                         });
                                         if entry_action.is_some() {
                                             styles_action = true;
+                                            local_paste_origin = None;
+                                            ribbon_action = entry_action;
+                                        }
+                                    } else if let RibbonEntry::Registered(group) = entry
+                                        && group.tab == RibbonTab::Home
+                                        && group.label == "Editing"
+                                    {
+                                        // Only the real drawn group contributes owner leaves;
+                                        // input-free measurement never records a visible route.
+                                        let mut entry_action = None;
+                                        editing_strips.extend(render_editing_group(document, ui, group, &mut entry_action));
+                                        if entry_action.is_some() {
                                             local_paste_origin = None;
                                             ribbon_action = entry_action;
                                         }
@@ -18999,6 +19074,191 @@ mod tests {
         assert_eq!(status_input_trace(&trace), before, "Focus transitions and escaped key pair must not reach core raw input");
         assert!(doc.is_dirty(), "viewport changes must preserve unsaved edits");
         assert_eq!(fs::read(source).unwrap_or_else(|error| panic!("source: {error}")), source_bytes());
+    }
+
+    #[test]
+    fn editing_qat_measured_geometry_and_real_command_ownership() {
+        use egui::accesskit::{Action, Role};
+        let dir = TestDir::new("editing-qat-measure");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("editing-qat.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|error| panic!("{error}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        let editing_index =
+            ribbon_entries(RibbonTab::Home).iter().position(|entry| entry.label() == "Editing").unwrap_or_else(|| panic!("Editing group"));
+        let node_in = |tree: &egui::accesskit::TreeUpdate, name: &'static str, top: bool| {
+            tree.nodes
+                .iter()
+                .find_map(|(id, node)| {
+                    let b = node.bounds()?;
+                    let rect = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+                    (node.role() == Role::Button
+                        && node.label() == Some(i18n::t(name))
+                        && if top {
+                            rect.bottom() <= theme::size::TOP_BAR + 1.0
+                        } else {
+                            rect.top() >= theme::size::TOP_BAR + theme::size::TAB_BAR - 2.0
+                        })
+                    .then_some((
+                        *id,
+                        rect,
+                        node.is_disabled(),
+                        node.is_selected() == Some(true) || node.toggled() == Some(egui::accesskit::Toggled::True),
+                    ))
+                })
+                .unwrap_or_else(|| panic!("actual {name} top={top}"))
+        };
+        let raw = || status_input_trace(&trace).into_iter().filter(|line| !line.starts_with("command|")).collect::<Vec<_>>();
+        let commands = |name: &str| status_input_trace(&trace).iter().filter(|line| line.starts_with(&format!("command||{name}|"))).count();
+        for (language, preference, scale) in [("en", "white", 1.0), ("vi", "black", 1.25)] {
+            assert!(i18n::set_language(language));
+            for width in [640.0, 1100.0, 1920.0] {
+                let ctx = dux1a_context();
+                theme::apply_preference(&ctx, Some(preference), true);
+                ctx.set_pixels_per_point(scale);
+                let mut time = 0.0;
+                doc.active_tab = RibbonTab::Home;
+                doc.close_find();
+                doc.prefs.lock().unwrap_or_else(|error| error.into_inner()).qat = vec![CommandId::Save, CommandId::Undo, CommandId::Redo];
+                let mut tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                let qat = ["Save", "Undo", "Redo"].map(|name| node_in(&tree, name, true));
+                for (_, rect, disabled, _) in qat {
+                    assert_eq!(rect.size(), egui::vec2(24.0, 24.0));
+                    assert!(!disabled);
+                    assert!(rect.right() <= width);
+                }
+                assert!((qat[1].1.center().x - qat[0].1.center().x - 30.0).abs() <= 0.01);
+                assert!((qat[2].1.center().x - qat[1].1.center().x - 30.0).abs() <= 0.01);
+                let editing_tree = |doc: &mut DocumentWindow, time: &mut f64| {
+                    let mut tree = dux1b_settled_tree(&ctx, doc, &menu, width, time);
+                    for _ in 0..8 {
+                        let page = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(doc))).unwrap_or_else(|| panic!("actual page"));
+                        if page.range.contains(&editing_index) {
+                            return tree;
+                        }
+                        let label = if page.range.start > editing_index { "Previous ribbon groups" } else { "More ribbon groups" };
+                        let (nav, _) = dux1b_named_node(&tree, label).unwrap_or_else(|| panic!("actual {label}"));
+                        let _ = dux1b_frame(&ctx, doc, &menu, width, time, vec![dux1a_at(nav, Action::Click)]);
+                        tree = dux1b_settled_tree(&ctx, doc, &menu, width, time);
+                    }
+                    panic!("Editing must remain reachable from real pager {language}/{width}");
+                };
+                tree = editing_tree(doc, &mut time);
+                let rows = ["Find", "Replace", "Select All"].map(|name| node_in(&tree, name, false));
+                for (_, rect, disabled, _) in rows {
+                    assert_eq!(rect.height(), 24.0);
+                    assert!(!disabled);
+                    assert!(rect.right() <= width);
+                    assert!((rect.left() - rows[0].1.left()).abs() <= 0.01);
+                    assert!((rect.width() - rows[0].1.width()).abs() <= 0.01);
+                }
+                assert!((rows[1].1.top() - rows[0].1.top() - 26.0).abs() <= 0.01);
+                assert!((rows[2].1.top() - rows[1].1.top() - 26.0).abs() <= 0.01);
+                let before = raw();
+                let right = egui::pos2(rows[0].1.right() - 4.0, rows[0].1.center().y);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(right), status_input_button(right, true)]);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_button(right, false)]);
+                assert!(doc.find_open && !doc.replace_dialog, "actual Find full-row pointer target");
+                // Let the actual newly shown query leaf acquire its focus;
+                // unlike an immediate same-frame synthetic Escape, this is
+                // the real visible pane's keyboard route.
+                let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)]);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
+                assert!(!doc.find_open, "real Find Escape");
+                assert_eq!(raw(), before, "Find Escape matching pair {language}/{width}");
+                tree = editing_tree(doc, &mut time);
+                let replace = node_in(&tree, "Replace", false).0;
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(replace, Action::Click)]);
+                assert!(doc.replace_dialog, "real Replace AT route");
+                let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)]);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
+                assert!(!doc.replace_dialog, "real Replace Escape");
+                assert_eq!(raw(), before, "Replace Escape matching pair {language}/{width}");
+                tree = editing_tree(doc, &mut time);
+                let select = node_in(&tree, "Select All", false).0;
+                let count = commands(".uno:SelectAll");
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(select, Action::Focus)]);
+                let _ = dux1b_frame(
+                    &ctx,
+                    doc,
+                    &menu,
+                    width,
+                    &mut time,
+                    vec![status_input_key(egui::Key::Space, true, egui::Modifiers::NONE), egui::Event::Text(" ".to_owned())],
+                );
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Space, false, egui::Modifiers::NONE)]);
+                assert_eq!(commands(".uno:SelectAll"), count + 1, "actual Select All Space exactly once");
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
+                assert_eq!(commands(".uno:SelectAll"), count + 2, "actual Select All Enter exactly once");
+                assert_eq!(raw(), before, "Editing must not forward owner keys/text/mouse to document");
+                doc.prefs.lock().unwrap_or_else(|error| error.into_inner()).qat = vec![CommandId::Bold, CommandId::Cut, CommandId::Copy];
+                doc.send_command(".uno:Bold", Some(bool_args("Bold", false))).unwrap_or_else(|error| panic!("{error}"));
+                tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                let bold = node_in(&tree, "Bold", true);
+                let cut = node_in(&tree, "Cut", true);
+                let copy = node_in(&tree, "Copy", true);
+                assert!(!bold.2 && !bold.3 && cut.2 && copy.2, "actual unchecked and unavailable caret-only QAT states");
+                let before = raw();
+                let bold_count = commands(".uno:Bold");
+                let cut_count = commands(".uno:Cut");
+                let copy_count = commands(".uno:Copy");
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(cut.0, Action::Click), dux1a_at(copy.0, Action::Click)]);
+                assert_eq!(commands(".uno:Cut"), cut_count);
+                assert_eq!(commands(".uno:Copy"), copy_count);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(bold.0, Action::Focus)]);
+                let _ = dux1b_frame(
+                    &ctx,
+                    doc,
+                    &menu,
+                    width,
+                    &mut time,
+                    vec![status_input_key(egui::Key::Space, true, egui::Modifiers::NONE), egui::Event::Text(" ".to_owned())],
+                );
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Space, false, egui::Modifiers::NONE)]);
+                assert_eq!(commands(".uno:Bold"), bold_count + 1, "actual QAT Bold Space exactly once");
+                assert!(doc.format.bold, "actual callback");
+                tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                assert!(node_in(&tree, "Bold", true).3, "actual selected QAT state");
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
+                assert_eq!(commands(".uno:Bold"), bold_count + 2, "actual QAT Bold Enter exactly once");
+                assert!(!doc.format.bold);
+                tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                let pos = node_in(&tree, "Bold", true).1.center();
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(pos), status_input_button(pos, true)]);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_button(pos, false)]);
+                assert_eq!(commands(".uno:Bold"), bold_count + 3, "actual QAT Bold pointer exactly once");
+                assert!(doc.format.bold);
+                tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                assert_eq!(raw(), before, "QAT owner input must not reach canvas");
+                let (canvas, _) =
+                    tree.nodes.iter().find(|(_, node)| node.label() == Some(i18n::t("Document canvas"))).unwrap_or_else(|| panic!("actual canvas"));
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(*canvas, Action::Focus)]);
+                let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                let before = raw().len();
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)]);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
+                assert_eq!(
+                    &raw()[before..],
+                    ["key|key_input||||||1281", "key|key_up||||||1281"],
+                    "fresh actual editor pair must remain, no global Escape suppression"
+                );
+                let before = raw().len();
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::Text("x".to_owned())]);
+                assert_eq!(
+                    &raw()[before..],
+                    ["ext_text_input|input||||x||", "ext_text_input|end||||||"],
+                    "fresh actual canvas typing is not suppressed"
+                );
+            }
+        }
+        assert_eq!(fs::read(source).unwrap_or_else(|error| panic!("{error}")), source_bytes());
+        assert!(i18n::set_language("en"));
     }
 
     #[test]
