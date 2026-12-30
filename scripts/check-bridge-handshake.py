@@ -163,6 +163,16 @@ def run_handshake_and_open(bridge_bin, lo_program, session, tmp):
                 raise RuntimeError(f"tile failed for {session_name}: {tile}")
             ext = session_name.rsplit(".", 1)[1]
             source_bytes = (session / session_name).read_bytes()
+            # A fresh document has no undo/redo history. Both legitimate no-op commands still
+            # complete; a false callback status must not turn them into a core timeout/restart.
+            for command in (".uno:Undo", ".uno:Redo"):
+                reply, events, _ = bridge.request({"type": "command", "command": command})
+                receipts = [json.loads(event["payload"]) for event in events if event.get("kind") == "LOK_CALLBACK_UNO_COMMAND_RESULT"]
+                matching = [receipt for receipt in receipts if receipt.get("commandName") == command]
+                if reply.get("type") != "accepted" or len(matching) != 1:
+                    raise RuntimeError(f"fresh {ext} {command} did not complete before acknowledgement: {reply}, {matching}")
+            if (session / session_name).read_bytes() != source_bytes:
+                raise RuntimeError(f"fresh {ext} no-op command changed its source")
             reply, _, _ = bridge.request({"type": "ext_text_input", "event": "input", "text": "xin chào"})
             if reply.get("type") != "accepted":
                 raise RuntimeError(f"edit failed for {session_name}: {reply}")
@@ -266,11 +276,13 @@ def run_document_and_negative_tests(bridge, session):
         if replace is not None:
             args["SearchItem.ReplaceString"] = {"type": "string", "value": replace}
             args["SearchItem.Command"] = {"type": "long", "value": str(command)}
-        reply, _, _ = bridge.request(
+        reply, events, _ = bridge.request(
             {"type": "command", "command": ".uno:ExecuteSearch", "args": json.dumps(args, separators=(",", ":"), ensure_ascii=False)}
         )
-        if reply.get("type") != "accepted":
-            raise RuntimeError(f"find {q!r} failed: {reply}")
+        receipts = [json.loads(event["payload"]) for event in events if event.get("kind") == "LOK_CALLBACK_UNO_COMMAND_RESULT"]
+        matching = [receipt for receipt in receipts if receipt.get("commandName") == ".uno:ExecuteSearch"]
+        if reply.get("type") != "accepted" or len(matching) != 1:
+            raise RuntimeError(f"find {q!r} did not complete before acknowledgement: {reply}, {matching}")
         reply, _, _ = bridge.request({"type": "state"})
         return reply.get("selection", "") if reply.get("type") == "state" else ""
 
