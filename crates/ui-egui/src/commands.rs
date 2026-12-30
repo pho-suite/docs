@@ -105,6 +105,7 @@ pub(crate) enum CommandId {
     TextEffects,
     MultilevelList,
     Sort,
+    ZoomDialog,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -242,6 +243,7 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
     CommandSpec { id: CommandId::ZoomOut, label: "Zoom out", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
     CommandSpec { id: CommandId::ZoomIn, label: "Zoom in", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
     CommandSpec { id: CommandId::ZoomReset, label: "Reset zoom", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
+    CommandSpec { id: CommandId::ZoomDialog, label: "Zoom", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
     CommandSpec { id: CommandId::ZoomPageWidth, label: "Page Width", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
     CommandSpec { id: CommandId::ZoomPage, label: "Fit Page", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
     CommandSpec { id: CommandId::DiscardDraft, label: "Discard recovery draft", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
@@ -349,6 +351,7 @@ pub(crate) fn command_actionable(id: CommandId) -> bool {
             | CommandId::ZoomOut
             | CommandId::ZoomIn
             | CommandId::ZoomReset
+            | CommandId::ZoomDialog
             | CommandId::ZoomPageWidth
             | CommandId::ZoomPage
             | CommandId::DiscardDraft
@@ -645,7 +648,14 @@ pub(crate) const RIBBON_GROUPS: &[RibbonGroup] = &[
     RibbonGroup {
         tab: RibbonTab::View,
         label: "Zoom",
-        commands: &[CommandId::ZoomReset, CommandId::ZoomPage, CommandId::ZoomPageWidth, CommandId::ZoomOut, CommandId::ZoomIn],
+        commands: &[
+            CommandId::ZoomDialog,
+            CommandId::ZoomReset,
+            CommandId::ZoomPage,
+            CommandId::ZoomPageWidth,
+            CommandId::ZoomOut,
+            CommandId::ZoomIn,
+        ],
     },
     RibbonGroup { tab: RibbonTab::View, label: "Window", commands: &[CommandId::SideBySideView, CommandId::SplitView] },
     RibbonGroup { tab: RibbonTab::View, label: "Page Navigation", commands: &[CommandId::GoToPage, CommandId::PageGaps] },

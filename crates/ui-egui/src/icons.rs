@@ -520,6 +520,7 @@ pub(crate) fn for_command(id: CommandId) -> UiIcon {
         ZoomOut => UiIcon::ZoomOut,
         ZoomIn => UiIcon::ZoomIn,
         ZoomReset => UiIcon::ZoomReset,
+        ZoomDialog => UiIcon::Search,
         ZoomPageWidth => UiIcon::ZoomPageWidth,
         ZoomPage => UiIcon::ZoomPage,
         DiscardDraft => UiIcon::DiscardDraft,

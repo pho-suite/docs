@@ -648,3 +648,8 @@
 	Pictures and other non-text selections are not supported by the plain-text clipboard.	Clipboard văn bản thuần không hỗ trợ ảnh hoặc vùng chọn phi văn bản.
 	Text insertion paused	Tạm dừng nhập văn bản
 	The document did not confirm the cursor movement. No text was inserted. Click where you want to type or select text again, then retry.	Tài liệu chưa xác nhận di chuyển con trỏ. Chưa có văn bản nào được chèn. Bấm nơi muốn nhập hoặc chọn lại văn bản, sau đó thử lại.
+	Zoom to	Thu phóng đến
+	Percent:	Phần trăm:
+	Enter 10–300 percent.	Nhập 10–300 phần trăm.
+	Increase zoom percent	Tăng phần trăm thu phóng
+	Decrease zoom percent	Giảm phần trăm thu phóng

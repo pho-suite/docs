@@ -206,6 +206,13 @@ pub(crate) enum ZoomPreset {
     WholePage,
 }
 
+/// Local Zoom dialog draft; no change to the actual viewport until accepted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ZoomDraft {
+    pub(crate) percent: String,
+    pub(crate) fit: Option<ZoomPreset>,
+}
+
 /// Modal insertion panels (minimal Office-style table grid/picture path prompts).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum InsertPanel {
@@ -852,6 +859,7 @@ pub(crate) struct DocumentWindow {
     pub(crate) selection_rectangles: Vec<[i32; 4]>,
     pub(crate) mini_selection: MiniSelectionOrigin,
     pub(crate) zoom_preset: Option<ZoomPreset>,
+    pub(crate) zoom_dialog: Option<ZoomDraft>,
     pub(crate) page_geometry: Option<PageGeometry>,
     pub(crate) viewport_page_index: usize,
     /// Physical pages actually intersecting the rendered viewport, not caret pages.
@@ -1004,6 +1012,7 @@ impl DocumentWindow {
             selection_rectangles: Vec::new(),
             mini_selection: MiniSelectionOrigin::default(),
             zoom_preset: None,
+            zoom_dialog: None,
             page_geometry: None,
             viewport_page_index: 0,
             viewport_visible_pages: Vec::new(),
