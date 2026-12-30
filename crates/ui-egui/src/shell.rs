@@ -873,7 +873,13 @@ impl Workspace {
         let root_hosted = self.root_document == Some(id);
         let Some(closed) = self.windows.close(id) else { return };
         let mut document = closed.data;
-        if !root_hosted {
+        if root_hosted {
+            // The root viewport survives this document and returns to Start.
+            // Release only this document's owned Focus fullscreen before it
+            // disappears; an externally owned mode must remain untouched.
+            document.focus_mode = false;
+            document.sync_focus_viewport(ctx, None);
+        } else {
             ctx.send_viewport_cmd_to(document.viewport_id, egui::ViewportCommand::Close);
         }
         document.close();
@@ -3502,6 +3508,15 @@ fn show_document_with_root_paste(
     menu: &WindowMenu,
     root_paste_out: Option<&mut Option<RootPasteCandidate>>,
 ) -> Option<DocAction> {
+    let fullscreen = ui.input(|input| input.viewport().fullscreen);
+    document.sync_focus_viewport(ui.ctx(), fullscreen);
+    // Consume only the matching release/repeat of the Escape used to exit
+    // Focus, not ordinary text or unrelated keys in the same frame.
+    if document.focus_escape_held {
+        ui.input_mut(|input| input.events.retain(|event| !matches!(event, egui::Event::Key { key: egui::Key::Escape, .. })));
+        document.focus_escape_held = ui.input(|input| input.key_down(egui::Key::Escape))
+            || pho_ui::runtime::keys::held(ui.ctx()).iter().any(|key| key.to_egui() == egui::Key::Escape);
+    }
     let pane_focused_before = WorkspacePaneRoute::focused_before(document, ui.ctx()) || document.find_open && document.find_text_focused;
     let mut status_input = StatusInputFrame::begin(document, ui);
     let font_modal_pointer = FontModalPointerRoute::begin(document, ui.ctx(), &status_input.events);
@@ -3619,15 +3634,40 @@ fn show_document_with_root_paste(
         ui.ctx().request_repaint();
     }
 
+    // Clicking the status Focus toggle may leave accessibility/keyboard focus
+    // on that exact real button. Escape exits Focus directly from there too,
+    // but never steals Escape from a status popup or other status control.
+    let status_focus_can_exit = document.focus_mode
+        && !status_input.popup_was_open
+        && ui.ctx().data(|data| data.get_temp::<StatusResponsiveState>(status_responsive_id(status_input.id))).is_some_and(|state| {
+            state
+                .controls
+                .into_iter()
+                .any(|(kind, id)| kind == StatusFocus::Focus && ui.memory(|memory| memory.has_focus(id) || memory.had_focus_last_frame(id)))
+        });
     if !tab_popup_open
         && !insert_popup_open
-        && !status_input.keyboard_before
+        && (!status_input.keyboard_before || status_focus_can_exit)
         && !wide_paragraph.keyboard_before
         && !wide_font.keyboard_before
         && (document.read_only_view || document.focus_mode || document.outline_view || document.draft_view)
         && !auxiliary_exit_blocked(document)
-        && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        && (!document.focus_mode || !egui::Popup::is_any_open(ui.ctx()))
+        && (ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+            || document.focus_mode
+                && pho_ui::runtime::keys::keyed(ui.ctx())
+                && pho_ui::runtime::keys::escape_mods(ui.ctx()).is_some_and(|mods| mods.is_none())
+                && if status_focus_can_exit {
+                    pho_ui::runtime::keys::with_window_intents(ui.ctx(), false, |intents| intents.take(pho_ui::runtime::keys::Intent::Cancel))
+                } else {
+                    pho_ui::runtime::keys::with_canvas_window_intents(ui.ctx(), false, |intents| intents.take(pho_ui::runtime::keys::Intent::Cancel))
+                })
     {
+        if document.focus_mode {
+            ui.input_mut(|input| input.events.retain(|event| !matches!(event, egui::Event::Key { key: egui::Key::Escape, .. })));
+            document.focus_escape_held = ui.input(|input| input.key_down(egui::Key::Escape))
+                || pho_ui::runtime::keys::held(ui.ctx()).iter().any(|key| key.to_egui() == egui::Key::Escape);
+        }
         document.exit_auxiliary_views();
         ui.ctx().request_repaint();
     }
@@ -18732,6 +18772,163 @@ mod tests {
         assert_eq!(status_input_trace(&trace), before, "status controls forwarded raw document input");
         assert!(!doc.is_dirty());
         assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+    }
+
+    #[test]
+    fn focus_viewport_owns_only_its_native_fullscreen_and_escape() {
+        let dir = TestDir::new("focus-native-viewport");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut workspace = Workspace::new(None, Some(config));
+        let source = dir.user_doc("focus.odt", source_bytes());
+        let id = workspace.open_path(&source).unwrap_or_else(|error| panic!("open: {error}"));
+        let menu = workspace.window_menu();
+        let doc = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        doc.viewport_id = egui::ViewportId::ROOT;
+        doc.insert_text("unsaved Focus marker").unwrap_or_else(|error| panic!("edit: {error}"));
+        let before = status_input_trace(&trace);
+        let ctx = egui::Context::default();
+        let frame = |doc: &mut DocumentWindow, fullscreen: Option<bool>, events| {
+            let mut input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 800.0))),
+                events,
+                ..Default::default()
+            };
+            input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap_or_else(|| panic!("root viewport")).fullscreen = fullscreen;
+            let mut out = ctx.run_ui(input, |ui| {
+                let _ = show_document(doc, ui, &menu);
+            });
+            out.textures_delta.clear();
+            let commands = out.viewport_output.get(&doc.viewport_id).into_iter().flat_map(|v| &v.commands);
+            commands
+                .filter_map(|cmd| match cmd {
+                    egui::ViewportCommand::Fullscreen(value) => Some(*value),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let _ = apply_toolbar_action(doc, ToolbarAction::ToggleFocusMode, &ctx);
+        assert_eq!(frame(doc, None, vec![]), Vec::<bool>::new());
+        assert!(doc.focus_mode, "unsupported viewport retains local Focus");
+        assert_eq!(frame(doc, Some(false), vec![]), vec![true]);
+        assert_eq!(frame(doc, Some(false), vec![]), Vec::<bool>::new(), "no repeated request before acknowledgement");
+        assert!(doc.focus_mode);
+        assert_eq!(frame(doc, Some(true), vec![]), Vec::<bool>::new());
+        assert_eq!(frame(doc, Some(true), vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)]), Vec::<bool>::new());
+        assert!(!doc.focus_mode);
+        assert_eq!(frame(doc, Some(true), vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]), vec![false]);
+        assert_eq!(frame(doc, Some(false), vec![]), Vec::<bool>::new());
+
+        let _ = apply_toolbar_action(doc, ToolbarAction::ToggleFocusMode, &ctx);
+        assert_eq!(frame(doc, Some(true), vec![]), Vec::<bool>::new(), "borrow existing native fullscreen");
+        let _ = apply_toolbar_action(doc, ToolbarAction::ToggleFocusMode, &ctx);
+        assert_eq!(frame(doc, Some(true), vec![]), Vec::<bool>::new(), "never leave borrowed fullscreen");
+
+        let _ = apply_toolbar_action(doc, ToolbarAction::ToggleFocusMode, &ctx);
+        assert_eq!(frame(doc, Some(false), vec![]), vec![true]);
+        assert_eq!(frame(doc, Some(true), vec![]), Vec::<bool>::new());
+        assert_eq!(frame(doc, Some(false), vec![]), Vec::<bool>::new(), "external restore is not countermanded");
+        assert!(!doc.focus_mode);
+
+        let _ = apply_toolbar_action(doc, ToolbarAction::ToggleFocusMode, &ctx);
+        assert_eq!(frame(doc, Some(false), vec![]), vec![true]);
+        let _ = apply_toolbar_action(doc, ToolbarAction::ToggleFocusMode, &ctx);
+        assert_eq!(frame(doc, Some(false), vec![]), vec![false], "cancel even a still-pending owned request");
+        assert_eq!(status_input_trace(&trace), before, "Focus transitions and escaped key pair must not reach core raw input");
+        assert!(doc.is_dirty(), "viewport changes must preserve unsaved edits");
+        assert_eq!(fs::read(source).unwrap_or_else(|error| panic!("source: {error}")), source_bytes());
+    }
+
+    #[test]
+    fn focus_root_close_releases_only_owned_fullscreen_before_start() {
+        let dir = TestDir::new("focus-close-root");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let ctx = egui::Context::default();
+        let source = dir.user_doc("focus-close.odt", source_bytes());
+        for initially_fullscreen in [false, true] {
+            let id = ws.open_path_from_root(&source).unwrap_or_else(|error| panic!("{error}"));
+            let mut output = ctx.run_ui(egui::RawInput::default(), |_| {
+                let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+                doc.focus_mode = true;
+                doc.sync_focus_viewport(&ctx, Some(initially_fullscreen));
+            });
+            output.textures_delta.clear();
+            let enter =
+                output.viewport_output[&egui::ViewportId::ROOT].commands.iter().any(|cmd| matches!(cmd, egui::ViewportCommand::Fullscreen(true)));
+            assert_eq!(enter, !initially_fullscreen);
+            let mut output = ctx.run_ui(egui::RawInput::default(), |_| ws.close_window(&ctx, id));
+            output.textures_delta.clear();
+            let leave =
+                output.viewport_output[&egui::ViewportId::ROOT].commands.iter().any(|cmd| matches!(cmd, egui::ViewportCommand::Fullscreen(false)));
+            assert_eq!(leave, !initially_fullscreen);
+            assert_eq!(ws.root_document, None, "root survives and returns to Start");
+        }
+    }
+
+    #[test]
+    fn focus_status_button_escape_exits_without_stealing_other_status_input() {
+        use egui::accesskit::{Action, Role};
+        let dir = TestDir::new("focus-status-escape");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("focus-status.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|error| panic!("{error}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.0;
+        let dimensions = egui::vec2(1100.0, 800.0);
+        let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, 1.0, &mut time, vec![]);
+        let tree = dux1a_tree(status_geometry_frame(&ctx, doc, &menu, dimensions, 1.0, &mut time, vec![]));
+        let (focus, _) = status_input_node(&tree, Role::Button, "Focus", &status_input_surface(&ctx, doc));
+        let before = status_input_trace(&trace);
+        let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, 1.0, &mut time, vec![dux1a_at(focus, Action::Focus)]);
+        let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, 1.0, &mut time, vec![dux1a_at(focus, Action::Click)]);
+        assert!(doc.focus_mode);
+        let _ = status_geometry_frame(
+            &ctx,
+            doc,
+            &menu,
+            dimensions,
+            1.0,
+            &mut time,
+            vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)],
+        );
+        let _ = status_geometry_frame(
+            &ctx,
+            doc,
+            &menu,
+            dimensions,
+            1.0,
+            &mut time,
+            vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)],
+        );
+        assert!(!doc.focus_mode, "Escape from actual focused status Focus button exits the view");
+        let tree = dux1a_tree(status_geometry_frame(&ctx, doc, &menu, dimensions, 1.0, &mut time, vec![]));
+        let (_, focus_rect) = status_input_node(&tree, Role::Button, "Focus", &status_input_surface(&ctx, doc));
+        status_geometry_click(&ctx, doc, &menu, dimensions, 1.0, &mut time, focus_rect);
+        assert!(doc.focus_mode, "actual pointer activation");
+        let _ = status_geometry_frame(
+            &ctx,
+            doc,
+            &menu,
+            dimensions,
+            1.0,
+            &mut time,
+            vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)],
+        );
+        let _ = status_geometry_frame(
+            &ctx,
+            doc,
+            &menu,
+            dimensions,
+            1.0,
+            &mut time,
+            vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)],
+        );
+        assert!(!doc.focus_mode, "Escape after pointer Focus activation exits and owns its key pair");
+        assert_eq!(status_input_trace(&trace), before);
+        assert!(!doc.is_dirty());
     }
 
     #[test]

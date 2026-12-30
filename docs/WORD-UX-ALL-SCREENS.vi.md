@@ -115,3 +115,5 @@ A5 follow-up: [Options QAT](QAT-OPTIONS-A5-AUDIT.md) implements real two-list tr
 A5 Clipboard safety: [actual native graphic loss and native Ctrl+C/X routing guard](CLIPBOARD-SAFETY-A5-AUDIT.md). Empty/non-text-only selection and failed/fenced clipboard offer cannot issue UNO Cut/Copy; actual text clipboard preserved. Visual Cut/Copy enabled state remains a separate measured milestone.
 
 A5 Clipboard visual [actual selection availability](CLIPBOARD-SELECTION-A5-AUDIT.md): caret/graphic disabled, confirmed text enabled in Ribbon/QAT/context across native widths, authoritative guard retained. Next: Focus viewport restore, with actual platform capability and safe exit.
+
+A5 Focus [actual native viewport restore](FOCUS-VIEWPORT-A5-AUDIT.md): native fullscreen 1920×1080 thật, giữ chính xác normal/maximized trên isolated X11 WM, không giả geometry hay chiếm fullscreen đã có. Escape thật (raw hoặc retained Craft Cancel có owner) và Exit Focus giữ unsaved edit; chưa claim Windows/Wayland/multi-monitor native, hoặc Word minimal-strip visual parity. Minimal chrome còn là lát UI riêng nếu có đo đạc và owner-safe design.

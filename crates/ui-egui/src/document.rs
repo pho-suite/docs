@@ -746,6 +746,14 @@ impl PrintPreviewFile {
     }
 }
 
+/// Ownership of the native fullscreen transition. Borrowed fullscreen must
+/// remain untouched when the local Focus view exits.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum FocusViewport {
+    Borrowed,
+    Owned { acknowledged: bool },
+}
+
 /// A document window owns one engine session (one core process, A4) and its tile grid.
 pub(crate) struct DocumentWindow {
     pub(crate) session_id: String,
@@ -820,6 +828,8 @@ pub(crate) struct DocumentWindow {
     pub(crate) ribbon_reveal: bool,
     pub(crate) read_only_view: bool,
     pub(crate) focus_mode: bool,
+    focus_viewport: Option<FocusViewport>,
+    pub(crate) focus_escape_held: bool,
     pub(crate) outline_view: bool,
     pub(crate) draft_view: bool,
     pub(crate) font_dialog: bool,
@@ -961,6 +971,8 @@ impl DocumentWindow {
             ribbon_reveal: false,
             read_only_view: false,
             focus_mode: false,
+            focus_viewport: None,
+            focus_escape_held: false,
             outline_view: false,
             draft_view: false,
             font_dialog: false,
@@ -1746,6 +1758,36 @@ impl DocumentWindow {
         self.text_fallback = false;
         self.needs_paint = true;
         Ok(())
+    }
+
+    /// Only take ownership when the host reports an actual windowed viewport.
+    /// Native winit/WM restores its own prior mode/position; do not fabricate
+    /// geometry, or unset a pre-existing externally owned fullscreen state.
+    pub(crate) fn sync_focus_viewport(&mut self, ctx: &egui::Context, fullscreen: Option<bool>) {
+        if !self.focus_mode {
+            if matches!(self.focus_viewport.take(), Some(FocusViewport::Owned { .. })) {
+                ctx.send_viewport_cmd_to(self.viewport_id, egui::ViewportCommand::Fullscreen(false));
+            }
+            return;
+        }
+        match (self.focus_viewport, fullscreen) {
+            (None, Some(false)) => {
+                self.focus_viewport = Some(FocusViewport::Owned { acknowledged: false });
+                ctx.send_viewport_cmd_to(self.viewport_id, egui::ViewportCommand::Fullscreen(true));
+            }
+            (None, Some(true)) => self.focus_viewport = Some(FocusViewport::Borrowed),
+            (Some(FocusViewport::Owned { acknowledged: false }), Some(true)) => {
+                self.focus_viewport = Some(FocusViewport::Owned { acknowledged: true });
+            }
+            (Some(FocusViewport::Borrowed | FocusViewport::Owned { acknowledged: true }), Some(false)) => {
+                // The host already left fullscreen (e.g. system controls). Do
+                // not fight it by issuing another Fullscreen or restoring twice.
+                self.focus_viewport = None;
+                self.focus_mode = false;
+                ctx.request_repaint();
+            }
+            _ => {}
+        }
     }
 
     /// Exits any auxiliary view (Read/Focus/Outline/Draft); returns whether one was active.
