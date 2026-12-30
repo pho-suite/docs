@@ -1489,9 +1489,11 @@ int main(int argc, char **argv) {
             }
             const auto args_it = request.find("args");
             const char *args = args_it != request.end() && args_it->second.kind == ScalarKind::String ? args_it->second.text.c_str() : nullptr;
-            // These commands are the immediate state/save ordering barriers
-            // exercised by the real selection, undo/redo and find/replace gates.
-            const bool fence = command == ".uno:SelectAll" || command == ".uno:Undo" || command == ".uno:Redo" || command == ".uno:ExecuteSearch";
+            // These proven commands need matching completion before an
+            // immediate state/save; DefaultBullet reports a result after
+            // posting, and the real persisted-list gate observed a lost edit.
+            const bool fence = command == ".uno:SelectAll" || command == ".uno:Undo" || command == ".uno:Redo" || command == ".uno:ExecuteSearch" ||
+                               command == ".uno:DefaultBullet";
             if (fence && (state.doc->pClass->registerCallback == nullptr || !g_command_completion.begin(command))) {
                 (void)send_error("command_completion_unavailable", "command completion could not be monitored");
                 exit_code = 1;

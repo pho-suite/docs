@@ -29,6 +29,11 @@ int main() {
     std::thread result([&completion] { require(completion.observe(".uno:Redo")); });
     require(completion.wait_for(1s));
     result.join();
+    require(completion.begin(".uno:DefaultBullet"));
+    require(!completion.observe(".uno:StyleApply"));
+    require(completion.observe(".uno:DefaultBullet"));
+    require(completion.wait_for(1ms));
+    require(!completion.observe(".uno:DefaultBullet"));
     require(completion.begin(".uno:SelectAll"));
     require(!completion.wait_for(1ms));
     require(!completion.observe(".uno:SelectAll"));

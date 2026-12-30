@@ -536,9 +536,17 @@ def run_document_and_negative_tests(bridge, session):
         req = {"type": "command", "command": command}
         if args is not None:
             req["args"] = args
-        reply, _, _ = bridge.request(req)
+        reply, events, _ = bridge.request(req)
         if reply.get("type") != "accepted":
             raise RuntimeError(f"format command {command} failed: {reply}")
+        if command == ".uno:DefaultBullet":
+            receipts = [json.loads(event["payload"]) for event in events if event.get("kind") == "LOK_CALLBACK_UNO_COMMAND_RESULT"]
+            matching = [receipt for receipt in receipts if receipt.get("commandName") == command]
+            if reply.get("operation") != command or len(matching) != 1:
+                raise RuntimeError(f"DefaultBullet accepted before its unique completion receipt; matching={len(matching)}")
+            # Completion and persisted effect are independent: the existing
+            # text:list gate below still verifies the actual edit, rather
+            # than treating any callback success flag as authoritative.
 
     with zipfile.ZipFile(session / "source.odt") as baseline_odt:
         baseline = baseline_odt.read("content.xml").decode("utf-8").lower()
