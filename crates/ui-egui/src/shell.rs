@@ -6101,128 +6101,108 @@ fn show_paragraph_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<D
     let mut open = true;
     let mut close = false;
     let mut pending: Option<ToolbarAction> = None;
-    let _ = office::dialog_shell(ui, i18n::t("Paragraph"), &mut open, 560.0, |ui| {
-        ui.spacing_mut().item_spacing.x = theme::spacing::MD;
-        ui.horizontal(|ui| {
-            let active = ui.add(
-                egui::Button::new(RichText::new(i18n::t("Indents and Spacing")).size(theme::font::LABEL).color(tokens.accent_text)).frame(false),
-            );
-            let rect = active.rect;
-            ui.painter().line_segment(
-                [egui::pos2(rect.left() + 4.0, rect.bottom() - 1.0), egui::pos2(rect.right() - 4.0, rect.bottom() - 1.0)],
-                egui::Stroke::new(2.0, tokens.accent),
-            );
-            let breaks = ui.add_enabled(
-                false,
-                egui::Button::new(RichText::new(i18n::t("Line and Page Breaks")).size(theme::font::LABEL).color(tokens.text_secondary)).frame(false),
-            );
+    let view = ui.ctx().input(|input| input.viewport_rect());
+    let width = (view.width() * 0.94 - 24.0).clamp(300.0, 488.0);
+    let body_height = (view.height() * 0.96 - 154.0).clamp(180.0, 390.0);
+    let _ = office::bounded_dialog_shell(ui, i18n::t("Paragraph"), &mut open, width, |ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let _ = office::dialog_tab(ui, tokens, i18n::t("Indents and Spacing"), true, true);
+            let breaks = office::dialog_tab(ui, tokens, i18n::t("Line and Page Breaks"), false, false);
             let _ = office::disabled_tip(breaks, i18n::t("Line and page break flags are not exposed by pinned LibreOfficeKit."));
         });
         ui.separator();
-        ui.add_space(theme::spacing::SM);
-        ui.label(RichText::new(i18n::t("General")).strong().color(tokens.text_primary));
-        ui.add_space(theme::spacing::XS);
-        ui.label(RichText::new(i18n::t("Alignment:")).color(tokens.text_primary));
-        ui.horizontal(|ui| {
-            for (label, value) in [
-                (i18n::t("Left"), Alignment::Left),
-                (i18n::t("Center"), Alignment::Center),
-                (i18n::t("Right"), Alignment::Right),
-                (i18n::t("Justify"), Alignment::Justify),
-            ] {
-                if office::choice_button(ui, tokens, label, alignment == value, true, 92.0) && alignment != value {
-                    pending = Some(ToolbarAction::Align(value));
-                }
-            }
-        });
-        ui.add_space(theme::spacing::SM);
-        ui.label(RichText::new(i18n::t("Indentation")).strong().color(tokens.text_primary));
-        ui.label(
-            RichText::new(i18n::t(
-                "Absolute left/right and first-line indent fields are unavailable with pinned LibreOfficeKit; use the supported indent actions:",
-            ))
-            .color(tokens.text_secondary),
-        );
-        ui.horizontal(|ui| {
-            if Button::new(i18n::t("Decrease Indent"))
-                .icon(icons::spec(UiIcon::IndentDecrease))
-                .variant(Variant::GHOST)
-                .size(ControlSize::Sm)
-                .show(ui)
-                .clicked()
-            {
-                pending = Some(ToolbarAction::IndentDecrease);
-            }
-            if Button::new(i18n::t("Increase Indent"))
-                .icon(icons::spec(UiIcon::IndentIncrease))
-                .variant(Variant::GHOST)
-                .size(ControlSize::Sm)
-                .show(ui)
-                .clicked()
-            {
-                pending = Some(ToolbarAction::IndentIncrease);
-            }
-            if Button::new(i18n::t("Hanging Indent"))
-                .icon(icons::spec(UiIcon::HangingIndent))
-                .variant(Variant::GHOST)
-                .size(ControlSize::Sm)
-                .show(ui)
-                .clicked()
-            {
-                pending = Some(ToolbarAction::HangingIndent);
-            }
-        });
-        ui.add_space(theme::spacing::SM);
-        ui.label(RichText::new(i18n::t("Spacing")).strong().color(tokens.text_primary));
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(i18n::t("Line spacing:")).color(tokens.text_primary));
-            egui::ComboBox::from_id_salt("pho-docs-paragraph-line-spacing").selected_text(line_spacing.label()).show_ui(ui, |ui| {
-                for spacing in LineSpacing::ALL {
-                    if ui.selectable_label(line_spacing == spacing, spacing.label()).clicked() && line_spacing != spacing {
-                        pending = Some(ToolbarAction::LineSpacing(spacing));
+        egui::ScrollArea::vertical().id_salt("pho-docs-paragraph-body").max_height(body_height).auto_shrink([false, true]).show(ui, |ui| {
+            ui.add_space(theme::spacing::XS);
+            office::section_heading(ui, tokens, i18n::t("General"));
+            ui.separator();
+            ui.label(RichText::new(i18n::t("Alignment:")).color(tokens.text_primary));
+            ui.horizontal_wrapped(|ui| {
+                for (label, value) in [
+                    (i18n::t("Left"), Alignment::Left),
+                    (i18n::t("Center"), Alignment::Center),
+                    (i18n::t("Right"), Alignment::Right),
+                    (i18n::t("Justify"), Alignment::Justify),
+                ] {
+                    if office::dialog_choice_button(ui, tokens, label, 92.0, alignment == value).clicked() && alignment != value {
+                        pending = Some(ToolbarAction::Align(value));
                     }
                 }
             });
+            ui.add_space(theme::spacing::SM);
+            office::section_heading(ui, tokens, i18n::t("Indentation"));
+            ui.separator();
+            let indent_note = i18n::t(
+                "Absolute left/right and first-line indent fields are unavailable with pinned LibreOfficeKit; use the supported indent actions:",
+            );
+            ui.add(egui::Label::new(RichText::new(indent_note).color(tokens.text_secondary)).wrap());
+            ui.horizontal_wrapped(|ui| {
+                for (label, icon, action) in [
+                    (i18n::t("Decrease Indent"), UiIcon::IndentDecrease, ToolbarAction::IndentDecrease),
+                    (i18n::t("Increase Indent"), UiIcon::IndentIncrease, ToolbarAction::IndentIncrease),
+                    (i18n::t("Hanging Indent"), UiIcon::HangingIndent, ToolbarAction::HangingIndent),
+                ] {
+                    if office::dialog_icon_action_button(ui, tokens, label, icon).clicked() {
+                        pending = Some(action);
+                    }
+                }
+            });
+            ui.add_space(theme::spacing::SM);
+            office::section_heading(ui, tokens, i18n::t("Spacing"));
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(i18n::t("Line spacing:")).color(tokens.text_primary));
+                ui.scope(|ui| {
+                    let visuals = ui.visuals_mut();
+                    visuals.widgets.inactive.bg_fill = tokens.raised;
+                    visuals.widgets.inactive.weak_bg_fill = tokens.raised;
+                    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, tokens.border);
+                    visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(3);
+                    egui::ComboBox::from_id_salt("pho-docs-paragraph-line-spacing").width(112.0).selected_text(line_spacing.label()).show_ui(
+                        ui,
+                        |ui| {
+                            for spacing in LineSpacing::ALL {
+                                if ui.selectable_label(line_spacing == spacing, spacing.label()).clicked() && line_spacing != spacing {
+                                    pending = Some(ToolbarAction::LineSpacing(spacing));
+                                }
+                            }
+                        },
+                    );
+                });
+            });
+            let spacing_note =
+                i18n::t("Exact before/after paragraph fields and At least line spacing are unavailable; use the local paragraph spacing actions:");
+            ui.add(egui::Label::new(RichText::new(spacing_note).color(tokens.text_secondary)).wrap());
+            ui.horizontal_wrapped(|ui| {
+                for (label, icon, action) in [
+                    (i18n::t("Decrease paragraph spacing"), UiIcon::SpacingDecrease, ToolbarAction::ParagraphSpacingDecrease),
+                    (i18n::t("Increase paragraph spacing"), UiIcon::SpacingIncrease, ToolbarAction::ParagraphSpacingIncrease),
+                ] {
+                    if office::dialog_icon_action_button(ui, tokens, label, icon).clicked() {
+                        pending = Some(action);
+                    }
+                }
+            });
+            ui.add_space(theme::spacing::SM);
+            egui::Frame::new().fill(tokens.sunken).stroke(egui::Stroke::new(1.0, tokens.border)).inner_margin(egui::Margin::same(4)).show(ui, |ui| {
+                ui.label(RichText::new(i18n::tf("Preview line spacing: {value}", &[("value", line_spacing.label())])).color(tokens.text_secondary));
+            });
         });
-        ui.label(
-            RichText::new(i18n::t(
-                "Exact before/after paragraph fields and At least line spacing are unavailable; use the local paragraph spacing actions:",
-            ))
-            .color(tokens.text_secondary),
-        );
+        ui.separator();
         ui.horizontal(|ui| {
-            if Button::new(i18n::t("Decrease paragraph spacing"))
-                .icon(icons::spec(UiIcon::SpacingDecrease))
-                .variant(Variant::GHOST)
-                .size(ControlSize::Sm)
-                .show(ui)
-                .clicked()
-            {
-                pending = Some(ToolbarAction::ParagraphSpacingDecrease);
-            }
-            if Button::new(i18n::t("Increase paragraph spacing"))
-                .icon(icons::spec(UiIcon::SpacingIncrease))
-                .variant(Variant::GHOST)
-                .size(ControlSize::Sm)
-                .show(ui)
-                .clicked()
-            {
-                pending = Some(ToolbarAction::ParagraphSpacingIncrease);
-            }
-        });
-        ui.add_space(theme::spacing::MD);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(i18n::tf("Preview line spacing: {value}", &[("value", line_spacing.label())])).color(tokens.text_secondary));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let done = Button::new(i18n::t("Close")).variant(Variant::PRIMARY).size(ControlSize::Sm).show(ui);
-                if done.clicked() {
+                if office::dialog_action_button(ui, tokens, i18n::t("Close"), 74.0, true, true).clicked() {
                     close = true;
                 }
             });
         });
     });
+    // Same-pass dismissal wins. Prior immediate formatting remains applied,
+    // and Close is deliberately not OK/Cancel or a rollback.
     if close || !open {
         document.paragraph_dialog = false;
+        return None;
     }
     if let Some(action) = pending
         && let Some(close_doc) = apply_toolbar_action(document, action, ui.ctx())
@@ -16313,6 +16293,231 @@ mod tests {
         assert!(error.is_none());
         document.cancel_options_dialog();
         assert!(document.options_error.is_none());
+    }
+
+    fn paragraph_modal_members(tree: &egui::accesskit::TreeUpdate) -> std::collections::HashSet<egui::accesskit::NodeId> {
+        let roots: Vec<_> =
+            tree.nodes.iter().filter(|(_, n)| n.role() == egui::accesskit::Role::Dialog && n.label() == Some(i18n::t("Paragraph"))).collect();
+        assert_eq!(roots.len(), 1, "actual Paragraph modal");
+        let mut walk = vec![roots[0].0];
+        let mut seen = std::collections::HashSet::new();
+        while let Some(id) = walk.pop() {
+            if seen.insert(id)
+                && let Some((_, node)) = tree.nodes.iter().find(|(nid, _)| *nid == id)
+            {
+                walk.extend(node.children().iter().copied());
+            }
+        }
+        seen
+    }
+
+    fn paragraph_modal_button(
+        tree: &egui::accesskit::TreeUpdate,
+        label: &'static str,
+        selected_role: bool,
+    ) -> (egui::accesskit::NodeId, egui::Rect, bool, bool) {
+        let members = paragraph_modal_members(tree);
+        let mut matches = tree.nodes.iter().filter_map(|(id, n)| {
+            let b = n.bounds()?;
+            let r = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+            // The title X shares the Close name but is not a 74-point text action.
+            (members.contains(id)
+                && n.role() == egui::accesskit::Role::Button
+                && n.label() == Some(i18n::t(label))
+                && (!selected_role || n.toggled().is_some())
+                && (label != "Close" || r.width() > 60.))
+                .then_some((*id, r, n.is_disabled(), n.toggled() == Some(egui::accesskit::Toggled::True)))
+        });
+        let result = matches.next().unwrap_or_else(|| panic!("missing actual Paragraph button {label}"));
+        assert!(matches.next().is_none(), "duplicate Paragraph button {label}");
+        result
+    }
+
+    #[test]
+    fn paragraph_actual_adaptive_roles_geometry_and_scroll() {
+        let dir = TestDir::new("paragraph-adaptive");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("paragraph.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for theme_name in ["white", "black"] {
+                for scale in [1., 1.25] {
+                    let ctx = dux1a_context();
+                    theme::apply_preference(&ctx, Some(theme_name), true);
+                    ctx.set_pixels_per_point(scale);
+                    doc.paragraph_dialog = true;
+                    let mut time = 0.;
+                    for (width, height) in [(1920., 1032.), (1366., 768.), (1100., 800.), (900., 600.), (640., 480.)] {
+                        let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                        let out = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![]);
+                        let tree = out.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("tree"));
+                        let (_, close, disabled, _) = paragraph_modal_button(tree, "Close", false);
+                        assert!(
+                            !disabled
+                                && (close.width() - 74.).abs() < 1.
+                                && (close.height() - 24.).abs() < 1.
+                                && close.left() > 0.
+                                && close.right() < width
+                                && close.bottom() < height
+                        );
+                        let (_, _, inactive, _) = paragraph_modal_button(tree, "Line and Page Breaks", true);
+                        assert!(inactive);
+                        let mut aligned = Vec::new();
+                        let mut selected = 0;
+                        for label in ["Left", "Center", "Right", "Justify"] {
+                            let (_, rect, disabled, active) = paragraph_modal_button(tree, label, true);
+                            assert!(!disabled && (rect.height() - 24.).abs() < 1. && rect.right() < width && rect.bottom() < close.top());
+                            selected += usize::from(active);
+                            aligned.push(rect);
+                        }
+                        assert_eq!(selected, 1);
+                        assert!(aligned.windows(2).all(|p| p[0].right() <= p[1].left() || p[0].bottom() <= p[1].top()));
+                        // Actual painted footer border is present within the modal
+                        // clip rather than an offscreen AccessKit-only control.
+                        fn border(shape: &egui::Shape, clip: egui::Rect, rect: egui::Rect) -> bool {
+                            match shape {
+                                egui::Shape::Rect(r) => {
+                                    (r.rect.center() - rect.center()).length() < 1.5
+                                        && (r.rect.size() - rect.shrink(0.5).size()).length() < 1.5
+                                        && r.stroke.width > 0.
+                                        && clip.expand(1.0).contains_rect(r.rect)
+                                }
+                                egui::Shape::Vec(children) => children.iter().any(|s| border(s, clip, rect)),
+                                _ => false,
+                            }
+                        }
+                        assert!(out.shapes.iter().any(|clip| border(&clip.shape, clip.clip_rect, close)), "actual full Close paint {width}");
+                        let (_, decrease, _, _) = paragraph_modal_button(tree, "Decrease Indent", false);
+                        let (_, increase, _, _) = paragraph_modal_button(tree, "Increase Indent", false);
+                        let (_, hanging, _, _) = paragraph_modal_button(tree, "Hanging Indent", false);
+                        for rect in [decrease, increase, hanging] {
+                            assert!(rect.left() > 0. && rect.right() < width && rect.height() >= 24. && rect.bottom() < close.top());
+                        }
+                        assert!(!decrease.intersects(increase) && !increase.intersects(hanging) && !decrease.intersects(hanging));
+                    }
+                    let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+                    let pos = paragraph_modal_button(&tree, "Right", true).1.center();
+                    let wheel = egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::vec2(0., -380.),
+                        phase: egui::TouchPhase::Move,
+                        modifiers: egui::Modifiers::NONE,
+                        source: egui::MouseWheelSource::Unknown,
+                    };
+                    let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![egui::Event::PointerMoved(pos), wheel]);
+                    let _ = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+                    let out = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![]);
+                    let tree = out.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("tree"));
+                    let (_, spacing, _, _) = paragraph_modal_button(tree, "Increase paragraph spacing", false);
+                    let (_, close, _, _) = paragraph_modal_button(tree, "Close", false);
+                    assert!(spacing.top() > 0. && spacing.bottom() < close.top());
+                    let label = i18n::tf("Preview line spacing: {value}", &[("value", doc.format.line_spacing.label())]);
+                    let mut hits = Vec::new();
+                    for shape in &out.shapes {
+                        font_modal_painted_text(
+                            &shape.shape,
+                            shape.clip_rect,
+                            egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640., 480.)),
+                            &label,
+                            &mut hits,
+                        );
+                    }
+                    assert_eq!(hits.len(), 1, "actual preview reachable after scroll");
+                    doc.paragraph_dialog = false;
+                }
+            }
+        }
+        let _ = i18n::set_language("en");
+        assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
+    }
+
+    #[test]
+    fn paragraph_actual_immediate_pointer_keyboard_at_and_close() {
+        let dir = TestDir::new("paragraph-actions");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("paragraph.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        doc.paragraph_dialog = true;
+        let before = status_input_trace(&trace).len();
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let center = paragraph_modal_button(&tree, "Center", true).1.center();
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![egui::Event::PointerMoved(center), status_input_button(center, true)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_button(center, false)]);
+        assert_eq!(doc.format.alignment, Alignment::Center);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        assert!(paragraph_modal_button(&tree, "Center", true).3);
+        let inc = paragraph_modal_button(&tree, "Increase Indent", false).0;
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(inc, egui::accesskit::Action::Click)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let hanging = paragraph_modal_button(&tree, "Hanging Indent", false).0;
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(hanging, egui::accesskit::Action::Focus)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Space, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Space, false, egui::Modifiers::NONE)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1100., &mut time);
+        let members = paragraph_modal_members(&tree);
+        let combo = tree
+            .nodes
+            .iter()
+            .find_map(|(id, n)| {
+                let b = n.bounds()?;
+                (members.contains(id) && n.role() == egui::accesskit::Role::ComboBox)
+                    .then_some(egui::pos2((b.x0 + b.x1) as f32 / 2., (b.y0 + b.y1) as f32 / 2.))
+            })
+            .unwrap_or_else(|| panic!("actual Paragraph spacing combo"));
+        let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![egui::Event::PointerMoved(combo), status_input_button(combo, true)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![status_input_button(combo, false)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1100., &mut time);
+        let double = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some(i18n::t("Double")) && n.supports_action(egui::accesskit::Action::Click))
+            .unwrap_or_else(|| panic!("actual Double option"))
+            .0;
+        let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![dux1a_at(double, egui::accesskit::Action::Click)]);
+        assert_eq!(doc.format.line_spacing, LineSpacing::Double);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1100., &mut time);
+        let spacing = paragraph_modal_button(&tree, "Increase paragraph spacing", false).0;
+        let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![dux1a_at(spacing, egui::accesskit::Action::Click)]);
+        let outside = egui::pos2(160., 300.);
+        let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![egui::Event::PointerMoved(outside), status_input_button(outside, true)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![status_input_button(outside, false)]);
+        assert!(doc.paragraph_dialog);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let close = paragraph_modal_button(&tree, "Close", false).1.center();
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![egui::Event::PointerMoved(close), status_input_button(close, true)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_button(close, false)]);
+        assert!(!doc.paragraph_dialog && doc.is_dirty(), "Close preserves immediate edits");
+        let rows = status_input_trace(&trace);
+        let actual: &[String] = &rows[before..];
+        for command in
+            [Alignment::Center.command(), ".uno:IncrementIndent", ".uno:HangingIndent", LineSpacing::Double.command(), ".uno:ParaspaceIncrease"]
+        {
+            assert_eq!(actual.iter().filter(|row| row.contains(command)).count(), 1, "one actual {command}: {actual:?}");
+        }
+        assert_eq!(actual.len(), 5, "no raw events or duplicate commands: {actual:?}");
+        for reverse in [false, true] {
+            doc.paragraph_dialog = true;
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+            let right = paragraph_modal_button(&tree, "Right", true).0;
+            let close = paragraph_modal_button(&tree, "Close", false).0;
+            let mut events = vec![dux1a_at(right, egui::accesskit::Action::Click), dux1a_at(close, egui::accesskit::Action::Click)];
+            if reverse {
+                events.reverse();
+            }
+            let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, events);
+            assert!(!doc.paragraph_dialog && doc.format.alignment == Alignment::Center);
+            assert_eq!(status_input_trace(&trace), rows, "same-pass Close wins without rolling back previous commands");
+        }
+        assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
     }
 
     fn options_actual_node(

@@ -478,6 +478,43 @@ pub(crate) fn dialog_shell<R>(ui: &mut Ui, title: &'static str, open: &mut bool,
     result
 }
 
+/// Bounded legacy Office modal for local immediate-action forms. It uses
+/// the same Craft modal trap and light legacy role as the existing shell;
+/// only the sizing/backdrop change for callers with a pinned footer.
+pub(crate) fn bounded_dialog_shell<R>(
+    ui: &mut Ui,
+    title: &'static str,
+    open: &mut bool,
+    width: f32,
+    mut body: impl FnMut(&mut Ui) -> R,
+) -> Option<R> {
+    let mut result = None;
+    let previous = theme::begin_dialog_theme(ui.ctx());
+    pho_ui::layout_components::Stack::new().theme(ThemeScope::new().theme(theme::dialog_theme())).show(ui, |ui, _cx| {
+        let mut ambient_style = ui.style().as_ref().clone();
+        ambient_style.visuals = egui::Visuals::light();
+        ui.set_style(ambient_style);
+        Dialog::new(title)
+            .pad(Pad::Control)
+            .backdrop(pho_ui::runtime::overlay::Backdrop::None)
+            .overlay(|overlay| {
+                overlay.fit(pho_ui::contract::overlay::OverlayFit::ContentCapped(pho_ui::contract::overlay::ViewportShare::new(0.94, 0.96)))
+            })
+            .opened(Bind::bound(open))
+            .show(ui, |ui, _cx| {
+                let mut style = ui.style().as_ref().clone();
+                style.visuals = egui::Visuals::light();
+                ui.set_style(style);
+                ui.set_min_width(width);
+                ui.set_max_width(width);
+                result = Some(body(ui));
+                let _ = ui.allocate_space(egui::vec2(1.0, theme::spacing::SM));
+            });
+    });
+    theme::end_dialog_theme(ui.ctx(), previous);
+    result
+}
+
 /// Compact, read-only statistics modal. Craft owns focus and title/Escape dismissal.
 pub(crate) fn statistics_dialog_shell(ui: &mut Ui, title: &'static str, open: &mut bool, mut body: impl FnMut(&mut Ui)) {
     let previous = theme::begin_dialog_theme(ui.ctx());
@@ -740,6 +777,64 @@ pub(crate) fn dialog_action_button(ui: &mut Ui, tokens: theme::Tokens, label: &s
     .inner
 }
 
+/// Local form choice with a selected outline distinct from keyboard focus.
+pub(crate) fn dialog_choice_button(ui: &mut Ui, tokens: theme::Tokens, label: &str, width: f32, selected: bool) -> egui::Response {
+    let font = egui::FontId::proportional(theme::font::LABEL);
+    let needed = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), tokens.text_primary).size().x + 14.0;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width.max(needed), 24.0), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label));
+    let fill = if response.is_pointer_button_down_on() {
+        tokens.pressed
+    } else if response.hovered() {
+        tokens.hover
+    } else if selected {
+        tokens.selected
+    } else {
+        tokens.raised
+    };
+    let edge = if response.has_focus() {
+        tokens.focus_ring
+    } else if selected {
+        tokens.accent
+    } else {
+        tokens.border
+    };
+    ui.painter().rect(rect.shrink(0.5), 3.0, fill, egui::Stroke::new(if response.has_focus() { 2.0 } else { 1.0 }, edge), egui::StrokeKind::Inside);
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, font, tokens.text_primary);
+    if response.gained_focus() {
+        response.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
+    }
+    response
+}
+
+/// Local immediate formatting action, rectangular dialog role with the
+/// existing audited Fluent icon and its full localized accessible label.
+pub(crate) fn dialog_icon_action_button(ui: &mut Ui, tokens: theme::Tokens, label: &str, icon: UiIcon) -> egui::Response {
+    let font = egui::FontId::proportional(theme::font::LABEL);
+    let text_width = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), tokens.text_primary).size().x;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2((text_width + 38.0).max(80.0), 24.0), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    let fill = if response.is_pointer_button_down_on() {
+        tokens.pressed
+    } else if response.hovered() {
+        tokens.hover
+    } else {
+        tokens.raised
+    };
+    let edge = if response.has_focus() { tokens.focus_ring } else { tokens.border };
+    ui.painter().rect(rect.shrink(0.5), 3.0, fill, egui::Stroke::new(if response.has_focus() { 2.0 } else { 1.0 }, edge), egui::StrokeKind::Inside);
+    let start = rect.center().x - (text_width + 20.0) / 2.0;
+    let icon_rect = egui::Rect::from_center_size(egui::pos2(start + 8.0, rect.center().y), egui::vec2(16.0, 16.0));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(icon_rect).layout(Layout::centered_and_justified(egui::Direction::LeftToRight)));
+    child.set_clip_rect(icon_rect.intersect(ui.clip_rect()));
+    let _ = Icon::new(crate::icons::spec(icon)).size(ControlSize::Sm).show(&mut child);
+    ui.painter().text(egui::pos2(start + 20.0, rect.center().y), egui::Align2::LEFT_CENTER, label, font, tokens.text_primary);
+    if response.gained_focus() {
+        response.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
+    }
+    response
+}
+
 /// Contiguous listbox rows in the Font dialog; preserve the real Button
 /// focus/click route and selected state, not separate rounded pills.
 pub(crate) fn font_list_choice(ui: &mut Ui, tokens: theme::Tokens, label: &str, selected: bool) -> egui::Response {
@@ -849,36 +944,6 @@ pub(crate) fn table_row(
     });
     (clicked, secondary_clicked)
 }
-/// A selectable list/dialog option row (used by Font/Paragraph dialogs and similar Office pickers).
-pub(crate) fn choice_button(ui: &mut Ui, tokens: theme::Tokens, label: &str, selected: bool, enabled: bool, width: f32) -> bool {
-    let text_color = if !enabled {
-        tokens.text_secondary
-    } else if selected {
-        tokens.accent_text
-    } else {
-        tokens.text_primary
-    };
-    let fill = if !enabled {
-        tokens.frame
-    } else if selected {
-        tokens.selected
-    } else {
-        tokens.raised
-    };
-    let stroke = if selected { tokens.accent } else { tokens.border };
-    let response = ui.add_enabled(
-        enabled,
-        egui::Button::new(RichText::new(label).size(theme::font::LABEL).color(text_color))
-            .fill(fill)
-            .stroke(egui::Stroke::new(1.0, stroke))
-            .corner_radius(theme::radius::SM)
-            .min_size(egui::vec2(width, 22.0)),
-    );
-    let clicked = response.clicked();
-    response.on_hover_text(label);
-    clicked
-}
-
 /// Original local template thumbnail kinds for the Start/New gallery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TemplatePreview {
@@ -1518,6 +1583,55 @@ mod tests {
         let (_, shapes) = frame(vec![], true, false);
         assert!(shapes.iter().any(|r| r.fill == tokens.accent && r.corner_radius == egui::CornerRadius::ZERO));
         assert!(shapes.iter().any(|r| r.stroke == egui::Stroke::new(2., tokens.on_accent)));
+    }
+
+    #[test]
+    fn paragraph_choice_actual_paint_states() {
+        let ctx = egui::Context::default();
+        let tokens = theme::dialog_tokens();
+        let mut time = 0.;
+        let mut frame = |events: Vec<Event>, selected: bool, focus: bool| {
+            time += 0.1;
+            let mut rect = Rect::NOTHING;
+            let mut output = run(&ctx, events, time, |ui| {
+                let response = dialog_choice_button(ui, tokens, "Left", 92., selected);
+                rect = response.rect;
+                if focus {
+                    response.request_focus();
+                }
+            });
+            let shape = output
+                .shapes
+                .iter()
+                .find_map(|clipped| {
+                    if let egui::Shape::Rect(r) = &clipped.shape
+                        && r.rect == rect.shrink(0.5)
+                    {
+                        Some(r.clone())
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or_else(|| panic!("actual choice paint"));
+            output.textures_delta.clear();
+            (rect, shape)
+        };
+        let (rect, normal) = frame(vec![], false, false);
+        assert_eq!(normal.fill, tokens.raised);
+        assert_eq!(normal.corner_radius, egui::CornerRadius::same(3));
+        assert_eq!(normal.stroke, egui::Stroke::new(1., tokens.border));
+        let (_, hover) = frame(vec![Event::PointerMoved(rect.center())], false, false);
+        assert_eq!(hover.fill, tokens.hover);
+        let (_, pressed) = frame(vec![pointer(rect.center(), true)], false, false);
+        assert_eq!(pressed.fill, tokens.pressed);
+        let _ = frame(vec![pointer(rect.center(), false), Event::PointerGone], true, false);
+        ctx.memory_mut(|m| m.surrender_focus(m.focused().unwrap_or(egui::Id::NULL)));
+        let (_, selected) = frame(vec![], true, false);
+        assert_eq!(selected.fill, tokens.selected);
+        assert_eq!(selected.stroke, egui::Stroke::new(1., tokens.accent));
+        let _ = frame(vec![], true, true);
+        let (_, focused) = frame(vec![], true, false);
+        assert_eq!(focused.stroke, egui::Stroke::new(2., tokens.focus_ring));
     }
 
     fn commands(output: &egui::FullOutput) -> Vec<ViewportCommand> {

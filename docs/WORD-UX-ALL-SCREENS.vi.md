@@ -70,3 +70,4 @@ A = UI trên chức năng có thật; B = backend/contract trước UI; R = cầ
 ## Tiến độ A1
 - Options: [responsive modal and measured button roles](OPTIONS-RESPONSIVE-AUDIT.md), PR #69.
 - Font: [compact modal, list and button role polish](FONT-DIALOG-AUDIT.md), milestone tiếp #69. Giữ immediate apply/Close, không giả OK/Cancel; Paragraph/Replace độc lập tiếp theo.
+- Paragraph: [compact dialog and common button roles](PARAGRAPH-DIALOG-AUDIT.md). Không có ảnh Word Paragraph riêng; chỉ đối chiếu shared legacy role và PHO before/after. Close và nội dung compact đã sửa; Find/Replace là lát A1 tiếp.
