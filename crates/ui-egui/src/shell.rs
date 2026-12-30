@@ -9029,6 +9029,35 @@ fn with_ribbon_glyphs<R>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> R {
     )
 }
 
+// Existing Craft Button retains its real hit target/press, keyboard and AT
+// semantics. Only the opted-in stacked ribbon surface and state palette change.
+const WORD_RIBBON_STACKED: pho_theme::CustomVariant =
+    pho_theme::CustomVariant::new::<pho_ui::buttons::button::ButtonStyleKey>("pho_docs.ribbon-stacked", word_ribbon_stacked_look);
+const WORD_RIBBON_STACKED_OPEN: pho_theme::CustomVariant =
+    pho_theme::CustomVariant::new::<pho_ui::buttons::button::ButtonStyleKey>("pho_docs.ribbon-stacked-open", word_ribbon_stacked_open_look);
+
+fn word_ribbon_stacked_look(tokens: &pho_theme::Tokens) -> pho_theme::VariantLook {
+    let color = &tokens.color;
+    let clear = pho_theme::Rgba::TRANSPARENT;
+    Variant::GHOST.resolve(tokens).edge(pho_theme::States::new(clear, color.line.control_edge, color.text.muted, clear))
+}
+
+fn word_ribbon_stacked_open_look(tokens: &pho_theme::Tokens) -> pho_theme::VariantLook {
+    let mut look = word_ribbon_stacked_look(tokens);
+    look.fill.rest = tokens.color.state.hover;
+    look.edge = Some(pho_theme::States::new(tokens.color.text.muted, tokens.color.text.muted, tokens.color.text.muted, pho_theme::Rgba::TRANSPARENT));
+    look
+}
+
+fn word_ribbon_stacked_variant(expanded: bool) -> Variant {
+    Variant::Custom(if expanded { WORD_RIBBON_STACKED_OPEN } else { WORD_RIBBON_STACKED })
+}
+
+fn with_word_ribbon_stacked<R>(ui: &mut Ui, mut body: impl FnMut(&mut Ui) -> R) -> Option<R> {
+    let scope = pho_ui::runtime::env::ThemeScope::new().theme(theme::ribbon_button_theme(theme::active_theme(ui.ctx())));
+    with_ribbon_glyphs(ui, |ui| pho_ui::layout_components::Stack::new().theme(scope).show(ui, |ui, _| body(ui)).inner)
+}
+
 fn render_stacked_command(document: &DocumentWindow, ui: &mut Ui, id: CommandId, action: &mut Option<ToolbarAction>) -> ClipboardLeafReceipt {
     let state = CommandState::for_document(document);
     let availability = command_availability(id, state);
@@ -9618,18 +9647,22 @@ fn render_layout_menu(
     let expanded = previous_id.is_some_and(|id| egui::ComboBox::is_open(ui.ctx(), id));
     // Disable the control once, not both the scope and its child: the
     // second disabled painter would halve the already-muted icon contrast.
-    let shown = with_ribbon_glyphs(ui, |ui| {
+    let show = |ui: &mut Ui| {
         Button::new(i18n::t(label))
             .icon(icons::spec(icon))
             .trailing_icon(icons::spec(UiIcon::ChevronDown))
-            .variant(Variant::GHOST)
+            .variant(if arrangement == Arrangement::Stacked { word_ribbon_stacked_variant(expanded) } else { Variant::GHOST })
             .size(if arrangement == Arrangement::Inline { ControlSize::Md } else { ControlSize::Sm })
             .enabled(enabled)
             .arrangement(arrangement)
             .popup(PopupKind::Menu)
             .expanded(expanded)
             .show(ui)
-    });
+    };
+    let Some(shown) = (if arrangement == Arrangement::Stacked { with_word_ribbon_stacked(ui, show) } else { Some(with_ribbon_glyphs(ui, show)) })
+    else {
+        return;
+    };
     let activated = shown.clicked();
     let response = shown.response;
     remember_ribbon_combo(document, ui.ctx(), response.id);
@@ -9878,18 +9911,20 @@ fn render_insert_table_menu(document: &DocumentWindow, ui: &mut Ui, action: &mut
     let id = insert_table_menu_id(document);
     let old = ui.ctx().data(|d| d.get_temp::<InsertTableMenuState>(id));
     let expanded = old.is_some_and(|s| egui::ComboBox::is_open(ui.ctx(), s.trigger));
-    let shown = with_ribbon_glyphs(ui, |ui| {
+    let Some(shown) = with_word_ribbon_stacked(ui, |ui| {
         Button::new(i18n::t("Table"))
             .icon(icons::spec(icons::for_command(CommandId::InsertTable)))
             .trailing_icon(icons::spec(UiIcon::ChevronDown))
-            .variant(Variant::GHOST)
+            .variant(word_ribbon_stacked_variant(expanded))
             .size(ControlSize::Sm)
             .enabled(enabled)
             .arrangement(Arrangement::Stacked)
             .popup(PopupKind::Menu)
             .expanded(expanded)
             .show(ui)
-    });
+    }) else {
+        return;
+    };
     let activated = shown.clicked();
     let response = shown.response;
     remember_ribbon_combo(document, ui.ctx(), response.id);
@@ -9948,10 +9983,10 @@ fn render_insert_tool(document: &DocumentWindow, ui: &mut Ui, id: CommandId, act
     let state = CommandState::for_document(document);
     let enabled = matches!(command_availability(id, state), Availability::Enabled);
     let label = i18n::t(command_spec(id).label);
-    let shown = with_ribbon_glyphs(ui, |ui| {
+    let Some(shown) = with_word_ribbon_stacked(ui, |ui| {
         let mut button = Button::new(label)
             .icon(icons::spec(icons::for_command(id)))
-            .variant(Variant::GHOST)
+            .variant(word_ribbon_stacked_variant(false))
             .size(ControlSize::Sm)
             .arrangement(Arrangement::Stacked)
             .enabled(enabled);
@@ -9964,7 +9999,9 @@ fn render_insert_tool(document: &DocumentWindow, ui: &mut Ui, id: CommandId, act
             button = button.painted(i18n::t("Pictures"));
         }
         button.show(ui)
-    });
+    }) else {
+        return;
+    };
     // A popup's click-away gesture must never choose a different Insert tool.
     if shown.clicked() && enabled && !insert_table_input_owned(document, ui.ctx()) {
         *action = toolbar_action_for_command(id);
@@ -18887,6 +18924,190 @@ mod tests {
                 assert!(large.windows(2).all(|pair| !pair[0].intersect(pair[1]).is_positive()));
             }
         }
+    }
+
+    #[test]
+    fn word_stacked_ribbon_actual_surface_states_and_hit_geometry() {
+        let dir = TestDir::new("stacked-ribbon-paint");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("ribbon.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+        let before = dux1b_trace_counts(&trace);
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for (theme_name, choice) in [("white", theme::ThemeChoice::White), ("black", theme::ThemeChoice::Black)] {
+                let palette = theme::Tokens::from_theme(choice, true, theme_name == "black");
+                for scale in [1., 1.25] {
+                    let ctx = dux1a_context();
+                    theme::apply_preference(&ctx, Some(theme_name), true);
+                    let mut time = 0.;
+                    for (width, height) in [(640., 480.), (1100., 800.), (1920., 1032.)] {
+                        let dims = egui::vec2(width, height);
+                        let settle = |doc: &mut DocumentWindow, time: &mut f64| {
+                            for _ in 0..3 {
+                                let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, time, vec![]);
+                            }
+                            status_geometry_frame(&ctx, doc, &menu, dims, scale, time, vec![])
+                        };
+                        for (tab, button, disabled, labels) in [
+                            (RibbonTab::Layout, "Orientation", "Margins", &["Margins", "Orientation", "Size", "Breaks"][..]),
+                            (RibbonTab::Insert, "Table", "Cover Page", &["Cover Page", "Blank Page", "Page Break", "Table", "Picture", "Link"][..]),
+                        ] {
+                            doc.active_tab = tab;
+                            retire_ribbon_page(doc, &ctx);
+                            let tree = dux1a_tree(settle(doc, &mut time));
+                            let bounds = labels
+                                .iter()
+                                .map(|label| dux1b_named_node(&tree, i18n::t(label)).unwrap_or_else(|| panic!("actual ribbon {label}")).1)
+                                .collect::<Vec<_>>();
+                            assert!(bounds.iter().enumerate().all(|(i, r)| r.left() >= 0.
+                                && r.right() <= width
+                                && r.top() >= 0.
+                                && r.bottom() <= height
+                                && bounds[i + 1..].iter().all(|other| !r.intersect(*other).is_positive())));
+                            let (_, disabled_rect) = dux1b_named_node(&tree, i18n::t(disabled)).unwrap_or_else(|| panic!("disabled"));
+                            let (_, hit) = dux1b_named_node(&tree, i18n::t(button)).unwrap_or_else(|| panic!("trigger"));
+                            assert!(hit.width() >= 40. && hit.height() >= 58.);
+                            let surface = |out: &egui::FullOutput, rect: egui::Rect, fill: egui::Color32, stroke: Option<egui::Color32>| {
+                                out.shapes.iter().any(|cs| {
+                                    matches!(&cs.shape,egui::Shape::Rect(r)
+                                    if (r.rect.center()-rect.center()).length()<=1.5&&(r.rect.size()-rect.size()).length()<=2.5
+                                    &&r.corner_radius==egui::CornerRadius::same(2) &&r.fill==fill
+                                    &&stroke.is_none_or(|color|r.stroke.color==color&&r.stroke.width>0.))
+                                })
+                            };
+                            let _ = status_geometry_frame(
+                                &ctx,
+                                doc,
+                                &menu,
+                                dims,
+                                scale,
+                                &mut time,
+                                vec![egui::Event::PointerMoved(disabled_rect.center())],
+                            );
+                            let output = settle(doc, &mut time);
+                            assert!(!surface(&output, disabled_rect, palette.hover, None), "disabled must not show enabled hover");
+                            let tree = dux1a_tree(output);
+                            let (disabled_id, _) = dux1b_named_node(&tree, i18n::t(disabled)).unwrap_or_else(|| panic!("disabled"));
+                            assert!(tree.nodes.iter().find(|(id, _)| *id == disabled_id).unwrap_or_else(|| panic!("node")).1.is_disabled());
+                            let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![egui::Event::PointerMoved(hit.center())]);
+                            let output = settle(doc, &mut time);
+                            assert!(
+                                surface(&output, hit, palette.hover, None),
+                                "actual 2pt hover {button}/{lang}/{theme_name}/{scale}/{width} hit {hit:?}"
+                            );
+                            let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![status_input_button(hit.center(), true)]);
+                            let output = settle(doc, &mut time);
+                            assert!(surface(&output, hit, palette.pressed, None), "actual 2pt pressed {button}");
+                            let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![status_input_button(hit.center(), false)]);
+                            let _ = settle(doc, &mut time);
+                            assert!(
+                                if tab == RibbonTab::Insert {
+                                    insert_table_popup_open(doc, &ctx)
+                                } else {
+                                    ctx.data(|d| d.get_temp::<RibbonPage>(ribbon_page_id(doc)))
+                                        .is_some_and(|p| p.combos.iter().any(|id| egui::ComboBox::is_open(&ctx, *id)))
+                                },
+                                "actual popup opened"
+                            );
+                            let away = egui::pos2(width - 30., height - 40.);
+                            let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![egui::Event::PointerMoved(away)]);
+                            let output = settle(doc, &mut time);
+                            assert!(surface(&output, hit, palette.hover, None), "open stays rectangular after pointer leaves");
+                            assert!(output.shapes.iter().any(|cs|matches!(&cs.shape,egui::Shape::Rect(r) if (r.rect.center()-hit.center()).length()<=1.5 && r.stroke.color==palette.text_secondary && r.stroke.width>0.)),"actual open outline");
+                            let tree = dux1a_tree(output);
+                            assert_eq!(dux1b_named_node(&tree, i18n::t(button)).unwrap_or_else(|| panic!("stable trigger")).1, hit);
+                            let _ = status_geometry_frame(
+                                &ctx,
+                                doc,
+                                &menu,
+                                dims,
+                                scale,
+                                &mut time,
+                                vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)],
+                            );
+                            let _ = status_geometry_frame(
+                                &ctx,
+                                doc,
+                                &menu,
+                                dims,
+                                scale,
+                                &mut time,
+                                vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)],
+                            );
+                            let _ = settle(doc, &mut time);
+                            let tree = dux1a_tree(settle(doc, &mut time));
+                            let (focus_id, _) = dux1b_named_node(&tree, i18n::t(button)).unwrap_or_else(|| panic!("focus"));
+                            let _ = status_geometry_frame(
+                                &ctx,
+                                doc,
+                                &menu,
+                                dims,
+                                scale,
+                                &mut time,
+                                vec![dux1a_at(focus_id, egui::accesskit::Action::Focus)],
+                            );
+                            let output = settle(doc, &mut time);
+                            assert!(output.shapes.iter().any(|cs|matches!(&cs.shape,egui::Shape::Rect(r) if (r.rect.center()-hit.center()).length()<2. && r.stroke.color==palette.focus_ring && r.stroke.width>0.)),"actual focus paint {button}");
+                            let tree = dux1a_tree(output);
+                            assert_eq!(tree.focus, focus_id);
+                            let _ = status_geometry_frame(
+                                &ctx,
+                                doc,
+                                &menu,
+                                dims,
+                                scale,
+                                &mut time,
+                                vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)],
+                            );
+                            let _ = status_geometry_frame(
+                                &ctx,
+                                doc,
+                                &menu,
+                                dims,
+                                scale,
+                                &mut time,
+                                vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)],
+                            );
+                            let output = settle(doc, &mut time);
+                            let tree = dux1a_tree(output);
+                            assert_eq!(dux1b_named_node(&tree, i18n::t(button)).unwrap_or_else(|| panic!("stable trigger")).1, hit);
+                            assert!(if tab == RibbonTab::Insert {
+                                insert_table_popup_open(doc, &ctx)
+                            } else {
+                                ctx.data(|d| d.get_temp::<RibbonPage>(ribbon_page_id(doc)))
+                                    .is_some_and(|p| p.combos.iter().any(|id| egui::ComboBox::is_open(&ctx, *id)))
+                            });
+                            let _ = status_geometry_frame(
+                                &ctx,
+                                doc,
+                                &menu,
+                                dims,
+                                scale,
+                                &mut time,
+                                vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)],
+                            );
+                            let _ = status_geometry_frame(
+                                &ctx,
+                                doc,
+                                &menu,
+                                dims,
+                                scale,
+                                &mut time,
+                                vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)],
+                            );
+                            let _ = settle(doc, &mut time);
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(dux1b_trace_counts(&trace), before);
+        assert!(!doc.is_dirty() && fs::read(source).unwrap_or_default() == source_bytes());
+        assert!(i18n::set_language("en"));
     }
 
     #[test]

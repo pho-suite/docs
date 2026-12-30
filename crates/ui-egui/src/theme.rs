@@ -460,7 +460,7 @@ fn built_def(choice: ThemeChoice) -> &'static Arc<ThemeDef> {
 
 /// Scope the rectangular Word notice button role to actual Alerts; the pinned
 /// Craft Alert API owns its alert-dialog, default action and focus semantics.
-fn notice_def(choice: ThemeChoice) -> Arc<ThemeDef> {
+fn rectangular_button_def(choice: ThemeChoice, radius: f32) -> Arc<ThemeDef> {
     let mut def = (**built_def(choice)).clone();
     let shape = def.shape.get_or_insert(pho_theme::ShapeSeed {
         radius: None,
@@ -472,16 +472,32 @@ fn notice_def(choice: ThemeChoice) -> Arc<ThemeDef> {
         grip: None,
         locator: None,
     });
-    shape.button_radius = Some(3.0);
+    shape.button_radius = Some(radius);
     Arc::new(def)
 }
 
 pub(crate) fn notice_theme(choice: ThemeChoice) -> Arc<ThemeDef> {
-    static SYSTEM: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| notice_def(ThemeChoice::System));
-    static WHITE: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| notice_def(ThemeChoice::White));
-    static DARK: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| notice_def(ThemeChoice::DarkGray));
-    static BLACK: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| notice_def(ThemeChoice::Black));
-    static COLORFUL: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| notice_def(ThemeChoice::Colorful));
+    static SYSTEM: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| rectangular_button_def(ThemeChoice::System, 3.0));
+    static WHITE: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| rectangular_button_def(ThemeChoice::White, 3.0));
+    static DARK: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| rectangular_button_def(ThemeChoice::DarkGray, 3.0));
+    static BLACK: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| rectangular_button_def(ThemeChoice::Black, 3.0));
+    static COLORFUL: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| rectangular_button_def(ThemeChoice::Colorful, 3.0));
+    Arc::clone(match choice {
+        ThemeChoice::System => &SYSTEM,
+        ThemeChoice::White => &WHITE,
+        ThemeChoice::DarkGray => &DARK,
+        ThemeChoice::Black => &BLACK,
+        ThemeChoice::Colorful => &COLORFUL,
+    })
+}
+
+/// Only the measured desktop ribbon button scopes opt into the 2pt radius.
+pub(crate) fn ribbon_button_theme(choice: ThemeChoice) -> Arc<ThemeDef> {
+    static SYSTEM: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| rectangular_button_def(ThemeChoice::System, 2.0));
+    static WHITE: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| rectangular_button_def(ThemeChoice::White, 2.0));
+    static DARK: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| rectangular_button_def(ThemeChoice::DarkGray, 2.0));
+    static BLACK: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| rectangular_button_def(ThemeChoice::Black, 2.0));
+    static COLORFUL: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| rectangular_button_def(ThemeChoice::Colorful, 2.0));
     Arc::clone(match choice {
         ThemeChoice::System => &SYSTEM,
         ThemeChoice::White => &WHITE,
