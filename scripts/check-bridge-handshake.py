@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import zipfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 DEADLINE_SECONDS = 25.0
@@ -665,6 +666,7 @@ def run_blank_document_test(bridge_bin, lo_program, session, tmp):
     seed = "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Noto Sans;}}\\f0\\fs24 }".encode("utf-8")
     (session / "blank.rtf").write_bytes(seed)
     bridge = Bridge(bridge_bin, lo_program, session, tmp / "profile-blank")
+    phases = []
     try:
         reply, _, _ = bridge.request({"type": "hello", "protocol": 1, "client": "pho-docs-smoke/0.1.0"})
         if reply.get("type") != "hello":
@@ -673,17 +675,26 @@ def run_blank_document_test(bridge_bin, lo_program, session, tmp):
         if reply.get("type") != "document_opened" or reply.get("width_twips", 0) <= 0:
             raise RuntimeError(f"open blank.rtf failed: {reply}")
         for kind, text in (("input", "Blank page text"), ("end", "")):
-            reply, _, _ = bridge.request({"type": "ext_text_input", "event": kind, "text": text})
+            reply, events, _ = bridge.request({"type": "ext_text_input", "event": kind, "text": text})
+            phases.append((f"edit-{kind}", reply.get("type"), sorted({event.get("kind", "") for event in events})))
             if reply.get("type") != "accepted":
                 raise RuntimeError(f"blank edit failed: {reply}")
         for name, fmt in (("blank.odt", "odt"), ("blank.pdf", "pdf")):
-            reply, _, _ = bridge.request({"type": "save", "name": name, "format": fmt})
+            reply, events, _ = bridge.request({"type": "save", "name": name, "format": fmt})
+            phases.append((f"save-{fmt}", reply.get("type"), sorted({event.get("kind", "") for event in events})))
             if reply.get("type") != "saved" or reply.get("bytes", 0) <= 0:
                 raise RuntimeError(f"blank save {name} failed: {reply}")
             if not (session / name).is_file():
                 raise RuntimeError(f"blank save {name} missing")
         if (session / "blank.pdf").read_bytes()[:5] != b"%PDF-":
             raise RuntimeError("blank PDF has no %PDF- header")
+        # Distinguish a persisted write loss from a fresh reopen/selection
+        # read failure. This is the same synthetic marker as the original
+        # round-trip assertion; no document text is emitted in diagnostics.
+        with zipfile.ZipFile(session / "blank.odt") as odt:
+            persisted = "".join(ET.fromstring(odt.read("content.xml")).itertext())
+        if "blank page text" not in persisted.lower():
+            raise RuntimeError(f"blank saved ODT missing edited marker before reopen; phase receipts: {phases}")
         bridge.shutdown()
     finally:
         bridge.close()
@@ -695,10 +706,22 @@ def run_blank_document_test(bridge_bin, lo_program, session, tmp):
         reply, _, _ = verify.request({"type": "open", "name": "blank.odt"})
         if reply.get("type") != "document_opened":
             raise RuntimeError(f"reopen blank.odt failed: {reply}")
-        verify.request({"type": "command", "command": ".uno:SelectAll"})
-        reply, _, _ = verify.request({"type": "state"})
+        reply, events, _ = verify.request({"type": "command", "command": ".uno:SelectAll"})
+        receipts = [
+            json.loads(event["payload"]) for event in events
+            if event.get("kind") == "LOK_CALLBACK_UNO_COMMAND_RESULT"
+        ]
+        matching = [receipt for receipt in receipts if receipt.get("commandName") == ".uno:SelectAll"]
+        if reply.get("type") != "accepted" or reply.get("operation") != ".uno:SelectAll" or len(matching) != 1:
+            raise RuntimeError(f"blank reopen SelectAll missing unique completion receipt; response={reply.get('type')}, matching={len(matching)}")
+        reply, state_events, _ = verify.request({"type": "state"})
         if reply.get("type") != "state" or "blank page text" not in reply.get("selection", "").lower():
-            raise RuntimeError(f"blank document lost edited text: {reply}")
+            raise RuntimeError(
+                "blank document lost edited text after persisted ODT marker verified; "
+                f"state={reply.get('type')}, selection length={len(reply.get('selection', ''))}, "
+                f"SelectAll receipt status={matching[0].get('success')}, "
+                f"state callbacks={sorted({event.get('kind', '') for event in state_events})}"
+            )
         verify.shutdown()
     finally:
         verify.close()
