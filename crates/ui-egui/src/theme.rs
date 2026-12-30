@@ -160,6 +160,35 @@ const fn rgb(hex: u32) -> Color32 {
     Color32::from_rgb(((hex >> 16) & 0xff) as u8, ((hex >> 8) & 0xff) as u8, (hex & 0xff) as u8)
 }
 
+/// Native Focus is deliberately dark independent of the shell theme; page
+/// colour remains the existing document/theme preference. Measured Word-focus
+/// strip and separator, with explicit neutral and destructive caption states.
+pub(crate) struct FocusTokens {
+    pub workspace: Color32,
+    pub strip: Color32,
+    pub separator: Color32,
+    pub hover: Color32,
+    pub pressed: Color32,
+    pub close_hover: Color32,
+    pub close_pressed: Color32,
+    pub focus_ring: Color32,
+    pub scroll_thumb: Color32,
+    pub scroll_hover: Color32,
+}
+
+pub(crate) const FOCUS: FocusTokens = FocusTokens {
+    workspace: rgb(0x000000),
+    strip: rgb(0x0A0A0A),
+    separator: rgb(0x666666),
+    hover: rgb(0x252525),
+    pressed: rgb(0x3A3A3A),
+    close_hover: rgb(0xC42B1C),
+    close_pressed: rgb(0xA0141E),
+    focus_ring: rgb(0xDCDCDC),
+    scroll_thumb: rgb(0x3C3C3C),
+    scroll_hover: rgb(0x787878),
+};
+
 /// Office White (light): clean white ribbon/pages on soft grey chrome with the Office blue accent.
 const WHITE: Tokens = Tokens {
     frame: rgb(0xF0F0F0),

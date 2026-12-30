@@ -1436,6 +1436,9 @@ fn document_modal_open(document: &DocumentWindow) -> bool {
 #[derive(Clone)]
 struct StatusSurface {
     rect: egui::Rect,
+    /// Native Focus uses the same proven ownership routing at the top edge.
+    top: bool,
+    exit_focus: Option<egui::Id>,
     scope: egui::Id,
     popup_id: egui::Id,
     popup_rect: Option<egui::Rect>,
@@ -1812,7 +1815,8 @@ impl StatusInputFrame {
                     events.iter().any(|event| {
                         matches!(event, egui::Event::PointerButton { pos, pressed: true, .. }
                         if surface.rect.contains(*pos)
-                            || surface.rect.translate(egui::vec2(0.0, ui.clip_rect().bottom() - surface.rect.bottom())).contains(*pos))
+                            || surface.rect.translate(egui::vec2(0.0, if surface.top { ui.clip_rect().top() - surface.rect.top() }
+                                else { ui.clip_rect().bottom() - surface.rect.bottom() })).contains(*pos))
                     })
                 }));
         Self {
@@ -1838,8 +1842,8 @@ impl StatusInputFrame {
     }
 
     fn finish(mut self, ctx: &egui::Context, mut surface: Option<StatusSurface>) -> StatusCanvasInput {
-        if surface.is_none()
-            && let Some(old) = &self.route.surface
+        if let Some(old) = &self.route.surface
+            && surface.as_ref().is_none_or(|current| current.top != old.top)
         {
             egui::Popup::close_id(ctx, old.popup_id);
             if let Some(id) = ctx.memory(|m| m.focused()).filter(|id| old.contains_focus(ctx, *id)) {
@@ -2699,6 +2703,90 @@ fn status_view_button(ui: &mut Ui, tokens: theme::Tokens, label: &'static str, i
     response
 }
 
+const FOCUS_STRIP_HEIGHT: f32 = 21.0;
+const FOCUS_STRIP_BUTTON_WIDTH: f32 = 48.0;
+
+fn focus_strip_button(ui: &mut Ui, icon: UiIcon, label: &str, close: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(FOCUS_STRIP_BUTTON_WIDTH, FOCUS_STRIP_HEIGHT),
+        if ui.is_enabled() { egui::Sense::click() } else { egui::Sense::hover() },
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
+    // A held native pointer on this narrow strip is not always reflected
+    // in the parent response. Paint the actual held-in-target origin without
+    // changing click activation or ownership.
+    let pressed = response.is_pointer_button_down_on()
+        || ui.input(|input| {
+            input.pointer.primary_down()
+                && input.pointer.press_origin().is_some_and(|pos| rect.contains(pos))
+                && input.pointer.interact_pos().is_some_and(|pos| rect.contains(pos))
+        });
+    if ui.is_enabled() && (response.hovered() || pressed) {
+        let fill = if close {
+            if pressed { theme::FOCUS.close_pressed } else { theme::FOCUS.close_hover }
+        } else if pressed {
+            theme::FOCUS.pressed
+        } else {
+            theme::FOCUS.hover
+        };
+        ui.painter().rect_filled(rect, 0.0, fill);
+    }
+    if response.has_focus() {
+        ui.painter().rect_stroke(rect, 0.0, egui::Stroke::new(1.0, theme::FOCUS.focus_ring), egui::StrokeKind::Inside);
+    }
+    let icon_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(12.0, 12.0));
+    let mut icon_ui = ui.new_child(egui::UiBuilder::new().max_rect(icon_rect).layout(Layout::centered_and_justified(egui::Direction::LeftToRight)));
+    icon_ui.set_clip_rect(icon_rect.intersect(ui.clip_rect()));
+    let _ = Icon::new(icons::spec(icon).ink(pho_ui::style::Ink::OnDark)).size(ControlSize::Sm).show(&mut icon_ui);
+    response.on_hover_text(if close { label.to_owned() } else { format!("{label} (Esc)") })
+}
+
+fn show_native_focus_strip(document: &DocumentWindow, ui: &mut Ui, enabled: bool) -> (StatusSurface, bool) {
+    let panel = egui::Panel::top(("pho-docs-native-focus-strip", &document.session_id))
+        .exact_size(FOCUS_STRIP_HEIGHT)
+        .show_separator_line(false)
+        .frame(egui::Frame::new().fill(theme::FOCUS.strip))
+        .show(ui, |ui| {
+            let scope = ui.unique_id();
+            let (exit, close) = ui
+                .add_enabled_ui(enabled, |ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        let close = focus_strip_button(ui, UiIcon::Close, i18n::t("Close"), true);
+                        let exit = focus_strip_button(ui, UiIcon::FocusExit, i18n::t("Exit Focus"), false);
+                        (exit, close)
+                    })
+                    .inner
+                })
+                .inner;
+            if close.clicked() && enabled {
+                // Same real native close/dirty confirmation route as ordinary caption.
+                ui.ctx().send_viewport_cmd_to(document.viewport_id, egui::ViewportCommand::Close);
+            }
+            let rect = ui.max_rect();
+            ui.painter().rect_filled(
+                egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - 1.0), rect.right_bottom()),
+                0.0,
+                theme::FOCUS.separator,
+            );
+            (scope, exit.id, exit.clicked() && enabled)
+        });
+    let (scope, exit_id, clicked) = panel.inner;
+    (
+        StatusSurface {
+            rect: panel.response.rect,
+            top: true,
+            exit_focus: Some(exit_id),
+            scope,
+            popup_id: scope.with("no-popup"),
+            popup_rect: None,
+            popup_scope: None,
+            focus: None,
+        },
+        clicked,
+    )
+}
+
 fn status_metadata(document: &DocumentWindow, proofing_reason: &str, predictions_reason: &str, accessibility_reason: &str) -> Vec<StatusMeta> {
     let mut items = Vec::new();
     if let Some(status) = &document.status {
@@ -2918,7 +3006,7 @@ impl StatusResponsiveState {
                             .controls
                             .iter()
                             .find_map(|(kind, id)| (*id == focus || status_scope_contains(ctx, *id, focus)).then_some(*kind))
-                            .unwrap_or(StatusFocus::More),
+                            .unwrap_or(if surface.exit_focus == Some(focus) { StatusFocus::Focus } else { StatusFocus::More }),
                     );
                     ctx.memory_mut(|m| m.surrender_focus(focus));
                 }
@@ -3563,7 +3651,7 @@ fn show_document_with_root_paste(
         owned_popup || search_owned_before || word_count_open_before || backstage_open_before || document.ribbon_pointer_capture;
     document.ribbon_pointer_capture = document.ribbon_pointer_input && ui.input(|input| input.pointer.any_down());
     let tokens = theme::tokens(ui);
-    office::resize_zones(ui.ctx(), Some(document.viewport_id), "doc", office::has_integrated_frame(ui.ctx()));
+    office::resize_zones(ui.ctx(), Some(document.viewport_id), "doc", office::has_integrated_frame(ui.ctx()) && fullscreen != Some(true));
     ui.painter().rect_filled(ui.max_rect(), 0.0, tokens.workspace);
 
     if ui.input(|input| input.viewport().close_requested()) {
@@ -3639,12 +3727,18 @@ fn show_document_with_root_paste(
     // but never steals Escape from a status popup or other status control.
     let status_focus_can_exit = document.focus_mode
         && !status_input.popup_was_open
-        && ui.ctx().data(|data| data.get_temp::<StatusResponsiveState>(status_responsive_id(status_input.id))).is_some_and(|state| {
-            state
-                .controls
-                .into_iter()
-                .any(|(kind, id)| kind == StatusFocus::Focus && ui.memory(|memory| memory.has_focus(id) || memory.had_focus_last_frame(id)))
-        });
+        && (status_input
+            .route
+            .surface
+            .as_ref()
+            .and_then(|surface| surface.exit_focus)
+            .is_some_and(|id| ui.memory(|memory| memory.has_focus(id) || memory.had_focus_last_frame(id)))
+            || ui.ctx().data(|data| data.get_temp::<StatusResponsiveState>(status_responsive_id(status_input.id))).is_some_and(|state| {
+                state
+                    .controls
+                    .into_iter()
+                    .any(|(kind, id)| kind == StatusFocus::Focus && ui.memory(|memory| memory.has_focus(id) || memory.had_focus_last_frame(id)))
+            }));
     if !tab_popup_open
         && !insert_popup_open
         && (!status_input.keyboard_before || status_focus_can_exit)
@@ -3707,6 +3801,8 @@ fn show_document_with_root_paste(
     let mut tab_request: Option<RibbonTab> = None;
     let mut backstage_request: Option<BackstagePage> = None;
     let compact_chrome = document.read_only_view || document.focus_mode || document.outline_view || document.draft_view;
+    // Local fallback retains its existing visible chrome if native fullscreen is unknown/not acknowledged.
+    let native_focus = document.focus_mode && fullscreen == Some(true);
     if compact_chrome && document.find_open {
         document.close_find();
     }
@@ -3727,225 +3823,237 @@ fn show_document_with_root_paste(
         if command_search_blocked { i18n::t("Command Search is unavailable in this view.") } else { i18n::t("Search commands (Alt+Q)") };
     let mut search_trigger = None;
     let mut search_anchor = None;
-    let header_panel = egui::Panel::top(("pho-docs-doc-qat", &document.session_id))
-        .exact_size(theme::size::TOP_BAR)
-        .show_separator_line(true)
-        .frame(egui::Frame::new().fill(tokens.titlebar).inner_margin(egui::Margin::symmetric(theme::spacing::SM as i8, 0)))
-        .show(ui, |ui| {
-            let rect = ui.max_rect();
-            ui.style_mut().interaction.selectable_labels = false;
-            let title_action = office::titlebar_action(ui, rect, "doc-qat");
-            let captions = office::app_captions(ui.ctx());
-            let (left_inset, right_inset) = office::titlebar_insets(ui.ctx());
-            let maximized = ui.input(|input| input.viewport().maximized.unwrap_or(false));
-            let TitlebarRegions { show_search, search: search_rect, left: left_rect, right: right_rect } =
-                titlebar_regions(rect, captions.is_some(), right_inset, tokens.ribbon_accent.a() > 0);
-            let mut left_ui = ui.new_child(egui::UiBuilder::new().max_rect(left_rect).layout(Layout::left_to_right(Align::Center)));
-            left_ui.spacing_mut().item_spacing.x = 6.0;
-            if let Some((caps, plan)) = &captions
-                && !plan.left().is_empty()
-            {
-                office::caption_buttons_for(&mut left_ui, caps, plan, office::CaptionSide::Left, Some(document.viewport_id), maximized);
-            }
-            if left_inset > 0.0 {
-                left_ui.add_space(left_inset);
-            }
-            let _ = Icon::new(icons::spec(UiIcon::AppMark)).show(&mut left_ui);
-            if office::auto_save_pill(&mut left_ui, tokens, document.autosave_enabled()) {
-                top_autosave_toggle = true;
-            }
-            if compact_chrome {
-                if document.read_only_view {
-                    if button(&mut left_ui, i18n::t("Exit Read Mode"), Variant::PRIMARY) && !search_owned_before {
-                        document.read_only_view = false;
-                        ui.ctx().request_repaint();
-                    }
-                    left_ui.label(RichText::new(i18n::t("Read-only view")).size(theme::font::CAPTION).color(tokens.text_secondary));
+    let focus_surface = if native_focus {
+        let (surface, exit) = show_native_focus_strip(document, ui, !canvas_input_blocked(document) && !search_owned_before);
+        if exit {
+            toolbar = Some(ToolbarAction::ToggleFocusMode);
+        }
+        Some(surface)
+    } else {
+        None
+    };
+    let header_panel = (!native_focus).then(|| {
+        egui::Panel::top(("pho-docs-doc-qat", &document.session_id))
+            .exact_size(theme::size::TOP_BAR)
+            .show_separator_line(true)
+            .frame(egui::Frame::new().fill(tokens.titlebar).inner_margin(egui::Margin::symmetric(theme::spacing::SM as i8, 0)))
+            .show(ui, |ui| {
+                let rect = ui.max_rect();
+                ui.style_mut().interaction.selectable_labels = false;
+                let title_action = office::titlebar_action(ui, rect, "doc-qat");
+                let captions = office::app_captions(ui.ctx());
+                let (left_inset, right_inset) = office::titlebar_insets(ui.ctx());
+                let maximized = ui.input(|input| input.viewport().maximized.unwrap_or(false));
+                let TitlebarRegions { show_search, search: search_rect, left: left_rect, right: right_rect } =
+                    titlebar_regions(rect, captions.is_some(), right_inset, tokens.ribbon_accent.a() > 0);
+                let mut left_ui = ui.new_child(egui::UiBuilder::new().max_rect(left_rect).layout(Layout::left_to_right(Align::Center)));
+                left_ui.spacing_mut().item_spacing.x = 6.0;
+                if let Some((caps, plan)) = &captions
+                    && !plan.left().is_empty()
+                {
+                    office::caption_buttons_for(&mut left_ui, caps, plan, office::CaptionSide::Left, Some(document.viewport_id), maximized);
                 }
-                if document.focus_mode {
-                    if button(&mut left_ui, i18n::t("Exit Focus"), Variant::PRIMARY) && !search_owned_before {
-                        document.focus_mode = false;
-                        ui.ctx().request_repaint();
-                    }
-                    left_ui.label(RichText::new(i18n::t("Focus mode")).size(theme::font::CAPTION).color(tokens.text_secondary));
+                if left_inset > 0.0 {
+                    left_ui.add_space(left_inset);
                 }
-                if document.outline_view {
-                    if button(&mut left_ui, i18n::t("Exit Outline View"), Variant::PRIMARY) && !search_owned_before {
-                        document.outline_view = false;
-                        ui.ctx().request_repaint();
-                    }
-                    left_ui.label(RichText::new(i18n::t("Outline view (read-only)")).size(theme::font::CAPTION).color(tokens.text_secondary));
+                let _ = Icon::new(icons::spec(UiIcon::AppMark)).show(&mut left_ui);
+                if office::auto_save_pill(&mut left_ui, tokens, document.autosave_enabled()) {
+                    top_autosave_toggle = true;
                 }
-                if document.draft_view {
-                    if button(&mut left_ui, i18n::t("Exit Draft View"), Variant::PRIMARY) && !search_owned_before {
-                        document.draft_view = false;
-                        document.fallback_lines.clear();
-                        document.fallback_index = 0;
-                        document.fallback_scroll_to = None;
-                        ui.ctx().request_repaint();
+                if compact_chrome {
+                    if document.read_only_view {
+                        if button(&mut left_ui, i18n::t("Exit Read Mode"), Variant::PRIMARY) && !search_owned_before {
+                            document.read_only_view = false;
+                            ui.ctx().request_repaint();
+                        }
+                        left_ui.label(RichText::new(i18n::t("Read-only view")).size(theme::font::CAPTION).color(tokens.text_secondary));
                     }
-                    left_ui.label(RichText::new(i18n::t("Draft view (read-only)")).size(theme::font::CAPTION).color(tokens.text_secondary));
+                    if document.focus_mode {
+                        if button(&mut left_ui, i18n::t("Exit Focus"), Variant::PRIMARY) && !search_owned_before {
+                            document.focus_mode = false;
+                            ui.ctx().request_repaint();
+                        }
+                        left_ui.label(RichText::new(i18n::t("Focus mode")).size(theme::font::CAPTION).color(tokens.text_secondary));
+                    }
+                    if document.outline_view {
+                        if button(&mut left_ui, i18n::t("Exit Outline View"), Variant::PRIMARY) && !search_owned_before {
+                            document.outline_view = false;
+                            ui.ctx().request_repaint();
+                        }
+                        left_ui.label(RichText::new(i18n::t("Outline view (read-only)")).size(theme::font::CAPTION).color(tokens.text_secondary));
+                    }
+                    if document.draft_view {
+                        if button(&mut left_ui, i18n::t("Exit Draft View"), Variant::PRIMARY) && !search_owned_before {
+                            document.draft_view = false;
+                            document.fallback_lines.clear();
+                            document.fallback_index = 0;
+                            document.fallback_scroll_to = None;
+                            ui.ctx().request_repaint();
+                        }
+                        left_ui.label(RichText::new(i18n::t("Draft view (read-only)")).size(theme::font::CAPTION).color(tokens.text_secondary));
+                    }
+                } else {
+                    for command in document.qat_commands() {
+                        let tooltip = command_tooltip(command, CommandState::for_document(document));
+                        let enabled = matches!(command_availability(command, CommandState::for_document(document)), Availability::Enabled);
+                        let active = command_active(document, command);
+                        let label = i18n::t(command_spec(command).label);
+                        let shown = left_ui.add_enabled_ui(enabled, |ui| {
+                            IconButton::new(icons::spec(icons::for_command_active(command, active)))
+                                .label(label)
+                                .size(ControlSize::Md)
+                                .selected(active)
+                                .show(ui)
+                        });
+                        let response_rect = shown.response.rect;
+                        if enabled {
+                            let _ = office::tip(shown.response, true, &tooltip);
+                        } else {
+                            let shield = left_ui.interact(
+                                response_rect,
+                                left_ui.make_persistent_id(("pho-docs-qat-disabled", label)),
+                                egui::Sense::click_and_drag(),
+                            );
+                            let _ = office::disabled_tip(shield, &tooltip);
+                        }
+                        if shown.inner.clicked()
+                            && enabled
+                            && let Some(action) = toolbar_action_for_command(command)
+                        {
+                            toolbar = Some(action);
+                        }
+                    }
                 }
-            } else {
-                for command in document.qat_commands() {
-                    let tooltip = command_tooltip(command, CommandState::for_document(document));
-                    let enabled = matches!(command_availability(command, CommandState::for_document(document)), Availability::Enabled);
-                    let active = command_active(document, command);
-                    let label = i18n::t(command_spec(command).label);
-                    let shown = left_ui.add_enabled_ui(enabled, |ui| {
-                        IconButton::new(icons::spec(icons::for_command_active(command, active)))
-                            .label(label)
-                            .size(ControlSize::Md)
-                            .selected(active)
-                            .show(ui)
-                    });
-                    let response_rect = shown.response.rect;
-                    if enabled {
-                        let _ = office::tip(shown.response, true, &tooltip);
-                    } else {
-                        let shield = left_ui.interact(
-                            response_rect,
-                            left_ui.make_persistent_id(("pho-docs-qat-disabled", label)),
-                            egui::Sense::click_and_drag(),
-                        );
-                        let _ = office::disabled_tip(shield, &tooltip);
+                let (state_label, state_detail) =
+                    if document.is_dirty() { (i18n::t("Modified"), i18n::t("Unsaved changes")) } else { (i18n::t("Saved"), i18n::t("Saved")) };
+                let state_width = left_ui
+                    .painter()
+                    .layout_no_wrap(state_label.to_owned(), egui::FontId::proportional(theme::font::LABEL), tokens.text_secondary)
+                    .size()
+                    .x;
+                let title_gap = if left_ui.available_width() < 130.0 { 8.0 } else { theme::spacing::XXL };
+                let reserved = title_gap + 9.0 + 18.0 + state_width + 18.0;
+                let name_width = (left_ui.available_width() - reserved).max(0.0);
+                let after_qat = left_ui.min_rect().right();
+                left_ui.add_space(title_gap);
+                let separator = left_ui.separator().rect;
+                let name_left = if name_width >= 24.0 {
+                    Some(
+                        left_ui
+                            .add_sized(
+                                [name_width, 20.0],
+                                egui::Label::new(RichText::new(&document.name).strong().size(theme::font::TITLE).color(tokens.text_primary))
+                                    .truncate(),
+                            )
+                            .rect
+                            .left(),
+                    )
+                } else {
+                    None
+                };
+                let bullet = left_ui.label(RichText::new("•").size(theme::font::LABEL).color(tokens.text_secondary));
+                let before_title = name_left.unwrap_or(bullet.rect.left());
+                let state_response = left_ui.label(RichText::new(state_label).size(theme::font::LABEL).color(if document.is_dirty() {
+                    tokens.accent_text
+                } else {
+                    tokens.text_secondary
+                }));
+                state_response.on_hover_text(state_detail);
+                // Keep the existing wide Search before right-side controls in the tab order.
+                let wide_trigger = if show_search {
+                    let mut search_ui = ui.new_child(egui::UiBuilder::new().max_rect(search_rect).layout(Layout::left_to_right(Align::Center)));
+                    search_ui.set_clip_rect(search_rect.intersect(ui.clip_rect()));
+                    if command_search_blocked {
+                        search_ui.disable();
                     }
-                    if shown.inner.clicked()
-                        && enabled
-                        && let Some(action) = toolbar_action_for_command(command)
-                    {
-                        toolbar = Some(action);
-                    }
+                    let response = office::search_box(&mut search_ui, tokens, i18n::t("Search"), search_tooltip, !command_search_blocked);
+                    Some((response.clicked(), response))
+                } else {
+                    None
+                };
+                let mut right_ui = ui.new_child(egui::UiBuilder::new().max_rect(right_rect).layout(Layout::right_to_left(Align::Center)));
+                right_ui.spacing_mut().item_spacing.x = theme::spacing::SM;
+                if right_inset > 0.0 {
+                    right_ui.add_space(right_inset);
                 }
-            }
-            let (state_label, state_detail) =
-                if document.is_dirty() { (i18n::t("Modified"), i18n::t("Unsaved changes")) } else { (i18n::t("Saved"), i18n::t("Saved")) };
-            let state_width = left_ui
-                .painter()
-                .layout_no_wrap(state_label.to_owned(), egui::FontId::proportional(theme::font::LABEL), tokens.text_secondary)
-                .size()
-                .x;
-            let title_gap = if left_ui.available_width() < 130.0 { 8.0 } else { theme::spacing::XXL };
-            let reserved = title_gap + 9.0 + 18.0 + state_width + 18.0;
-            let name_width = (left_ui.available_width() - reserved).max(0.0);
-            let after_qat = left_ui.min_rect().right();
-            left_ui.add_space(title_gap);
-            let separator = left_ui.separator().rect;
-            let name_left = if name_width >= 24.0 {
-                Some(
-                    left_ui
-                        .add_sized(
-                            [name_width, 20.0],
-                            egui::Label::new(RichText::new(&document.name).strong().size(theme::font::TITLE).color(tokens.text_primary)).truncate(),
-                        )
-                        .rect
-                        .left(),
+                if let Some((caps, plan)) = &captions
+                    && !plan.right().is_empty()
+                {
+                    office::caption_buttons_for(&mut right_ui, caps, plan, office::CaptionSide::Right, Some(document.viewport_id), maximized);
+                }
+                let help = IconButton::new(icons::spec(UiIcon::Help)).label(i18n::t("Help")).size(ControlSize::Sm).show(&mut right_ui);
+                let help_clicked = help.clicked();
+                help.response.on_hover_text(i18n::t("Help"));
+                if help_clicked && !compact_chrome {
+                    tab_request = Some(RibbonTab::Help);
+                }
+                office::account_placeholder(&mut right_ui, tokens, "PHO", i18n::t("Local profile placeholder (no account or cloud)"));
+                let (window_menu, _) = egui::containers::menu::MenuButton::from_button(
+                    egui::Button::new(RichText::new(i18n::t("Window")).size(theme::font::LABEL).color(tokens.text_primary)).frame(false),
                 )
-            } else {
-                None
-            };
-            let bullet = left_ui.label(RichText::new("•").size(theme::font::LABEL).color(tokens.text_secondary));
-            let before_title = name_left.unwrap_or(bullet.rect.left());
-            let state_response = left_ui.label(RichText::new(state_label).size(theme::font::LABEL).color(if document.is_dirty() {
-                tokens.accent_text
-            } else {
-                tokens.text_secondary
-            }));
-            state_response.on_hover_text(state_detail);
-            // Keep the existing wide Search before right-side controls in the tab order.
-            let wide_trigger = if show_search {
-                let mut search_ui = ui.new_child(egui::UiBuilder::new().max_rect(search_rect).layout(Layout::left_to_right(Align::Center)));
-                search_ui.set_clip_rect(search_rect.intersect(ui.clip_rect()));
-                if command_search_blocked {
-                    search_ui.disable();
-                }
-                let response = office::search_box(&mut search_ui, tokens, i18n::t("Search"), search_tooltip, !command_search_blocked);
-                Some((response.clicked(), response))
-            } else {
-                None
-            };
-            let mut right_ui = ui.new_child(egui::UiBuilder::new().max_rect(right_rect).layout(Layout::right_to_left(Align::Center)));
-            right_ui.spacing_mut().item_spacing.x = theme::spacing::SM;
-            if right_inset > 0.0 {
-                right_ui.add_space(right_inset);
-            }
-            if let Some((caps, plan)) = &captions
-                && !plan.right().is_empty()
-            {
-                office::caption_buttons_for(&mut right_ui, caps, plan, office::CaptionSide::Right, Some(document.viewport_id), maximized);
-            }
-            let help = IconButton::new(icons::spec(UiIcon::Help)).label(i18n::t("Help")).size(ControlSize::Sm).show(&mut right_ui);
-            let help_clicked = help.clicked();
-            help.response.on_hover_text(i18n::t("Help"));
-            if help_clicked && !compact_chrome {
-                tab_request = Some(RibbonTab::Help);
-            }
-            office::account_placeholder(&mut right_ui, tokens, "PHO", i18n::t("Local profile placeholder (no account or cloud)"));
-            let (window_menu, _) = egui::containers::menu::MenuButton::from_button(
-                egui::Button::new(RichText::new(i18n::t("Window")).size(theme::font::LABEL).color(tokens.text_primary)).frame(false),
-            )
-            .ui(&mut right_ui, |ui| {
-                for entry in menu.entries() {
-                    let label = if entry.dirty { format!("{} *", entry.title) } else { entry.title.clone() };
-                    if ui.selectable_label(entry.active, label).clicked() {
-                        window_focus = Some(entry.id);
+                .ui(&mut right_ui, |ui| {
+                    for entry in menu.entries() {
+                        let label = if entry.dirty { format!("{} *", entry.title) } else { entry.title.clone() };
+                        if ui.selectable_label(entry.active, label).clicked() {
+                            window_focus = Some(entry.id);
+                        }
+                    }
+                });
+                window_menu.on_hover_text(i18n::t("Window menu"));
+                let trigger = if show_search {
+                    wide_trigger
+                } else if let Some((slot, covered_separator)) = compact_search_slot(rect, left_ui.min_rect().right(), right_ui.min_rect().left())
+                    .map(|r| (r, false))
+                    .or_else(|| fit_search_slot(rect, after_qat, before_title.min(right_ui.min_rect().left()), 24.0, 1.0).map(|r| (r, true)))
+                {
+                    // Last resort: replace the decorative separator in its existing measured gap. Do not
+                    // reallocate the title, dirty state, QAT or window buttons to manufacture a slot.
+                    if covered_separator {
+                        ui.painter().rect_filled(separator, 0.0, tokens.titlebar);
+                    }
+
+                    let mut small = ui.new_child(
+                        egui::UiBuilder::new()
+                            .id_salt("compact-command-search")
+                            .max_rect(slot)
+                            .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
+                    );
+                    small.set_clip_rect(slot.intersect(ui.clip_rect()));
+                    if command_search_blocked {
+                        small.disable();
+                    }
+                    let icon = IconButton::new(icons::spec(UiIcon::Search)).label(i18n::t("Search")).size(ControlSize::Md).show(&mut small);
+                    Some((icon.clicked(), office::tip(icon.response, !command_search_blocked, search_tooltip)))
+                } else {
+                    None
+                };
+                let on_current_search = trigger
+                    .as_ref()
+                    .is_some_and(|(_, r)| ui.input(|i| i.pointer.press_origin().or(i.pointer.interact_pos()).is_some_and(|p| r.rect.contains(p))));
+                if let Some((picked, trigger)) = trigger
+                    && !command_search_blocked
+                {
+                    search_trigger = Some(trigger.id);
+                    search_anchor = Some(trigger.rect);
+                    if picked && !search_owned_before {
+                        document.open_command_search();
+                        ui.ctx().request_repaint();
                     }
                 }
-            });
-            window_menu.on_hover_text(i18n::t("Window menu"));
-            let trigger = if show_search {
-                wide_trigger
-            } else if let Some((slot, covered_separator)) = compact_search_slot(rect, left_ui.min_rect().right(), right_ui.min_rect().left())
-                .map(|r| (r, false))
-                .or_else(|| fit_search_slot(rect, after_qat, before_title.min(right_ui.min_rect().left()), 24.0, 1.0).map(|r| (r, true)))
-            {
-                // Last resort: replace the decorative separator in its existing measured gap. Do not
-                // reallocate the title, dirty state, QAT or window buttons to manufacture a slot.
-                if covered_separator {
-                    ui.painter().rect_filled(separator, 0.0, tokens.titlebar);
+                // The titlebar helper also uses last-pass control bounds. A first frame after a resize can
+                // put either Search control where the previous frame had empty draggable background.
+                if !on_current_search && !search_owned_before {
+                    office::apply_titlebar_action(ui.ctx(), Some(document.viewport_id), title_action, maximized);
                 }
-
-                let mut small = ui.new_child(
-                    egui::UiBuilder::new()
-                        .id_salt("compact-command-search")
-                        .max_rect(slot)
-                        .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
-                );
-                small.set_clip_rect(slot.intersect(ui.clip_rect()));
-                if command_search_blocked {
-                    small.disable();
+                if tokens.ribbon_accent.a() > 0 {
+                    ui.painter().rect_filled(
+                        egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - 3.0), rect.right_bottom()),
+                        0.0,
+                        tokens.ribbon_accent,
+                    );
                 }
-                let icon = IconButton::new(icons::spec(UiIcon::Search)).label(i18n::t("Search")).size(ControlSize::Md).show(&mut small);
-                Some((icon.clicked(), office::tip(icon.response, !command_search_blocked, search_tooltip)))
-            } else {
-                None
-            };
-            let on_current_search = trigger
-                .as_ref()
-                .is_some_and(|(_, r)| ui.input(|i| i.pointer.press_origin().or(i.pointer.interact_pos()).is_some_and(|p| r.rect.contains(p))));
-            if let Some((picked, trigger)) = trigger
-                && !command_search_blocked
-            {
-                search_trigger = Some(trigger.id);
-                search_anchor = Some(trigger.rect);
-                if picked && !search_owned_before {
-                    document.open_command_search();
-                    ui.ctx().request_repaint();
-                }
-            }
-            // The titlebar helper also uses last-pass control bounds. A first frame after a resize can
-            // put either Search control where the previous frame had empty draggable background.
-            if !on_current_search && !search_owned_before {
-                office::apply_titlebar_action(ui.ctx(), Some(document.viewport_id), title_action, maximized);
-            }
-            if tokens.ribbon_accent.a() > 0 {
-                ui.painter().rect_filled(
-                    egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - 3.0), rect.right_bottom()),
-                    0.0,
-                    tokens.ribbon_accent,
-                );
-            }
-        });
+            })
+    });
     let _ = header_panel;
     let search_owns_background = search_owned_before || document.command_search_open;
     if top_autosave_toggle && !search_owns_background {
@@ -4182,261 +4290,270 @@ fn show_document_with_root_paste(
     #[cfg(test)]
     let status_style_receipt = (Arc::clone(&status_parent_style), ui.ctx().style_of(egui::Theme::Light), ui.ctx().style_of(egui::Theme::Dark));
     ui.style_mut().visuals.widgets.noninteractive.bg_stroke.color = tokens.status_separator;
-    let status_panel = egui::Panel::bottom(("pho-docs-doc-status", &document.session_id))
-        .exact_size(theme::size::STATUS_BAR)
-        .show_separator_line(true)
-        .frame(egui::Frame::new().fill(tokens.status).inner_margin(egui::Margin::symmetric(theme::spacing::SM as i8, 0)))
-        .show(ui, |ui| {
-            ui.set_style(Arc::clone(&status_parent_style));
-            #[cfg(test)]
-            assert!(Arc::ptr_eq(ui.style(), &status_style_receipt.0), "actual status child restored original style Arc");
-            status_scope = Some(ui.unique_id());
-            ui.horizontal_centered(|ui| {
-                ui.spacing_mut().item_spacing.x = theme::spacing::XS + 1.0;
-                let items = status_metadata(document, proofing_reason, predictions_reason, accessibility_reason);
-                let plan = status_layout_plan(ui, tokens, &items);
-                let (mut responsive, status_fenced) = StatusResponsiveState::begin(ui.ctx(), &status_input, &plan);
-                let status_fenced = status_fenced || search_owns_background;
-                let dismiss_status_popup = dismiss_status_popup || status_fenced;
-                let compact_scope = status_responsive_id(status_input.id).with(responsive.epoch);
-                if plan.compact {
-                    let mut left = ui.new_child(
-                        egui::UiBuilder::new().scope_id(compact_scope.with("left")).max_rect(plan.left).layout(Layout::left_to_right(Align::Center)),
-                    );
-                    left.set_clip_rect(plan.left.intersect(ui.clip_rect()));
-                    if status_fenced {
-                        left.disable();
-                    }
-                    show_compact_status_left(&mut left, tokens, &plan);
-                } else {
-                    if let Some(status) = &document.status {
-                        let _ = office::status_label(ui, tokens, status, None);
-                        ui.separator();
-                    }
-                    let page = document.page_number.map_or_else(|| "—".to_owned(), |page| page.to_string());
-                    let _ = office::status_label(
-                        ui,
-                        tokens,
-                        &i18n::tf("Page {page}", &[("page", &page)]),
-                        Some(i18n::t("Current page reported by the local document core")),
-                    );
-                    ui.separator();
-                    let words_label = match document.word_count {
-                        Some(words) => {
-                            let count = words.to_string();
-                            i18n::tf("{count} words", &[("count", &count)])
+    if native_focus {
+        StatusResponsiveState::retire(ui.ctx(), status_input.id);
+    }
+    let status_panel = (!native_focus).then(|| {
+        egui::Panel::bottom(("pho-docs-doc-status", &document.session_id))
+            .exact_size(theme::size::STATUS_BAR)
+            .show_separator_line(true)
+            .frame(egui::Frame::new().fill(tokens.status).inner_margin(egui::Margin::symmetric(theme::spacing::SM as i8, 0)))
+            .show(ui, |ui| {
+                ui.set_style(Arc::clone(&status_parent_style));
+                #[cfg(test)]
+                assert!(Arc::ptr_eq(ui.style(), &status_style_receipt.0), "actual status child restored original style Arc");
+                status_scope = Some(ui.unique_id());
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = theme::spacing::XS + 1.0;
+                    let items = status_metadata(document, proofing_reason, predictions_reason, accessibility_reason);
+                    let plan = status_layout_plan(ui, tokens, &items);
+                    let (mut responsive, status_fenced) = StatusResponsiveState::begin(ui.ctx(), &status_input, &plan);
+                    let status_fenced = status_fenced || search_owns_background;
+                    let dismiss_status_popup = dismiss_status_popup || status_fenced;
+                    let compact_scope = status_responsive_id(status_input.id).with(responsive.epoch);
+                    if plan.compact {
+                        let mut left = ui.new_child(
+                            egui::UiBuilder::new()
+                                .scope_id(compact_scope.with("left"))
+                                .max_rect(plan.left)
+                                .layout(Layout::left_to_right(Align::Center)),
+                        );
+                        left.set_clip_rect(plan.left.intersect(ui.clip_rect()));
+                        if status_fenced {
+                            left.disable();
                         }
-                        None => i18n::t("Words: —").to_owned(),
-                    };
-                    let words_response = ui.label(RichText::new(words_label).size(theme::font::CAPTION).color(tokens.text_secondary));
-                    if let Some(chars) = document.char_count {
-                        let text = chars.to_string();
-                        words_response.on_hover_text(i18n::tf("Characters: {count}", &[("count", &text)]));
-                    }
-                    ui.separator();
-                    let proofing = ui.add_enabled_ui(false, |ui| {
-                        IconButton::new(icons::spec(UiIcon::Spelling)).label(i18n::t("Proofing")).size(ControlSize::Sm).show(ui)
-                    });
-                    let _ = office::disabled_tip(proofing.response, proofing_reason);
-                    let _ = office::status_label(ui, tokens, i18n::t("Text Predictions: Off"), Some(predictions_reason));
-                    let _ = office::status_label(ui, tokens, i18n::t("Accessibility: Unavailable"), Some(accessibility_reason));
-                    if document.tile_truncated {
-                        ui.separator();
-                        let _ = office::status_label(ui, tokens, i18n::t("Only part of the document is rendered (tile limit)."), None);
-                    }
-                }
-                let (state_label, state_detail) = if document.is_dirty() {
-                    let detail = if document.recovery_draft_present {
-                        i18n::t("Modified — recovery draft saved")
-                    } else if autosave_on {
-                        i18n::t("Modified — AutoSave on")
+                        show_compact_status_left(&mut left, tokens, &plan);
                     } else {
-                        i18n::t("Modified — AutoSave off")
+                        if let Some(status) = &document.status {
+                            let _ = office::status_label(ui, tokens, status, None);
+                            ui.separator();
+                        }
+                        let page = document.page_number.map_or_else(|| "—".to_owned(), |page| page.to_string());
+                        let _ = office::status_label(
+                            ui,
+                            tokens,
+                            &i18n::tf("Page {page}", &[("page", &page)]),
+                            Some(i18n::t("Current page reported by the local document core")),
+                        );
+                        ui.separator();
+                        let words_label = match document.word_count {
+                            Some(words) => {
+                                let count = words.to_string();
+                                i18n::tf("{count} words", &[("count", &count)])
+                            }
+                            None => i18n::t("Words: —").to_owned(),
+                        };
+                        let words_response = ui.label(RichText::new(words_label).size(theme::font::CAPTION).color(tokens.text_secondary));
+                        if let Some(chars) = document.char_count {
+                            let text = chars.to_string();
+                            words_response.on_hover_text(i18n::tf("Characters: {count}", &[("count", &text)]));
+                        }
+                        ui.separator();
+                        let proofing = ui.add_enabled_ui(false, |ui| {
+                            IconButton::new(icons::spec(UiIcon::Spelling)).label(i18n::t("Proofing")).size(ControlSize::Sm).show(ui)
+                        });
+                        let _ = office::disabled_tip(proofing.response, proofing_reason);
+                        let _ = office::status_label(ui, tokens, i18n::t("Text Predictions: Off"), Some(predictions_reason));
+                        let _ = office::status_label(ui, tokens, i18n::t("Accessibility: Unavailable"), Some(accessibility_reason));
+                        if document.tile_truncated {
+                            ui.separator();
+                            let _ = office::status_label(ui, tokens, i18n::t("Only part of the document is rendered (tile limit)."), None);
+                        }
+                    }
+                    let (state_label, state_detail) = if document.is_dirty() {
+                        let detail = if document.recovery_draft_present {
+                            i18n::t("Modified — recovery draft saved")
+                        } else if autosave_on {
+                            i18n::t("Modified — AutoSave on")
+                        } else {
+                            i18n::t("Modified — AutoSave off")
+                        };
+                        (i18n::t("Modified"), detail)
+                    } else {
+                        (i18n::t("Saved"), i18n::t("Saved"))
                     };
-                    (i18n::t("Modified"), detail)
-                } else {
-                    (i18n::t("Saved"), i18n::t("Saved"))
-                };
-                let mut draw_right = |ui: &mut Ui| {
-                    ui.spacing_mut().item_spacing.x = STATUS_RIGHT_ITEM_GAP;
-                    // RTL allocation draws the numeric field at the far right,
-                    // then +, the unchanged short track, and −. Unlike the old
-                    // composite, the physical order now matches Word's zoom row.
-                    let number = pho_ui::text::NumberField::new(i18n::t("Zoom"), Bind::given(Some(f64::from(document.zoom) * 100.0)))
-                        .size(ControlSize::Sm)
-                        .range(50.0..=300.0)
-                        .step(1.0)
-                        .snap_typed(true)
-                        .commit_decimals(0)
-                        .scrub_by_label()
-                        .unit_kind(pho_ui::runtime::env::UnitKind::Percent)
-                        .id_salt(("pho-docs-zoom-number", &document.session_id))
-                        .show(ui);
-                    if !status_fenced && let Some(Some(next)) = number.value().copied() {
-                        let next = (next / 100.0).clamp(0.5, 3.0) as f32;
-                        if (next - document.zoom).abs() > 0.0005 {
-                            document.zoom = next;
-                            document.clear_zoom_preset();
+                    let mut draw_right = |ui: &mut Ui| {
+                        ui.spacing_mut().item_spacing.x = STATUS_RIGHT_ITEM_GAP;
+                        // RTL allocation draws the numeric field at the far right,
+                        // then +, the unchanged short track, and −. Unlike the old
+                        // composite, the physical order now matches Word's zoom row.
+                        let number = pho_ui::text::NumberField::new(i18n::t("Zoom"), Bind::given(Some(f64::from(document.zoom) * 100.0)))
+                            .size(ControlSize::Sm)
+                            .range(50.0..=300.0)
+                            .step(1.0)
+                            .snap_typed(true)
+                            .commit_decimals(0)
+                            .scrub_by_label()
+                            .unit_kind(pho_ui::runtime::env::UnitKind::Percent)
+                            .id_salt(("pho-docs-zoom-number", &document.session_id))
+                            .show(ui);
+                        if !status_fenced && let Some(Some(next)) = number.value().copied() {
+                            let next = (next / 100.0).clamp(0.5, 3.0) as f32;
+                            if (next - document.zoom).abs() > 0.0005 {
+                                document.zoom = next;
+                                document.clear_zoom_preset();
+                                ui.ctx().request_repaint();
+                            }
+                        }
+                        let zoom_in = status_zoom_step(ui, tokens, true);
+                        responsive.remember(StatusFocus::ZoomIn, zoom_in.id);
+                        if !status_fenced && zoom_in.clicked() {
+                            toolbar = Some(ToolbarAction::ZoomIn);
+                        }
+                        let slider = pho_ui::value_drag::Slider::new(Bind::given(f64::from(document.zoom) * 100.0), 50.0..=300.0)
+                            .label(i18n::t("Zoom"))
+                            .size(ControlSize::Sm)
+                            .step(1.0)
+                            .short(true)
+                            .fill(false)
+                            .id_salt(("pho-docs-zoom-slider", &document.session_id))
+                            .show(ui);
+                        if !status_fenced && let Some(next) = slider.value().copied() {
+                            let next = (next / 100.0).clamp(0.5, 3.0) as f32;
+                            if (next - document.zoom).abs() > 0.0005 {
+                                document.zoom = next;
+                                document.clear_zoom_preset();
+                                ui.ctx().request_repaint();
+                            }
+                        }
+                        let zoom_out = status_zoom_step(ui, tokens, false);
+                        responsive.remember(StatusFocus::ZoomOut, zoom_out.id);
+                        if !status_fenced && zoom_out.clicked() {
+                            toolbar = Some(ToolbarAction::ZoomOut);
+                        }
+                        ui.separator();
+                        let web_layout =
+                            ui.add_enabled_ui(false, |ui| status_view_button(ui, tokens, i18n::t("Web Layout"), UiIcon::WebLayout, false, false));
+                        let _ = office::disabled_tip(web_layout.inner, &web_layout_reason);
+                        let print_layout_active = !document.read_only_view && !document.outline_view && !document.draft_view;
+                        let print_layout = status_view_button(ui, tokens, i18n::t("Print Layout"), UiIcon::PrintPreview, print_layout_active, false);
+                        responsive.remember(StatusFocus::Print, print_layout.id);
+                        let print_clicked = !status_fenced && print_layout.clicked();
+                        print_layout.on_hover_text(i18n::t("Print Layout"));
+                        if print_clicked {
+                            let _ = document.exit_auxiliary_views();
+                            document.close_find();
+                            document.close_command_search();
                             ui.ctx().request_repaint();
                         }
-                    }
-                    let zoom_in = status_zoom_step(ui, tokens, true);
-                    responsive.remember(StatusFocus::ZoomIn, zoom_in.id);
-                    if !status_fenced && zoom_in.clicked() {
-                        toolbar = Some(ToolbarAction::ZoomIn);
-                    }
-                    let slider = pho_ui::value_drag::Slider::new(Bind::given(f64::from(document.zoom) * 100.0), 50.0..=300.0)
-                        .label(i18n::t("Zoom"))
-                        .size(ControlSize::Sm)
-                        .step(1.0)
-                        .short(true)
-                        .fill(false)
-                        .id_salt(("pho-docs-zoom-slider", &document.session_id))
-                        .show(ui);
-                    if !status_fenced && let Some(next) = slider.value().copied() {
-                        let next = (next / 100.0).clamp(0.5, 3.0) as f32;
-                        if (next - document.zoom).abs() > 0.0005 {
-                            document.zoom = next;
-                            document.clear_zoom_preset();
-                            ui.ctx().request_repaint();
+                        let read_mode = status_view_button(ui, tokens, i18n::t("Read Mode"), UiIcon::ReadMode, document.read_only_view, false);
+                        responsive.remember(StatusFocus::Read, read_mode.id);
+                        let read_clicked = !status_fenced && read_mode.clicked();
+                        read_mode.on_hover_text(i18n::t("Read Mode"));
+                        if read_clicked {
+                            toolbar = Some(ToolbarAction::ToggleReadMode);
                         }
-                    }
-                    let zoom_out = status_zoom_step(ui, tokens, false);
-                    responsive.remember(StatusFocus::ZoomOut, zoom_out.id);
-                    if !status_fenced && zoom_out.clicked() {
-                        toolbar = Some(ToolbarAction::ZoomOut);
-                    }
-                    ui.separator();
-                    let web_layout =
-                        ui.add_enabled_ui(false, |ui| status_view_button(ui, tokens, i18n::t("Web Layout"), UiIcon::WebLayout, false, false));
-                    let _ = office::disabled_tip(web_layout.inner, &web_layout_reason);
-                    let print_layout_active = !document.read_only_view && !document.outline_view && !document.draft_view;
-                    let print_layout = status_view_button(ui, tokens, i18n::t("Print Layout"), UiIcon::PrintPreview, print_layout_active, false);
-                    responsive.remember(StatusFocus::Print, print_layout.id);
-                    let print_clicked = !status_fenced && print_layout.clicked();
-                    print_layout.on_hover_text(i18n::t("Print Layout"));
-                    if print_clicked {
-                        let _ = document.exit_auxiliary_views();
-                        document.close_find();
-                        document.close_command_search();
-                        ui.ctx().request_repaint();
-                    }
-                    let read_mode = status_view_button(ui, tokens, i18n::t("Read Mode"), UiIcon::ReadMode, document.read_only_view, false);
-                    responsive.remember(StatusFocus::Read, read_mode.id);
-                    let read_clicked = !status_fenced && read_mode.clicked();
-                    read_mode.on_hover_text(i18n::t("Read Mode"));
-                    if read_clicked {
-                        toolbar = Some(ToolbarAction::ToggleReadMode);
-                    }
-                    let focus = status_view_button(ui, tokens, i18n::t("Focus"), UiIcon::FocusMode, document.focus_mode, true);
-                    responsive.remember(StatusFocus::Focus, focus.id);
-                    let focus_clicked = !status_fenced && focus.clicked();
-                    focus.on_hover_text(i18n::t("Focus"));
-                    if focus_clicked {
-                        toolbar = Some(ToolbarAction::ToggleFocusMode);
-                    }
-                    ui.separator();
-                    let (more, popup) =
-                        egui::containers::menu::MenuButton::from_button(egui::Button::new("").small().min_size(egui::vec2(20.0, 20.0)).frame(false))
-                            .ui(ui, |ui| {
-                                status_popup_scope = Some(ui.unique_id());
-                                if plan.compact {
-                                    ui.set_width(260.0_f32.min((status_clip.width() - 16.0).max(0.0)));
-                                }
-                                let state_response = ui.label(RichText::new(state_label).size(theme::font::CAPTION).color(if document.is_dirty() {
-                                    tokens.accent_text
-                                } else {
-                                    tokens.text_secondary
-                                }));
-                                state_response.on_hover_text(state_detail);
-                                ui.separator();
-                                ui.label(RichText::new(i18n::t("Zoom presets")).strong().size(theme::font::CAPTION).color(tokens.text_secondary));
-                                // Keep every existing local preset as a real menu
-                                // action, in addition to its direct View ribbon tool.
-                                for (label, preset, active) in [
-                                    ("100%", None, document.zoom_preset.is_none() && (document.zoom - 1.0).abs() < 0.001),
-                                    (i18n::t("Fit Page"), Some(ZoomPreset::WholePage), document.zoom_preset == Some(ZoomPreset::WholePage)),
-                                    (i18n::t("Page Width"), Some(ZoomPreset::PageWidth), document.zoom_preset == Some(ZoomPreset::PageWidth)),
-                                ] {
-                                    if ui.selectable_label(active, label).clicked() && !dismiss_status_popup {
-                                        match preset {
-                                            Some(preset) => document.set_zoom_preset(preset),
-                                            None => document.reset_zoom(),
-                                        }
-                                        ui.close();
-                                        ui.ctx().request_repaint();
+                        let focus = status_view_button(ui, tokens, i18n::t("Focus"), UiIcon::FocusMode, document.focus_mode, true);
+                        responsive.remember(StatusFocus::Focus, focus.id);
+                        let focus_clicked = !status_fenced && focus.clicked();
+                        focus.on_hover_text(i18n::t("Focus"));
+                        if focus_clicked {
+                            toolbar = Some(ToolbarAction::ToggleFocusMode);
+                        }
+                        ui.separator();
+                        let (more, popup) = egui::containers::menu::MenuButton::from_button(
+                            egui::Button::new("").small().min_size(egui::vec2(20.0, 20.0)).frame(false),
+                        )
+                        .ui(ui, |ui| {
+                            status_popup_scope = Some(ui.unique_id());
+                            if plan.compact {
+                                ui.set_width(260.0_f32.min((status_clip.width() - 16.0).max(0.0)));
+                            }
+                            let state_response = ui.label(RichText::new(state_label).size(theme::font::CAPTION).color(if document.is_dirty() {
+                                tokens.accent_text
+                            } else {
+                                tokens.text_secondary
+                            }));
+                            state_response.on_hover_text(state_detail);
+                            ui.separator();
+                            ui.label(RichText::new(i18n::t("Zoom presets")).strong().size(theme::font::CAPTION).color(tokens.text_secondary));
+                            // Keep every existing local preset as a real menu
+                            // action, in addition to its direct View ribbon tool.
+                            for (label, preset, active) in [
+                                ("100%", None, document.zoom_preset.is_none() && (document.zoom - 1.0).abs() < 0.001),
+                                (i18n::t("Fit Page"), Some(ZoomPreset::WholePage), document.zoom_preset == Some(ZoomPreset::WholePage)),
+                                (i18n::t("Page Width"), Some(ZoomPreset::PageWidth), document.zoom_preset == Some(ZoomPreset::PageWidth)),
+                            ] {
+                                if ui.selectable_label(active, label).clicked() && !dismiss_status_popup {
+                                    match preset {
+                                        Some(preset) => document.set_zoom_preset(preset),
+                                        None => document.reset_zoom(),
                                     }
-                                }
-                                ui.separator();
-                                if ui.button(text_mode_menu_label(document.text_fallback)).clicked() && !dismiss_status_popup {
-                                    if document.text_fallback {
-                                        document.leave_text_fallback();
-                                    } else if let Err(error) = document.load_text_fallback() {
-                                        document.handle_error(error);
-                                    }
+                                    ui.close();
                                     ui.ctx().request_repaint();
                                 }
-                                let language = i18n::language();
-                                let next_language = if language == "vi" { "en" } else { "vi" };
-                                let language_label = if language == "vi" { i18n::t("Tiếng Việt") } else { i18n::t("English") };
-                                if ui.button(format!("{}: {language_label}", i18n::t("Language"))).clicked() && !dismiss_status_popup {
-                                    language_change = Some(next_language.to_owned());
+                            }
+                            ui.separator();
+                            if ui.button(text_mode_menu_label(document.text_fallback)).clicked() && !dismiss_status_popup {
+                                if document.text_fallback {
+                                    document.leave_text_fallback();
+                                } else if let Err(error) = document.load_text_fallback() {
+                                    document.handle_error(error);
                                 }
-                                let autosave_label = if autosave_on { i18n::t("AutoSave: On") } else { i18n::t("AutoSave: Off") };
-                                if ui.button(autosave_label).clicked() && !dismiss_status_popup {
-                                    autosave_toggle = true;
-                                }
-                                if plan.compact {
-                                    show_status_details(ui, tokens, &plan.details, (status_clip.height() * 0.45).clamp(60.0, 180.0));
-                                }
-                            });
-                    responsive.remember(StatusFocus::More, more.id);
-                    let popup_id = egui::Popup::default_response_id(&more);
-                    if dismiss_status_popup {
-                        egui::Popup::close_id(ui.ctx(), popup_id);
-                    }
-                    let capture_key = status_input_id(document).with("capture-menu");
-                    if let Some(due) = ui.ctx().data(|d| d.get_temp::<f64>(capture_key)) {
-                        if !dismiss_status_popup && ui.input(|input| input.time) >= due {
-                            ui.ctx().data_mut(|d| d.remove::<f64>(capture_key));
-                            egui::Popup::open_id(ui.ctx(), popup_id);
-                            ui.ctx().request_repaint();
-                        } else {
-                            ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
+                                ui.ctx().request_repaint();
+                            }
+                            let language = i18n::language();
+                            let next_language = if language == "vi" { "en" } else { "vi" };
+                            let language_label = if language == "vi" { i18n::t("Tiếng Việt") } else { i18n::t("English") };
+                            if ui.button(format!("{}: {language_label}", i18n::t("Language"))).clicked() && !dismiss_status_popup {
+                                language_change = Some(next_language.to_owned());
+                            }
+                            let autosave_label = if autosave_on { i18n::t("AutoSave: On") } else { i18n::t("AutoSave: Off") };
+                            if ui.button(autosave_label).clicked() && !dismiss_status_popup {
+                                autosave_toggle = true;
+                            }
+                            if plan.compact {
+                                show_status_details(ui, tokens, &plan.details, (status_clip.height() * 0.45).clamp(60.0, 180.0));
+                            }
+                        });
+                        responsive.remember(StatusFocus::More, more.id);
+                        let popup_id = egui::Popup::default_response_id(&more);
+                        if dismiss_status_popup {
+                            egui::Popup::close_id(ui.ctx(), popup_id);
                         }
-                    }
-                    status_popup = Some((popup_id, popup.map(|inner| inner.response.rect.intersect(status_clip))));
-                    let mut icon_ui = ui.new_child(egui::UiBuilder::new().max_rect(more.rect));
-                    icon_ui.set_clip_rect(more.rect.intersect(ui.clip_rect()));
-                    let _ = Icon::new(icons::spec(UiIcon::More)).show(&mut icon_ui);
-                    more.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !status_fenced, i18n::t("Local status and controls")));
-                    more.describe_for_accessibility(i18n::t("Zoom presets and local status controls"));
-                    more.on_hover_text(i18n::t("Zoom presets and local status controls"));
-                };
-                if plan.compact {
-                    let mut right = ui.new_child(
-                        egui::UiBuilder::new()
-                            .scope_id(compact_scope.with("right"))
-                            .max_rect(plan.right)
-                            .layout(Layout::right_to_left(Align::Center)),
-                    );
-                    right.set_clip_rect(plan.right.intersect(ui.clip_rect()));
-                    if status_fenced {
-                        right.disable();
-                    }
-                    draw_right(&mut right);
-                    ui.expand_to_include_rect(plan.left.union(plan.right));
-                } else {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let capture_key = status_input_id(document).with("capture-menu");
+                        if let Some(due) = ui.ctx().data(|d| d.get_temp::<f64>(capture_key)) {
+                            if !dismiss_status_popup && ui.input(|input| input.time) >= due {
+                                ui.ctx().data_mut(|d| d.remove::<f64>(capture_key));
+                                egui::Popup::open_id(ui.ctx(), popup_id);
+                                ui.ctx().request_repaint();
+                            } else {
+                                ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
+                            }
+                        }
+                        status_popup = Some((popup_id, popup.map(|inner| inner.response.rect.intersect(status_clip))));
+                        let mut icon_ui = ui.new_child(egui::UiBuilder::new().max_rect(more.rect));
+                        icon_ui.set_clip_rect(more.rect.intersect(ui.clip_rect()));
+                        let _ = Icon::new(icons::spec(UiIcon::More)).show(&mut icon_ui);
+                        more.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !status_fenced, i18n::t("Local status and controls")));
+                        more.describe_for_accessibility(i18n::t("Zoom presets and local status controls"));
+                        more.on_hover_text(i18n::t("Zoom presets and local status controls"));
+                    };
+                    if plan.compact {
+                        let mut right = ui.new_child(
+                            egui::UiBuilder::new()
+                                .scope_id(compact_scope.with("right"))
+                                .max_rect(plan.right)
+                                .layout(Layout::right_to_left(Align::Center)),
+                        );
+                        right.set_clip_rect(plan.right.intersect(ui.clip_rect()));
                         if status_fenced {
-                            ui.disable();
+                            right.disable();
                         }
-                        draw_right(ui);
-                    });
-                }
-                responsive.finish(ui.ctx(), &status_input, document, status_fenced);
-            });
-        });
+                        draw_right(&mut right);
+                        ui.expand_to_include_rect(plan.left.union(plan.right));
+                    } else {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if status_fenced {
+                                ui.disable();
+                            }
+                            draw_right(ui);
+                        });
+                    }
+                    responsive.finish(ui.ctx(), &status_input, document, status_fenced);
+                });
+            })
+    });
     ui.set_style(status_parent_style);
     #[cfg(test)]
     {
@@ -4445,13 +4562,17 @@ fn show_document_with_root_paste(
         assert!(Arc::ptr_eq(&ui.ctx().style_of(egui::Theme::Dark), &status_style_receipt.2));
     }
 
-    let status_surface = status_scope.zip(status_popup).map(|(scope, (popup_id, popup_rect))| StatusSurface {
-        rect: status_panel.response.rect.intersect(status_clip),
-        scope,
-        popup_id,
-        popup_rect,
-        popup_scope: status_popup_scope,
-        focus: None,
+    let status_surface = focus_surface.or_else(|| {
+        status_scope.zip(status_popup).zip(status_panel).map(|((scope, (popup_id, popup_rect)), panel)| StatusSurface {
+            rect: panel.response.rect.intersect(status_clip),
+            top: false,
+            exit_focus: None,
+            scope,
+            popup_id,
+            popup_rect,
+            popup_scope: status_popup_scope,
+            focus: None,
+        })
     });
     let mut status_canvas = status_input.finish(ui.ctx(), status_surface);
 
@@ -4608,7 +4729,13 @@ fn show_document_with_root_paste(
 
     let mut canvas_action: Option<DocAction> = None;
     let text_view = document.outline_view || document.draft_view || document.text_fallback;
-    let central_fill = if text_view { tokens.frame } else { tokens.workspace };
+    let central_fill = if native_focus {
+        theme::FOCUS.workspace
+    } else if text_view {
+        tokens.frame
+    } else {
+        tokens.workspace
+    };
     let central_margin = if text_view { egui::Margin::same(theme::spacing::SM as i8) } else { egui::Margin::same(0) };
     egui::CentralPanel::default().frame(egui::Frame::new().fill(central_fill).inner_margin(central_margin)).show(ui, |ui| {
         if document.outline_view {
@@ -11183,10 +11310,11 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
     ui.spacing_mut().scroll = canvas_scroll_style(ui.spacing().scroll);
     {
         let visuals = &mut ui.style_mut().visuals;
-        visuals.extreme_bg_color = tokens.canvas_scroll_track;
-        visuals.widgets.inactive.fg_stroke.color = tokens.canvas_scroll_thumb;
-        visuals.widgets.hovered.fg_stroke.color = tokens.canvas_scroll_hover;
-        visuals.widgets.active.fg_stroke.color = tokens.canvas_scroll_hover;
+        let native_focus = document.focus_mode && ctx.input(|input| input.viewport().fullscreen == Some(true));
+        visuals.extreme_bg_color = if native_focus { theme::FOCUS.workspace } else { tokens.canvas_scroll_track };
+        visuals.widgets.inactive.fg_stroke.color = if native_focus { theme::FOCUS.scroll_thumb } else { tokens.canvas_scroll_thumb };
+        visuals.widgets.hovered.fg_stroke.color = if native_focus { theme::FOCUS.scroll_hover } else { tokens.canvas_scroll_hover };
+        visuals.widgets.active.fg_stroke.color = if native_focus { theme::FOCUS.scroll_hover } else { tokens.canvas_scroll_hover };
     }
     let fit = canvas_fit_size(available, document.ruler_open, document.vertical_ruler_open, ui.spacing().scroll);
     if let Some(preset) = document.zoom_preset {
@@ -18836,6 +18964,127 @@ mod tests {
         assert_eq!(status_input_trace(&trace), before, "Focus transitions and escaped key pair must not reach core raw input");
         assert!(doc.is_dirty(), "viewport changes must preserve unsaved edits");
         assert_eq!(fs::read(source).unwrap_or_else(|error| panic!("source: {error}")), source_bytes());
+    }
+
+    #[test]
+    fn native_focus_minimal_strip_geometry_and_real_exit_ownership() {
+        use egui::accesskit::{Action, Role};
+        let dir = TestDir::new("focus-minimal-strip");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("focus-strip.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|error| panic!("{error}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        let before = status_input_trace(&trace);
+        for (language, preference, scale) in [("en", "white", 1.0), ("vi", "black", 1.25)] {
+            assert!(i18n::set_language(language));
+            let ctx = dux1a_context();
+            theme::apply_preference(&ctx, Some(preference), true);
+            let mut time = 0.0;
+            for dimensions in [egui::vec2(640.0, 480.0), egui::vec2(1100.0, 800.0), egui::vec2(1920.0, 1080.0)] {
+                let mut frame = |doc: &mut DocumentWindow, fullscreen: Option<bool>, events| {
+                    time += 0.045;
+                    let mut input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, dimensions)),
+                        time: Some(time),
+                        events,
+                        ..Default::default()
+                    };
+                    let viewport = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap_or_else(|| panic!("root viewport"));
+                    viewport.fullscreen = fullscreen;
+                    viewport.native_pixels_per_point = Some(scale);
+                    let mut output = ctx.run_ui(input, |ui| {
+                        let parent = Arc::clone(ui.style());
+                        let _ = show_document(doc, ui, &menu);
+                        assert_eq!(ui.style().as_ref(), parent.as_ref(), "local focus strip leaked style");
+                    });
+                    output.textures_delta.clear();
+                    assert_eq!(output.pixels_per_point, scale);
+                    output
+                };
+                doc.focus_mode = true;
+                let _ = frame(doc, Some(true), vec![]);
+                let output = frame(doc, Some(true), vec![]);
+                let surface = status_input_surface(&ctx, doc);
+                assert!(surface.top && surface.exit_focus.is_some());
+                assert_eq!(surface.rect, egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(dimensions.x, FOCUS_STRIP_HEIGHT)));
+                assert!(output.shapes.iter().any(|shape|matches!(&shape.shape,egui::Shape::Rect(r) if r.fill==theme::FOCUS.strip && r.rect.width()>=dimensions.x-0.5 && r.rect.height()==FOCUS_STRIP_HEIGHT)),"actual dark top strip paint");
+                assert!(output.shapes.iter().any(|shape|matches!(&shape.shape,egui::Shape::Rect(r) if r.fill==theme::FOCUS.workspace && r.rect.top()>=FOCUS_STRIP_HEIGHT-0.5 && r.rect.width()>=dimensions.x-0.5 && r.rect.bottom()>=dimensions.y-0.5)),"actual screen-filling dark workspace");
+                let tree = dux1a_tree(output);
+                let (exit, exit_at) = status_input_node(&tree, Role::Button, i18n::t("Exit Focus"), &surface);
+                let (close, close_at) = status_input_node(&tree, Role::Button, i18n::t("Close"), &surface);
+                assert_eq!(close_at, egui::pos2(dimensions.x - FOCUS_STRIP_BUTTON_WIDTH / 2.0, FOCUS_STRIP_HEIGHT / 2.0));
+                assert_eq!(exit_at, close_at - egui::vec2(FOCUS_STRIP_BUTTON_WIDTH, 0.0));
+                assert!(
+                    tree.nodes
+                        .iter()
+                        .all(|(_, node)| node.label() != Some(i18n::t("Zoom in")) && node.label() != Some(i18n::t("Local status and controls"))),
+                    "normal status controls retired"
+                );
+                // Actual hover and held-in-target paints, then cancel by
+                // release outside the strip (no click or raw canvas event).
+                let hover = frame(doc, Some(true), vec![egui::Event::PointerMoved(exit_at)]);
+                assert!(
+                    hover
+                        .shapes
+                        .iter()
+                        .any(|shape| matches!(&shape.shape, egui::Shape::Rect(r) if r.rect.contains(exit_at) && r.fill==theme::FOCUS.hover)),
+                    "actual Exit hover paint"
+                );
+                let pressed = frame(doc, Some(true), vec![status_input_button(exit_at, true)]);
+                assert!(
+                    pressed
+                        .shapes
+                        .iter()
+                        .any(|shape| matches!(&shape.shape, egui::Shape::Rect(r) if r.rect.contains(exit_at) && r.fill==theme::FOCUS.pressed)),
+                    "actual Exit held paint"
+                );
+                let outside = egui::pos2(exit_at.x - 120.0, FOCUS_STRIP_HEIGHT + 8.0);
+                let _ = frame(doc, Some(true), vec![egui::Event::PointerMoved(outside), status_input_button(outside, false)]);
+                assert!(doc.focus_mode, "held Exit released outside does not activate");
+                let close_hover = frame(doc, Some(true), vec![egui::Event::PointerMoved(close_at)]);
+                assert!(
+                    close_hover
+                        .shapes
+                        .iter()
+                        .any(|shape| matches!(&shape.shape,egui::Shape::Rect(r) if r.rect.contains(close_at)&&r.fill==theme::FOCUS.close_hover)),
+                    "actual destructive hover paint"
+                );
+                let close_held = frame(doc, Some(true), vec![status_input_button(close_at, true)]);
+                assert!(
+                    close_held
+                        .shapes
+                        .iter()
+                        .any(|shape| matches!(&shape.shape,egui::Shape::Rect(r) if r.rect.contains(close_at)&&r.fill==theme::FOCUS.close_pressed)),
+                    "actual destructive held paint"
+                );
+                let _ = frame(doc, Some(true), vec![egui::Event::PointerMoved(outside), status_input_button(outside, false)]);
+                assert!(doc.focus_mode);
+                let close_output = frame(doc, Some(true), vec![dux1a_at(close, Action::Click)]);
+                assert!(
+                    close_output.viewport_output[&egui::ViewportId::ROOT].commands.iter().any(|cmd| matches!(cmd, egui::ViewportCommand::Close)),
+                    "real native close route"
+                );
+                assert!(doc.focus_mode);
+                let _ = frame(doc, Some(true), vec![dux1a_at(exit, Action::Focus)]);
+                let _ =
+                    frame(doc, Some(true), vec![status_input_key(egui::Key::Space, true, egui::Modifiers::NONE), egui::Event::Text(" ".to_owned())]);
+                let _ = frame(doc, Some(true), vec![status_input_key(egui::Key::Space, false, egui::Modifiers::NONE)]);
+                assert!(!doc.focus_mode, "actual focused Exit button Space");
+                let _ = frame(doc, Some(true), vec![]);
+                assert!(!status_input_surface(&ctx, doc).top, "full local chrome restored, borrowed viewport stays fullscreen");
+                assert_eq!(status_input_trace(&trace), before, "strip ownership never reaches document raw input");
+                doc.focus_mode = true;
+                let _ = frame(doc, None, vec![]); // this host cannot report native fullscreen
+                assert!(!status_input_surface(&ctx, doc).top, "unknown host retains existing local Focus controls");
+                doc.focus_mode = false;
+                let _ = frame(doc, None, vec![]);
+            }
+        }
+        assert_eq!(fs::read(source).unwrap_or_else(|error| panic!("{error}")), source_bytes());
+        assert!(!doc.is_dirty());
+        assert!(i18n::set_language("en"));
     }
 
     #[test]

@@ -1070,6 +1070,14 @@
       "source_path": "assets/Arrow Right/SVG/ic_fluent_arrow_right_24_regular.svg",
       "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Arrow%20Right/SVG/ic_fluent_arrow_right_24_regular.svg",
       "sha256": "4f415858d01fce575cf40c9a17f336ea848017b5697ccb464f6e0789116d60e3"
+    },
+    "FocusExit": {
+      "fluent_name": "full_screen_minimize",
+      "file": "ic_fluent_full_screen_minimize_24_regular.svg",
+      "sha256": "41dc7d7ddd0f65e9cf9ba0e2003782cdac4bc597795833695ebf6ebee7a66d69",
+      "source_path": "assets/Full Screen Minimize/SVG/ic_fluent_full_screen_minimize_24_regular.svg",
+      "source_url": "https://raw.githubusercontent.com/microsoft/fluentui-system-icons/acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331/assets/Full%20Screen%20Minimize/SVG/ic_fluent_full_screen_minimize_24_regular.svg",
+      "style": "regular"
     }
   }
 }
