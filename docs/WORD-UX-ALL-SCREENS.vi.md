@@ -109,3 +109,5 @@ A = UI trên chức năng có thật; B = backend/contract trước UI; R = cầ
 See [all-screen fresh inventory](A5-INTEGRATED-STATE-COVERAGE.vi.md) and [measured Styles gallery](STYLE-GALLERY-A5-AUDIT.md). 39/44 reference routes freshly captured across 1920/1100/640 (not parity claim); five use earlier native audit evidence. Next: real File Save route, then existing QAT persistence UI; backend and missing reference requirements remain explicitly tracked.
 
 A5 follow-up: [File Save direct](FILE-SAVE-DIRECT-A5-AUDIT.md) now returns to editor on actual successful save, routes untitled directly to real Save As, and preserves original page+notice on actual failure. Next: Options QAT two-list customization.
+
+A5 follow-up: [Options QAT](QAT-OPTIONS-A5-AUDIT.md) implements real two-list transfer/reorder/reset and compact visible OK/Cancel. Native 640/1100/1920 evidence and persisted order; next Clipboard selection authority and Focus viewport restore, no fake backend.

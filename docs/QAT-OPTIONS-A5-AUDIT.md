@@ -1,0 +1,22 @@
+# A5 — Quick Access Toolbar Options
+
+Supplied Word reference (Word 365 2611, 1920×1032 White/Black) has two bordered ~244×400 command lists, centered Add/Remove, small right-side reorder arrows and ordinary outlined dialog actions. PHO previously rendered a linear Remove-button list and a second short Add list, with no reorder. The old native 640/1100 Options viewport also clipped the actual OK/Cancel footer despite geometric accessibility bounds being inside the viewport.
+
+## Actual supported roles
+
+- At desktop/medium width: two independently scrollable framed lists. Each 26pt row has the audited Fluent icon for its actual command, full localized accessible name and selected/focus/hover/press states; long labels clip within row with full tooltip. Middle transfer buttons 80×24pt, reorder chevrons 28×24pt, existing neutral outlined dialog button style. Scroll thumb only when rows exceed list height.
+- Compact body stacks lists and uses existing outer scroll. Reserve footer space at native medium/compact viewport height so OK/Cancel remain genuinely visible and clickable; category list and settings retain independent scrolling.
+- Selection alone does not persist or invoke commands. The available list is the existing implemented/actionable registry minus the actual current QAT. Add/Remove use existing capped 12-entry vector APIs; reorder swaps adjacent real entries, unavailable boundary arrows disabled. Reset uses actual defaults. Document Options changes stay draft until OK; Cancel discards; Start/root retains existing immediate local preference flow. No fake separators, per-document toolbar, import/export customization or global keyboard editor.
+- Focused list Arrow Up/Down owns cardinal navigation once (using existing egui focus fence), actual selected state follows; Tab/Space and pointer/AT actions supported. Reorder modifies only toolbar ordering, not the document.
+
+## Evidence and verification
+
+Actual native before/after: [desktop comparison](images/visual-polish/live/live-word-polish-a5-qat-comparison.png), [old #88](images/visual-polish/live/live-word-polish-a5-qat-before1920.png), [new 1920 White/EN](images/visual-polish/live/live-word-polish-a5-qat-1920-qat.png). Actual measured list frames approximately 244×404px.
+
+Real pointer workflow 1920: [Bold selected](images/visual-polish/live/live-word-polish-a5-qat-1920-bold-selected.png), [Add](images/visual-polish/live/live-word-polish-a5-qat-1920-bold-added.png), [Move Up](images/visual-polish/live/live-word-polish-a5-qat-1920-bold-moved.png), [OK](images/visual-polish/live/live-word-polish-a5-qat-1920-accepted.png). Isolated actual preference file order exactly Save, Undo, Bold, Redo. No document mutation.
+
+Real 640 compact: [stacked lists](images/visual-polish/live/live-word-polish-a5-qat-640-qat.png), [outer-wheel reveals full current list/reorder/reset](images/visual-polish/live/live-word-polish-a5-qat-640-scroll-reorder.png), [actual Move Up](images/visual-polish/live/live-word-polish-a5-qat-640-moved.png), [OK](images/visual-polish/live/live-word-polish-a5-qat-640-accepted.png). Isolated persisted exact Save, Undo, SaveAs, Redo. Nested list minimum viewport prevents the previous 64pt collapse hiding rows. [1100 Black/VI](images/visual-polish/live/live-word-polish-a5-qat-1100-qat.png), [Cancel](images/visual-polish/live/live-word-polish-a5-qat-1100-cancelled.png), no preference entries written. All source fixture SHAs unchanged.
+
+Preexisting actual Options footer clipping, independently demonstrated on General: [640 before](images/visual-polish/live/live-word-polish-a5-qat-footer-before640.png) / [after](images/visual-polish/live/live-word-polish-a5-qat-footer-after640.png), [1100 Black/VI before](images/visual-polish/live/live-word-polish-a5-qat-footer-before1100.png) / [after](images/visual-polish/live/live-word-polish-a5-qat-footer-after1100.png). These General after images use the same compact footer code; later QAT-only list viewport adjustments do not affect General.
+
+Actual-render EN/White 640 and 1920, VI/Black/125% 1100: two list geometry, disabled boundary actions, Arrow Up/Down and Space, selected roles, transfer/reorder/remove/reset, draft Cancel and persisted OK exact order, no raw input leakage. Existing Options 3 actual tests PASS, native build PASS. The separate strengthened core smoke PR #91 diagnoses preexisting intermittent raw/core callbacks and persisted edit assertions; no QAT production-core change. Final combined gate result is reported on the PR.
