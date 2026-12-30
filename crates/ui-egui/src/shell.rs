@@ -6537,25 +6537,16 @@ fn qat_options_list(
         ui.set_width(width);
         ui.set_max_width(width);
         ui.label(RichText::new(label).size(theme::font::LABEL).color(tokens.text_primary));
-        egui::Frame::new().fill(tokens.frame).stroke(egui::Stroke::new(1.0, tokens.border)).inner_margin(2.0).show(ui, |ui| {
-            let mut style = egui::style::ScrollStyle::solid();
-            style.bar_inner_margin = 2.0;
-            style.bar_outer_margin = 2.0;
-            style.foreground_color = true;
-            style.fade.strength = 0.0;
-            ui.spacing_mut().scroll = style;
-            let visibility = if commands.len() as f32 * 26.0 > height {
-                egui::scroll_area::ScrollBarVisibility::AlwaysVisible
-            } else {
-                egui::scroll_area::ScrollBarVisibility::AlwaysHidden
-            };
-            egui::ScrollArea::vertical()
-                .id_salt(scope)
-                .max_height(height)
-                .min_scrolled_height(height)
-                .scroll_bar_visibility(visibility)
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
+        egui::Frame::new().fill(tokens.options_inset).stroke(egui::Stroke::new(1.0, tokens.options_edge)).corner_radius(2.0).inner_margin(1.0).show(
+            ui,
+            |ui| {
+                let mut style = egui::style::ScrollStyle::solid();
+                style.bar_inner_margin = 2.0;
+                style.bar_outer_margin = 2.0;
+                style.foreground_color = true;
+                style.fade.strength = 0.0;
+                ui.spacing_mut().scroll = style;
+                let render_rows = |ui: &mut Ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     let mut row_ids = Vec::with_capacity(commands.len());
                     let mut keyboard_selection = None;
@@ -6576,8 +6567,10 @@ fn qat_options_list(
                             ui.ctx().accesskit_node_builder(response.id, |node| node.set_selected(selected));
                             let fill = if response.is_pointer_button_down_on() {
                                 Some(tokens.pressed)
-                            } else if response.hovered() || selected {
+                            } else if response.hovered() {
                                 Some(tokens.hover)
+                            } else if selected {
+                                Some(tokens.raised)
                             } else {
                                 None
                             };
@@ -6591,13 +6584,13 @@ fn qat_options_list(
                                     1.0,
                                     egui::Stroke::new(
                                         if response.has_focus() { 2.0 } else { 1.0 },
-                                        if response.has_focus() { tokens.focus_ring } else { tokens.text_secondary },
+                                        if response.has_focus() { tokens.options_focus } else { tokens.options_edge },
                                     ),
                                     egui::StrokeKind::Inside,
                                 );
                             }
                             let icon_rect = egui::Rect::from_center_size(egui::pos2(rect.left() + 13.0, rect.center().y), egui::Vec2::splat(16.0));
-                            paint_ribbon_picker_glyph(ui, icon_rect, icons::for_command(command), tokens.text_secondary);
+                            paint_ribbon_picker_glyph(ui, icon_rect, icons::for_command(command), tokens.text_primary);
                             let mut job = egui::text::LayoutJob::simple_singleline(
                                 label.to_owned(),
                                 egui::FontId::proportional(theme::font::LABEL),
@@ -6627,9 +6620,30 @@ fn qat_options_list(
                             memory.request_focus(row_ids[index]);
                         });
                     }
-                    ui.set_min_height(height);
-                });
-        });
+                    // egui sets a minimum extent from the current cursor, not
+                    // the list origin. Reserve only the remaining empty height;
+                    // appending the whole height creates a blank scroll tail.
+                    ui.set_min_height((height - commands.len() as f32 * 26.0).max(0.0));
+                };
+                if scope == "qat-current" {
+                    // The bounded current toolbar (at most MAX_QAT rows) must
+                    // remain part of the outer Options scroller. A nested
+                    // non-scrolling ScrollArea loses row paint after the
+                    // compact parent scrolls into its initially clipped area.
+                    let content_height = height.max(commands.len() as f32 * 26.0);
+                    let content = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), content_height));
+                    ui.scope_builder(egui::UiBuilder::new().id_salt(scope).max_rect(content).layout(Layout::top_down(Align::Min)), render_rows);
+                } else {
+                    egui::ScrollArea::vertical()
+                        .id_salt(scope)
+                        .max_height(height)
+                        .min_scrolled_height(height)
+                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                        .auto_shrink([false, false])
+                        .show(ui, render_rows);
+                }
+            },
+        );
     });
 }
 
@@ -6639,7 +6653,7 @@ fn qat_reorder_button(ui: &mut Ui, tokens: theme::Tokens, label: &str, icon: UiI
             let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 24.0), egui::Sense::click());
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
             let fill = if !enabled {
-                tokens.frame
+                tokens.options_inset
             } else if response.is_pointer_button_down_on() {
                 tokens.pressed
             } else if response.hovered() {
@@ -6647,7 +6661,13 @@ fn qat_reorder_button(ui: &mut Ui, tokens: theme::Tokens, label: &str, icon: UiI
             } else {
                 tokens.raised
             };
-            let edge = if enabled && response.has_focus() { tokens.focus_ring } else { tokens.border };
+            let edge = if !enabled {
+                tokens.border
+            } else if response.has_focus() {
+                tokens.options_focus
+            } else {
+                tokens.options_edge
+            };
             ui.painter().rect(
                 rect.shrink(0.5),
                 3.0,
@@ -6659,7 +6679,7 @@ fn qat_reorder_button(ui: &mut Ui, tokens: theme::Tokens, label: &str, icon: UiI
                 ui,
                 egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(12.0)),
                 icon,
-                if enabled { tokens.text_primary } else { tokens.text_secondary.gamma_multiply(0.6) },
+                if enabled { tokens.text_primary } else { tokens.options_disabled_ink },
             );
             response
         })
@@ -6676,7 +6696,12 @@ fn render_qat_options(
     current: &UiPreferences,
 ) {
     let tokens = theme::tokens(ui);
-    ui.label(RichText::new(i18n::t("Quick Access Toolbar")).strong().color(tokens.text_primary));
+    ui.horizontal(|ui| {
+        let (glyph, _) = ui.allocate_exact_size(egui::Vec2::splat(28.0), egui::Sense::hover());
+        paint_ribbon_picker_glyph(ui, glyph, UiIcon::Options, tokens.text_primary);
+        ui.label(RichText::new(i18n::t("Customize the Quick Access Toolbar.")).size(theme::font::LABEL).color(tokens.text_primary));
+    });
+    ui.add_space(10.0);
     let available: Vec<_> = crate::commands::COMMAND_SPECS
         .iter()
         .filter(|spec| spec.implemented && command_actionable(spec.id) && !current.qat.contains(&spec.id))
@@ -6691,17 +6716,17 @@ fn render_qat_options(
         selection.current = None;
     }
     let wide = ui.available_width() >= 535.0;
-    let width = if wide { ((ui.available_width() - 160.0) / 2.0).min(244.0) } else { (ui.available_width() - 8.0).max(100.0) };
-    let height = if wide { 398.0 } else { 138.0 };
+    let width = if wide { ((ui.available_width() - 150.0) / 2.0).min(245.0) } else { (ui.available_width() - 8.0).max(100.0) };
+    let height = if wide { 394.0 } else { 138.0 };
     let mut action = None;
     let transfer = |ui: &mut Ui, selection: &QatOptionsSelection, action: &mut Option<QatOptionsAction>| {
         let add_enabled = selection.available.is_some() && current.qat.len() < state::MAX_QAT;
-        if office::dialog_action_button(ui, tokens, i18n::t("Add >>"), 80.0, add_enabled, false).clicked()
+        if office::options_action_button(ui, tokens, i18n::t("Add >>"), 78.0, add_enabled, false).clicked()
             && let Some(command) = selection.available.filter(|_| add_enabled)
         {
             action.get_or_insert(QatOptionsAction::Add(command));
         }
-        if office::dialog_action_button(ui, tokens, i18n::t("<< Remove"), 80.0, selection.current.is_some(), false).clicked()
+        if office::options_action_button(ui, tokens, i18n::t("<< Remove"), 78.0, selection.current.is_some(), false).clicked()
             && let Some(command) = selection.current
         {
             action.get_or_insert(QatOptionsAction::Remove(command));
@@ -6722,14 +6747,15 @@ fn render_qat_options(
     };
     if wide {
         ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
             qat_options_list(ui, i18n::t("Available commands"), "qat-available", &available, &mut selection.available, width, height);
             ui.vertical(|ui| {
-                ui.add_space(height / 2.0 - 10.0);
+                ui.add_space(height / 2.0 + 18.0);
                 transfer(ui, &selection, &mut action);
             });
             qat_options_list(ui, i18n::t("Current toolbar"), "qat-current", &current.qat, &mut selection.current, width, height);
             ui.vertical(|ui| {
-                ui.add_space(height / 2.0 - 10.0);
+                ui.add_space(height / 2.0 + 18.0);
                 reorder(ui, &selection, &mut action);
             });
         });
@@ -6740,7 +6766,7 @@ fn render_qat_options(
         ui.horizontal(|ui| reorder(ui, &selection, &mut action));
     }
     ui.label(RichText::new(i18n::tf("Add a command (maximum {count})", &[("count", &state::MAX_QAT.to_string())])).color(tokens.text_secondary));
-    if office::dialog_action_button(ui, tokens, i18n::t("Reset Quick Access Toolbar"), 80.0, true, false).clicked() {
+    if office::options_action_button(ui, tokens, i18n::t("Reset Quick Access Toolbar"), 80.0, true, false).clicked() {
         action.get_or_insert(QatOptionsAction::Reset);
     }
     if let Some(action) = action {
@@ -23975,6 +24001,202 @@ mod tests {
             assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
         }
         assert!(i18n::set_language("en"));
+    }
+
+    #[test]
+    fn qat_options_actual_reference_palette_focus_and_button_geometry() {
+        let dir = TestDir::new("qat-options-reference-paint");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("qat.odt", source_bytes());
+        let window = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(window).unwrap_or_else(|| panic!("doc"));
+        let raw_before = dux1b_trace_counts(&trace);
+        let defaults = UiPreferences::default().qat;
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for (theme_name, choice) in [("white", theme::ThemeChoice::White), ("black", theme::ThemeChoice::Black)] {
+                let palette = theme::Tokens::from_theme(choice, false, theme_name == "black");
+                for scale in [1., 1.25] {
+                    for (width, height) in [(640., 480.), (1100., 800.), (1920., 1032.)] {
+                        doc.cancel_options_dialog();
+                        doc.open_options_dialog();
+                        doc.options_page = OptionsPage::Keyboard;
+                        let ctx = dux1a_context();
+                        theme::apply_preference(&ctx, Some(theme_name), false);
+                        let mut time = 0.;
+                        let dims = egui::vec2(width, height);
+                        let settle = |doc: &mut DocumentWindow, time: &mut f64| {
+                            for _ in 0..2 {
+                                let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, time, vec![]);
+                            }
+                            status_geometry_frame(&ctx, doc, &menu, dims, scale, time, vec![])
+                        };
+                        let output = settle(doc, &mut time);
+                        let frames: Vec<_> = output
+                            .shapes
+                            .iter()
+                            .filter_map(|cs| match &cs.shape {
+                                egui::Shape::Rect(rect)
+                                    if rect.fill == palette.options_inset && rect.stroke == egui::Stroke::new(1., palette.options_edge) =>
+                                {
+                                    Some(rect.rect)
+                                }
+                                _ => None,
+                            })
+                            .collect();
+                        let tree = dux1a_tree(output);
+                        // The actual selected command and current command rows retain
+                        // the real 26pt geometry with an independent list scope.
+                        let row = |command| {
+                            let label = i18n::t(command_spec(command).label);
+                            let (id, node) = tree
+                                .nodes
+                                .iter()
+                                .find(|(_, node)| node.label() == Some(label) && node.is_selected().is_some())
+                                .unwrap_or_else(|| panic!("row {command:?}"));
+                            let b = node.bounds().unwrap_or_else(|| panic!("row bounds"));
+                            (*id, egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)))
+                        };
+                        let (selected, available) = row(CommandId::SaveAs);
+                        let (_, current) = row(CommandId::Save);
+                        assert_eq!(available.height(), 26.);
+                        assert_eq!(current.height(), 26.);
+                        assert!(frames.iter().any(|frame| frame.contains_rect(available)), "actual available inset");
+                        if width >= 1100. {
+                            assert!(
+                                frames.iter().any(|frame| frame.contains_rect(current) && (frame.height() - 398.).abs() <= 2.),
+                                "actual current 398pt inset; frames {frames:?}, row {current:?}, {lang}/{theme_name}/{scale}/{width}"
+                            );
+                            assert!(current.left() > available.right() && (current.top() - available.top()).abs() <= 1.);
+                        }
+                        let (_, ok, disabled, _) = options_actual_node(&tree, i18n::t("OK"), egui::accesskit::Role::Button);
+                        let (_, cancel, _, _) = options_actual_node(&tree, i18n::t("Cancel"), egui::accesskit::Role::Button);
+                        assert!(!disabled && ok.size() == egui::vec2(74., 24.) && cancel.size() == ok.size() && cancel.bottom() < height);
+                        let _ =
+                            status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![dux1a_at(selected, egui::accesskit::Action::Focus)]);
+                        let output = settle(doc, &mut time);
+                        assert!(output.shapes.iter().any(|cs|matches!(&cs.shape,egui::Shape::Rect(rect) if rect.stroke==egui::Stroke::new(2.,palette.options_focus) && (rect.rect.height()-25.).abs()<1.)),"actual neutral focused row paint");
+                        assert!(output.shapes.iter().any(|cs|matches!(&cs.shape,egui::Shape::Rect(rect) if rect.stroke==egui::Stroke::new(2.,palette.options_focus) && (rect.rect.center()-ok.center()).length()<1.)),"actual neutral default button outline");
+                        let tree = dux1a_tree(output);
+                        assert_eq!(tree.focus, selected);
+                        let (_, add, _, _) = options_actual_node(&tree, i18n::t("Add >>"), egui::accesskit::Role::Button);
+                        let (_, remove, disabled, _) = options_actual_node(&tree, i18n::t("<< Remove"), egui::accesskit::Role::Button);
+                        assert!(disabled && add.height() == 24. && remove.height() == 24.);
+                        if width >= 1100. {
+                            let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![egui::Event::PointerMoved(add.center())]);
+                            let output = settle(doc, &mut time);
+                            assert!(output.shapes.iter().any(|cs|matches!(&cs.shape,egui::Shape::Rect(rect) if rect.fill==palette.hover && (rect.rect.center()-add.center()).length()<1.)),"actual hover button");
+                            let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![status_input_button(add.center(), true)]);
+                            let output = settle(doc, &mut time);
+                            assert!(output.shapes.iter().any(|cs|matches!(&cs.shape,egui::Shape::Rect(rect) if rect.fill==palette.pressed && (rect.rect.center()-add.center()).length()<1.)),"actual pressed button");
+                            let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![status_input_button(add.center(), false)]);
+                            let _ = settle(doc, &mut time);
+                        }
+                        doc.cancel_options_dialog();
+                        assert_eq!(doc.qat_commands(), defaults);
+                    }
+                }
+            }
+        }
+        assert_eq!(dux1b_trace_counts(&trace), raw_before);
+        assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
+        assert!(i18n::set_language("en"));
+    }
+
+    #[test]
+    fn qat_options_compact_outer_scroll_keeps_current_rows_painted_and_reachable() {
+        let dir = TestDir::new("qat-compact-scroll");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("qat.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        let before = dux1b_trace_counts(&trace);
+        assert!(i18n::set_language("en"));
+        for (theme_name, choice) in [("white", theme::ThemeChoice::White), ("black", theme::ThemeChoice::Black)] {
+            for count in [4, state::MAX_QAT] {
+                let ctx = dux1a_context();
+                theme::apply_preference(&ctx, Some(theme_name), false);
+                let palette = theme::Tokens::from_theme(choice, false, theme_name == "black");
+                doc.cancel_options_dialog();
+                doc.open_options_dialog();
+                doc.options_page = OptionsPage::Keyboard;
+                let draft = doc.options_draft.as_mut().unwrap_or_else(|| panic!("draft"));
+                for command in [
+                    CommandId::Bold,
+                    CommandId::Italic,
+                    CommandId::Underline,
+                    CommandId::Copy,
+                    CommandId::Cut,
+                    CommandId::Paste,
+                    CommandId::SaveAs,
+                    CommandId::SelectAll,
+                    CommandId::AlignLeft,
+                ] {
+                    if draft.qat.len() < count {
+                        draft.add_qat(command);
+                    }
+                }
+                assert_eq!(draft.qat.len(), count);
+                let last = *draft.qat.last().unwrap_or_else(|| panic!("current last"));
+                let mut time = 0.;
+                let dims = egui::vec2(640., 480.);
+                let settle = |doc: &mut DocumentWindow, time: &mut f64| {
+                    for _ in 0..4 {
+                        let _ = status_geometry_frame(&ctx, doc, &menu, dims, 1., time, vec![]);
+                    }
+                    status_geometry_frame(&ctx, doc, &menu, dims, 1., time, vec![])
+                };
+                let tree = dux1a_tree(settle(doc, &mut time));
+                let node_rect = |tree: &egui::accesskit::TreeUpdate, command: CommandId| {
+                    let label = i18n::t(command_spec(command).label);
+                    let (id, node) = tree
+                        .nodes
+                        .iter()
+                        .find(|(_, n)| n.label() == Some(label) && n.is_selected().is_some())
+                        .unwrap_or_else(|| panic!("row {command:?}"));
+                    let b = node.bounds().unwrap_or_else(|| panic!("row bounds"));
+                    (*id, egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)))
+                };
+                let (_, save) = node_rect(&tree, CommandId::Save);
+                let label = egui::pos2(save.center().x, save.top() - 12.);
+                let wheel = egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0., -300.),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                let _ = status_geometry_frame(&ctx, doc, &menu, dims, 1., &mut time, vec![egui::Event::PointerMoved(label), wheel]);
+                let output = settle(doc, &mut time);
+                let tree = dux1a_tree(settle(doc, &mut time));
+                let (_, save_after) = node_rect(&tree, CommandId::Save);
+                assert!(save_after.top() < save.top() - 20., "actual outer scroller moved current list");
+                let is_painted = |out: &egui::FullOutput, command: CommandId, hit: egui::Rect| {
+                    out.shapes.iter().any(|cs|matches!(&cs.shape,egui::Shape::Text(text) if text.galley.text()==i18n::t(command_spec(command).label) && hit.contains(text.visual_bounding_rect().center()) && cs.clip_rect.contains(text.visual_bounding_rect().center())))
+                };
+                if count == 4 {
+                    assert!(is_painted(&output, CommandId::Save, save_after), "short current-list text must actually paint after outer scroll");
+                }
+                let (last_id, _) = node_rect(&tree, last);
+                let _ = status_geometry_frame(&ctx, doc, &menu, dims, 1., &mut time, vec![dux1a_at(last_id, egui::accesskit::Action::Focus)]);
+                let _ = settle(doc, &mut time);
+                let output = settle(doc, &mut time);
+                let tree = dux1a_tree(settle(doc, &mut time));
+                let (_, last_rect) = node_rect(&tree, last);
+                assert_eq!(tree.focus, last_id);
+                assert!(is_painted(&output, last, last_rect), "last actual command text must paint after keyboard/AT focus scroll");
+                assert!(output.shapes.iter().any(|cs|matches!(&cs.shape,egui::Shape::Rect(rect) if rect.stroke==egui::Stroke::new(2.,palette.options_focus) && (rect.rect.center()-last_rect.center()).length()<1.)));
+                let (_, ok, _, _) = options_actual_node(&tree, "OK", egui::accesskit::Role::Button);
+                assert!(ok.bottom() < 480.);
+                doc.cancel_options_dialog();
+            }
+        }
+        assert_eq!(dux1b_trace_counts(&trace), before);
+        assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
     }
 
     #[test]
