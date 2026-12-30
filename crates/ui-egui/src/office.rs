@@ -556,102 +556,162 @@ pub(crate) enum OptionsDialogOutcome {
     Cancelled,
 }
 
-/// Reusable Options dialog: left category rail, right scrollable content and OK/Cancel footer.
+/// Word Options uses a flat, text-only category rail and distinct rectangular
+/// footer buttons. Keep its modal rules while letting each column scroll.
 pub(crate) fn options_dialog(
     ui: &mut Ui,
     title: &'static str,
     open: &mut bool,
     nav: &[(&'static str, bool, &'static str, crate::icons::UiIcon)],
-    mut selected: usize,
+    selected: usize,
     on_nav: &mut dyn FnMut(usize) -> usize,
     mut body: impl FnMut(&mut Ui),
 ) -> OptionsDialogOutcome {
-    let tokens = theme::dialog_tokens();
+    let tokens = theme::tokens(ui);
+    let view = ui.ctx().input(|input| input.viewport_rect());
+    // Craft caps modal content against the physical viewport; reserve its
+    // title band, padding and footer before budgeting the two scroll panes.
+    let width = (view.width() * 0.94 - 30.0).clamp(300.0, 802.0);
+    let body_height = (view.height() * 0.91 - 84.0).clamp(160.0, 604.0);
+    let rail_width = if width < 650.0 { 146.0 } else { 140.0 };
     let mut accepted = false;
-    let mut chosen_nav: Option<usize> = None;
+    let mut chosen_nav = None;
     let mut cancel_pressed = false;
-    let body_height = (ui.ctx().input(|input| input.viewport_rect().height()) - 230.0).clamp(380.0, 640.0);
-    let shown = dialog_shell(ui, title, open, 820.0, |ui| {
-        ui.horizontal(|ui| {
-            ui.set_min_height(body_height);
-            ui.vertical(|ui| {
-                ui.set_width(160.0);
-                for (index, (label, enabled, tooltip, icon)) in nav.iter().enumerate() {
-                    let active = index == selected;
-                    let text = if !*enabled {
-                        tokens.text_secondary
-                    } else if active {
-                        tokens.accent_text
-                    } else {
-                        tokens.text_primary
-                    };
-                    let fill = if !*enabled || !active { tokens.frame } else { tokens.selected };
-                    let response = ui
-                        .horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            let _ = Icon::new(crate::icons::spec(*icon)).show(ui);
-                            ui.add_enabled(
-                                *enabled,
-                                egui::Button::new(RichText::new(*label).size(theme::font::LABEL).color(text))
-                                    .fill(fill)
-                                    .stroke(egui::Stroke::new(1.0, if active && *enabled { tokens.accent } else { tokens.frame }))
-                                    .corner_radius(theme::radius::SM)
-                                    .min_size(egui::vec2(140.0, 28.0)),
-                            )
-                        })
-                        .inner;
-                    if *enabled && response.clicked() {
-                        chosen_nav = Some(index);
-                    }
-                    let _ = tip(response, *enabled, tooltip);
-                }
+    pho_ui::layout_components::Stack::new().show(ui, |ui, _cx| {
+        Dialog::new(title)
+            .pad(Pad::Control)
+            .backdrop(pho_ui::runtime::overlay::Backdrop::None)
+            .overlay(|overlay| {
+                overlay.fit(pho_ui::contract::overlay::OverlayFit::ContentCapped(pho_ui::contract::overlay::ViewportShare::new(0.94, 0.94)))
+            })
+            .opened(Bind::bound(open))
+            .show(ui, |ui, _cx| {
+                ui.set_width(width);
+                ui.set_max_width(width);
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    egui::Frame::new()
+                        .fill(if ui.visuals().dark_mode { tokens.raised } else { tokens.frame })
+                        .stroke(egui::Stroke::new(1.0, tokens.border))
+                        .show(ui, |ui| {
+                            ui.set_width(rail_width);
+                            ui.set_max_width(rail_width);
+                            egui::ScrollArea::vertical()
+                                .id_salt("pho-docs-options-rail-scroll")
+                                .max_height(body_height - 2.0)
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    ui.vertical(|ui| {
+                                        ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+                                        for (index, (label, enabled, tooltip, _icon)) in nav.iter().enumerate() {
+                                            let active = index == selected;
+                                            let response = ui
+                                                .push_id(("options-category", index), |ui| {
+                                                    options_category(ui, tokens, label, active, *enabled, tooltip)
+                                                })
+                                                .inner;
+                                            if response.clicked() && *enabled {
+                                                chosen_nav = Some(index);
+                                            }
+                                        }
+                                    });
+                                });
+                        });
+                    let content_width = (width - rail_width - 16.0).max(100.0);
+                    ui.vertical(|ui| {
+                        ui.set_width(content_width);
+                        ui.set_max_width(content_width);
+                        egui::ScrollArea::vertical()
+                            .id_salt(("pho-docs-office-options-scroll", selected))
+                            .max_height(body_height)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                ui.set_max_width(ui.available_width());
+                                // The Word General rows are roughly 22–24
+                                // points apart rather than the ribbon's spacing.
+                                ui.spacing_mut().item_spacing.y = 4.0;
+                                // The content uses the existing staged settings handlers.
+                                // A narrower body wraps fields instead of growing the modal.
+                                body(ui);
+                                ui.add_space(theme::spacing::SM);
+                            });
+                    });
+                });
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        cancel_pressed = options_footer_button(ui, tokens, crate::i18n::t("Cancel"), false).clicked();
+                        accepted = options_footer_button(ui, tokens, crate::i18n::t("OK"), true).clicked();
+                    });
+                });
             });
-            ui.separator();
-            ui.vertical(|ui| {
-                ui.set_min_width(620.0);
-                egui::ScrollArea::vertical().id_salt("pho-docs-office-options-scroll").max_height(body_height).auto_shrink([false, false]).show(
-                    ui,
-                    |ui| {
-                        body(ui);
-                        ui.add_space(theme::spacing::SM);
-                    },
-                );
-            });
-        });
-        ui.separator();
-        ui.horizontal(|ui| {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let cancel = Button::new(crate::i18n::t("Cancel"))
-                    .icon(crate::icons::spec(crate::icons::UiIcon::Close))
-                    .variant(Variant::GHOST)
-                    .size(ControlSize::Sm)
-                    .show(ui);
-                if cancel.clicked() {
-                    cancel_pressed = true;
-                }
-                let ok = Button::new(crate::i18n::t("OK"))
-                    .icon(crate::icons::spec(crate::icons::UiIcon::Check))
-                    .variant(Variant::PRIMARY)
-                    .size(ControlSize::Sm)
-                    .show(ui);
-                if ok.clicked() {
-                    accepted = true;
-                }
-            });
-        });
     });
     if let Some(index) = chosen_nav {
-        selected = on_nav(index);
+        let _ = on_nav(index);
     }
-    let _ = shown;
     if accepted {
         return OptionsDialogOutcome::Accepted;
     }
     if cancel_pressed || !*open {
         return OptionsDialogOutcome::Cancelled;
     }
-    let _ = selected;
     OptionsDialogOutcome::Open
+}
+
+fn options_category(ui: &mut Ui, tokens: theme::Tokens, label: &str, selected: bool, enabled: bool, tooltip: &str) -> egui::Response {
+    let response = ui
+        .add_enabled_ui(enabled, |ui| {
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 29.0), egui::Sense::click());
+            response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, label));
+            let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+            let ink = if enabled { tokens.text_primary } else { tokens.text_secondary.gamma_multiply(0.65) };
+            if enabled && (response.hovered() || response.is_pointer_button_down_on()) {
+                painter.rect_filled(rect, 0.0, if response.is_pointer_button_down_on() { tokens.pressed } else { tokens.hover });
+            } else if selected {
+                painter.rect_filled(rect, 0.0, if ui.visuals().dark_mode { tokens.hover } else { tokens.raised });
+            }
+            if selected {
+                painter.rect_stroke(rect.shrink(0.5), 1.0, egui::Stroke::new(1.0, tokens.text_secondary), egui::StrokeKind::Inside);
+            }
+            if enabled && response.has_focus() {
+                painter.rect_stroke(rect.shrink(1.0), 1.0, egui::Stroke::new(2.0, tokens.focus_ring), egui::StrokeKind::Inside);
+            }
+            // Labels use the exact full accessibility name and tooltip even at
+            // small widths; text is allowed two lines for translated categories.
+            let galley = painter.layout(label.to_owned(), egui::FontId::proportional(theme::font::LABEL), ink, (rect.width() - 16.0).max(1.0));
+            painter.galley(egui::pos2(rect.left() + 8.0 - galley.rect.left(), rect.center().y - galley.rect.center().y), galley, ink);
+            if response.gained_focus() {
+                response.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
+            }
+            response
+        })
+        .inner;
+    tip(response, enabled, tooltip)
+}
+
+/// The ordinary/default dialog roles are both outlined and text-only in
+/// Word's Options footer. Neutral rest, distinct hover/press and focus.
+fn options_footer_button(ui: &mut Ui, tokens: theme::Tokens, label: &str, default: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(74.0, 24.0), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    let fill = if response.is_pointer_button_down_on() {
+        tokens.pressed
+    } else if response.hovered() {
+        tokens.hover
+    } else {
+        tokens.raised
+    };
+    let edge = if response.has_focus() {
+        tokens.focus_ring
+    } else if default {
+        tokens.text_secondary
+    } else {
+        tokens.border
+    };
+    ui.painter().rect(rect.shrink(0.5), 3.0, fill, egui::Stroke::new(if response.has_focus() { 2.0 } else { 1.0 }, edge), egui::StrokeKind::Inside);
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(theme::font::LABEL), tokens.text_primary);
+    response
 }
 
 /// A compact label + optional icon used by status bars and inline metadata.
@@ -1271,6 +1331,60 @@ mod tests {
         let input =
             RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 500.0))), events, time: Some(time), ..Default::default() };
         ctx.run_ui(input, |ui| body(ui))
+    }
+
+    #[test]
+    fn options_footer_actual_painted_button_role_states() {
+        for choice in [theme::ThemeChoice::White, theme::ThemeChoice::Black] {
+            let ctx = egui::Context::default();
+            let tokens = theme::Tokens::from_theme(choice, true, false);
+            let mut time = 0.0;
+            let mut frame = |events: Vec<Event>, focus: bool| {
+                time += 0.1;
+                let mut rect = Rect::NOTHING;
+                let mut id = egui::Id::NULL;
+                let mut clicked = false;
+                let mut output = run(&ctx, events, time, |ui| {
+                    let response = options_footer_button(ui, tokens, "OK", true);
+                    rect = response.rect;
+                    id = response.id;
+                    clicked = response.clicked();
+                    if focus {
+                        response.request_focus();
+                    }
+                });
+                let shape = output
+                    .shapes
+                    .iter()
+                    .find_map(|clipped| {
+                        if let egui::Shape::Rect(r) = &clipped.shape
+                            && r.rect == rect.shrink(0.5)
+                        {
+                            Some(r.clone())
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or_else(|| panic!("painted button rect"));
+                output.textures_delta.clear();
+                (rect, id, shape, clicked)
+            };
+            let (rect, _, normal, clicked) = frame(vec![], false);
+            assert!(!clicked);
+            assert_eq!(normal.corner_radius, egui::CornerRadius::same(3));
+            assert_eq!(normal.fill, tokens.raised);
+            assert_eq!(normal.stroke, egui::Stroke::new(1., tokens.text_secondary));
+            let (_, _, hover, _) = frame(vec![Event::PointerMoved(rect.center())], false);
+            assert_eq!(hover.fill, tokens.hover);
+            let (_, _, pressed, activated) = frame(vec![pointer(rect.center(), true)], false);
+            assert_eq!(pressed.fill, tokens.pressed);
+            assert!(!activated);
+            let (_, _, _, clicked) = frame(vec![pointer(rect.center(), false)], false);
+            assert!(clicked);
+            let _ = frame(vec![Event::PointerGone], true);
+            let (_, _, focus, _) = frame(vec![], false);
+            assert_eq!(focus.stroke, egui::Stroke::new(2., tokens.focus_ring));
+        }
     }
 
     fn commands(output: &egui::FullOutput) -> Vec<ViewportCommand> {

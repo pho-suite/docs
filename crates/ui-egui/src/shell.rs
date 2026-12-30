@@ -5066,7 +5066,7 @@ fn render_theme_controls(
     let background_reason = i18n::t("Office background images require network/cloud assets and are out of scope; No Background is used.");
     let privacy_reason = i18n::t("No account or cloud privacy settings are used; all data stays local.");
     let start_reason = i18n::t("The local Start window always opens; this is not configurable in this prototype.");
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let _ = Icon::new(icons::spec(UiIcon::Options)).show(ui);
         ui.label(RichText::new(i18n::t("General options for working with PHO Docs.")).color(tokens.text_primary));
     });
@@ -5084,11 +5084,11 @@ fn render_theme_controls(
     ] {
         office::disabled_checkbox(ui, checked, label, not_configurable);
     }
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.add_sized([100.0, 20.0], egui::Label::new(RichText::new(i18n::t("ScreenTip style:")).color(tokens.text_primary)));
         let shown = ui.add_enabled_ui(false, |ui| {
             egui::ComboBox::from_id_salt("pho-docs-options-screentip")
-                .width(230.0)
+                .width(ui.available_width().clamp(120.0, 230.0))
                 .selected_text(i18n::t("Show feature descriptions in ScreenTips"))
                 .show_ui(ui, |_ui| {});
         });
@@ -5107,7 +5107,7 @@ fn render_theme_controls(
     ui.add_space(theme::spacing::XS);
     let mut user_name = i18n::t("PHO Docs").to_owned();
     let shown = ui.add_enabled_ui(false, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add_sized([100.0, 20.0], egui::Label::new(RichText::new(i18n::t("User name:")).color(tokens.text_primary)));
             ui.add(egui::TextEdit::singleline(&mut user_name).desired_width(170.0));
         });
@@ -5115,14 +5115,14 @@ fn render_theme_controls(
     let _ = office::disabled_tip(shown.response, not_configurable);
     let mut initials = i18n::t("PD").to_owned();
     let shown = ui.add_enabled_ui(false, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add_sized([100.0, 20.0], egui::Label::new(RichText::new(i18n::t("Initials:")).color(tokens.text_primary)));
             ui.add(egui::TextEdit::singleline(&mut initials).desired_width(70.0));
         });
     });
     let _ = office::disabled_tip(shown.response, not_configurable);
     office::disabled_checkbox(ui, true, i18n::t("Always use these values regardless of sign in to Office."), not_configurable);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.add_sized([110.0, 20.0], egui::Label::new(RichText::new(i18n::t("Office Background:")).color(tokens.text_primary)));
         let shown = ui.add_enabled_ui(false, |ui| {
             egui::ComboBox::from_id_salt("pho-docs-options-background").width(170.0).selected_text(i18n::t("No Background")).show_ui(ui, |_ui| {});
@@ -5133,7 +5133,7 @@ fn render_theme_controls(
     let mut selected_theme: Option<Option<&'static str>> = None;
     let never = current.never_change_page_color;
     let mut selected_never = never;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.add_sized([110.0, 20.0], egui::Label::new(RichText::new(i18n::t("Office Theme:")).color(tokens.text_primary)));
         egui::ComboBox::from_id_salt("pho-docs-options-theme").width(170.0).selected_text(theme_choice_label(current_choice)).show_ui(ui, |ui| {
             for (label, value) in [
@@ -16302,6 +16302,146 @@ mod tests {
         assert!(error.is_none());
         document.cancel_options_dialog();
         assert!(document.options_error.is_none());
+    }
+
+    fn options_actual_node(
+        tree: &egui::accesskit::TreeUpdate,
+        name: &str,
+        role: egui::accesskit::Role,
+    ) -> (egui::accesskit::NodeId, egui::Rect, bool, bool) {
+        tree.nodes
+            .iter()
+            .find_map(|(id, node)| {
+                let bounds = node.bounds()?;
+                (node.role() == role && node.label() == Some(name)).then_some((
+                    *id,
+                    egui::Rect::from_min_max(egui::pos2(bounds.x0 as f32, bounds.y0 as f32), egui::pos2(bounds.x1 as f32, bounds.y1 as f32)),
+                    node.is_disabled(),
+                    node.toggled() == Some(egui::accesskit::Toggled::True),
+                ))
+            })
+            .unwrap_or_else(|| panic!("Options node missing {name} {role:?}"))
+    }
+
+    #[test]
+    fn options_actual_adaptive_footer_and_category_geometry() {
+        let dir = TestDir::new("options-adaptive");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("options.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for theme_name in ["white", "black"] {
+                for scale in [1., 1.25] {
+                    let ctx = dux1a_context();
+                    theme::apply_preference(&ctx, Some(theme_name), false);
+                    ctx.set_pixels_per_point(scale);
+                    doc.cancel_options_dialog();
+                    doc.open_options_dialog();
+                    doc.options_page = OptionsPage::General;
+                    let mut time = 0.;
+                    for (width, height) in [(640., 480.), (900., 600.), (1100., 800.), (1366., 768.), (1920., 1032.)] {
+                        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                        let (_, ok, disabled, _) = options_actual_node(&tree, i18n::t("OK"), egui::accesskit::Role::Button);
+                        let (_, cancel, cancel_disabled, _) = options_actual_node(&tree, i18n::t("Cancel"), egui::accesskit::Role::Button);
+                        assert!(!disabled && !cancel_disabled);
+                        assert!((ok.width() - 74.).abs() <= 1. && (ok.height() - 24.).abs() <= 1., "{lang}/{theme_name}/{scale}/{width}: {ok:?}");
+                        assert!((cancel.width() - 74.).abs() <= 1. && (cancel.height() - 24.).abs() <= 1.);
+                        assert!(ok.right() < cancel.left() && ok.top() == cancel.top());
+                        assert!(ok.left() > 0. && cancel.right() < width && cancel.bottom() < height, "footer clipped at {width}: {ok:?} {cancel:?}");
+                        let (_, general, general_disabled, selected) =
+                            options_actual_node(&tree, OptionsPage::General.label(), egui::accesskit::Role::Button);
+                        let (_, _, addins_disabled, _) = options_actual_node(&tree, OptionsPage::AddIns.label(), egui::accesskit::Role::Button);
+                        assert!(selected && !general_disabled && addins_disabled);
+                        assert!((general.height() - 29.).abs() <= 1. && general.left() >= 0. && general.right() < width && general.top() > 0.);
+                        assert!(general.bottom() < ok.top());
+                        let mut previous = None;
+                        for page in OptionsPage::ALL {
+                            // Some labels (e.g. Save) also exist in the
+                            // underlying editor. The category itself is a
+                            // selected-role node in the modal rail column.
+                            let (rect, disabled, active) = tree
+                                .nodes
+                                .iter()
+                                .find_map(|(_, node)| {
+                                    let b = node.bounds()?;
+                                    let rect = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+                                    (node.role() == egui::accesskit::Role::Button
+                                        && node.label() == Some(page.label())
+                                        && node.toggled().is_some()
+                                        && (rect.left() - general.left()).abs() < 1.)
+                                        .then_some((rect, node.is_disabled(), node.toggled() == Some(egui::accesskit::Toggled::True)))
+                                })
+                                .unwrap_or_else(|| panic!("missing modal category {page:?}"));
+                            assert_eq!(disabled, page.disabled_reason().is_some());
+                            assert_eq!(active, page == OptionsPage::General);
+                            assert!((rect.width() - general.width()).abs() < 1., "category {page:?} {rect:?} vs {general:?}");
+                            if let Some(prev) = previous {
+                                assert!(rect.top() >= prev, "overlapping category rows: {page:?} {rect:?}");
+                            }
+                            previous = Some(rect.bottom());
+                        }
+                    }
+                }
+            }
+        }
+        assert!(i18n::set_language("en"));
+        doc.cancel_options_dialog();
+        assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
+    }
+
+    #[test]
+    fn options_actual_pointer_keyboard_at_commit_cancel_and_modal_isolation() {
+        let dir = TestDir::new("options-live-actions");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("options.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let before = status_input_trace(&trace);
+        let mut time = 0.;
+        doc.open_options_dialog();
+        doc.options_page = OptionsPage::General;
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let display = options_actual_node(&tree, OptionsPage::Display.label(), egui::accesskit::Role::Button).1.center();
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![egui::Event::PointerMoved(display), status_input_button(display, true)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_button(display, false)]);
+        assert_eq!(doc.options_page, OptionsPage::Display);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let ruler = options_actual_node(&tree, i18n::t("Show ruler by default"), egui::accesskit::Role::CheckBox).0;
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(ruler, egui::accesskit::Action::Click)]);
+        assert!(doc.options_draft.as_ref().is_some_and(|d| d.ruler_default));
+        assert!(!doc.prefs.lock().unwrap_or_else(|e| e.into_inner()).ruler_default);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let cancel = options_actual_node(&tree, i18n::t("Cancel"), egui::accesskit::Role::Button).0;
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(cancel, egui::accesskit::Action::Focus)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Space, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Space, false, egui::Modifiers::NONE)]);
+        assert!(!doc.options_dialog && !doc.prefs.lock().unwrap_or_else(|e| e.into_inner()).ruler_default);
+        // Re-open and exercise real staged setting + final AT OK rather than
+        // setting a draft directly; clicking the no-scrim background must not edit.
+        doc.open_options_dialog();
+        doc.options_page = OptionsPage::Display;
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1100., &mut time);
+        let ruler = options_actual_node(&tree, i18n::t("Show ruler by default"), egui::accesskit::Role::CheckBox).0;
+        let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![dux1a_at(ruler, egui::accesskit::Action::Click)]);
+        let outside = egui::pos2(25., 250.);
+        let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![egui::Event::PointerMoved(outside), status_input_button(outside, true)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![status_input_button(outside, false)]);
+        assert!(doc.options_dialog);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1100., &mut time);
+        let ok = options_actual_node(&tree, i18n::t("OK"), egui::accesskit::Role::Button).0;
+        let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![dux1a_at(ok, egui::accesskit::Action::Click)]);
+        assert!(!doc.options_dialog && doc.ruler_open);
+        assert!(doc.prefs.lock().unwrap_or_else(|e| e.into_inner()).ruler_default);
+        assert!(state::load_preferences(&dir.path().join("state")).ruler_default);
+        assert_eq!(status_input_trace(&trace), before);
+        assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
     }
 
     fn template_gallery_nodes(tree: &egui::accesskit::TreeUpdate) -> Vec<(egui::accesskit::NodeId, egui::Rect)> {
