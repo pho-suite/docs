@@ -1314,6 +1314,7 @@ fn font_density_selection_fallback_keeps_original_and_b1() {
         separator: 8.,
         balanced_paragraph: Some((2, 248.)),
         dense_font: Some((1, 304.)),
+        wide_styles: None,
     };
     let original = measured.groups.iter().sum::<f32>() + measured.separator * 3.;
     assert_eq!(selected_dense_font(&measured, original, false, Some(248.)), Some(304.));

@@ -103,3 +103,7 @@ A = UI trên chức năng có thật; B = backend/contract trước UI; R = cầ
 - A4 Home Paragraph: [two-row order](PARAGRAPH-ROWS-A4-AUDIT.md), actual Word reading order trên cả desktop/pager; caption giữa, một dialog launcher, 218pt đo thực tế, giữ hit/Fluent và ownership. Split menu/list variants chưa hỗ trợ, không giả thêm mũi tên.
 - A4 Home Font: [actual color/highlight/field control roles](FONT-CONTROLS-A4-AUDIT.md), family 120/size 44pt, glyph+chevron targets 42pt thay composite 60pt với glyph chết, swatch/current check/AT thật, caption giữa. Chỉ các lựa chọn thật; Font Size vẫn disabled, không giả Word split/recent/theme palette.
 - A4 selection/context roles: [actual contextual tools and menu rows](CONTEXT-TOOLS-A4-AUDIT.md), popup 222pt/rows 212×28, Fluent 18pt và hit24, 8 format actions thật, Font/Paragraph dialog thật, Cut/Copy theo selection và Read Mode đúng. Một Paste text-only, không duplicate/fake submenu; separate two-row/nested Word mini còn gap cần owner-safe design.
+
+## A5 integrated checkpoint
+
+See [all-screen fresh inventory](A5-INTEGRATED-STATE-COVERAGE.vi.md) and [measured Styles gallery](STYLE-GALLERY-A5-AUDIT.md). 39/44 reference routes freshly captured across 1920/1100/640 (not parity claim); five use earlier native audit evidence. Next: real File Save route, then existing QAT persistence UI; backend and missing reference requirements remain explicitly tracked.
