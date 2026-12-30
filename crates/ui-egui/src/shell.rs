@@ -10235,13 +10235,7 @@ fn render_view_tool(document: &DocumentWindow, ui: &mut Ui, id: CommandId, arran
     let show = |ui: &mut Ui| {
         let mut button = Button::new(label)
             .icon(icons::spec(icon))
-            .variant(if arrangement == Arrangement::Stacked {
-                word_ribbon_stacked_variant(active)
-            } else if active {
-                Variant::PRIMARY
-            } else {
-                Variant::GHOST
-            })
+            .variant(word_ribbon_stacked_variant(active))
             .size(if arrangement == Arrangement::Stacked { ControlSize::Sm } else { ControlSize::Md })
             .selected(active)
             .enabled(enabled)
@@ -10252,13 +10246,15 @@ fn render_view_tool(document: &DocumentWindow, ui: &mut Ui, id: CommandId, arran
         }
         button.show(ui)
     };
-    let Some(shown) = (if arrangement == Arrangement::Stacked { with_word_ribbon_stacked(ui, show) } else { Some(with_ribbon_glyphs(ui, show)) })
-    else {
+    let Some(shown) = (if arrangement == Arrangement::Stacked {
+        with_word_ribbon_stacked(ui, show)
+    } else {
+        let scope = pho_ui::runtime::env::ThemeScope::new().theme(theme::ribbon_inline_theme(theme::active_theme(ui.ctx())));
+        with_ribbon_glyphs(ui, |ui| pho_ui::layout_components::Stack::new().theme(scope).show(ui, |ui, _| show(ui)).inner)
+    }) else {
         return;
     };
-    if arrangement == Arrangement::Stacked {
-        paint_word_ribbon_leaf_focus(ui, &shown, enabled);
-    }
+    paint_word_ribbon_leaf_focus(ui, &shown, enabled);
     if shown.clicked() && enabled {
         *action = toolbar_action_for_command(id);
     }
@@ -10269,12 +10265,21 @@ fn render_view_switch(document: &DocumentWindow, ui: &mut Ui, id: CommandId, act
     let state = CommandState::for_document(document);
     let enabled = matches!(command_availability(id, state), Availability::Enabled);
     let checked = command_active(document, id);
-    let shown = pho_ui::choice::Checkbox::new(Bind::given(checked))
-        .label(i18n::t(command_spec(id).label))
-        .size(ControlSize::Sm)
-        .enabled(enabled)
-        .id_salt(id as u8)
-        .show(ui);
+    let scope = pho_ui::runtime::env::ThemeScope::new().theme(theme::ribbon_view_check_theme(theme::active_theme(ui.ctx())));
+    let Some(shown) = pho_ui::layout_components::Stack::new()
+        .theme(scope)
+        .show(ui, |ui, _| {
+            pho_ui::choice::Checkbox::new(Bind::given(checked))
+                .label(i18n::t(command_spec(id).label))
+                .size(ControlSize::Sm)
+                .enabled(enabled)
+                .id_salt(id as u8)
+                .show(ui)
+        })
+        .inner
+    else {
+        return;
+    };
     if enabled && shown.value().copied().unwrap_or(checked) != checked {
         *action = toolbar_action_for_command(id);
     }
@@ -19318,6 +19323,87 @@ mod tests {
             assert_eq!(dux1b_trace_counts(&trace), before, "view controls leaked raw input at {width}");
             assert!(!doc.is_dirty());
         }
+        assert_eq!(fs::read(source).unwrap_or_else(|error| panic!("{error}")), source_bytes());
+    }
+
+    #[test]
+    fn word_view_inline_actual_neutral_checks_and_label_buttons() {
+        let dir = TestDir::new("view-inline-look");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("view.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        let before = dux1b_trace_counts(&trace);
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for (theme_name, choice) in [("white", theme::ThemeChoice::White), ("black", theme::ThemeChoice::Black)] {
+                let palette = theme::Tokens::from_theme(choice, true, theme_name == "black");
+                for scale in [1., 1.25] {
+                    for (width, height) in [(640., 480.), (1100., 800.), (1920., 1032.)] {
+                        let ctx = dux1a_context();
+                        theme::apply_preference(&ctx, Some(theme_name), true);
+                        let mut time = 0.;
+                        let dims = egui::vec2(width, height);
+                        doc.active_tab = RibbonTab::View;
+                        doc.ruler_open = false;
+                        retire_ribbon_page(doc, &ctx);
+                        let settle = |doc: &mut DocumentWindow, time: &mut f64| {
+                            for _ in 0..3 {
+                                let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, time, vec![]);
+                            }
+                            status_geometry_frame(&ctx, doc, &menu, dims, scale, time, vec![])
+                        };
+                        let reach = |doc: &mut DocumentWindow, time: &mut f64, label: &'static str| {
+                            retire_ribbon_page(doc, &ctx);
+                            for _ in 0..ribbon_entries(RibbonTab::View).len() {
+                                let output = settle(doc, time);
+                                let tree = output.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("tree"));
+                                if let Some((id, _, rect)) = dux1b_leaf_nodes(tree).into_iter().find(|(_, name, _)| name == i18n::t(label)) {
+                                    return (id, rect, output);
+                                }
+                                let (next, _) = dux1b_named_node(tree, "More ribbon groups").unwrap_or_else(|| panic!("missing {label}"));
+                                let _ =
+                                    status_geometry_frame(&ctx, doc, &menu, dims, scale, time, vec![dux1a_at(next, egui::accesskit::Action::Click)]);
+                            }
+                            panic!("unreachable {label}")
+                        };
+                        let (ruler, hit, _) = reach(doc, &mut time, "Ruler");
+                        assert!(hit.height() >= 20. && hit.height() <= 30. && hit.right() <= width);
+                        let _ =
+                            status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![dux1a_at(ruler, egui::accesskit::Action::Click)]);
+                        assert!(doc.ruler_open);
+                        let output = settle(doc, &mut time);
+                        let check = output.shapes.iter().any(|cs| {
+                            matches!(&cs.shape, egui::Shape::Rect(r)
+                            if r.rect.width() >= 11. && r.rect.width() <= 16. && (r.rect.width()-r.rect.height()).abs() <= 1.
+                            && hit.contains(r.rect.center()) && r.fill == palette.ribbon_inline_edge)
+                        });
+                        assert!(check, "neutral actual check {lang}/{theme_name}/{scale}/{width} {hit:?}");
+                        let tree = dux1a_tree(output);
+                        assert_eq!(
+                            tree.nodes.iter().find(|(id, _)| *id == ruler).unwrap_or_else(|| panic!("ruler")).1.toggled(),
+                            Some(egui::accesskit::Toggled::True)
+                        );
+                        let (fit, hit, _) = reach(doc, &mut time, "Fit Page");
+                        let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![egui::Event::PointerMoved(hit.center())]);
+                        let output = settle(doc, &mut time);
+                        assert!(
+                            output.shapes.iter().any(|cs| matches!(&cs.shape, egui::Shape::Rect(r)
+                            if (r.rect.center()-hit.center()).length()<=1.5 && (r.rect.size()-hit.size()).length()<=2.5
+                            && r.corner_radius==egui::CornerRadius::same(2) && r.fill==palette.hover)),
+                            "actual inline hover {lang}/{theme_name}/{scale}/{width}"
+                        );
+                        let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![dux1a_at(fit, egui::accesskit::Action::Click)]);
+                        assert_eq!(doc.zoom_preset, Some(ZoomPreset::WholePage));
+                        doc.clear_zoom_preset();
+                        assert!(!doc.is_dirty());
+                    }
+                }
+            }
+        }
+        assert_eq!(dux1b_trace_counts(&trace), before, "style-only View controls leaked raw input");
         assert_eq!(fs::read(source).unwrap_or_else(|error| panic!("{error}")), source_bytes());
     }
 

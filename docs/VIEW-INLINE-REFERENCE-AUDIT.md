@@ -1,0 +1,11 @@
+# View inline button and Show checkbox reference audit
+
+Baseline: UI-only #113. Private owner-supplied December 30 Word View White/Black (100% Windows DPI) used for measurement only. No owner screenshots reproduced here.
+
+- The existing black native PHO checkbox box was about 13 points square, at 26-point pitch, comparable to the Word reference. Word Black uses a square, neutral outlined well (#757575 edge on #292929) and white mark. Previous PHO checked well was prominent blue (#2F6FD6). The new scoped Craft style keeps the real checkbox and its hit/label/state, changes only its well, corner and checked neutral palette. Native checked Black #ADADAD neutral with contrasting dark mark. **Not exact outlined checked parity**: pinned Craft indicator ties its checked fill and edge to the same token; we do not create a duplicate pseudo-checkbox, change its behavior, or patch dependencies.
+- Inline View labelled controls now use the same scoped 2-point rectangular, neutral hover/pressed/selected/focus role as the other reference-calibrated ribbon leaves, without changing command registry, glyph size or arrangement. Existing stacked roles unchanged. Only actual supported commands can activate; unsupported commands stay disabled. No new feature, no core or dependencies changed.
+- Native isolated Xvfb captures: Black EN at 1920/1100/640, White VI at 1920/1100/640. In native Black, actual pointer Ruler and Navigation Pane toggle from unchecked to checked; synthetic source remains byte-identical. Comparison uses PHO only.
+- Existing real AccessKit checkbox keyboard/pointer, disabled capability and fit routes passed. New actual 24 state profiles (2 languages × 2 themes × 2 DPI × 3 widths) assert neutral real checkbox paint, rectangular inline hover, truthful toggled state, actual fit activation, unchanged raw-input counts and source bytes. Existing test asserts Space on actual checkbox and pointer Styles Pane.
+- Exact unchanged gate: Rust 325 tests including 280 UI; C++/bridge smoke, security/dependency checks all passed. Fidelity corpus 12/12. Independent earlier rare core input/selection reliability findings are outside this owner-directed UI scope.
+
+Remaining: Word's detailed missing views (Print Layout, Gridlines, Side to Side, Multiple Pages, Macros etc.) require real capabilities. No fabricated buttons or backend behavior. 

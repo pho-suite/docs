@@ -556,6 +556,35 @@ pub(crate) fn ribbon_inline_theme(choice: ThemeChoice) -> Arc<ThemeDef> {
     })
 }
 
+// The View Show group keeps the pinned Craft checkbox semantics. Its
+// on-state is neutral rather than the suite's usual blue accent; the
+// selected well contrasts with the mark and the ribbon itself.
+fn ribbon_view_check_def(choice: ThemeChoice, light: Tokens, dark: Tokens) -> Arc<ThemeDef> {
+    let mut def = (*ribbon_inline_def(choice, light, dark)).clone();
+    for (pins, t) in [(&mut def.pins.light, light), (&mut def.pins.dark, dark)] {
+        pin(pins, "surface.sunken", t.ribbon);
+        pin(pins, "accent.solid", t.ribbon_inline_edge);
+        pin(pins, "accent.pressed", t.text_secondary);
+        pin(pins, "text.on_accent", t.ribbon);
+    }
+    Arc::new(def)
+}
+
+pub(crate) fn ribbon_view_check_theme(choice: ThemeChoice) -> Arc<ThemeDef> {
+    static SYSTEM: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| ribbon_view_check_def(ThemeChoice::System, WHITE, BLACK));
+    static WHITE_DEF: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| ribbon_view_check_def(ThemeChoice::White, WHITE, WHITE));
+    static DARK_DEF: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| ribbon_view_check_def(ThemeChoice::DarkGray, DARK_GRAY, DARK_GRAY));
+    static BLACK_DEF: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| ribbon_view_check_def(ThemeChoice::Black, BLACK, BLACK));
+    static COLORFUL_DEF: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| ribbon_view_check_def(ThemeChoice::Colorful, COLORFUL, COLORFUL));
+    Arc::clone(match choice {
+        ThemeChoice::System => &SYSTEM,
+        ThemeChoice::White => &WHITE_DEF,
+        ThemeChoice::DarkGray => &DARK_DEF,
+        ThemeChoice::Black => &BLACK_DEF,
+        ThemeChoice::Colorful => &COLORFUL_DEF,
+    })
+}
+
 /// The suite theme used by both the shell and craft-ui's own controls for an Office choice/mode.
 pub(crate) fn root_env(choice: ThemeChoice, mode: Mode) -> pho_ui::runtime::env::RootEnv {
     pho_ui::runtime::env::RootEnv::default().library_theme(Arc::clone(built_def(choice))).mode(mode)
