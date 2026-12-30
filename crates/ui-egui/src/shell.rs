@@ -1133,9 +1133,10 @@ fn modified_label(path: &Path) -> String {
             modified
         }
     };
-    let Some(modified) = modified else {
-        return "—".to_owned();
-    };
+    modified.map_or_else(|| "—".to_owned(), |value| relative_time_label(now, value))
+}
+
+fn relative_time_label(now: std::time::SystemTime, modified: std::time::SystemTime) -> String {
     let Ok(elapsed) = now.duration_since(modified) else {
         return i18n::t("just now").to_owned();
     };
@@ -4822,7 +4823,8 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
     let samples = local_samples();
     let snapshot_root = document.version_root().to_path_buf();
     let snapshot_doc = document.destination_path().to_path_buf();
-    let snapshots = if page == BackstagePage::Info { versions::list_snapshots(&snapshot_root, &snapshot_doc) } else { Vec::new() };
+    let snapshots =
+        if page == BackstagePage::Info && !document.is_untitled() { versions::list_snapshots(&snapshot_root, &snapshot_doc) } else { Vec::new() };
 
     egui::CentralPanel::default().frame(egui::Frame::new().fill(tokens.frame)).show(ui, |ui| {
         egui::ScrollArea::vertical().id_salt(("pho-docs-backstage-scroll", &document.session_id)).auto_shrink([false, false]).show(ui, |ui| {
@@ -5312,8 +5314,16 @@ fn render_theme_controls(
 }
 
 /// The Info properties panel reflects only state reported by the local core.
-fn backstage_info_statistics(document: &DocumentWindow) -> [(&'static str, String); 6] {
+fn backstage_info_statistics(document: &DocumentWindow) -> [(&'static str, String); 8] {
     let display = |number: Option<u32>| number.map_or_else(|| i18n::t("not reported").to_owned(), |n| n.to_string());
+    let metadata = (!document.is_untitled())
+        .then(|| std::fs::symlink_metadata(document.destination_path()).ok())
+        .flatten()
+        .filter(|m| m.is_file() && !m.file_type().is_symlink());
+    let size = metadata.as_ref().map_or_else(|| i18n::t("not reported").to_owned(), |m| i18n::tf("{size} bytes", &[("size", &m.len().to_string())]));
+    let modified = metadata
+        .and_then(|m| m.modified().ok())
+        .map_or_else(|| i18n::t("not reported").to_owned(), |value| relative_time_label(std::time::SystemTime::now(), value));
     [
         ("Canvas size", format!("{} × {} px", document.document_width_px, document.document_height_px)),
         ("Total pages", display(None)),
@@ -5321,30 +5331,49 @@ fn backstage_info_statistics(document: &DocumentWindow) -> [(&'static str, Strin
         ("Words", display(document.word_count)),
         ("Characters", display(document.char_count)),
         ("Document core", i18n::t(if document.core_crashed { "stopped" } else { "running" }).to_owned()),
+        ("Saved file size", size),
+        ("Last modified on disk", modified),
     ]
 }
 
 fn render_backstage_info_properties(document: &DocumentWindow, ui: &mut Ui, tokens: theme::Tokens) {
     ui.heading(i18n::t("Properties"));
     ui.add_space(theme::spacing::XS);
-    egui::Grid::new("info-property-rows").num_columns(2).min_col_width(112.0).min_row_height(16.0).spacing(egui::vec2(16.0, 5.0)).show(ui, |ui| {
-        for (label, value) in backstage_info_statistics(document) {
-            ui.label(RichText::new(i18n::t(label)).color(tokens.text_secondary));
-            ui.label(RichText::new(value).color(tokens.text_primary));
-            ui.end_row();
-        }
-    });
+    let stats = backstage_info_statistics(document);
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let label_width = stats
+        .iter()
+        .map(|(label, _)| *label)
+        .chain(["Title", "Author", "Subject", "Tags"])
+        .map(|label| ui.painter().layout_no_wrap(i18n::t(label).to_owned(), font.clone(), tokens.text_primary).size().x + 4.0)
+        .fold(112.0_f32, f32::max);
+    let draw_label = |ui: &mut Ui, text: RichText| {
+        ui.allocate_ui_with_layout(egui::vec2(label_width, 16.0), Layout::left_to_right(Align::Center), |ui| {
+            ui.set_width(label_width);
+            ui.add(egui::Label::new(text).truncate());
+        });
+    };
+    egui::Grid::new("info-property-rows").num_columns(2).min_col_width(label_width).min_row_height(16.0).spacing(egui::vec2(16.0, 5.0)).show(
+        ui,
+        |ui| {
+            for (label, value) in stats {
+                draw_label(ui, RichText::new(i18n::t(label)).color(tokens.text_secondary));
+                ui.label(RichText::new(value).color(tokens.text_primary));
+                ui.end_row();
+            }
+        },
+    );
     ui.add_space(theme::spacing::MD);
     ui.separator();
     ui.add_space(theme::spacing::XS);
     let blocker = i18n::t("Document properties are unavailable: pinned LibreOfficeKit exposes no ODT metadata read/write API.");
     ui.add(egui::Label::new(RichText::new(blocker).color(tokens.text_secondary)).wrap());
     let disabled = ui.add_enabled_ui(false, |ui| {
-        egui::Grid::new("info-metadata-rows").num_columns(2).min_col_width(112.0).min_row_height(16.0).spacing(egui::vec2(16.0, 5.0)).show(
+        egui::Grid::new("info-metadata-rows").num_columns(2).min_col_width(label_width).min_row_height(16.0).spacing(egui::vec2(16.0, 5.0)).show(
             ui,
             |ui| {
                 for field in ["Title", "Author", "Subject", "Tags"] {
-                    ui.label(i18n::t(field));
+                    draw_label(ui, RichText::new(i18n::t(field)));
                     ui.label("—");
                     ui.end_row();
                 }
@@ -5362,15 +5391,32 @@ fn render_backstage_info(
     snapshots: &[versions::SnapshotInfo],
     action: &mut Option<DocAction>,
 ) {
-    ui.add(egui::Label::new(RichText::new(&document.name).strong().size(theme::font::TITLE).color(tokens.accent_text)).wrap());
-    ui.add(egui::Label::new(RichText::new(document.destination_display()).color(tokens.text_secondary)).wrap());
+    ui.add(egui::Label::new(RichText::new(&document.name).strong().size(theme::font::TITLE).color(tokens.accent_text)).truncate())
+        .on_hover_text(&document.name);
+    let saved = !document.is_untitled();
+    let path = if saved { document.destination_display() } else { i18n::t("Not saved yet").to_owned() };
+    ui.add(egui::Label::new(RichText::new(&path).color(tokens.text_secondary)).truncate()).on_hover_text(&path);
+    let exact_path = saved.then(|| document.destination_path().to_str().map(str::to_owned)).flatten();
+    let enabled = exact_path.is_some() && !document_modal_open(document);
+    let copy = ui.add_enabled_ui(enabled, |ui| office::dialog_icon_action_button(ui, tokens, i18n::t("Copy local path"), UiIcon::Copy)).inner;
+    if !saved {
+        let _ = office::disabled_tip(copy, i18n::t("Save this new document before copying its local path."));
+    } else if exact_path.is_none() {
+        let _ = office::disabled_tip(copy, i18n::t("This local path cannot be copied as text."));
+    } else if enabled
+        && copy.clicked()
+        && let Some(exact) = exact_path
+    {
+        ui.ctx().copy_text(exact);
+        document.status = Some(i18n::t("Local path copied").to_owned());
+    }
     ui.add_space(theme::spacing::MD);
     let available = ui.available_width();
     let mut actions = |document: &mut DocumentWindow, ui: &mut Ui| {
         ui.heading(i18n::t("Manage Document"));
         ui.label(RichText::new(if document.is_dirty() { i18n::t("Modified") } else { i18n::t("Saved") }).color(tokens.text_primary));
         if let Some(status) = &document.status {
-            ui.add(egui::Label::new(RichText::new(status).color(tokens.text_secondary)).wrap());
+            ui.add(egui::Label::new(RichText::new(status).color(tokens.text_secondary)).truncate()).on_hover_text(status);
         }
         ui.add_space(theme::spacing::SM);
         ui.separator();
@@ -5409,6 +5455,15 @@ fn render_backstage_info(
     }
 }
 
+fn snapshot_age_label(name: &str) -> String {
+    let value = name
+        .strip_prefix("snapshot-")
+        .and_then(|s| s.split('.').next())
+        .and_then(|s| s.parse::<u64>().ok())
+        .and_then(|ns| std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_nanos(ns)));
+    value.map_or_else(|| i18n::t("not reported").to_owned(), |value| relative_time_label(std::time::SystemTime::now(), value))
+}
+
 fn render_backstage_info_history(
     document: &mut DocumentWindow,
     ui: &mut Ui,
@@ -5418,27 +5473,94 @@ fn render_backstage_info_history(
 ) {
     let snapshot_root = document.version_root().to_path_buf();
     let snapshot_doc = document.destination_path().to_path_buf();
+    let blocked = document_modal_open(document);
     ui.heading(i18n::t("Version History"));
-    ui.label(
-        RichText::new(i18n::t(
-            "Local snapshots are created on a user Save or on request; only the newest 10 per document and 50 total are kept under the private state area.",
-        ))
-        .color(tokens.text_secondary),
-    );
-    if document.is_untitled() {
-        ui.label(RichText::new(i18n::t("Save As this new document before creating or restoring snapshots.")).color(tokens.text_secondary));
+    ui.add(egui::Label::new(RichText::new(i18n::t("Local snapshots are created on a user Save or on request; only the newest 10 per document and 50 total are kept under the private state area.")).color(tokens.text_secondary)).wrap());
+    let reason = if document.is_untitled() {
+        Some(i18n::t("Save As this new document before creating or restoring snapshots."))
     } else if document.is_dirty() {
-        let note = i18n::t("Save the document first; snapshots capture the saved file on disk.");
-        ui.label(RichText::new(note).color(tokens.text_secondary));
-        let disabled = ui.add_enabled_ui(false, |ui| button(ui, i18n::t("Create snapshot of saved file"), Variant::PRIMARY));
-        let _ = office::disabled_tip(disabled.response, note);
-    } else if document.can_create_snapshot() && button(ui, i18n::t("Create snapshot of saved file"), Variant::PRIMARY) {
+        Some(i18n::t("Save the document first; snapshots capture the saved file on disk."))
+    } else {
+        None
+    };
+    if let Some(reason) = reason {
+        ui.add(egui::Label::new(RichText::new(reason).color(tokens.text_secondary)).wrap());
+    }
+    let can_create = document.can_create_snapshot() && !blocked;
+    let create = ui
+        .add_enabled_ui(can_create, |ui| office::dialog_icon_action_button(ui, tokens, i18n::t("Create snapshot of saved file"), UiIcon::SaveAs))
+        .inner;
+    let create_clicked = create.clicked() && can_create;
+    if let Some(reason) = reason {
+        let _ = office::disabled_tip(create, reason);
+    }
+    let mut restore: Option<String> = None;
+    let mut conflict = false;
+    if snapshots.is_empty() {
+        ui.label(RichText::new(i18n::t("No version snapshots for this document.")).color(tokens.text_secondary));
+    } else {
+        ui.add_space(theme::spacing::SM);
+        for snapshot in snapshots {
+            ui.push_id(&snapshot.file_name, |ui| {
+                ui.separator();
+                let width = ui.available_width();
+                let age = snapshot_age_label(&snapshot.file_name);
+                let size = i18n::tf("{size} bytes", &[("size", &snapshot.bytes.to_string())]);
+                let details = format!("{age} · {size}");
+                let visual = i18n::t("Restore as copy");
+                let accessible = i18n::tf("Restore {name} as copy", &[("name", &snapshot.file_name)]);
+                let enabled = !blocked && !document.is_untitled();
+                let draw_text = |ui: &mut Ui| {
+                    ui.add(egui::Label::new(RichText::new(&snapshot.file_name).color(tokens.text_primary)).truncate())
+                        .on_hover_text(&snapshot.file_name);
+                    ui.add(egui::Label::new(RichText::new(&details).size(theme::font::CAPTION).color(tokens.text_secondary)).truncate())
+                        .on_hover_text(&details);
+                };
+                let mut draw_action = |ui: &mut Ui| {
+                    let response = ui.add_enabled_ui(enabled, |ui| office::dialog_icon_action_button(ui, tokens, visual, UiIcon::Refresh)).inner;
+                    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, accessible.clone()));
+                    response.describe_for_accessibility(&format!("{}\n{}", snapshot.file_name, details));
+                    if response.clicked() && enabled {
+                        if restore.is_some() {
+                            conflict = true;
+                        } else {
+                            restore = Some(snapshot.file_name.clone());
+                        }
+                    }
+                    let _ = response.on_hover_text(&accessible);
+                };
+                let font = egui::FontId::proportional(theme::font::LABEL);
+                let action_width = (ui.painter().layout_no_wrap(visual.to_owned(), font, tokens.text_primary).size().x + 38.0).max(80.0);
+                if width >= action_width + 170.0 {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let text_width = (width - action_width - 12.0).max(1.0);
+                        ui.allocate_ui_with_layout(egui::vec2(text_width, 36.0), Layout::top_down(Align::Min), |ui| {
+                            ui.set_width(text_width);
+                            draw_text(ui);
+                        });
+                        draw_action(ui);
+                    });
+                } else {
+                    draw_text(ui);
+                    draw_action(ui);
+                }
+            });
+        }
+    }
+    // No background modal input or competing same-pass choices may create
+    // private copies; dispatch only a single deliberate existing operation.
+    if blocked || conflict || (create_clicked && restore.is_some()) {
+        return;
+    }
+    if create_clicked {
         match versions::create_snapshot(&snapshot_root, &snapshot_doc) {
             Ok(versions::SnapshotOutcome::Created { info, cleanup_warning }) => {
                 document.status = Some(match cleanup_warning {
                     Some(detail) => i18n::tf("Version snapshot created, but cleanup failed: {detail}", &[("detail", &detail)]),
                     None => i18n::tf("Version snapshot created: {name}", &[("name", &info.file_name)]),
                 });
+                ui.ctx().request_repaint();
             }
             Ok(versions::SnapshotOutcome::SkippedLarge { .. }) => {
                 document.status = Some(i18n::t("Version snapshot skipped: file is larger than the 64 MiB snapshot cap.").to_owned());
@@ -5447,25 +5569,12 @@ fn render_backstage_info_history(
                 document.dialog = Some(Notice { title: i18n::t("Version snapshot failed").to_owned(), body: error });
             }
         }
-    }
-    if snapshots.is_empty() {
-        ui.label(RichText::new(i18n::t("No version snapshots for this document.")).color(tokens.text_secondary));
-    } else {
-        for snapshot in snapshots {
-            ui.separator();
-            ui.add(egui::Label::new(&snapshot.file_name).wrap());
-            ui.horizontal_wrapped(|ui| {
-                let bytes = snapshot.bytes.to_string();
-                ui.label(RichText::new(i18n::tf("{size} bytes", &[("size", &bytes)])).color(tokens.text_secondary));
-                if button(ui, i18n::t("Restore as copy"), Variant::GHOST) {
-                    match versions::restore_copy(&snapshot_root, &snapshot_doc, &snapshot.file_name) {
-                        Ok(path) => *action = Some(DocAction::OpenPath(path)),
-                        Err(error) => {
-                            document.dialog = Some(Notice { title: i18n::t("Restore from snapshot failed").to_owned(), body: error });
-                        }
-                    }
-                }
-            });
+    } else if let Some(name) = restore {
+        match versions::restore_copy(&snapshot_root, &snapshot_doc, &name) {
+            Ok(path) => *action = Some(DocAction::OpenPath(path)),
+            Err(error) => {
+                document.dialog = Some(Notice { title: i18n::t("Restore from snapshot failed").to_owned(), body: error });
+            }
         }
     }
 }
@@ -13607,8 +13716,13 @@ mod tests {
                         assert!(properties.y0 > manage.y1 && (properties.x0 - manage.x0).abs() <= 2., "compact layout: {manage:?}/{properties:?}");
                     }
                     let mut value_left: Option<f64> = None;
+                    let mut label_left: Option<f64> = None;
                     for (name, value) in &stats {
                         let row = label(name);
+                        if let Some(x) = label_left {
+                            assert!((row.x0 - x).abs() <= 2., "actual left-aligned property {name}: {row:?} vs {x}");
+                        }
+                        label_left = Some(row.x0);
                         let (_, cell) = labels
                             .iter()
                             .find(|(text, r)| *text == value && (r.y0 - row.y0).abs() <= 3. && r.x0 > row.x1)
@@ -13620,12 +13734,16 @@ mod tests {
                         value_left = Some(cell.x0);
                     }
                     let title = label("Title");
+                    assert!((title.x0 - label_left.unwrap_or_default()).abs() <= 2., "actual left-aligned metadata");
                     let dash = labels
                         .iter()
                         .find(|(text, r)| *text == "—" && (r.y0 - title.y0).abs() <= 3. && r.x0 > title.x1)
                         .map(|(_, r)| *r)
                         .unwrap_or_else(|| panic!("metadata row"));
-                    assert!((dash.x0 - value_left.unwrap_or_default()).abs() <= 2., "metadata also aligned");
+                    assert!(
+                        (dash.x0 - value_left.unwrap_or_default()).abs() <= 2.,
+                        "metadata also aligned {lang}/{width}: {dash:?} vs {value_left:?}"
+                    );
                     let (_, button) = dux1b_named_node(&tree, "Create snapshot of saved file").unwrap_or_else(|| panic!("snapshot button"));
                     let height = if width == 640. {
                         480.
@@ -13706,7 +13824,13 @@ mod tests {
         let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![click(pos, false)]);
         let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
         assert_eq!(versions::list_snapshots(&state, &source).len(), 2);
-        let restore = dux1b_named_node(&tree, "Restore as copy").unwrap_or_else(|| panic!("restore")).0;
+        let latest = versions::list_snapshots(&state, &source).first().cloned().unwrap_or_else(|| panic!("snapshot"));
+        let restore_label = i18n::tf("Restore {name} as copy", &[("name", &latest.file_name)]);
+        let restore = tree
+            .nodes
+            .iter()
+            .find_map(|(id, n)| (n.role() == egui::accesskit::Role::Button && n.label() == Some(restore_label.as_str())).then_some(*id))
+            .unwrap_or_else(|| panic!("actual restore identity"));
         let mut action = None;
         time += 0.045;
         let mut output = ctx.run_ui(
@@ -13731,6 +13855,188 @@ mod tests {
         assert_eq!(versions::list_snapshots(&state, &source).len(), 2);
         assert_eq!(dux1b_trace_counts(&trace), before);
         assert_eq!(fs::read(source).unwrap_or_default(), source_bytes());
+    }
+
+    fn info_actual_restore_node(tree: &egui::accesskit::TreeUpdate, name: &str) -> (egui::accesskit::NodeId, egui::Rect, bool) {
+        let label = i18n::tf("Restore {name} as copy", &[("name", name)]);
+        let mut matches = tree.nodes.iter().filter_map(|(id, n)| {
+            let b = n.bounds()?;
+            (n.role() == egui::accesskit::Role::Button && n.label() == Some(label.as_str())).then_some((
+                *id,
+                egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)),
+                n,
+            ))
+        });
+        let (id, rect, node) = matches.next().unwrap_or_else(|| panic!("actual restore {label}"));
+        assert!(matches.next().is_none());
+        assert!(node.description().is_some_and(|description| description.contains(name)));
+        (id, rect, node.is_disabled())
+    }
+
+    #[test]
+    fn backstage_info_actual_history_identity_modal_guard_and_path_privacy() {
+        let dir = TestDir::new("info-identity");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let root = config.state_root.clone();
+        let source = dir.user_doc("info.odt", source_bytes());
+        let old = match versions::create_snapshot(&root, &source).unwrap_or_else(|e| panic!("{e}")) {
+            versions::SnapshotOutcome::Created { info, .. } => info,
+            _ => panic!("snapshot"),
+        };
+        let newer = b"PK\x03\x04fake-odt-newer-payload";
+        fs::write(&source, newer).unwrap_or_else(|e| panic!("{e}"));
+        let latest = match versions::create_snapshot(&root, &source).unwrap_or_else(|e| panic!("{e}")) {
+            versions::SnapshotOutcome::Created { info, .. } => info,
+            _ => panic!("snapshot"),
+        };
+        let mut ws = Workspace::new(None, Some(config));
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+        doc.open_backstage(BackstagePage::Info);
+        assert!(i18n::set_language("en"));
+        let stats = backstage_info_statistics(doc);
+        assert_eq!(stats[6], ("Saved file size", format!("{} bytes", newer.len())));
+        assert_ne!(stats[7].1, i18n::t("not reported"));
+        assert_ne!(snapshot_age_label(&old.file_name), i18n::t("not reported"));
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        let before = dux1b_trace_counts(&trace);
+        let copies = || {
+            fs::read_dir(dir.path())
+                .unwrap_or_else(|e| panic!("{e}"))
+                .filter_map(Result::ok)
+                .filter(|e| e.file_name().to_string_lossy().contains("-restored-"))
+                .count()
+        };
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1100., &mut time);
+        let copy = dux1b_named_node(&tree, "Copy local path").unwrap_or_else(|| panic!("copy path")).0;
+        let out = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![dux1a_at(copy, egui::accesskit::Action::Click)]);
+        assert_eq!(
+            out.platform_output
+                .commands
+                .iter()
+                .filter_map(|cmd| if let egui::OutputCommand::CopyText(text) = cmd { Some(text.as_str()) } else { None })
+                .collect::<Vec<_>>(),
+            vec![source.to_str().unwrap_or_default()]
+        );
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1100., &mut time);
+        let a = info_actual_restore_node(&tree, &old.file_name).0;
+        let b = info_actual_restore_node(&tree, &latest.file_name).0;
+        assert_ne!(a, b);
+        for reverse in [false, true] {
+            let mut events = vec![dux1a_at(a, egui::accesskit::Action::Click), dux1a_at(b, egui::accesskit::Action::Click)];
+            if reverse {
+                events.reverse();
+            }
+            let action = template_gallery_action_frame(&ctx, doc, &menu, 1100., &mut time, events);
+            assert!(action.is_none() && copies() == 0);
+        }
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1100., &mut time);
+        let create = dux1b_named_node(&tree, "Create snapshot of saved file").unwrap_or_else(|| panic!("create")).0;
+        let action = template_gallery_action_frame(
+            &ctx,
+            doc,
+            &menu,
+            1100.,
+            &mut time,
+            vec![dux1a_at(create, egui::accesskit::Action::Click), dux1a_at(a, egui::accesskit::Action::Click)],
+        );
+        assert!(action.is_none() && copies() == 0 && versions::list_snapshots(&root, &source).len() == 2);
+        doc.dialog = Some(Notice { title: "Fixture notice".into(), body: "Only dismiss this fixture notice".into() });
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1100., &mut time);
+        let (restore, _, disabled) = info_actual_restore_node(&tree, &old.file_name);
+        assert!(disabled);
+        let create = dux1b_named_node(&tree, "Create snapshot of saved file").unwrap_or_else(|| panic!("create")).0;
+        let action = template_gallery_action_frame(
+            &ctx,
+            doc,
+            &menu,
+            1100.,
+            &mut time,
+            vec![dux1a_at(restore, egui::accesskit::Action::Click), dux1a_at(create, egui::accesskit::Action::Click)],
+        );
+        assert!(action.is_none() && copies() == 0 && versions::list_snapshots(&root, &source).len() == 2 && doc.dialog.is_some());
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1100., &mut time);
+        let ok = dux1b_named_node(&tree, "OK").unwrap_or_else(|| panic!("notice OK")).0;
+        let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![dux1a_at(ok, egui::accesskit::Action::Click)]);
+        assert!(doc.dialog.is_none());
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1100., &mut time);
+        let restore = info_actual_restore_node(&tree, &old.file_name).0;
+        let action = template_gallery_action_frame(&ctx, doc, &menu, 1100., &mut time, vec![dux1a_at(restore, egui::accesskit::Action::Click)]);
+        let Some(DocAction::OpenPath(copy)) = action else { panic!("actual restore copy") };
+        assert_eq!(copies(), 1);
+        assert_eq!(fs::read(&copy).unwrap_or_default(), source_bytes());
+        assert_eq!(fs::read(&source).unwrap_or_default(), newer);
+        assert_eq!(dux1b_trace_counts(&trace), before);
+        ws.apply_doc_action(&ctx, id, DocAction::OpenPath(copy.clone()));
+        assert!(ws.windows.ids().any(|wid| ws.windows.get(wid).is_some_and(|d| d.destination_path() == copy.as_path())));
+        let blank = ws.open_blank().unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(blank).unwrap_or_else(|| panic!("doc"));
+        let seed = doc.untitled_seed.clone().unwrap_or_else(|| panic!("seed"));
+        doc.open_backstage(BackstagePage::Info);
+        let ctx = dux1a_context();
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        assert!(tree.nodes.iter().any(|(_, n)| n.value() == Some("Not saved yet")));
+        assert!(!tree.nodes.iter().any(|(_, n)| n.value().or(n.label()).is_some_and(|t| t.contains(seed.to_string_lossy().as_ref()))));
+        for label in ["Copy local path", "Create snapshot of saved file"] {
+            let target = dux1b_named_node(&tree, label).unwrap_or_else(|| panic!("disabled {label}")).0;
+            assert!(tree.nodes.iter().any(|(id, n)| *id == target && n.is_disabled()));
+            let out = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(target, egui::accesskit::Action::Click)]);
+            assert!(!out.platform_output.commands.iter().any(|cmd| matches!(cmd, egui::OutputCommand::CopyText(_))));
+        }
+        let stats = backstage_info_statistics(doc);
+        assert_eq!(stats[6].1, i18n::t("not reported"));
+        assert_eq!(stats[7].1, i18n::t("not reported"));
+        assert!(seed.exists());
+    }
+
+    #[test]
+    fn backstage_info_actual_populated_snapshot_geometry_and_focus() {
+        let dir = TestDir::new("info-populated-geometry");
+        let config = dir.config();
+        let root = config.state_root.clone();
+        let source = dir.user_doc("info.odt", source_bytes());
+        for _ in 0..2 {
+            versions::create_snapshot(&root, &source).unwrap_or_else(|e| panic!("{e}"));
+        }
+        let snapshots = versions::list_snapshots(&root, &source);
+        assert_eq!(snapshots.len(), 2);
+        let mut ws = Workspace::new(None, Some(config));
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+        doc.open_backstage(BackstagePage::Info);
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for tm in ["white", "black"] {
+                for scale in [1., 1.25] {
+                    let ctx = dux1a_context();
+                    theme::apply_preference(&ctx, Some(tm), true);
+                    ctx.set_pixels_per_point(scale);
+                    let mut time = 0.;
+                    for width in [1920., 1366., 1100., 900., 640.] {
+                        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                        let (_, a, ad) = info_actual_restore_node(&tree, &snapshots[0].file_name);
+                        let (_, b, bd) = info_actual_restore_node(&tree, &snapshots[1].file_name);
+                        assert!(!ad && !bd && a.left() > 160. && a.right() < width && b.left() > 160. && b.right() < width && !a.intersects(b));
+                        assert!((a.height() - 24.).abs() < 1. && (b.height() - 24.).abs() < 1.);
+                        if width == 640. {
+                            let target = info_actual_restore_node(&tree, &snapshots[1].file_name).0;
+                            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(target, egui::accesskit::Action::Focus)]);
+                            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                            let (_, rect, _) = info_actual_restore_node(&tree, &snapshots[1].file_name);
+                            assert_eq!(tree.focus, target);
+                            assert!(rect.top() >= 40. && rect.bottom() <= 480., "actual focused snapshot scroll {rect:?}");
+                        }
+                    }
+                }
+            }
+        }
+        let _ = i18n::set_language("en");
+        assert_eq!(versions::list_snapshots(&root, &source).len(), 2);
+        assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
     }
 
     #[test]

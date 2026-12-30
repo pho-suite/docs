@@ -600,3 +600,11 @@
 	Unpin {name}	Bỏ ghim {name}
 	Local file history is unavailable.	Lịch sử tệp cục bộ không khả dụng.
 	Pin update failed	Không thể cập nhật mục ghim
+	Saved file size	Kích thước tệp đã lưu
+	Last modified on disk	Sửa đổi lần cuối trên đĩa
+	Not saved yet	Chưa lưu
+	Copy local path	Sao chép đường dẫn cục bộ
+	Local path copied	Đã sao chép đường dẫn cục bộ
+	Restore {name} as copy	Khôi phục {name} dưới dạng bản sao
+	Save this new document before copying its local path.	Hãy lưu tài liệu mới trước khi sao chép đường dẫn cục bộ.
+	This local path cannot be copied as text.	Không thể sao chép đường dẫn cục bộ này dưới dạng văn bản.
