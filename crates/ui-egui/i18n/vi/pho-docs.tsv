@@ -159,6 +159,7 @@
 	Navigation	Điều hướng
 	New blank document	Tài liệu trống mới
 	No recovery draft to discard.	Không có bản nháp khôi phục để bỏ.
+	No text is selected.	Chưa chọn văn bản.
 	Outline truncated at the 256 KiB text cap.	Dàn ý bị cắt tại giới hạn chữ 256 KiB.
 	Paragraph styles	Kiểu đoạn văn
 	Print preview PDF generated	Đã tạo PDF xem trước khi in
@@ -357,8 +358,6 @@
 	Font and Paragraph	Phông chữ và Đoạn
 	Keep Source Formatting	Giữ định dạng nguồn
 	Keep Text Only	Chỉ giữ văn bản
-	Paste options	Tùy chọn dán
-	Rich HTML/RTF paste is disabled: it requires a sanitized R3 clipboard backend.	Dán HTML/RTF giàu định dạng bị tắt: cần backend clipboard R3 đã làm sạch.
 	Statistics come from local LibreOfficeKit state callbacks; no network or document upload is used.	Số liệu đến từ callback trạng thái LibreOfficeKit cục bộ; không dùng mạng hay tải tài liệu lên.
 	Vertical Ruler	Thước dọc
 	Read-only vertical inch ruler of the rendered document extent. Page boundaries and margin handles are unavailable.	Thước dọc inch chỉ đọc theo kích thước tài liệu hiển thị. Không có ranh giới trang hay tay nắm lề.

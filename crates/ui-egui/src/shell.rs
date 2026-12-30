@@ -10591,8 +10591,75 @@ struct MiniToolbarState {
     entries: Vec<(CommandId, bool, bool, String)>,
 }
 
+const CONTEXT_ROW_WIDTH: f32 = 212.0;
+const CONTEXT_ROW_HEIGHT: f32 = 28.0;
+const CONTEXT_FORMAT_TOOLS: &[CommandId] = &[
+    CommandId::GrowFont,
+    CommandId::ShrinkFont,
+    CommandId::ClearFormatting,
+    CommandId::Bold,
+    CommandId::Italic,
+    CommandId::Underline,
+    CommandId::Bullet,
+    CommandId::Numbering,
+];
+
 fn mini_toolbar_estimate_width(entries: usize) -> f32 {
-    entries as f32 * 32.0 + 16.0
+    // 24pt actual icon hits, 2pt gaps, two inter-cluster spaces and the
+    // frame; conservative enough for physical page-edge placement.
+    entries as f32 * 28.0 + 12.0
+}
+
+fn selection_format_tool(ui: &mut Ui, id: CommandId, enabled: bool, active: bool, tooltip: &str) -> (egui::Id, Option<ToolbarAction>) {
+    let shown = ui.add_enabled_ui(enabled, |ui| {
+        with_ribbon_glyphs(ui, |ui| {
+            IconButton::new(icons::spec(icons::for_command_active(id, active)))
+                .label(i18n::t(command_spec(id).label))
+                .size(ControlSize::Md)
+                .glyphs(GlyphRole::Tool)
+                .selected(active)
+                .show(ui)
+        })
+    });
+    let leaf = shown.inner.response.id;
+    let clicked = shown.inner.clicked();
+    let _ = office::tip(shown.inner.response, enabled, tooltip);
+    (leaf, if clicked && enabled { toolbar_action_for_command(id) } else { None })
+}
+
+fn context_command_row(document: &DocumentWindow, ui: &mut Ui, id: CommandId) -> (egui::Id, Option<ToolbarAction>) {
+    let state = CommandState::for_document(document);
+    let requires_selection = matches!(id, CommandId::Cut | CommandId::Copy);
+    let has_selection = document.has_text_selection;
+    let enabled = matches!(command_availability(id, state), Availability::Enabled) && (!requires_selection || has_selection);
+    let label = i18n::t(command_spec(id).label);
+    let tokens = theme::tokens(ui);
+    let icon = icons::for_command_active(id, false);
+    let shown = ui.add_enabled_ui(enabled, |ui| {
+        let glyph = egui::Atom::paint(egui::Vec2::splat(f32::from(RIBBON_SMALL_GLYPH)), move |ui, args| {
+            paint_ribbon_picker_glyph(ui, args.rect, icon, if enabled { tokens.text_primary } else { tokens.text_secondary });
+        });
+        let button = ui.add_sized(
+            [CONTEXT_ROW_WIDTH, CONTEXT_ROW_HEIGHT],
+            egui::Button::new((glyph, RichText::new(label).size(theme::font::LABEL), egui::Atom::grow())).frame_when_inactive(false),
+        );
+        button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+        if button.has_focus() {
+            ui.painter().rect_stroke(button.rect.shrink(0.5), 2.0, egui::Stroke::new(1.0, tokens.focus_ring), egui::StrokeKind::Inside);
+        }
+        button
+    });
+    let leaf = shown.inner.id;
+    let clicked = shown.inner.clicked();
+    let tooltip = if requires_selection && !has_selection {
+        i18n::t("No text is selected.").to_owned()
+    } else if id == CommandId::Paste && enabled {
+        format!("{} — {}", command_tooltip(id, state), i18n::t("Keep Text Only"))
+    } else {
+        command_tooltip(id, state)
+    };
+    let _ = office::tip(shown.inner, enabled, &tooltip);
+    (leaf, if clicked && enabled { toolbar_action_for_command(id) } else { None })
 }
 
 fn mini_toolbar_input_id(document: &DocumentWindow) -> egui::Id {
@@ -10606,8 +10673,7 @@ fn mini_toolbar_state(document: &DocumentWindow, canvas_rect: egui::Rect, visibl
     }
     let read_only = document.read_only_view;
     let state = CommandState::for_document(document);
-    let ids: &[CommandId] =
-        if read_only { &[CommandId::Copy] } else { &[CommandId::Bold, CommandId::Italic, CommandId::Underline, CommandId::Copy, CommandId::Cut] };
+    let ids = if read_only { vec![CommandId::Copy] } else { CONTEXT_FORMAT_TOOLS.iter().copied().chain([CommandId::Copy, CommandId::Cut]).collect() };
     let entries: Vec<(CommandId, bool, bool, String)> = ids
         .iter()
         .map(|id| {
@@ -10652,20 +10718,14 @@ fn show_mini_toolbar(ctx: &egui::Context, mini: &MiniToolbarState, session_id: &
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 2.0;
-                        for (id, enabled, active, tooltip) in &mini.entries {
-                            let label = i18n::t(command_spec(*id).label);
-                            let shown = ui.add_enabled_ui(*enabled, |ui| {
-                                IconButton::new(icons::spec(icons::for_command_active(*id, *active)))
-                                    .label(label)
-                                    .size(ControlSize::Md)
-                                    .selected(*active)
-                                    .show(ui)
-                            });
-                            leaves.push(shown.inner.response.id);
-                            let clicked = shown.inner.clicked();
-                            let _ = office::tip(shown.inner.response, *enabled, tooltip);
-                            if clicked && *enabled {
-                                action = toolbar_action_for_command(*id);
+                        for (index, (id, enabled, active, tooltip)) in mini.entries.iter().enumerate() {
+                            if mini.entries.len() > 5 && matches!(index, 3 | 8) {
+                                ui.add_space(4.0);
+                            }
+                            let (leaf, chosen) = selection_format_tool(ui, *id, *enabled, *active, tooltip);
+                            leaves.push(leaf);
+                            if chosen.is_some() {
+                                action = chosen;
                             }
                         }
                     });
@@ -10864,69 +10924,75 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
             let mut menu_scope = None;
             if blocked {
                 egui::Popup::close_id(&ctx, egui::Popup::context_menu(&response).get_id());
-            } else if let Some(popup) = response.context_menu(|ui| {
-                menu_scope = Some(ui.scope_id());
-                // Word right-click explicitly opens formatting chrome even
-                // without a mouse-selection origin. Keep only our genuine
-                // existing editable formatting commands in this context row.
-                if !read_only {
-                    let state = CommandState::for_document(document);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        for id in [CommandId::Bold, CommandId::Italic, CommandId::Underline] {
-                            let enabled = matches!(command_availability(id, state), Availability::Enabled);
-                            let active = command_active(document, id);
-                            let shown = ui.add_enabled_ui(enabled, |ui| {
-                                IconButton::new(icons::spec(icons::for_command_active(id, active)))
-                                    .label(i18n::t(command_spec(id).label))
-                                    .size(ControlSize::Md)
-                                    .selected(active)
-                                    .show(ui)
-                            });
-                            leaves.push(shown.inner.response.id);
-                            if shown.inner.clicked() && enabled {
-                                menu_action = toolbar_action_for_command(id);
-                                ui.close();
-                            }
-                            let _ = office::tip(shown.inner.response, enabled, &command_tooltip(id, state));
-                        }
-                    });
-                    ui.separator();
-                }
-                ui.label(RichText::new(i18n::t("Clipboard")).size(theme::font::CAPTION).strong().color(theme::tokens(ui).text_secondary));
-                let mut row = |ui: &mut Ui, label: &'static str, icon: UiIcon, action: ToolbarAction| {
-                    let shown = Button::new(label).icon(icons::spec(icon)).variant(Variant::GHOST).size(ControlSize::Sm).show(ui);
-                    leaves.push(shown.response.id);
-                    if shown.clicked() {
-                        menu_action = Some(action);
-                        ui.close();
+            } else if let Some(popup) = egui::Popup::context_menu(&response)
+                .frame(
+                    egui::Frame::popup(ui.style())
+                        .fill(tokens.raised)
+                        .stroke(egui::Stroke::new(1.0, tokens.border))
+                        .corner_radius(3.0)
+                        .inner_margin(egui::Margin::same(4)),
+                )
+                .show(|ui| {
+                    menu_scope = Some(ui.scope_id());
+                    ui.set_min_width(CONTEXT_ROW_WIDTH);
+                    ui.spacing_mut().item_spacing = egui::vec2(2.0, 0.0);
+                    ui.spacing_mut().button_padding = egui::vec2(6.0, 2.0);
+                    let visuals = &mut ui.style_mut().visuals.widgets;
+                    for widget in [&mut visuals.inactive, &mut visuals.hovered, &mut visuals.active] {
+                        widget.corner_radius = egui::CornerRadius::same(2);
                     }
-                };
-                if !read_only {
-                    row(ui, i18n::t("Cut"), UiIcon::Cut, ToolbarAction::Cut);
-                    row(ui, i18n::t("Copy"), UiIcon::Copy, ToolbarAction::Copy);
-                    row(ui, i18n::t("Paste"), UiIcon::Paste, ToolbarAction::Paste);
-                } else {
-                    row(ui, i18n::t("Copy"), UiIcon::Copy, ToolbarAction::Copy);
-                }
-                row(ui, i18n::t("Select All"), UiIcon::SelectAll, ToolbarAction::SelectAll);
-                if !read_only {
-                    let menu = ui.menu_button(i18n::t("Paste options"), |ui| {
-                        let keep = Button::new(i18n::t("Keep Text Only")).variant(Variant::GHOST).size(ControlSize::Sm).show(ui);
-                        leaves.push(keep.response.id);
-                        if keep.clicked() {
-                            menu_action = Some(ToolbarAction::Paste);
+                    visuals.hovered.bg_fill = tokens.hover;
+                    visuals.hovered.weak_bg_fill = tokens.hover;
+                    visuals.active.bg_fill = tokens.pressed;
+                    visuals.active.weak_bg_fill = tokens.pressed;
+                    // Real supported format tools only. This attached strip
+                    // retains the existing context popup's input ownership.
+                    if !read_only {
+                        let state = CommandState::for_document(document);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            for (index, id) in CONTEXT_FORMAT_TOOLS.iter().copied().enumerate() {
+                                if index == 3 {
+                                    ui.add_space(4.0);
+                                }
+                                let (leaf, chosen) = selection_format_tool(
+                                    ui,
+                                    id,
+                                    matches!(command_availability(id, state), Availability::Enabled),
+                                    command_active(document, id),
+                                    &command_tooltip(id, state),
+                                );
+                                leaves.push(leaf);
+                                if chosen.is_some() {
+                                    menu_action = chosen;
+                                    ui.close();
+                                }
+                            }
+                        });
+                        ui.separator();
+                    }
+                    // Clipboard is one group of full-width real menu rows.
+                    // Paste and Keep Text Only were the same operation; keep
+                    // one direct action, with the actual backend limit in its
+                    // tooltip, rather than a duplicate/unsupported submenu.
+                    let commands: &[CommandId] = if read_only {
+                        &[CommandId::Copy, CommandId::SelectAll]
+                    } else {
+                        &[CommandId::Cut, CommandId::Copy, CommandId::Paste, CommandId::SelectAll, CommandId::FontDialog, CommandId::ParagraphDialog]
+                    };
+                    for id in commands.iter().copied() {
+                        if id == CommandId::FontDialog {
+                            ui.separator();
+                        }
+                        let (leaf, chosen) = context_command_row(document, ui, id);
+                        leaves.push(leaf);
+                        if chosen.is_some() {
+                            menu_action = chosen;
                             ui.close();
                         }
-                        let blocked = ui.add_enabled_ui(false, |ui| button(ui, i18n::t("Keep Source Formatting"), Variant::GHOST));
-                        let _ = office::disabled_tip(
-                            blocked.response,
-                            i18n::t("Rich HTML/RTF paste is disabled: it requires a sanitized R3 clipboard backend."),
-                        );
-                    });
-                    leaves.push(menu.response.id);
-                }
-            }) && let Some(scope) = menu_scope
+                    }
+                })
+                && let Some(scope) = menu_scope
             {
                 strips.push((popup.response.rect, scope));
             }
@@ -13443,8 +13509,16 @@ mod tests {
         };
         let tree = drag(&ctx, document, &mut time);
         assert!(document.mini_selection.anchor.is_some() && document.has_text_selection);
-        let rect = route(&ctx, document).strips[0].0;
+        let mini_route = route(&ctx, document);
+        let rect = mini_route.strips[0].0;
         assert!(canvas.visible.contains_rect(rect), "mini toolbar must stay in visible page");
+        assert_eq!(mini_route.leaves.len(), 10, "eight real format controls and two existing clipboard actions");
+        for (id, command) in mini_route.leaves.iter().zip(CONTEXT_FORMAT_TOOLS.iter().copied().chain([CommandId::Copy, CommandId::Cut])) {
+            let node = &tree.nodes.iter().find(|(node, _)| *node == id.accesskit_id()).unwrap_or_else(|| panic!("actual mini control {command:?}")).1;
+            assert_eq!(node.label(), Some(i18n::t(command_spec(command).label)));
+            let hit = ctx.widget_rect_last_pass(*id).unwrap_or_else(|| panic!("actual mini hit")).interact_rect;
+            assert!(rect.contains_rect(hit) && hit.width() >= 24.0 - 0.05 && hit.height() >= 24.0 - 0.05);
+        }
         let (bold, _) = dux1b_named_node(&tree, "Bold").unwrap_or_else(|| panic!("actual mini Bold"));
         let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![dux1a_at(bold, egui::accesskit::Action::Focus)]);
         let before = dux1b_trace_counts(&trace);
@@ -13461,6 +13535,16 @@ mod tests {
         assert_eq!(after[0], before[0] + 1);
         assert_eq!(&after[1..], &before[1..], "mini keyboard leaked raw document input");
         assert!(document.mini_selection.anchor.is_none());
+        let _ = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
+        let tree = drag(&ctx, document, &mut time);
+        let (_, grow) = dux1b_named_node(&tree, command_spec(CommandId::GrowFont).label).unwrap_or_else(|| panic!("actual new mini Grow"));
+        let command_trace =
+            |command: &str| fs::read_to_string(&trace).unwrap_or_else(|e| panic!("trace: {e}")).lines().filter(|line| *line == command).count();
+        let before = dux1b_trace_counts(&trace);
+        let grow_before = command_trace("command|.uno:Grow");
+        status_input_click(&ctx, document, &menu, width, &mut time, grow.center());
+        assert_eq!(command_trace("command|.uno:Grow"), grow_before + 1, "new mini Grow is one real command");
+        assert_eq!(dux1b_trace_counts(&trace), before, "new mini Grow leaked raw input");
         let _ = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
         let tree = drag(&ctx, document, &mut time);
         let (_, bounds) = dux1b_named_node(&tree, "Bold").unwrap_or_else(|| panic!("mini Bold reopen"));
@@ -13503,9 +13587,34 @@ mod tests {
         let tree = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
         assert!(document.mini_selection.anchor.is_none());
         let (_, copy) = dux1b_named_node(&tree, "Copy").unwrap_or_else(|| panic!("actual context Copy"));
+        let menu_route = route(&ctx, document);
+        for command in [CommandId::Cut, CommandId::Copy] {
+            let node = menu_route
+                .leaves
+                .iter()
+                .find_map(|id| {
+                    tree.nodes
+                        .iter()
+                        .find(|(nid, n)| *nid == id.accesskit_id() && n.label() == Some(i18n::t(command_spec(command).label)))
+                        .map(|(_, n)| n)
+                })
+                .unwrap_or_else(|| panic!("actual selected clipboard row"));
+            assert!(!node.is_disabled(), "actual selected text enables {command:?}");
+        }
         let before = dux1b_trace_counts(&trace);
         status_input_click(&ctx, document, &menu, width, &mut time, copy.center());
         assert_eq!(dux1b_trace_counts(&trace), before, "actual context pointer leaked document input");
+        let _ = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
+        let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![egui::Event::PointerMoved(start), secondary(true)]);
+        let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![secondary(false)]);
+        let tree = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
+        let (_, numbering) = dux1b_named_node(&tree, command_spec(CommandId::Numbering).label).unwrap_or_else(|| panic!("real context Numbering"));
+        let before = dux1b_trace_counts(&trace);
+        let numbering_before = command_trace("command|.uno:StyleApply");
+        status_input_click(&ctx, document, &menu, width, &mut time, numbering.center());
+        assert_eq!(command_trace("command|.uno:StyleApply"), numbering_before + 1, "new context Numbering is one real command");
+        assert!(document.format.numbering);
+        assert_eq!(dux1b_trace_counts(&trace), before, "new context Numbering leaked raw input");
         let _ = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
         // All three protocol-approved logical buttons preserve their indices;
         // extra platform buttons must never masquerade as real primary input.
@@ -13529,6 +13638,167 @@ mod tests {
         assert_eq!(dux1b_trace_counts(&trace)[3], before_up[3] + 1, "canvas-origin matching up must reach engine");
         assert!(!document.mini_selection.gesture_active() && document.mini_selection.anchor.is_none());
         assert_eq!(fs::read(&source).unwrap_or_else(|e| panic!("source: {e}")), source_bytes());
+    }
+
+    #[test]
+    fn context_menu_actual_word_rows_geometry_selection_read_only_and_dialogs() {
+        use egui::accesskit::{Action, Role};
+        let dir = TestDir::new("context-menu-roles");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("context-menu.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("actual doc"));
+        let route = |ctx: &egui::Context, doc: &DocumentWindow| {
+            ctx.data(|d| d.get_temp::<WorkspacePaneRoute>(mini_toolbar_input_id(doc))).unwrap_or_default()
+        };
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for theme_name in ["white", "black"] {
+                for scale in [1.0, 1.25] {
+                    let ctx = dux1a_context();
+                    theme::apply_preference(&ctx, Some(theme_name), true);
+                    ctx.set_pixels_per_point(scale);
+                    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("pho-docs-test-root-paste-observe"), true));
+                    let mut time = 0.0;
+                    for (width, height) in [(640., 480.), (900., 600.), (1100., 800.), (1920., 1032.)] {
+                        for read_only in [false, true] {
+                            doc.active_tab = RibbonTab::View;
+                            doc.read_only_view = read_only;
+                            assert!(!doc.has_text_selection, "actual no selection fixture");
+                            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                            let canvas = ctx
+                                .data(|d| d.get_temp::<RootPasteTestCanvas>(root_paste_test_canvas_key(egui::ViewportId::ROOT)))
+                                .unwrap_or_else(|| panic!("actual canvas {lang}/{scale}/{width}/{read_only}"));
+                            let pos = canvas.visible.right_bottom() - egui::vec2(18., 18.);
+                            let secondary = |pressed| egui::Event::PointerButton {
+                                pos,
+                                button: egui::PointerButton::Secondary,
+                                pressed,
+                                modifiers: egui::Modifiers::NONE,
+                            };
+                            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(pos), secondary(true)]);
+                            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![secondary(false)]);
+                            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                            let actual = route(&ctx, doc);
+                            assert_eq!(actual.strips.len(), 1, "one actual context popup {lang}/{theme_name}/{scale}/{width}/{read_only}");
+                            let rect = actual.strips[0].0;
+                            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+                            assert!(screen.contains_rect(rect) && (rect.width() - 222.).abs() <= 3., "actual bounded reference menu {rect:?}");
+                            let commands: Vec<CommandId> = if read_only {
+                                vec![CommandId::Copy, CommandId::SelectAll]
+                            } else {
+                                CONTEXT_FORMAT_TOOLS
+                                    .iter()
+                                    .copied()
+                                    .chain([
+                                        CommandId::Cut,
+                                        CommandId::Copy,
+                                        CommandId::Paste,
+                                        CommandId::SelectAll,
+                                        CommandId::FontDialog,
+                                        CommandId::ParagraphDialog,
+                                    ])
+                                    .collect()
+                            };
+                            assert_eq!(actual.leaves.len(), commands.len(), "only actual supported actions");
+                            let mut rows = Vec::new();
+                            let mut controls = Vec::new();
+                            for (id, command) in actual.leaves.iter().zip(commands) {
+                                let node =
+                                    &tree.nodes.iter().find(|(node, _)| *node == id.accesskit_id()).unwrap_or_else(|| panic!("actual {command:?}")).1;
+                                assert_eq!(node.role(), Role::Button);
+                                assert_eq!(node.label(), Some(i18n::t(command_spec(command).label)));
+                                assert_eq!(node.is_disabled(), matches!(command, CommandId::Cut | CommandId::Copy), "truthful unselected state");
+                                let hit = ctx.widget_rect_last_pass(*id).unwrap_or_else(|| panic!("actual hit {command:?}")).interact_rect;
+                                assert!(rect.contains_rect(hit), "unclipped actual hit {hit:?} popup {rect:?}");
+                                if CONTEXT_FORMAT_TOOLS.contains(&command) {
+                                    assert!(hit.width() >= 24. - 0.05 && hit.height() >= 24. - 0.05);
+                                    controls.push(hit);
+                                } else {
+                                    assert!(
+                                        (hit.width() - CONTEXT_ROW_WIDTH).abs() <= 1. && (hit.height() - CONTEXT_ROW_HEIGHT).abs() <= 1.,
+                                        "actual full row {hit:?}"
+                                    );
+                                    rows.push((command, *id, hit));
+                                }
+                            }
+                            assert!(
+                                rows.windows(2)
+                                    .all(|pair| pair[0].2.bottom() <= pair[1].2.top() + 0.05 && (pair[0].2.left() - pair[1].2.left()).abs() <= 0.05)
+                            );
+                            assert!(
+                                controls
+                                    .windows(2)
+                                    .all(|pair| pair[0].right() <= pair[1].left() && (pair[0].center().y - pair[1].center().y).abs() <= 0.05)
+                            );
+                            let before = status_input_trace(&trace);
+                            if !read_only && lang == "en" && theme_name == "white" && scale == 1.0 {
+                                // Both real dialogs and both actual pointer and keyboard
+                                // activation paths, including the narrow window.
+                                let wanted = if width <= 900. { CommandId::ParagraphDialog } else { CommandId::FontDialog };
+                                let (_, leaf, hit) = rows.iter().copied().find(|row| row.0 == wanted).unwrap_or_else(|| panic!("actual dialog row"));
+                                if width == 640. || width == 1100. {
+                                    status_input_click(&ctx, doc, &menu, width, &mut time, hit.center());
+                                } else {
+                                    let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(leaf.accesskit_id(), Action::Focus)]);
+                                    let _ = dux1b_frame(
+                                        &ctx,
+                                        doc,
+                                        &menu,
+                                        width,
+                                        &mut time,
+                                        vec![status_input_key(egui::Key::Space, true, egui::Modifiers::NONE), egui::Event::Text(" ".into())],
+                                    );
+                                    let _ = dux1b_frame(
+                                        &ctx,
+                                        doc,
+                                        &menu,
+                                        width,
+                                        &mut time,
+                                        vec![status_input_key(egui::Key::Space, false, egui::Modifiers::NONE)],
+                                    );
+                                }
+                                assert_eq!(doc.paragraph_dialog, wanted == CommandId::ParagraphDialog);
+                                assert_eq!(doc.font_dialog, wanted == CommandId::FontDialog);
+                                let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                            } else {
+                                let (_, _, hit) =
+                                    rows.iter().copied().find(|row| row.0 == CommandId::Copy).unwrap_or_else(|| panic!("actual disabled Copy"));
+                                status_input_click(&ctx, doc, &menu, width, &mut time, hit.center());
+                                assert_eq!(status_input_trace(&trace), before, "disabled unselected Copy is inert");
+                            }
+                            let _ = dux1b_frame(
+                                &ctx,
+                                doc,
+                                &menu,
+                                width,
+                                &mut time,
+                                vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)],
+                            );
+                            let _ = dux1b_frame(
+                                &ctx,
+                                doc,
+                                &menu,
+                                width,
+                                &mut time,
+                                vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)],
+                            );
+                            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                            assert!(
+                                !doc.font_dialog && !doc.paragraph_dialog && route(&ctx, doc).strips.is_empty(),
+                                "actual Escape retires popup/dialog"
+                            );
+                            assert_eq!(status_input_trace(&trace), before, "context tools, disabled rows and Escape cannot leak document input");
+                        }
+                    }
+                }
+            }
+        }
+        doc.read_only_view = false;
+        let _ = i18n::set_language("en");
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
     }
 
     #[test]
