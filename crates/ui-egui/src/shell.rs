@@ -9041,7 +9041,7 @@ mod tests {
     fn typing_input_dirty_title_save_and_source_changed_notice() {
         let dir = TestDir::new("edits");
         let mut workspace = Workspace::new(None, Some(dir.config()));
-        let path = dir.user_doc("report.odt", source_bytes());
+        let path = dir.user_doc("report.odt", include_bytes!("../../../sample/p0/hello.odt"));
         let id = workspace.open_path(&path).unwrap_or_else(|error| panic!("open: {error}"));
         {
             let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
@@ -9058,7 +9058,7 @@ mod tests {
             let saved = document.save().unwrap_or_else(|error| panic!("save: {error}"));
             assert_eq!(saved, path);
             assert!(!document.is_dirty());
-            assert_eq!(fs::read(&path).unwrap_or_default(), source_bytes());
+            assert_eq!(fs::read(&path).unwrap_or_default(), include_bytes!("../../../sample/p0/hello.odt"));
 
             // An external edit makes overwrite refuse and raises a clear warning while keeping a draft.
             fs::write(&path, b"changed-externally").unwrap_or_else(|error| panic!("external edit: {error}"));
@@ -9071,6 +9071,38 @@ mod tests {
             assert_eq!(fs::read(&path).unwrap_or_default(), b"changed-externally");
             assert!(document.recovery_draft_exists());
         }
+    }
+
+    #[test]
+    fn invalid_autosave_warns_and_keeps_existing_recovery() {
+        use pho_docs_engine::RecoveryStore;
+
+        let dir = TestDir::new("invalid-autosave-notice");
+        let config = dir.config();
+        let recovery = RecoveryStore::new(&config.state_root, config.recovery_limits);
+        let path = dir.user_doc("report.odt", source_bytes());
+        let mut workspace = Workspace::new(None, Some(config));
+        let id = workspace.open_path(&path).unwrap_or_else(|error| panic!("open: {error}"));
+        let key = RecoveryStore::key_for_path(&path);
+        let valid = include_bytes!("../../../sample/p0/hello.odt");
+        let draft = recovery.write_draft(&key, valid, true).unwrap_or_else(|error| panic!("prior recovery: {error}"));
+        let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        document.mark_edited();
+        document.last_edit = Some(Instant::now() - AUTOSAVE_DELAY);
+        let error = document.autosave_if_due(Instant::now()).err().unwrap_or_else(|| panic!("invalid export must fail"));
+        assert!(matches!(error, EngineError::InvalidRecoveryPackage(_)));
+        let notice = document.handle_error(error);
+        assert_eq!(notice.title, "Recovery draft not updated");
+        assert!(notice.body.contains("previous recovery draft was kept"));
+        assert!(document.is_dirty());
+        assert_eq!(fs::read(&draft).unwrap_or_default(), valid);
+        assert_eq!(fs::read(&path).unwrap_or_default(), source_bytes());
+        fs::write(&path, b"changed externally").unwrap_or_else(|error| panic!("external change: {error}"));
+        let notice = document.handle_error(EngineError::SourceChanged);
+        assert_eq!(notice.title, "Source file changed");
+        assert!(notice.body.contains("AutoSave could not update the recovery draft"));
+        assert_eq!(fs::read(&draft).unwrap_or_default(), valid);
+        assert_eq!(fs::read(&path).unwrap_or_default(), b"changed externally");
     }
 
     #[test]
@@ -9101,7 +9133,7 @@ mod tests {
         let dir = TestDir::new("recovery");
         let config = dir.config();
         let mut workspace = Workspace::new(None, Some(config.clone()));
-        let path = dir.user_doc("recover.odt", source_bytes());
+        let path = dir.user_doc("recover.odt", include_bytes!("../../../sample/p0/hello.odt"));
         let id = workspace.open_path(&path).unwrap_or_else(|error| panic!("open: {error}"));
         {
             let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
@@ -9902,7 +9934,7 @@ mod tests {
         let dir = TestDir::new("p4c1-local");
         let state_root = dir.path().join("state");
         let mut workspace = Workspace::new(None, Some(dir.config()));
-        let doc = dir.user_doc("p4c1.odt", source_bytes());
+        let doc = dir.user_doc("p4c1.odt", include_bytes!("../../../sample/p0/hello.odt"));
         let id = workspace.open_path(&doc).unwrap_or_else(|error| panic!("open: {error}"));
         let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
         assert_eq!(visible_ribbon_tabs(&[]).len(), 10);

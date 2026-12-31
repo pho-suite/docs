@@ -1772,6 +1772,7 @@ impl DocumentWindow {
             EngineError::SourceChanged => {
                 let autosave = self.autosave_enabled();
                 self.session.set_autosave(autosave);
+                let mut recovery_validation_failed = false;
                 if autosave {
                     match self.session.autosave() {
                         Ok(true) => self.recovery_draft_present = true,
@@ -1779,10 +1780,13 @@ impl DocumentWindow {
                             self.core_crashed = true;
                             let _ = self.session.record_core_crash();
                         }
+                        Err(EngineError::InvalidRecoveryPackage(_) | EngineError::RecoveryValidationLimit(_)) => recovery_validation_failed = true,
                         Ok(false) | Err(_) => {}
                     }
                 }
-                let body = if autosave {
+                let body = if recovery_validation_failed {
+                    i18n::t("The file changed on disk. Overwriting is blocked. AutoSave could not update the recovery draft because the new package is invalid or exceeds validation limits. Any previous draft was kept. Use Save As to keep your work in a new file.")
+                } else if autosave {
                     i18n::t(
                         "The file on disk changed after it was opened, or the destination changed before writing. Overwriting is blocked to protect external changes. Use Save As to keep your work in a new file; your recovery draft is kept.",
                     )
@@ -1850,6 +1854,10 @@ impl DocumentWindow {
                     }
                 }
             }
+            EngineError::InvalidRecoveryPackage(_) | EngineError::RecoveryValidationLimit(_) => Notice {
+                title: i18n::t("Recovery draft not updated").to_owned(),
+                body: i18n::t("The new recovery package is invalid or exceeds validation limits. Any previous recovery draft was kept. Your original document is unchanged by AutoSave.").to_owned(),
+            },
             EngineError::Recovery(_) => Notice {
                 title: i18n::t("Recovery draft warning").to_owned(),
                 body: i18n::tf("The recovery draft could not be written: {detail}", &[("detail", &error.to_string())]),

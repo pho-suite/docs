@@ -58,6 +58,10 @@ fn source_bytes() -> &'static [u8] {
     b"PK\x03\x04fake-odt-payload"
 }
 
+fn recovery_source_bytes() -> &'static [u8] {
+    include_bytes!("../../../sample/p0/hello.odt")
+}
+
 #[test]
 fn open_save_save_as_export_pdf_and_tile_relay() {
     let dir = TestDir::new("lifecycle");
@@ -126,8 +130,8 @@ fn open_save_save_as_export_pdf_and_tile_relay() {
 fn source_changed_blocks_overwrite_and_recovery_draft_survives() {
     let dir = TestDir::new("source-changed");
     let mut config = dir.config();
-    config.recovery_limits = RecoveryLimits { per_draft: 1024, total: 4096 };
-    let destination = dir.user_doc("doc.odt", source_bytes());
+    config.recovery_limits = RecoveryLimits { per_draft: 2048, total: 4096 };
+    let destination = dir.user_doc("doc.odt", recovery_source_bytes());
     let mut session = Session::open(config, "sess-2", &destination).unwrap_or_else(|error| panic!("open: {error}"));
     session.mark_dirty();
     assert!(session.autosave().unwrap_or_else(|error| panic!("autosave: {error}")));
@@ -164,10 +168,43 @@ fn source_changed_blocks_overwrite_and_recovery_draft_survives() {
 }
 
 #[test]
+fn autosave_invalid_package_preserves_previous_valid_recovery() {
+    let dir = TestDir::new("invalid-autosave");
+    let mut config = dir.config();
+    config.recovery_limits = RecoveryLimits { per_draft: 2048, total: 4096 };
+    let source = dir.user_doc("doc.odt", recovery_source_bytes());
+    let fixture = dir.path().join("fake_bridge.py");
+    let script = fs::read_to_string(&fixture).unwrap_or_else(|error| panic!("read fixture: {error}"));
+    let receipt = "        send({\"type\": \"saved\", \"name\": name, \"format\": fmt, \"bytes\": (session_dir / name).stat().st_size})";
+    assert_eq!(script.matches(receipt).count(), 1);
+    let injected = format!(
+        "        if (Path(__file__).parent / 'invalid-next-export').is_file() and fmt == 'odt':\n            (session_dir / name).write_bytes(b'PK\\x03\\x04invalid ODT package')\n        if (Path(__file__).parent / 'limit-next-export').is_file() and fmt == 'odt':\n            (session_dir / name).write_bytes(b'0' * 3000)\n{receipt}"
+    );
+    fs::write(&fixture, script.replace(receipt, &injected)).unwrap_or_else(|error| panic!("inject invalid export: {error}"));
+    let mut session = Session::open(config, "invalid-autosave", &source).unwrap_or_else(|error| panic!("open: {error}"));
+    session.mark_dirty();
+    assert!(session.autosave().unwrap_or_else(|error| panic!("first autosave: {error}")));
+    let key = session.recovery_key().to_owned();
+    let draft = session.recovery().draft_path(&key).unwrap_or_else(|| panic!("draft path"));
+    let previous = fs::read(&draft).unwrap_or_else(|error| panic!("read draft: {error}"));
+    assert_eq!(previous, recovery_source_bytes());
+    fs::write(dir.path().join("invalid-next-export"), b"").unwrap_or_else(|error| panic!("arm invalid fixture: {error}"));
+    assert!(matches!(session.autosave(), Err(EngineError::InvalidRecoveryPackage(_))));
+    assert_eq!(fs::read(&draft).unwrap_or_default(), previous);
+    fs::remove_file(dir.path().join("invalid-next-export")).unwrap_or_else(|error| panic!("disarm invalid fixture: {error}"));
+    fs::write(dir.path().join("limit-next-export"), b"").unwrap_or_else(|error| panic!("arm limit fixture: {error}"));
+    assert!(matches!(session.autosave(), Err(EngineError::RecoveryValidationLimit(_))));
+    assert_eq!(fs::read(&draft).unwrap_or_default(), previous);
+    assert_eq!(fs::read(source).unwrap_or_default(), recovery_source_bytes());
+    assert_eq!(session.recovery_key(), key);
+    assert!(session.is_dirty());
+}
+
+#[test]
 fn recovery_success_clears_draft_and_crash_breaker_stops_after_two() {
     let dir = TestDir::new("recovery");
     let config = dir.config();
-    let destination = dir.user_doc("doc.odt", source_bytes());
+    let destination = dir.user_doc("doc.odt", recovery_source_bytes());
     let mut session = Session::open(config, "sess-3", &destination).unwrap_or_else(|error| panic!("open: {error}"));
     session.mark_dirty();
     assert!(session.autosave().unwrap_or_else(|error| panic!("autosave: {error}")));
@@ -348,7 +385,7 @@ fn import_image_copies_regular_bounded_files_and_rejects_unsafe_inputs() {
 #[test]
 fn restore_draft_loads_draft_and_keeps_it_until_save_or_discard() {
     let dir = TestDir::new("restore");
-    let destination = dir.user_doc("doc.odt", source_bytes());
+    let destination = dir.user_doc("doc.odt", recovery_source_bytes());
     let mut session = Session::open(dir.config(), "sess-restore", &destination).unwrap_or_else(|error| panic!("open: {error}"));
     session.mark_dirty();
     assert!(session.autosave().unwrap_or_else(|error| panic!("autosave: {error}")));
@@ -365,7 +402,7 @@ fn restore_draft_loads_draft_and_keeps_it_until_save_or_discard() {
     assert!(!session.recovery_draft_exists());
 
     // Invalid draft bytes are refused and left untouched.
-    let second = dir.user_doc("second.odt", source_bytes());
+    let second = dir.user_doc("second.odt", recovery_source_bytes());
     let mut session = Session::open(dir.config(), "sess-restore-bad", &second).unwrap_or_else(|error| panic!("open second: {error}"));
     session.mark_dirty();
     assert!(session.autosave().unwrap_or_else(|error| panic!("autosave second: {error}")));
@@ -379,7 +416,7 @@ fn restore_draft_loads_draft_and_keeps_it_until_save_or_discard() {
 #[test]
 fn restart_core_recovers_dirty_draft_and_discard_clears_it() {
     let dir = TestDir::new("restart");
-    let destination = dir.user_doc("doc.odt", source_bytes());
+    let destination = dir.user_doc("doc.odt", recovery_source_bytes());
     let mut session = Session::open(dir.config(), "sess-restart", &destination).unwrap_or_else(|error| panic!("open: {error}"));
     session.mark_dirty();
     assert!(session.autosave().unwrap_or_else(|error| panic!("autosave: {error}")));

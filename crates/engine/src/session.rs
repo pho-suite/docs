@@ -177,6 +177,8 @@ pub enum EngineError {
     OverwriteRequired(Box<Overwrite>),
     InvalidReply(String),
     Recovery(RecoveryError),
+    InvalidRecoveryPackage(&'static str),
+    RecoveryValidationLimit(&'static str),
 }
 
 impl std::fmt::Display for EngineError {
@@ -194,6 +196,8 @@ impl std::fmt::Display for EngineError {
             Self::SourceChanged => write!(f, "source file changed; overwrite refused"),
             Self::InvalidReply(message) => write!(f, "invalid bridge reply: {message}"),
             Self::Recovery(error) => write!(f, "recovery error: {error}"),
+            Self::InvalidRecoveryPackage(reason) => write!(f, "invalid recovery package: {reason}"),
+            Self::RecoveryValidationLimit(reason) => write!(f, "recovery validation limit: {reason}"),
         }
     }
 }
@@ -834,6 +838,7 @@ impl Session {
             EngineError::Bridge { code, message } if code == "bad_save_request" => EngineError::InvalidDocument(message),
             other => other,
         })?;
+        crate::odt_validation::validate(&bytes, self.config.recovery_limits.per_draft, self.config.max_document_bytes)?;
         let key = self.recovery_key.clone();
         match self.recovery.write_draft(&key, &bytes, self.autosave_enabled) {
             Ok(_) => Ok(true),

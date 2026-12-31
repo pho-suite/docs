@@ -562,3 +562,6 @@
 	Replace file	Ghi đè tệp
 	Previous ribbon groups	Nhóm công cụ trước
 	More ribbon groups	Các nhóm công cụ tiếp theo
+	Recovery draft not updated	Bản nháp khôi phục chưa được cập nhật
+	The new recovery package is invalid or exceeds validation limits. Any previous recovery draft was kept. Your original document is unchanged by AutoSave.	Gói khôi phục mới không hợp lệ hoặc vượt giới hạn xác thực. Bản nháp khôi phục trước đó (nếu có) được giữ nguyên. Tự động lưu không làm thay đổi tài liệu gốc.
+	The file changed on disk. Overwriting is blocked. AutoSave could not update the recovery draft because the new package is invalid or exceeds validation limits. Any previous draft was kept. Use Save As to keep your work in a new file.	Tệp trên đĩa đã thay đổi. Ghi đè bị chặn. Tự động lưu không thể cập nhật bản nháp khôi phục vì gói mới không hợp lệ hoặc vượt giới hạn xác thực. Bản nháp trước đó (nếu có) được giữ nguyên. Hãy dùng Lưu thành để giữ công việc trong tệp mới.
