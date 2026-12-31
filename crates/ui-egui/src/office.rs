@@ -203,8 +203,8 @@ pub(crate) fn ribbon_group(ui: &mut Ui, tokens: theme::Tokens, label: &str, add:
     let _ = ribbon_group_with_launcher(ui, tokens, label, add, None);
 }
 
-/// Centered caption for the classic Word-style View ribbon, which has no
-/// dialog launcher. Leave the Home groups' measured/guarded layout untouched.
+/// Explicit centered receipt class for the classic View ribbon. The shared
+/// natural centered caption paint does not change the existing owner class.
 pub(crate) fn ribbon_group_centered(ui: &mut Ui, tokens: theme::Tokens, label: &str, add: impl FnOnce(&mut Ui)) {
     let _ = ribbon_group_with_launcher_layout(ui, tokens, label, add, None, Some(RibbonGroupLayout::Centered));
 }
@@ -232,7 +232,7 @@ pub(crate) fn ribbon_group_with_launcher(
 
 /// Balanced wide Paragraph uses a distinct actual group scope with the same
 /// outer parent allocation as the legacy vertical group. Other groups keep
-/// their original IDs and the legacy caption/render path unchanged.
+/// the legacy caption receipt class and existing command owner scopes.
 pub(crate) fn ribbon_group_with_launcher_scoped(
     ui: &mut Ui,
     tokens: theme::Tokens,
@@ -244,8 +244,8 @@ pub(crate) fn ribbon_group_with_launcher_scoped(
     ribbon_group_with_launcher_layout(ui, tokens, label, add, launcher, balanced_scope.map(RibbonGroupLayout::BalancedParagraph))
 }
 
-// Font uses its own never-reused measured scope, but keeps the original left
-// caption and launcher layout. Do not inherit Paragraph's centered caption.
+// Font uses its own never-reused measured scope and legacy caption receipt
+// class. Centering its natural caption must not inherit Paragraph's owner class.
 pub(crate) fn ribbon_group_with_launcher_dense_font(
     ui: &mut Ui,
     tokens: theme::Tokens,
@@ -280,47 +280,37 @@ fn ribbon_group_with_launcher_layout(
         ui.set_min_height((theme::size::RIBBON - 8.0).max(24.0));
         add(ui);
         let mut group_width = ui.min_rect().width().max(40.0);
-        let centered = matches!(scoped_layout, Some(RibbonGroupLayout::Centered | RibbonGroupLayout::BalancedParagraph(_)));
-        let caption_galley = centered.then(|| {
-            // Use the actual natural text measurement for both layout and the
-            // selectable Label: do not make the whole blank lane a click target.
-            let caption = egui::WidgetText::from(RichText::new(label).size(theme::font::CAPTION).color(tokens.text_secondary));
-            let galley = caption.into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::FontSelection::Default);
-            group_width = group_width.max(galley.size().x + if launcher.is_some() { 40.0 } else { 14.0 });
-            galley
-        });
+        let balanced_identity = matches!(scoped_layout, Some(RibbonGroupLayout::Centered | RibbonGroupLayout::BalancedParagraph(_)));
+        // All groups now share the same natural centered caption layout.
+        // Keep the legacy receipt field separate for its existing input route.
+        let caption = egui::WidgetText::from(RichText::new(label).size(theme::font::CAPTION).color(tokens.text_secondary));
+        let caption_galley = caption.into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::FontSelection::Default);
+        group_width = group_width.max(caption_galley.size().x + if launcher.is_some() { 40.0 } else { 14.0 });
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             ui.allocate_ui_with_layout(egui::vec2(group_width, 16.0), Layout::left_to_right(Align::Center), |ui| {
-                if let Some(galley) = caption_galley {
-                    let rect = ui.available_rect_before_wrap();
-                    ui.set_min_size(egui::vec2(group_width, 16.0));
-                    let mut caption_ui = ui.new_child(
+                let rect = ui.available_rect_before_wrap();
+                ui.set_min_size(egui::vec2(group_width, 16.0));
+                let mut caption_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(egui::Rect::from_center_size(rect.center(), caption_galley.size()))
+                        .layout(Layout::left_to_right(Align::Center)),
+                );
+                // Retain actual natural text bounds and screen-reader focus.
+                let caption_id = caption_ui.add(egui::Label::new(caption_galley)).id;
+                if balanced_identity {
+                    balanced_caption = Some(caption_id);
+                } else {
+                    legacy_caption = Some(caption_id);
+                }
+                if let Some((symbol, tooltip)) = launcher {
+                    let mut launcher_ui = ui.new_child(
                         egui::UiBuilder::new()
-                            .max_rect(egui::Rect::from_center_size(rect.center(), galley.size()))
+                            .max_rect(egui::Rect::from_min_size(egui::pos2(rect.right() - 16.0, rect.center().y - 8.0), egui::vec2(16.0, 16.0)))
                             .layout(Layout::left_to_right(Align::Center)),
                     );
-                    // Label retains its inherited selectable text and true
-                    // screen-reader focus, with the natural text's own bounds.
-                    balanced_caption = Some(caption_ui.add(egui::Label::new(galley)).id);
-                    if let Some((symbol, tooltip)) = launcher {
-                        let mut launcher_ui = ui.new_child(
-                            egui::UiBuilder::new()
-                                .max_rect(egui::Rect::from_min_size(egui::pos2(rect.right() - 16.0, rect.center().y - 8.0), egui::vec2(16.0, 16.0)))
-                                .layout(Layout::left_to_right(Align::Center)),
-                        );
-                        let (activated, id) = group_launcher(&mut launcher_ui, tokens, symbol, tooltip, true);
-                        clicked = activated;
-                        launcher_id = Some(id);
-                    }
-                } else {
-                    legacy_caption = Some(ui.label(RichText::new(label).size(theme::font::CAPTION).color(tokens.text_secondary)).id);
-                    if let Some((symbol, tooltip)) = launcher {
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let (activated, id) = group_launcher(ui, tokens, symbol, tooltip, true);
-                            clicked = activated;
-                            launcher_id = Some(id);
-                        });
-                    }
+                    let (activated, id) = group_launcher(&mut launcher_ui, tokens, symbol, tooltip, true);
+                    clicked = activated;
+                    launcher_id = Some(id);
                 }
             });
         });
@@ -1719,6 +1709,79 @@ mod tests {
         let input =
             RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 500.0))), events, time: Some(time), ..Default::default() };
         ctx.run_ui(input, |ui| body(ui))
+    }
+
+    #[test]
+    fn every_ribbon_caption_role_centers_actual_natural_text() {
+        for (lang, theme_name) in [("en", "white"), ("vi", "black")] {
+            assert!(crate::i18n::set_language(lang));
+            for scale in [1.0, 1.25] {
+                let ctx = egui::Context::default();
+                ctx.set_pixels_per_point(scale);
+                let tokens = theme::Tokens::from_theme(theme::ThemeChoice::from_preference(Some(theme_name)), true, theme_name == "black");
+                for (n, group) in crate::commands::RIBBON_GROUPS.iter().enumerate() {
+                    let label = crate::i18n::t(group.label);
+                    for role in [0, 1, 2, 3] {
+                        let centered = matches!(role, 1 | 2);
+                        let scope = egui::Id::unique(("caption-test", n, role));
+                        let layout = match role {
+                            0 => None,
+                            1 => Some(RibbonGroupLayout::Centered),
+                            2 => Some(RibbonGroupLayout::BalancedParagraph(scope)),
+                            _ => Some(RibbonGroupLayout::DenseFont(scope)),
+                        };
+                        let launch = matches!(group.label, "Font" | "Paragraph").then_some(("▾", "Dialog"));
+                        let mut receipt = None;
+                        let mut frame = |time| {
+                            run(&ctx, vec![], time, |ui| {
+                                receipt = Some(ribbon_group_with_launcher_layout(
+                                    ui,
+                                    tokens,
+                                    label,
+                                    |ui| {
+                                        let _ = ui.allocate_exact_size(egui::vec2(if centered { 84.0 } else { 44.0 }, 48.0), egui::Sense::hover());
+                                    },
+                                    launch,
+                                    layout,
+                                ));
+                            })
+                        };
+                        let base = 1.0 + n as f64 * 1.0 + f64::from(role) * 0.2;
+                        // A changed width has a previous-pass response for one
+                        // frame. Settle the same actual layout before comparing
+                        // the response rectangle and the newly painted text.
+                        let mut warm = frame(base);
+                        warm.textures_delta.clear();
+                        let mut output = frame(base + 0.1);
+                        output.textures_delta.clear();
+                        let receipt = receipt.unwrap_or_else(|| panic!("actual group"));
+                        let shape = output
+                            .shapes
+                            .iter()
+                            .find_map(|shape| match &shape.shape {
+                                egui::Shape::Text(text) if text.galley.text() == label => Some(text),
+                                _ => None,
+                            })
+                            .unwrap_or_else(|| panic!("actual caption {label}"));
+                        let center = shape.pos.x + shape.galley.size().x / 2.0;
+                        assert!((center - receipt.rect.center().x).abs() <= 1.0, "{label}: center {center} vs {:?}", receipt.rect);
+                        assert_eq!(receipt.balanced_caption.is_some(), centered);
+                        assert_eq!(receipt.legacy_caption.is_some(), !centered);
+                        if let Some(launcher) = receipt.launcher {
+                            let hit = ctx.read_response(launcher).unwrap_or_else(|| panic!("actual launcher")).rect;
+                            assert!(
+                                shape.pos.x + shape.galley.size().x < hit.left(),
+                                "caption touches launcher {label}: caption {:?} size {:?} hit {hit:?} group {:?}",
+                                shape.pos,
+                                shape.galley.size(),
+                                receipt.rect
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert!(crate::i18n::set_language("en"));
     }
 
     #[test]

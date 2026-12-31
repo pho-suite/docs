@@ -1,0 +1,9 @@
+# Independent Word-style titlebar and group caption port
+
+Port of the user-observed visual roles from #124 (d14b009f34b5201b4b4e2d848e2337b897aae41f) onto current main 1a071c54, without its intervening native selection, Writer completion, page geometry, or clipboard changes. The originally measured Word Save icon ink was 16×16 px; the earlier PHO comparison measured 12×12 before and 17×17 with the local 21pt toolkit slot. Keep a 24pt hit target, the original disabled shield and existing command dispatch. No new SVG or global glyph role.
+
+The owner's requested relative centering intentionally differs from Word's absolute y position: the 31pt Search field is centered in PHO's usable titlebar band, excluding the Colorful accent. The width, horizontal position, adaptive fallback, and neighboring control budgets remain unchanged.
+
+All group captions share natural centered text geometry. DenseFont keeps its existing legacy caption receipt class (not the later branch's balanced class); Paragraph and explicit centered roles keep their balanced receipts. The natural text, not the blank caption lane, retains the label/selection hit. The two existing DenseFont geometry assertions now expect centered x rather than left x; their original tolerance, owner/focus checks, stale-event assertions and raw input traces remain intact.
+
+Tests cover actual painted label centering and launcher clearance in both locales, light/dark themes and 1×/1.25×, existing wide Search hit/paint/neighbors and newly gained top-edge clicks, QAT Save pointer/accessible actions and exact hit extent, externally changed source protection and recovery. Exact native screenshots and full gate results will be recorded for the review of this replacement; historical #124 screenshots are not represented as captures of this main-based port. This is not a new QAT keyboard ownership implementation, native Writer fix, or full Word parity claim.
