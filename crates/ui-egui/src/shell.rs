@@ -3852,6 +3852,158 @@ fn render_qat_quick_menu(document: &DocumentWindow, ui: &mut Ui) -> QatQuickRece
     QatQuickReceipt { choice, owns_background: was_open || expanded || activated, trigger_hit, hits }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LocalProfileChoice {
+    Options,
+    Help,
+    Window(WindowId),
+}
+
+fn local_profile_id(document: &DocumentWindow) -> egui::Id {
+    egui::Id::unique(("pho-docs-local-profile-menu", &document.session_id))
+}
+
+fn local_profile_open(document: &DocumentWindow, ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<egui::Id>(local_profile_id(document))).is_some_and(|id| egui::Popup::is_id_open(ctx, id.with("popup")))
+}
+
+fn retire_local_profile(document: &DocumentWindow, ctx: &egui::Context) {
+    let key = local_profile_id(document);
+    if let Some(id) = ctx.data(|d| d.get_temp::<egui::Id>(key)) {
+        egui::Popup::close_id(ctx, id.with("popup"));
+        ctx.data_mut(|d| d.remove::<egui::Id>(key));
+    }
+}
+
+fn local_profile_row(ui: &mut Ui, tokens: theme::Tokens, name: &str, icon: UiIcon, checked: bool, enabled: bool, width: f32) -> egui::Response {
+    let response = ui
+        .add_enabled_ui(enabled, |ui| {
+            let (rect, row) = ui.allocate_exact_size(egui::vec2(width, 28.0), egui::Sense::click());
+            row.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, row.enabled(), checked, name));
+            if row.enabled() && (row.hovered() || row.is_pointer_button_down_on()) {
+                ui.painter().rect_filled(rect, 2.0, if row.is_pointer_button_down_on() { tokens.pressed } else { tokens.hover });
+            }
+            if row.enabled() && row.has_focus() {
+                ui.painter().rect_stroke(rect.shrink(1.0), 2.0, egui::Stroke::new(1.0, tokens.focus_ring), egui::StrokeKind::Inside);
+            }
+            let ink = if row.enabled() { tokens.text_primary } else { tokens.text_secondary };
+            let glyph = egui::Rect::from_center_size(egui::pos2(rect.left() + 17.0, rect.center().y), egui::Vec2::splat(16.0));
+            paint_ribbon_picker_glyph(ui, glyph, if checked { UiIcon::Check } else { icon }, ink);
+            let text = egui::Rect::from_min_max(egui::pos2(rect.left() + 34.0, rect.top()), rect.right_bottom());
+            let mut job = egui::text::LayoutJob::simple_singleline(name.to_owned(), egui::FontId::proportional(theme::font::LABEL), ink);
+            job.wrap.max_width = text.width().max(1.0);
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            let galley = ui.fonts_mut(|f| f.layout_job(job));
+            let position = egui::pos2(text.left(), text.center().y - galley.size().y / 2.0);
+            ui.painter_at(text).galley(position, galley, ink);
+            row
+        })
+        .inner;
+    response.on_hover_text(name)
+}
+
+/// A local-only equivalent to the measured Word profile surface. It exposes
+/// existing real Options, Help tab and Window menu actions, not account or
+/// editable author fields that the current backend cannot persist.
+fn render_local_profile(document: &DocumentWindow, ui: &mut Ui, menu: &WindowMenu, compact: bool, enabled: bool) -> Option<LocalProfileChoice> {
+    let tokens = theme::tokens(ui);
+    let label = i18n::t("Local profile");
+    let response = ui.add_enabled_ui(enabled, |ui| ui.allocate_exact_size(egui::vec2(38.0, 32.0), egui::Sense::click()).1).inner;
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), label));
+    let key = local_profile_id(document);
+    if let Some(old) = ui.ctx().data(|d| d.get_temp::<egui::Id>(key)).filter(|id| *id != response.id) {
+        egui::Popup::close_id(ui.ctx(), old.with("popup"));
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(key, response.id));
+    let open = egui::Popup::is_id_open(ui.ctx(), response.id.with("popup"));
+    if response.enabled() && (open || response.hovered() || response.is_pointer_button_down_on()) {
+        ui.painter().rect_filled(response.rect, 2.0, if response.is_pointer_button_down_on() { tokens.pressed } else { tokens.hover });
+    }
+    if response.enabled() && (open || response.has_focus()) {
+        ui.painter().rect_stroke(
+            response.rect,
+            2.0,
+            egui::Stroke::new(1.0, if response.has_focus() { tokens.focus_ring } else { tokens.ribbon_inline_edge }),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let circle = response.rect.center();
+    ui.painter().circle_filled(circle, 13.0, tokens.ribbon_inline_selected);
+    ui.painter().circle_stroke(circle, 13.0, egui::Stroke::new(1.0, tokens.ribbon_inline_edge));
+    ui.painter().text(circle, egui::Align2::CENTER_CENTER, i18n::t("PD"), egui::FontId::proportional(theme::font::LABEL), tokens.text_primary);
+    let mut choice = None;
+    if enabled {
+        let width = 320.0_f32.min((ui.ctx().content_rect().width() - 16.0).max(1.0));
+        egui::Popup::menu(&response)
+            .width(width)
+            .frame(egui::Frame::new().fill(tokens.raised).stroke(egui::Stroke::new(1.0, tokens.ribbon_inline_edge)).corner_radius(3.0))
+            .show(|ui| {
+                ui.set_width(width);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.allocate_ui_with_layout(egui::vec2(width, 32.0), Layout::left_to_right(Align::Center), |ui| {
+                    ui.add_space(14.0);
+                    ui.label(RichText::new(label).strong().size(theme::font::LABEL).color(tokens.text_primary));
+                });
+                ui.allocate_ui_with_layout(egui::vec2(width, 76.0), Layout::left_to_right(Align::Center), |ui| {
+                    ui.add_space(14.0);
+                    let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(48.), egui::Sense::hover());
+                    ui.painter().circle_filled(rect.center(), 24., tokens.ribbon_inline_selected);
+                    ui.painter().circle_stroke(rect.center(), 24., egui::Stroke::new(1., tokens.ribbon_inline_edge));
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        i18n::t("PD"),
+                        egui::FontId::proportional(20.),
+                        tokens.text_primary,
+                    );
+                    ui.add_space(12.0);
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(i18n::t("PHO Docs")).strong().size(theme::font::TITLE).color(tokens.text_primary));
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(i18n::t("No account or cloud connection")).size(theme::font::CAPTION).color(tokens.text_secondary),
+                            )
+                            .wrap(),
+                        );
+                    });
+                });
+                ui.separator();
+                if local_profile_row(ui, tokens, i18n::t("Options"), UiIcon::Options, false, !compact, width).clicked() {
+                    choice = Some(LocalProfileChoice::Options);
+                    ui.close();
+                }
+                if local_profile_row(ui, tokens, i18n::t("Help"), UiIcon::Help, false, !compact, width).clicked() {
+                    choice = Some(LocalProfileChoice::Help);
+                    ui.close();
+                }
+                ui.separator();
+                ui.allocate_ui_with_layout(egui::vec2(width, 28.), Layout::left_to_right(Align::Center), |ui| {
+                    ui.add_space(14.);
+                    ui.label(RichText::new(i18n::t("Open documents")).strong().size(theme::font::LABEL).color(tokens.text_secondary));
+                });
+                egui::ScrollArea::vertical().max_height(140.).auto_shrink([false, true]).show(ui, |ui| {
+                    let row_width = ui.available_width();
+                    for entry in menu.entries() {
+                        let name = if entry.dirty { format!("{} *", entry.title) } else { entry.title.clone() };
+                        if ui
+                            .push_id(entry.id, |ui| local_profile_row(ui, tokens, &name, UiIcon::File, entry.active, true, row_width))
+                            .inner
+                            .clicked()
+                        {
+                            choice = Some(LocalProfileChoice::Window(entry.id));
+                            ui.close();
+                        }
+                    }
+                });
+            });
+    } else {
+        egui::Popup::close_id(ui.ctx(), response.id.with("popup"));
+    }
+    office::tip(response, enabled, label);
+    choice
+}
+
 fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) -> Option<DocAction> {
     show_document_with_root_paste(document, ui, menu, None)
 }
@@ -3907,7 +4059,13 @@ fn show_document_with_root_paste(
     let word_count_open_before = document.word_count_dialog;
     let backstage_open_before = document.backstage.is_some();
     let display_popup_before = ribbon_display_popup_open(document, ui.ctx());
-    let owned_popup = adaptive_ribbon_popup_open(document, ui.ctx()) || tab_popup_open || qat_menu_owned_before || display_popup_before;
+    let profile_popup_before = local_profile_open(document, ui.ctx());
+    let profile_escape = profile_popup_before && ui.input(|i| i.key_pressed(egui::Key::Escape));
+    if profile_escape {
+        retire_local_profile(document, ui.ctx());
+    }
+    let owned_popup =
+        adaptive_ribbon_popup_open(document, ui.ctx()) || tab_popup_open || qat_menu_owned_before || display_popup_before || profile_popup_before;
     let pager_had_focus = ui.ctx().data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).is_some_and(|page| {
         page.nav
             .into_iter()
@@ -3946,6 +4104,7 @@ fn show_document_with_root_paste(
             retire_compact_tabs(document, ui.ctx());
             retire_qat_quick_menu(document, ui.ctx());
             retire_ribbon_display_menu(document, ui.ctx());
+            retire_local_profile(document, ui.ctx());
             wide_paragraph.retire(ui.ctx(), &status_input.events);
             wide_font.retire(ui.ctx(), &status_input.events);
             wide_clipboard.retire(ui.ctx(), &status_input.events);
@@ -3959,6 +4118,7 @@ fn show_document_with_root_paste(
         retire_compact_tabs(document, ui.ctx());
         retire_qat_quick_menu(document, ui.ctx());
         retire_ribbon_display_menu(document, ui.ctx());
+        retire_local_profile(document, ui.ctx());
         wide_paragraph.retire(ui.ctx(), &status_input.events);
         wide_font.retire(ui.ctx(), &status_input.events);
         wide_clipboard.retire(ui.ctx(), &status_input.events);
@@ -3971,6 +4131,7 @@ fn show_document_with_root_paste(
         retire_compact_tabs(document, ui.ctx());
         retire_qat_quick_menu(document, ui.ctx());
         retire_ribbon_display_menu(document, ui.ctx());
+        retire_local_profile(document, ui.ctx());
         wide_paragraph.retire(ui.ctx(), &status_input.events);
         wide_font.retire(ui.ctx(), &status_input.events);
         wide_clipboard.retire(ui.ctx(), &status_input.events);
@@ -3988,6 +4149,7 @@ fn show_document_with_root_paste(
         && !insert_popup_open
         && !qat_menu_owned_before
         && !display_popup_before
+        && !profile_popup_before
         && !status_input.keyboard_before
         && !wide_paragraph.keyboard_before
         && !wide_font.keyboard_before
@@ -4041,6 +4203,7 @@ fn show_document_with_root_paste(
         && !insert_popup_open
         && !qat_menu_owned_before
         && !display_popup_before
+        && !profile_popup_before
         && (!status_input.keyboard_before || status_focus_can_exit)
         && !wide_paragraph.keyboard_before
         && !wide_font.keyboard_before
@@ -4070,6 +4233,7 @@ fn show_document_with_root_paste(
         && !insert_popup_open
         && !qat_menu_owned_before
         && !display_popup_before
+        && !profile_popup_before
         && !status_input.keyboard_before
         && !wide_paragraph.popup_shortcuts_before
         && !wide_font.popup_shortcuts_before
@@ -4110,6 +4274,7 @@ fn show_document_with_root_paste(
     }
     let ribbon_display = document.prefs.lock().unwrap_or_else(|poison| poison.into_inner()).ribbon_display;
     let mut ribbon_display_change: Option<RibbonDisplay> = None;
+    let mut local_profile_choice = None;
     let mut top_autosave_toggle = false;
     let hidden_tabs = document.prefs.lock().unwrap_or_else(|poison| poison.into_inner()).hidden_tabs.clone();
     let visible_tabs = visible_ribbon_tabs(&hidden_tabs);
@@ -4312,25 +4477,13 @@ fn show_document_with_root_paste(
                 {
                     office::caption_buttons_for(&mut right_ui, caps, plan, office::CaptionSide::Right, Some(document.viewport_id), maximized);
                 }
-                let help = IconButton::new(icons::spec(UiIcon::Help)).label(i18n::t("Help")).size(ControlSize::Sm).show(&mut right_ui);
-                let help_clicked = help.clicked();
-                help.response.on_hover_text(i18n::t("Help"));
-                if help_clicked && !compact_chrome {
-                    tab_request = Some(RibbonTab::Help);
-                }
-                office::account_placeholder(&mut right_ui, tokens, "PHO", i18n::t("Local profile placeholder (no account or cloud)"));
-                let (window_menu, _) = egui::containers::menu::MenuButton::from_button(
-                    egui::Button::new(RichText::new(i18n::t("Window")).size(theme::font::LABEL).color(tokens.text_primary)).frame(false),
-                )
-                .ui(&mut right_ui, |ui| {
-                    for entry in menu.entries() {
-                        let label = if entry.dirty { format!("{} *", entry.title) } else { entry.title.clone() };
-                        if ui.selectable_label(entry.active, label).clicked() {
-                            window_focus = Some(entry.id);
-                        }
-                    }
-                });
-                window_menu.on_hover_text(i18n::t("Window menu"));
+                local_profile_choice = render_local_profile(
+                    document,
+                    &mut right_ui,
+                    menu,
+                    compact_chrome,
+                    !modal_overlay_open(document) && !search_owned_before && !qat_menu_owned_before && !display_popup_before,
+                );
                 let trigger = if show_search {
                     wide_trigger
                 } else if let Some((slot, covered_separator)) = compact_search_slot(rect, left_ui.min_rect().right(), right_ui.min_rect().left())
@@ -4388,9 +4541,10 @@ fn show_document_with_root_paste(
     let _ = header_panel;
     if native_focus {
         retire_qat_quick_menu(document, ui.ctx());
+        retire_local_profile(document, ui.ctx());
     }
     let search_owns_background = search_owned_before || document.command_search_open;
-    let mut foreground_owns_background = search_owns_background || qat_menu_owned || display_popup_before;
+    let mut foreground_owns_background = search_owns_background || qat_menu_owned || display_popup_before || profile_popup_before;
     if qat_menu_owned {
         document.ribbon_navigation_input = true;
         document.ribbon_pointer_input = true;
@@ -4404,6 +4558,8 @@ fn show_document_with_root_paste(
     // document command is executed through this membership menu.
     if !search_owns_background
         && !command_search_blocked
+        && !profile_popup_before
+        && !local_profile_open(document, ui.ctx())
         && let Some(choice) = qat_menu_choice
     {
         match choice {
@@ -4513,29 +4669,63 @@ fn show_document_with_root_paste(
                             ribbon_display_change = Some(mode);
                         }
                         let state = CommandState::for_document(document);
+                        let scope = pho_ui::runtime::env::ThemeScope::new().theme(theme::ribbon_button_theme(theme::active_theme(ui.ctx())));
                         let share_reason = i18n::t("Sharing uses cloud/account services, which are out of scope for this local-first v1.");
                         let share = ui.add_enabled_ui(false, |ui| {
-                            Button::new(i18n::t("Share")).icon(icons::spec(UiIcon::Share)).variant(Variant::PRIMARY).size(ControlSize::Sm).show(ui)
+                            pho_ui::layout_components::Stack::new()
+                                .theme(scope.clone())
+                                .show(ui, |ui, _| {
+                                    Button::new(i18n::t("Share"))
+                                        .icon(icons::spec(UiIcon::Share))
+                                        .variant(Variant::PRIMARY)
+                                        .size(ControlSize::Md)
+                                        .show(ui)
+                                })
+                                .inner
                         });
                         let _ = office::disabled_tip(share.response, share_reason);
                         let catch_reason = i18n::t("Catch up requires cloud/account services, which are out of scope for this local-first v1.");
                         let catch_up = ui.add_enabled_ui(false, |ui| {
-                            Button::new(i18n::t("Catch up")).icon(icons::spec(UiIcon::Refresh)).variant(Variant::GHOST).size(ControlSize::Sm).show(ui)
+                            pho_ui::layout_components::Stack::new()
+                                .theme(scope.clone())
+                                .show(ui, |ui, _| {
+                                    Button::new(i18n::t("Catch up"))
+                                        .icon(icons::spec(UiIcon::Refresh))
+                                        .variant(Variant::SECONDARY)
+                                        .size(ControlSize::Md)
+                                        .show(ui)
+                                })
+                                .inner
                         });
                         let _ = office::disabled_tip(catch_up.response, catch_reason);
-                        let editing =
-                            Button::new(i18n::t("Editing")).icon(icons::spec(UiIcon::Edit)).variant(Variant::GHOST).size(ControlSize::Sm).show(ui);
-                        let editing_clicked = editing.clicked();
-                        editing.response.on_hover_text(i18n::t("Switch between editing and Read Mode (local)"));
-                        if editing_clicked {
-                            toolbar = Some(ToolbarAction::ToggleReadMode);
+                        let editing = pho_ui::layout_components::Stack::new()
+                            .theme(scope.clone())
+                            .show(ui, |ui, _| {
+                                Button::new(i18n::t("Editing"))
+                                    .icon(icons::spec(UiIcon::Edit))
+                                    .variant(Variant::SECONDARY)
+                                    .size(ControlSize::Md)
+                                    .show(ui)
+                            })
+                            .inner;
+                        if let Some(editing) = editing {
+                            let editing_clicked = editing.clicked();
+                            editing.response.on_hover_text(i18n::t("Switch between editing and Read Mode (local)"));
+                            if editing_clicked {
+                                toolbar = Some(ToolbarAction::ToggleReadMode);
+                            }
                         }
                         let comments = ui.add_enabled_ui(false, |ui| {
-                            Button::new(i18n::t("Comments"))
-                                .icon(icons::spec(UiIcon::Comments))
-                                .variant(Variant::GHOST)
-                                .size(ControlSize::Sm)
-                                .show(ui)
+                            pho_ui::layout_components::Stack::new()
+                                .theme(scope)
+                                .show(ui, |ui, _| {
+                                    Button::new(i18n::t("Comments"))
+                                        .icon(icons::spec(UiIcon::Comments))
+                                        .variant(Variant::SECONDARY)
+                                        .size(ControlSize::Md)
+                                        .show(ui)
+                                })
+                                .inner
                         });
                         let _ = office::disabled_tip(comments.response, &command_tooltip(CommandId::ReviewComments, state));
                     });
@@ -4562,6 +4752,8 @@ fn show_document_with_root_paste(
             || modal_overlay_open(document)
             || document.command_search_open
             || qat_menu_owned
+            || profile_popup_before
+            || local_profile_open(document, ui.ctx())
             || backstage_request.is_some()
             || ribbon_display_change.is_some();
         if let Some(mode) = render_ribbon(
@@ -4580,7 +4772,8 @@ fn show_document_with_root_paste(
         retire_ribbon_page(document, ui.ctx());
     }
     let display_popup_owned = display_popup_before || ribbon_display_popup_open(document, ui.ctx());
-    if display_popup_owned {
+    let profile_popup_owned = profile_popup_before || local_profile_open(document, ui.ctx());
+    if display_popup_owned || profile_popup_owned {
         // Same foreground popup input fence as the other existing ribbon
         // menus. Keep the actual display preference action available, but
         // never send dismissal keys or pointer events into the document.
@@ -4592,13 +4785,32 @@ fn show_document_with_root_paste(
         foreground_owns_background = true;
     }
     if foreground_owns_background {
-        if search_owns_background || qat_menu_owned {
+        if search_owns_background || qat_menu_owned || profile_popup_owned {
             ribbon_display_change = None;
         }
         toolbar = None;
         tab_request = None;
         backstage_request = None;
         window_focus = None;
+    }
+    if !search_owns_background
+        && !qat_menu_owned
+        && !display_popup_owned
+        && !profile_escape
+        && !modal_overlay_open(document)
+        && let Some(choice) = local_profile_choice
+    {
+        match choice {
+            LocalProfileChoice::Options if !compact_chrome => {
+                document.options_page = OptionsPage::General;
+                document.open_options_dialog();
+            }
+            LocalProfileChoice::Help if !compact_chrome => tab_request = Some(RibbonTab::Help),
+            LocalProfileChoice::Window(target) => window_focus = Some(target),
+            _ => {}
+        }
+        retire_local_profile(document, ui.ctx());
+        ui.ctx().request_repaint();
     }
     if let Some(mode) = ribbon_display_change {
         let prefs = Arc::clone(&document.prefs);
@@ -17331,6 +17543,89 @@ mod tests {
         assert_eq!(output.pixels_per_point, scale, "actual DPI");
         output.textures_delta.clear();
         output
+    }
+
+    #[test]
+    fn local_profile_real_existing_routes_and_right_tab_controls() {
+        let dir = TestDir::new("local-profile-routes");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("synthetic-profile.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        for (lang, theme_name, width) in [("en", "white", 1920.), ("vi", "black", 1100.), ("en", "black", 640.)] {
+            assert!(i18n::set_language(lang));
+            let ctx = dux1a_context();
+            theme::apply_preference(&ctx, Some(theme_name), true);
+            let mut time = 0.0;
+            let mut frame = |doc: &mut DocumentWindow, events| dux1a_tree(dux1c_scaled_search_frame(&ctx, doc, &menu, width, 1.0, &mut time, events));
+            let locate = |tree: &egui::accesskit::TreeUpdate, label: &str, top: f32, bottom: f32| {
+                tree.nodes
+                    .iter()
+                    .find_map(|(id, node)| {
+                        let b = node.bounds()?;
+                        let y = b.y0 as f32;
+                        (node.role() == egui::accesskit::Role::Button && node.label() == Some(label) && y >= top && y < bottom).then_some((
+                            *id,
+                            b,
+                            node.is_disabled(),
+                        ))
+                    })
+                    .unwrap_or_else(|| panic!("missing {label} at {width}"))
+            };
+            let _ = frame(doc, vec![]);
+            let tree = frame(doc, vec![]);
+            let (avatar, r, disabled) = locate(&tree, i18n::t("Local profile"), 0., 40.);
+            assert!(!disabled);
+            assert!((r.x1 - r.x0 - 38.).abs() <= 1. && (r.y1 - r.y0 - 32.).abs() <= 1.);
+            {
+                let mut last = 0.;
+                for (label, expected) in [("Comments", true), ("Editing", false), ("Catch up", true), ("Share", true)] {
+                    let (_, r, disabled) = locate(&tree, i18n::t(label), 35., 83.);
+                    assert_eq!(disabled, expected);
+                    assert!((r.y1 - r.y0 - 24.).abs() <= 1., "{label}: {r:?}");
+                    assert!(r.x0 >= last && r.x1 <= f64::from(width));
+                    last = r.x1;
+                }
+            }
+            let _ = frame(doc, vec![dux1a_at(avatar, egui::accesskit::Action::Click)]);
+            let tree = frame(doc, vec![]);
+            assert!(local_profile_open(doc, &ctx));
+            let (options, _, disabled) = locate(&tree, i18n::t("Options"), 120., 500.);
+            assert!(!disabled);
+            if !disabled {
+                let _ = frame(doc, vec![dux1a_at(options, egui::accesskit::Action::Click)]);
+                let _ = frame(doc, vec![]);
+                assert!(doc.options_dialog);
+                assert_eq!(doc.options_page, OptionsPage::General);
+                doc.cancel_options_dialog();
+            } else {
+                retire_local_profile(doc, &ctx);
+            }
+            assert!(!local_profile_open(doc, &ctx));
+            let tree = frame(doc, vec![]);
+            let (avatar, _, _) = locate(&tree, i18n::t("Local profile"), 0., 40.);
+            let _ = frame(doc, vec![dux1a_at(avatar, egui::accesskit::Action::Click)]);
+            let tree = frame(doc, vec![]);
+            let (help, _, _) = locate(&tree, i18n::t("Help"), 135., 500.);
+            let previous = doc.active_tab;
+            let _ = frame(doc, vec![dux1a_key(egui::Key::Escape, egui::Modifiers::NONE), dux1a_at(help, egui::accesskit::Action::Click)]);
+            let tree = frame(doc, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
+            assert_eq!(doc.active_tab, previous);
+            assert!(!local_profile_open(doc, &ctx));
+            let (avatar, _, _) = locate(&tree, i18n::t("Local profile"), 0., 40.);
+            let _ = frame(doc, vec![dux1a_at(avatar, egui::accesskit::Action::Click)]);
+            let tree = frame(doc, vec![]);
+            let (help, _, _) = locate(&tree, i18n::t("Help"), 135., 500.);
+            let _ = frame(doc, vec![dux1a_at(help, egui::accesskit::Action::Click)]);
+            let _ = frame(doc, vec![]);
+            assert_eq!(doc.active_tab, RibbonTab::Help);
+            assert!(!local_profile_open(doc, &ctx));
+            assert!(!doc.is_dirty());
+            doc.active_tab = RibbonTab::Home;
+        }
+        assert_eq!(std::fs::read(&source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+        assert!(i18n::set_language("en"));
     }
 
     #[test]
