@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import zipfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 DEADLINE_SECONDS = 25.0
@@ -68,6 +69,7 @@ class Bridge:
             env=env,
         )
         self.stderr_buf = []
+        self.last_ordered_stamp = -1
         threading.Thread(target=lambda: self.stderr_buf.append(self.proc.stderr.read()), daemon=True).start()
 
     def send(self, message):
@@ -100,6 +102,17 @@ class Bridge:
             if kind != 1:
                 raise RuntimeError(f"unexpected frame kind {kind}")
             reply = json.loads(body)
+            ordered = {".uno:ExecuteSearch", ".uno:SelectAll", ".uno:Undo", ".uno:Redo"}
+            command = message.get("command")
+            if message.get("type") == "command" and command in ordered and reply.get("type") == "accepted":
+                matching = [json.loads(event["payload"]) for event in events if event.get("kind") == "LOK_CALLBACK_UNO_COMMAND_RESULT"]
+                matching = [receipt for receipt in matching if receipt.get("commandName") == command]
+                if len(matching) != 1:
+                    raise RuntimeError(f"{command} did not complete before its accepted acknowledgement: {matching}")
+                stamp = matching[0].get("startUnixTimeMics")
+                if type(stamp) is not int or stamp <= self.last_ordered_stamp:
+                    raise RuntimeError(f"{command} receipt was not unique and increasing")
+                self.last_ordered_stamp = stamp
             if reply.get("type") == "tile":
                 kind, pixels = self.read_frame()
                 if kind != 3:
@@ -163,6 +176,14 @@ def run_handshake_and_open(bridge_bin, lo_program, session, tmp):
                 raise RuntimeError(f"tile failed for {session_name}: {tile}")
             ext = session_name.rsplit(".", 1)[1]
             source_bytes = (session / session_name).read_bytes()
+            # Native no-history Undo/Redo legitimately report success:false.
+            # Their completion receipt orders state without treating the flag as proof.
+            for command in (".uno:Undo", ".uno:Redo"):
+                reply, _, _ = bridge.request({"type": "command", "command": command})
+                if reply.get("type") != "accepted":
+                    raise RuntimeError(f"fresh {ext} {command} was not accepted: {reply}")
+            if (session / session_name).read_bytes() != source_bytes:
+                raise RuntimeError(f"fresh {ext} no-history commands modified the source")
             reply, _, _ = bridge.request({"type": "ext_text_input", "event": "input", "text": "xin chào"})
             if reply.get("type") != "accepted":
                 raise RuntimeError(f"edit failed for {session_name}: {reply}")
@@ -224,16 +245,38 @@ def run_document_and_negative_tests(bridge, session):
         raise RuntimeError(f"open source.odt failed: {reply}")
 
     # Find/Replace via .uno:ExecuteSearch: exact Vietnamese + case-insensitive ASCII, missing, replace current/all.
+    # Keep the unmodified original and compare complete heading/paragraph text.
+    # Receipt orders the operation; it is NOT the independent effect assertion.
+    source_before = (session / "source.odt").read_bytes()
+    def search_structure(path):
+        with zipfile.ZipFile(path) as archive:
+            root = ET.fromstring(archive.read("content.xml"))
+        ns = {"office": "urn:oasis:names:tc:opendocument:xmlns:office:1.0",
+              "text": "urn:oasis:names:tc:opendocument:xmlns:text:1.0"}
+        body = root.find("office:body/office:text", ns)
+        if body is None:
+            raise RuntimeError("search fixture is not ODF text")
+        tags = {"{" + ns["text"] + "}" + tag for tag in ("h", "p", "list")}
+        return [(element.tag, "".join(element.itertext())) for element in body if element.tag in tags]
+    original_structure = search_structure(session / "source.odt")
+    prior_receipt = -1
     def find(q, backward=False, replace=None, command=None):
         args = {"SearchItem.SearchString": {"type": "string", "value": q}, "SearchItem.Backward": {"type": "boolean", "value": "true" if backward else "false"}}
         if replace is not None:
             args["SearchItem.ReplaceString"] = {"type": "string", "value": replace}
             args["SearchItem.Command"] = {"type": "long", "value": str(command)}
-        reply, _, _ = bridge.request(
+        nonlocal prior_receipt
+        reply, events, _ = bridge.request(
             {"type": "command", "command": ".uno:ExecuteSearch", "args": json.dumps(args, separators=(",", ":"), ensure_ascii=False)}
         )
-        if reply.get("type") != "accepted":
-            raise RuntimeError(f"find {q!r} failed: {reply}")
+        receipts = [json.loads(event["payload"]) for event in events if event.get("kind") == "LOK_CALLBACK_UNO_COMMAND_RESULT"]
+        matching = [receipt for receipt in receipts if receipt.get("commandName") == ".uno:ExecuteSearch"]
+        if reply.get("type") != "accepted" or len(matching) != 1:
+            raise RuntimeError(f"find {q!r} failed or was not completed before acknowledgement: {reply}, {matching}")
+        stamp = matching[0].get("startUnixTimeMics")
+        if type(stamp) is not int or stamp <= prior_receipt:
+            raise RuntimeError("search receipt timestamp was not unique and increasing")
+        prior_receipt = stamp
         reply, _, _ = bridge.request({"type": "state"})
         return reply.get("selection", "") if reply.get("type") == "state" else ""
 
@@ -257,6 +300,9 @@ def run_document_and_negative_tests(bridge, session):
         raise RuntimeError("replace current Hello -> Hi was not saved")
     if "Second section" not in found_xml:
         raise RuntimeError("replace all paragraph -> section was not saved")
+    expected_structure = [(tag, text.replace("Hello", "Hi").replace("paragraph", "section")) for tag, text in original_structure]
+    if search_structure(session / "find.odt") != expected_structure or (session / "source.odt").read_bytes() != source_before:
+        raise RuntimeError("Find/Replace modified unrelated original text/structure or source bytes")
 
     expect_error(bridge, {"type": "paint_tile", "width": 2048, "height": 128, "x_twips": 0, "y_twips": 0}, "tile_too_large")
     expect_error(bridge, {"type": "paint_tile", "width": 0, "height": 128, "x_twips": 0, "y_twips": 0}, "tile_too_large")

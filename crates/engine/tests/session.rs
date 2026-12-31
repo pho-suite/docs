@@ -515,3 +515,57 @@ fn restart_core_recovers_dirty_draft_and_discard_clears_it() {
     assert!(!clean.restart_core().unwrap_or_else(|error| panic!("restart clean: {error}")));
     assert!(!clean.is_dirty());
 }
+
+#[test]
+fn ordered_command_completion_uncertain_blocks_further_writes_and_preserves_recovery() {
+    for command in [".uno:ExecuteSearch", ".uno:SelectAll", ".uno:Undo", ".uno:Redo"] {
+        for code in ["ordered_completion_timeout", "ordered_completion_unavailable", "disconnect"] {
+            let dir = TestDir::new(&format!("{code}-{command}"));
+            let config = dir.config();
+            let bridge = dir.path().join("fake_bridge.py");
+            let script = fs::read_to_string(&bridge).unwrap_or_else(|e| panic!("fixture: {e}"));
+            let marker = "        command = message.get(\"command\")\n";
+            assert_eq!(script.matches(marker).count(), 1);
+            let fault = if code == "disconnect" {
+                "            raise SystemExit(9)\n".to_owned()
+            } else {
+                format!("            send({{\"type\":\"error\",\"code\":\"{code}\",\"message\":\"uncertain command\"}})\n            break\n")
+            };
+            fs::write(&bridge, script.replace(marker, &format!("{marker}        if command == \"{command}\":\n{fault}")))
+                .unwrap_or_else(|e| panic!("fault fixture: {e}"));
+            let source = dir.user_doc("source.odt", source_bytes());
+            let destination = dir.path().join("new.odt");
+            let pdf = dir.path().join("new.pdf");
+            let mut session = Session::open(config.clone(), "search-uncertain", &source).unwrap_or_else(|e| panic!("open: {e}"));
+            session.mark_dirty();
+            assert!(session.autosave().unwrap_or_else(|e| panic!("autosave: {e}")));
+            let draft = session.recovery().draft_path(session.recovery_key()).unwrap_or_else(|| panic!("draft path"));
+            let prior = fs::read(&draft).unwrap_or_else(|e| panic!("draft: {e}"));
+            let private = session.session_dir().join(session.source_name());
+            let original_private = fs::read(&private).unwrap_or_else(|e| panic!("private: {e}"));
+            let err = session.forward(BridgeRequest::Command {
+            command: command.to_owned(),
+            args: (command == ".uno:ExecuteSearch").then(|| r#"{"SearchItem.SearchString":{"type":"string","value":"Hello"},"SearchItem.Backward":{"type":"boolean","value":"false"},"SearchItem.ReplaceString":{"type":"string","value":"Hi"},"SearchItem.Command":{"type":"long","value":"2"}}"#.to_owned()),
+        }).expect_err("command completion must be uncertain");
+            assert!(matches!(err, EngineError::OrderedCommandCompletionUncertain));
+            assert!(session.ordered_command_completion_uncertain() && session.is_dirty());
+            assert!(matches!(session.save(), Err(EngineError::OrderedCommandCompletionUncertain)));
+            assert!(matches!(session.save_as(&destination), Err(EngineError::OrderedCommandCompletionUncertain)));
+            assert!(matches!(session.export_pdf(&pdf), Err(EngineError::OrderedCommandCompletionUncertain)));
+            assert!(matches!(session.autosave(), Err(EngineError::OrderedCommandCompletionUncertain)));
+            assert!(matches!(session.restart_core(), Err(EngineError::OrderedCommandCompletionUncertain)));
+            assert!(matches!(session.restore_draft(), Err(EngineError::OrderedCommandCompletionUncertain)));
+            assert!(matches!(session.discard_draft(), Err(EngineError::OrderedCommandCompletionUncertain)));
+            assert!(matches!(session.forward(BridgeRequest::State), Err(EngineError::OrderedCommandCompletionUncertain)));
+            assert!(!destination.exists() && !pdf.exists());
+            assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+            assert_eq!(fs::read(&private).unwrap_or_default(), original_private);
+            assert_eq!(fs::read(&draft).unwrap_or_default(), prior);
+            session.close().unwrap_or_else(|e| panic!("close: {e}"));
+            assert_eq!(fs::read(&draft).unwrap_or_default(), prior);
+            let reopened = Session::open(config, "search-reopened", &source).unwrap_or_else(|e| panic!("reopen: {e}"));
+            assert!(!reopened.ordered_command_completion_uncertain());
+            assert!(reopened.recovery_draft_exists());
+        }
+    }
+}

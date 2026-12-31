@@ -617,3 +617,5 @@
 	Restore {name} as copy	Khôi phục {name} dưới dạng bản sao
 	Save this new document before copying its local path.	Hãy lưu tài liệu mới trước khi sao chép đường dẫn cục bộ.
 	This local path cannot be copied as text.	Không thể sao chép đường dẫn cục bộ này dưới dạng văn bản.
+	Command completion uncertain	Chưa xác nhận hoàn thành lệnh
+	The last Find/Replace, Select All, Undo or Redo command may not have completed. The document core has been stopped. Unsaved edits may not be recoverable. Saving and automatic recovery are paused; previous recovery drafts were kept. Close and reopen the document after checking recovery.	Lệnh tìm kiếm/thay thế, chọn tất cả, hoàn tác hoặc làm lại gần nhất có thể chưa hoàn tất. Lõi tài liệu đã dừng. Các thay đổi chưa lưu có thể không khôi phục được. Lưu và khôi phục tự động đang tạm dừng; các bản nháp trước đó được giữ nguyên. Hãy kiểm tra bản nháp khôi phục, sau đó đóng và mở lại tài liệu.

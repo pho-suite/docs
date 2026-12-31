@@ -6099,7 +6099,7 @@ fn render_backstage_path(document: &mut DocumentWindow, page: BackstagePage, ui:
 }
 
 fn run_autosave_if_due(document: &mut DocumentWindow, ui: &mut Ui) {
-    if !document.autosave_enabled() || document.publication_durability_unconfirmed() {
+    if !document.autosave_enabled() || document.publication_durability_unconfirmed() || document.ordered_command_completion_uncertain() {
         return;
     }
     if let Some(now) = document.last_edit {
@@ -7048,9 +7048,9 @@ fn show_overlays(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction
                 }
             }
             CloseReply::Picked(UnsavedChoice::Discard) => {
-                if document.publication_durability_unconfirmed() {
+                if document.publication_durability_unconfirmed() || document.ordered_command_completion_uncertain() {
                     // Explicitly discard only live edits; previous recovery
-                    // histories must survive uncertain namespace publication.
+                    // histories must survive uncertain publication or command completion.
                     document.close_dialog = false;
                     return Some(DocAction::Close);
                 }
@@ -11001,6 +11001,55 @@ mod tests {
         let id = confirmation_actual_buttons(&tree, false)[index].0;
         let (_, action) = frame(vec![dux1a_at(id, egui::accesskit::Action::Click)]);
         action
+    }
+
+    #[test]
+    fn ordered_command_completion_uncertain_warns_and_requires_explicit_reopen() {
+        let dir = TestDir::new("search-uncertain");
+        let config = dir.config();
+        let bridge = dir.path().join("fake_bridge.py");
+        let script = fs::read_to_string(&bridge).unwrap_or_else(|e| panic!("fixture: {e}"));
+        let marker = "        if command == \".uno:ExecuteSearch\":\n";
+        let replacement = format!(
+            "{marker}            send({{\"type\":\"error\",\"code\":\"ordered_completion_timeout\",\"message\":\"uncertain command\"}})\n            break\n"
+        );
+        assert_eq!(script.matches(marker).count(), 1);
+        fs::write(bridge, script.replace(marker, &replacement)).unwrap_or_else(|e| panic!("fixture: {e}"));
+        let recovery = pho_docs_engine::RecoveryStore::new(&config.state_root, config.recovery_limits);
+        let source = dir.user_doc("report.odt", source_bytes());
+        let key = pho_docs_engine::RecoveryStore::key_for_path(&source);
+        let draft = recovery.write_draft(&key, b"PK\x03\x04prior recovery", true).unwrap_or_else(|e| panic!("draft: {e}"));
+        let prior = fs::read(&draft).unwrap_or_default();
+        let mut workspace = Workspace::new(None, Some(config));
+        let id = workspace.open_path(&source).unwrap_or_else(|e| panic!("open: {e}"));
+        let menu = workspace.window_menu();
+        let doc = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        doc.recovery_dialog = false;
+        doc.find_query = "Hello".to_owned();
+        let error = doc.find_next(false).expect_err("search completion uncertain");
+        assert!(matches!(error, EngineError::OrderedCommandCompletionUncertain));
+        let notice = doc.handle_error(error);
+        assert_eq!(notice.title, "Command completion uncertain");
+        assert!(notice.body.contains("Unsaved edits may not be recoverable"));
+        assert!(doc.core_crashed && doc.ordered_command_completion_uncertain() && doc.is_dirty());
+        assert!(!doc.can_create_snapshot());
+        let ctx = dux1a_context();
+        let mut now = 0.0;
+        let _ = dux1a_frame(&ctx, doc, &menu, 1200.0, &mut now, Vec::new());
+        let tree = dux1a_tree(dux1a_frame(&ctx, doc, &menu, 1200.0, &mut now, Vec::new()));
+        assert!(tree.nodes.iter().any(|(_, n)| n.label().or(n.value()).is_some_and(|text| text.contains("Command completion uncertain"))));
+        assert!(tree.nodes.iter().any(|(_, n)| n.label().or(n.value()).is_some_and(|text| text.contains("Unsaved edits may not be recoverable"))));
+        assert!(matches!(doc.save(), Err(EngineError::OrderedCommandCompletionUncertain)));
+        assert!(matches!(doc.discard_draft(), Err(EngineError::OrderedCommandCompletionUncertain)));
+        doc.dialog = None;
+        doc.close_dialog = true;
+        assert_eq!(click_unsaved_dialog(doc, &menu, "Save"), None);
+        assert!(doc.is_dirty());
+        doc.dialog = None;
+        doc.close_dialog = true;
+        assert_eq!(click_unsaved_dialog(doc, &menu, "Don't Save"), Some(DocAction::Close));
+        assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+        assert_eq!(fs::read(&draft).unwrap_or_default(), prior);
     }
 
     #[test]

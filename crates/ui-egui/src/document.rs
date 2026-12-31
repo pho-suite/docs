@@ -1672,6 +1672,10 @@ impl DocumentWindow {
         self.action_panel = None;
     }
 
+    pub(crate) fn ordered_command_completion_uncertain(&self) -> bool {
+        self.session.ordered_command_completion_uncertain()
+    }
+
     pub(crate) fn publication_durability_unconfirmed(&self) -> bool {
         self.publication_uncertain || self.session.publication_durability_unconfirmed()
     }
@@ -1906,6 +1910,15 @@ impl DocumentWindow {
                         )
                         .to_owned(),
                     }
+                }
+            }
+            EngineError::OrderedCommandCompletionUncertain => {
+                self.core_crashed = true;
+                self.last_edit = None;
+                self.recovery_draft_present |= self.session.recovery_draft_exists();
+                Notice {
+                    title: i18n::t("Command completion uncertain").to_owned(),
+                    body: i18n::t("The last Find/Replace, Select All, Undo or Redo command may not have completed. The document core has been stopped. Unsaved edits may not be recoverable. Saving and automatic recovery are paused; previous recovery drafts were kept. Close and reopen the document after checking recovery.").to_owned(),
                 }
             }
             EngineError::PublicationDurabilityUnconfirmed { path, .. } => self.publication_uncertainty_notice(path),
