@@ -32,6 +32,172 @@ use crate::state::{self, LocalDisplayIdentity, OptionsPage, RibbonDisplay, UiPre
 use crate::theme;
 use crate::versions;
 
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+struct LocalBrowse {
+    open: bool,
+    folder: String,
+    listing: Option<pho_docs_engine::BrowseDirectory>,
+    selected: Option<pho_docs_engine::BrowseSelection>,
+    failed: bool,
+    generation: u64,
+    pending: Option<LocalBrowsePending>,
+}
+
+#[cfg(target_os = "linux")]
+struct LocalBrowsePending {
+    generation: u64,
+    answer: std::sync::mpsc::Receiver<Result<pho_docs_engine::BrowseDirectory, EngineError>>,
+}
+
+#[cfg(target_os = "linux")]
+enum LocalBrowseAction {
+    Reveal,
+    Cancel,
+    Load,
+    Folder(PathBuf),
+    Select(pho_docs_engine::BrowseSelection),
+    Open(pho_docs_engine::BrowseSelection),
+}
+
+#[cfg(target_os = "linux")]
+impl LocalBrowse {
+    fn invalidate_listing(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.listing = None;
+        self.selected = None;
+        self.failed = false;
+    }
+
+    fn close(&mut self) {
+        if self.open {
+            self.invalidate_listing();
+            self.open = false;
+            self.folder.clear();
+        }
+        // Keep the one worker reservation until it actually answers.
+    }
+
+    fn poll(&mut self) {
+        let Some(pending) = self.pending.take() else { return };
+        match pending.answer.try_recv() {
+            Err(std::sync::mpsc::TryRecvError::Empty) => self.pending = Some(pending),
+            result if self.open && pending.generation == self.generation => match result {
+                Ok(Ok(listing)) => self.listing = Some(listing),
+                _ => self.failed = true,
+            },
+            _ => {} // Closed/replaced folder: no stale continuation.
+        }
+    }
+
+    fn load(&mut self, root: &Path, ctx: &egui::Context) {
+        if !self.open || self.pending.is_some() || self.folder.is_empty() {
+            return;
+        }
+        self.invalidate_listing();
+        let path = PathBuf::from(&self.folder);
+        let root = root.to_path_buf();
+        let repaint = ctx.clone();
+        let (send, answer) = std::sync::mpsc::sync_channel(1);
+        let worker = std::thread::Builder::new().name("local-folder-browser".into()).spawn(move || {
+            let _ = send.send(pho_docs_engine::browse_directory(&path, &root));
+            repaint.request_repaint();
+        });
+        if worker.is_ok() {
+            self.pending = Some(LocalBrowsePending { generation: self.generation, answer });
+        } else {
+            self.failed = true;
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn render_local_browse(browser: &mut LocalBrowse, ui: &mut Ui, tokens: theme::Tokens) -> Option<LocalBrowseAction> {
+    if !browser.open {
+        return dashboard_action_button(ui, tokens, i18n::t("Browse local folder"), Some(UiIcon::Open), 148.0)
+            .clicked()
+            .then_some(LocalBrowseAction::Reveal);
+    }
+    let mut action = None;
+    let width = ui.available_width().min(704.0);
+    egui::Frame::new().fill(tokens.raised).stroke(egui::Stroke::new(1., tokens.border)).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
+        ui.set_max_width((width - 20.).max(1.));
+        ui.label(RichText::new(i18n::t("Local folder browser (inside PHO Docs)")).strong().color(tokens.text_primary));
+        ui.label(
+            RichText::new(i18n::t("Enter an absolute folder path and choose Show files. Folders are not scanned automatically."))
+                .color(tokens.text_secondary),
+        );
+        let label = ui.label(i18n::t("Folder path"));
+        let field = ui
+            .add_sized(
+                [ui.available_width(), 32.],
+                egui::TextEdit::singleline(&mut browser.folder).id(ui.make_persistent_id("local-browse-folder")).char_limit(4096),
+            )
+            .labelled_by(label.id);
+        if field.changed() {
+            browser.invalidate_listing();
+        }
+        ui.horizontal_wrapped(|ui| {
+            let load = ui
+                .add_enabled_ui(!browser.folder.is_empty() && browser.pending.is_none(), |ui| {
+                    dashboard_action_button(ui, tokens, i18n::t("Show files"), Some(UiIcon::Open), 100.)
+                })
+                .inner;
+            if load.clicked() {
+                action = Some(LocalBrowseAction::Load);
+            }
+            if dashboard_action_button(ui, tokens, i18n::t("Cancel"), None, 86.).clicked() {
+                action = Some(LocalBrowseAction::Cancel);
+            }
+        });
+        if browser.pending.is_some() {
+            ui.label(RichText::new(i18n::t("A folder request is still finishing.")).color(tokens.text_secondary));
+        } else if browser.failed {
+            ui.label(RichText::new(i18n::t("Could not list this folder. Check the path and permissions.")).color(tokens.text_secondary));
+        } else if let Some(listing) = &browser.listing {
+            if listing.incomplete {
+                ui.label(
+                    RichText::new(i18n::t("Showing a limited list (up to 512 entries scanned and 128 rows shown).")).color(tokens.text_secondary),
+                );
+            }
+            if listing.entries.is_empty() {
+                ui.label(RichText::new(i18n::t("No supported documents or folders found.")).color(tokens.text_secondary));
+            } else {
+                ui.label(RichText::new(i18n::t("Choose a folder row to fill its path; choose Show files to list it.")).color(tokens.text_secondary));
+                egui::ScrollArea::vertical().id_salt("local-browse-rows").max_height(220.).auto_shrink([false, true]).show(ui, |ui| {
+                    for (index, entry) in listing.entries.iter().enumerate() {
+                        ui.push_id(index, |ui| match entry {
+                            pho_docs_engine::BrowseEntry::Folder { name, path } => {
+                                let label = format!("{name}/");
+                                if ui.selectable_label(false, label).clicked() && action.is_none() {
+                                    action = Some(LocalBrowseAction::Folder(path.clone()));
+                                }
+                            }
+                            pho_docs_engine::BrowseEntry::Document { name, selection } => {
+                                if ui.selectable_label(browser.selected.as_ref() == Some(selection), name).clicked() && action.is_none() {
+                                    action = Some(LocalBrowseAction::Select(selection.clone()));
+                                }
+                            }
+                        });
+                    }
+                });
+            }
+        }
+        let open = ui
+            .add_enabled_ui(browser.selected.is_some() && browser.pending.is_none(), |ui| {
+                dashboard_action_button(ui, tokens, i18n::t("Open selected document"), Some(UiIcon::Open), 148.)
+            })
+            .inner;
+        if open.clicked()
+            && action.is_none()
+            && let Some(selected) = &browser.selected
+        {
+            action = Some(LocalBrowseAction::Open(selected.clone()));
+        }
+    });
+    action
+}
+
 /// The root window is the Home/Backstage launcher; each document gets its own viewport.
 pub(crate) struct Workspace {
     windows: WindowList<DocumentWindow>,
@@ -41,6 +207,8 @@ pub(crate) struct Workspace {
     next_untitled: u64,
     config_override: Option<EngineConfig>,
     path_input: String,
+    #[cfg(target_os = "linux")]
+    local_browse: LocalBrowse,
     backstage_search: String,
     backstage_favorites: bool,
     capture_state: Option<String>,
@@ -83,6 +251,8 @@ impl Workspace {
             next_untitled: 1,
             config_override,
             path_input: String::new(),
+            #[cfg(target_os = "linux")]
+            local_browse: LocalBrowse::default(),
             backstage_search: String::new(),
             backstage_favorites: false,
             capture_state,
@@ -151,6 +321,10 @@ impl Workspace {
     pub(crate) fn show(&mut self, ui: &mut Ui) {
         self.startup();
         self.poll_handoffs();
+        #[cfg(target_os = "linux")]
+        if self.root_document.is_some() || self.backstage_page != BackstagePage::Open {
+            self.local_browse.close();
+        }
         #[cfg(target_os = "linux")]
         if self.handoff.is_some() {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
@@ -258,6 +432,8 @@ impl Workspace {
     /// Whether the root window may close. With open documents the close is held and focused so
     /// each document window asks about unsaved changes safely.
     pub(crate) fn root_close_decision(&mut self) -> CloseDecision {
+        #[cfg(target_os = "linux")]
+        self.local_browse.close();
         if self.windows.is_empty() {
             CloseDecision::Close
         } else {
@@ -291,18 +467,30 @@ impl Workspace {
         let absolute = absolute_path(path)?;
         let config = self.config_for_open()?;
         let session_id = self.next_session_id();
-        let mut document = DocumentWindow::open(config, session_id, &absolute, Arc::clone(&self.prefs), self.file_root.clone())?;
+        let document = DocumentWindow::open(config, session_id, &absolute, Arc::clone(&self.prefs), self.file_root.clone())?;
+        Ok(self.install_open_document(document, &absolute, root_hosted))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn open_browsed_from_root(&mut self, selection: &pho_docs_engine::BrowseSelection) -> Result<WindowId, EngineError> {
+        let config = self.config_for_open()?;
+        let session_id = self.next_session_id();
+        let document = DocumentWindow::open_browsed(config, session_id, selection, Arc::clone(&self.prefs), self.file_root.clone())?;
+        Ok(self.install_open_document(document, selection.path(), true))
+    }
+
+    fn install_open_document(&mut self, mut document: DocumentWindow, absolute: &Path, root_hosted: bool) -> WindowId {
         document.apply_default_preferences();
         if root_hosted {
             document.viewport_id = egui::ViewportId::ROOT;
         }
-        let recent_status = self.remember_recent(&absolute);
+        let recent_status = self.remember_recent(absolute);
         let id = self.windows.open(document);
         if root_hosted {
             self.root_document = Some(id);
         }
         self.root_status = recent_status.err();
-        Ok(id)
+        id
     }
 
     fn open_path_from_root(&mut self, path: &Path) -> Result<WindowId, EngineError> {
@@ -419,12 +607,21 @@ impl Workspace {
     }
 
     fn show_root(&mut self, ui: &mut Ui) {
+        #[cfg(target_os = "linux")]
+        {
+            if self.backstage_page != BackstagePage::Open || self.root_dialog.is_some() {
+                self.local_browse.close();
+            }
+            self.local_browse.poll();
+        }
         let tokens = theme::tokens(ui);
         let root_modal_at_entry = self.root_dialog.is_some();
         office::resize_zones(ui.ctx(), None, "root", office::has_integrated_frame(ui.ctx()));
         ui.painter().rect_filled(ui.max_rect(), 0.0, tokens.frame);
         let mut open_input = false;
         let mut open_sample = false;
+        #[cfg(target_os = "linux")]
+        let mut browse_action = None;
         let mut open_template: Option<&'static str> = None;
         let mut open_path: Option<PathBuf> = None;
         let mut toggle_pin: Option<PathBuf> = None;
@@ -631,7 +828,24 @@ impl Workspace {
                             ui.add_space(theme::spacing::XS);
                             ui.label(RichText::new(i18n::t("Open a document from its absolute path.")).color(tokens.text_secondary));
                             ui.add_space(theme::spacing::SM);
-                            (open_input,open_sample)=render_local_open_path(ui,tokens,&mut self.path_input,true);
+                            #[cfg(target_os = "linux")]
+                            {
+                                let closed_browse = file_root.is_some() && !self.local_browse.open;
+                                let (input,sample,browse)=render_local_open_path_actions(ui,tokens,&mut self.path_input,true,closed_browse,!root_modal_at_entry);
+                                open_input=input;
+                                open_sample=sample;
+                                if browse {
+                                    browse_action=Some(LocalBrowseAction::Reveal);
+                                }
+                                if file_root.is_some() && self.local_browse.open {
+                                    ui.add_space(theme::spacing::SM);
+                                    browse_action = ui.add_enabled_ui(!root_modal_at_entry, |ui| render_local_browse(&mut self.local_browse,ui,tokens)).inner;
+                                }
+                            }
+                            #[cfg(not(target_os = "linux"))]
+                            {
+                                (open_input,open_sample)=render_local_open_path(ui,tokens,&mut self.path_input,true);
+                            }
                             ui.add_space(theme::spacing::MD);
                             ui.separator();
                             ui.add_space(theme::spacing::SM);
@@ -738,6 +952,47 @@ impl Workspace {
             open_template = None;
             new_page = None;
             focus = None;
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let other_action = root_modal_at_entry
+                || new_page.is_some()
+                || open_input
+                || open_sample
+                || open_template.is_some()
+                || open_path.is_some()
+                || focus.is_some()
+                || toggle_pin.is_some()
+                || self.exit_requested;
+            if other_action {
+                self.local_browse.close();
+            } else if page == BackstagePage::Open
+                && let Some(action) = browse_action
+            {
+                match action {
+                    LocalBrowseAction::Reveal => self.local_browse.open = true,
+                    LocalBrowseAction::Cancel => self.local_browse.close(),
+                    LocalBrowseAction::Load => {
+                        if let Some(root) = &file_root {
+                            self.local_browse.load(root, ui.ctx());
+                        }
+                    }
+                    LocalBrowseAction::Folder(path) => {
+                        self.local_browse.invalidate_listing();
+                        self.local_browse.folder = path.to_string_lossy().into_owned();
+                    }
+                    LocalBrowseAction::Select(selection) => self.local_browse.selected = Some(selection),
+                    LocalBrowseAction::Open(selection) if self.local_browse.selected.as_ref() == Some(&selection) => {
+                        let opened = self.open_browsed_from_root(&selection);
+                        self.local_browse.close();
+                        if let Err(error) = opened {
+                            self.root_dialog = Some(open_error_notice(error));
+                        }
+                    }
+                    LocalBrowseAction::Open(_) => {}
+                }
+                ui.ctx().request_repaint();
+            }
         }
         if let Some(path) = toggle_pin {
             if let Err(error) = self.toggle_pinned(&path) {
@@ -1283,9 +1538,33 @@ fn render_backstage_chips(ui: &mut Ui, tokens: theme::Tokens, search: &mut Strin
 }
 
 fn render_local_open_path(ui: &mut Ui, tokens: theme::Tokens, path: &mut String, sample: bool) -> (bool, bool) {
+    let (open, open_sample, _) = render_local_open_path_actions(ui, tokens, path, sample, false, false);
+    (open, open_sample)
+}
+
+fn render_local_open_path_actions(
+    ui: &mut Ui,
+    tokens: theme::Tokens,
+    path: &mut String,
+    sample: bool,
+    browse: bool,
+    browse_enabled: bool,
+) -> (bool, bool, bool) {
     let mut open = false;
     let mut open_sample = false;
-    let width = ui.available_width().min(704.0);
+    let mut open_browse = false;
+    let available = ui.available_width();
+    let font = egui::FontId::proportional(theme::font::LABEL);
+    let measured = |label: &str| ui.painter().layout_no_wrap(label.to_owned(), font.clone(), tokens.text_primary).size().x;
+    let action_width = (measured(i18n::t("Open")) + 38.0).max(80.0) + (measured(i18n::t("Open sample")) + 14.0).max(95.0) + 24.0;
+    let browse_width = if browse { (measured(i18n::t("Browse local folder")) + 38.0).max(148.0) + 8.0 } else { 0.0 };
+    // The ordinary shared 704pt path field retains its full desktop width.
+    // The closed root-only Browse is an extra action on the same row, not a
+    // new row above Recents. At medium widths it shares the available width;
+    // at compact widths keep the existing second action row.
+    let width = available.min(704.0 + browse_width);
+    let wide = available >= 600.0 && (!browse || width - action_width - browse_width >= 220.0);
+
     let id = ui.make_persistent_id("local-open-path");
     let enter = ui.memory(|m| m.has_focus(id))
         && ui.input(|input| {
@@ -1299,31 +1578,36 @@ fn render_local_open_path(ui: &mut Ui, tokens: theme::Tokens, path: &mut String,
         ui.set_max_width(width);
         let label = ui.label(RichText::new(i18n::t("Document path")).strong().color(tokens.text_primary));
         let hint = i18n::t("Absolute path to an ODT, DOCX, RTF or TXT file");
-        let draw_actions = |ui: &mut Ui, open: &mut bool, open_sample: &mut bool| {
+        let draw_actions = |ui: &mut Ui, open: &mut bool, open_sample: &mut bool, open_browse: &mut bool| {
             *open |= dashboard_action_button(ui, tokens, i18n::t("Open"), Some(UiIcon::Open), 80.0).clicked();
             if sample {
                 *open_sample |= dashboard_action_button(ui, tokens, i18n::t("Open sample"), None, 95.0).clicked();
             }
+            if browse {
+                *open_browse |= ui
+                    .add_enabled_ui(browse_enabled, |ui| {
+                        dashboard_action_button(ui, tokens, i18n::t("Browse local folder"), Some(UiIcon::Open), 148.0)
+                    })
+                    .inner
+                    .clicked();
+            }
         };
-        if width >= 600.0 {
-            let font = egui::FontId::proportional(theme::font::LABEL);
-            let measured = |label: &str| ui.painter().layout_no_wrap(label.to_owned(), font.clone(), tokens.text_primary).size().x;
-            let action_width = (measured(i18n::t("Open")) + 38.0).max(80.0) + (measured(i18n::t("Open sample")) + 14.0).max(95.0) + 24.0;
+        if wide {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                dashboard_path_field(ui, tokens, path, id, label.id, width - action_width, hint);
-                draw_actions(ui, &mut open, &mut open_sample);
+                dashboard_path_field(ui, tokens, path, id, label.id, width - action_width - browse_width, hint);
+                draw_actions(ui, &mut open, &mut open_sample, &mut open_browse);
             });
         } else {
-            dashboard_path_field(ui, tokens, path, id, label.id, width, hint);
+            dashboard_path_field(ui, tokens, path, id, label.id, width.min(704.0), hint);
             ui.add_space(theme::spacing::XS);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                draw_actions(ui, &mut open, &mut open_sample);
+                draw_actions(ui, &mut open, &mut open_sample, &mut open_browse);
             });
         }
     });
-    ((open || enter) && !open_sample, open_sample)
+    ((open || enter) && !open_sample && !open_browse, open_sample, open_browse)
 }
 
 /// Review-only fixed-state hook (`PHO_DOCS_CAPTURE_STATE`) for live reference captures.
@@ -25493,6 +25777,186 @@ mod tests {
         assert!(!doc.replace_dialog && doc.find_open && doc.find_query == "Hello");
         assert_eq!(status_input_trace(&trace), rows, "actual Find tab opens existing Navigation without a raw event");
         assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+    }
+
+    fn local_browse_node(tree: &egui::accesskit::TreeUpdate, label: &str) -> (egui::accesskit::NodeId, egui::Rect) {
+        tree.nodes
+            .iter()
+            .find_map(|(id, node)| {
+                let b = node.bounds()?;
+                (node.label() == Some(label))
+                    .then_some((*id, egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))))
+            })
+            .unwrap_or_else(|| {
+                panic!("missing local browse node {label:?}: {:?}", tree.nodes.iter().filter_map(|(_, n)| n.label()).collect::<Vec<_>>())
+            })
+    }
+
+    fn local_browse_click(ctx: &egui::Context, ws: &mut Workspace, width: f32, time: &mut f64, label: &str) {
+        let tree = recent_root_tree(ctx, ws, width, time);
+        let id = local_browse_node(&tree, label).0;
+        let _ = recent_root_frame(ctx, ws, width, time, vec![dux1a_at(id, egui::accesskit::Action::Click)]);
+    }
+
+    fn local_browse_type_folder(ctx: &egui::Context, ws: &mut Workspace, width: f32, time: &mut f64, path: &Path) {
+        let tree = recent_root_tree(ctx, ws, width, time);
+        let field = tree
+            .nodes
+            .iter()
+            .find_map(|(id, node)| {
+                (node.role() == egui::accesskit::Role::TextInput
+                    && node
+                        .labelled_by()
+                        .iter()
+                        .any(|lid| tree.nodes.iter().any(|(nid, ln)| nid == lid && ln.label().or(ln.value()) == Some(i18n::t("Folder path")))))
+                .then_some(*id)
+            })
+            .unwrap_or_else(|| panic!("actual folder input"));
+        let _ = recent_root_frame(ctx, ws, width, time, vec![dux1a_at(field, egui::accesskit::Action::Focus)]);
+        let mods = egui::Modifiers { ctrl: true, command: true, ..Default::default() };
+        let _ = recent_root_frame(ctx, ws, width, time, vec![dux1a_key(egui::Key::A, mods)]);
+        let _ = recent_root_frame(
+            ctx,
+            ws,
+            width,
+            time,
+            vec![status_input_key(egui::Key::A, false, mods), egui::Event::Text(path.to_string_lossy().into_owned())],
+        );
+    }
+
+    fn local_browse_wait(ctx: &egui::Context, ws: &mut Workspace, width: f32, time: &mut f64) {
+        for _ in 0..200 {
+            let _ = recent_root_frame(ctx, ws, width, time, vec![]);
+            if ws.local_browse.pending.is_none() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        panic!("one local browser request did not finish");
+    }
+
+    #[test]
+    fn local_browse_actual_root_explicit_load_selection_and_document_open() {
+        let dir = TestDir::new("local-browse-root");
+        let config = dir.config();
+        let state_root = config.state_root.clone();
+        let folder = dir.path().join("chosen");
+        fs::create_dir(&folder).unwrap_or_else(|e| panic!("{e}"));
+        let source = folder.join("synthetic.odt");
+        fs::write(&source, source_bytes()).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(folder.join(".hidden.txt"), b"hidden").unwrap_or_else(|e| panic!("{e}"));
+        fs::write(folder.join("ignored.pdf"), b"ignored").unwrap_or_else(|e| panic!("{e}"));
+        let mut ws = Workspace::new(None, Some(config));
+        ws.backstage_page = BackstagePage::Open;
+        ws.path_input = "manual retained".into();
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        assert!(ws.recent.is_empty());
+        local_browse_click(&ctx, &mut ws, 1920., &mut time, "Browse local folder");
+        assert!(ws.local_browse.open && ws.local_browse.folder.is_empty() && ws.local_browse.pending.is_none());
+        local_browse_type_folder(&ctx, &mut ws, 1920., &mut time, &folder);
+        assert_eq!(ws.local_browse.folder, folder.to_string_lossy());
+        assert!(ws.local_browse.listing.is_none() && ws.local_browse.pending.is_none(), "typing never scans");
+        local_browse_click(&ctx, &mut ws, 1920., &mut time, "Show files");
+        local_browse_wait(&ctx, &mut ws, 1920., &mut time);
+        let tree = recent_root_tree(&ctx, &mut ws, 1920., &mut time);
+        assert!(tree.nodes.iter().any(|(_, n)| n.label() == Some("synthetic.odt")));
+        let row = local_browse_node(&tree, "synthetic.odt").1;
+        let open = local_browse_node(&tree, "Open selected document").1;
+        assert!(open.top() - row.bottom() <= 48., "short listing must not reserve the full 220pt height: {row:?}/{open:?}");
+        assert!(!tree.nodes.iter().any(|(_, n)| matches!(n.label(), Some(".hidden.txt" | "ignored.pdf"))));
+        local_browse_click(&ctx, &mut ws, 1920., &mut time, "synthetic.odt");
+        assert!(ws.local_browse.selected.is_some());
+        assert!(ws.root_document.is_none() && ws.recent.is_empty(), "selection alone never opens or updates recents");
+        assert!(state::load_recent(&state_root).is_empty());
+        local_browse_click(&ctx, &mut ws, 1920., &mut time, "Open selected document");
+        let id = ws.root_document.unwrap_or_else(|| panic!("actual opened document"));
+        assert_eq!(ws.windows.get(id).unwrap_or_else(|| panic!("window")).destination_path(), source.as_path());
+        assert_eq!(ws.recent, vec![source.clone()]);
+        assert_eq!(state::load_recent(&state_root), vec![source.clone()]);
+        assert_eq!(ws.path_input, "manual retained");
+        assert!(!ws.local_browse.open);
+        assert_eq!(fs::read(source).unwrap_or_default(), source_bytes());
+    }
+
+    #[test]
+    fn local_browse_actual_cancel_failure_folder_fill_and_changed_file() {
+        let dir = TestDir::new("local-browse-negatives");
+        let config = dir.config();
+        let state_root = config.state_root.clone();
+        let folder = dir.path().join("chosen");
+        let child = folder.join("child");
+        fs::create_dir_all(&child).unwrap_or_else(|e| panic!("{e}"));
+        let source = child.join("synthetic.odt");
+        fs::write(&source, source_bytes()).unwrap_or_else(|e| panic!("{e}"));
+        let mut ws = Workspace::new(None, Some(config));
+        ws.backstage_page = BackstagePage::Open;
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        local_browse_click(&ctx, &mut ws, 900., &mut time, "Browse local folder");
+        local_browse_type_folder(&ctx, &mut ws, 900., &mut time, &dir.path().join("missing"));
+        local_browse_click(&ctx, &mut ws, 900., &mut time, "Show files");
+        local_browse_wait(&ctx, &mut ws, 900., &mut time);
+        assert!(ws.local_browse.failed && ws.local_browse.listing.is_none());
+        assert!(ws.recent.is_empty() && ws.root_document.is_none());
+        local_browse_click(&ctx, &mut ws, 900., &mut time, "Cancel");
+        assert!(!ws.local_browse.open && ws.local_browse.folder.is_empty());
+        local_browse_click(&ctx, &mut ws, 900., &mut time, "Browse local folder");
+        local_browse_type_folder(&ctx, &mut ws, 900., &mut time, &folder);
+        local_browse_click(&ctx, &mut ws, 900., &mut time, "Show files");
+        local_browse_wait(&ctx, &mut ws, 900., &mut time);
+        local_browse_click(&ctx, &mut ws, 900., &mut time, "child/");
+        assert_eq!(ws.local_browse.folder, child.to_string_lossy());
+        assert!(ws.local_browse.listing.is_none() && ws.local_browse.pending.is_none(), "folder row only fills path");
+        local_browse_click(&ctx, &mut ws, 900., &mut time, "Show files");
+        local_browse_wait(&ctx, &mut ws, 900., &mut time);
+        local_browse_click(&ctx, &mut ws, 900., &mut time, "synthetic.odt");
+        assert!(ws.local_browse.selected.is_some());
+        let tree = recent_root_tree(&ctx, &mut ws, 900., &mut time);
+        let open = local_browse_node(&tree, "Open selected document").1;
+        assert!(open.bottom() <= 600., "short compact listing keeps explicit Open visible: {open:?}");
+        fs::rename(&source, child.join("old.odt")).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(&source, source_bytes()).unwrap_or_else(|e| panic!("{e}"));
+        local_browse_click(&ctx, &mut ws, 900., &mut time, "Open selected document");
+        assert!(ws.root_dialog.is_some());
+        assert!(ws.root_document.is_none() && ws.windows.is_empty() && ws.recent.is_empty());
+        assert!(state::load_recent(&state_root).is_empty());
+        assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+    }
+
+    #[test]
+    fn local_browse_late_result_cannot_reopen_after_cancel_or_navigation() {
+        let dir = TestDir::new("local-browse-late");
+        let config = dir.config();
+        let root = config.state_root.clone();
+        let folder = dir.path().join("chosen");
+        fs::create_dir(&folder).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(folder.join("synthetic.odt"), source_bytes()).unwrap_or_else(|e| panic!("{e}"));
+        let mut ws = Workspace::new(None, Some(config));
+        ws.backstage_page = BackstagePage::Open;
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        local_browse_click(&ctx, &mut ws, 1920., &mut time, "Browse local folder");
+        let listing = pho_docs_engine::browse_directory(&folder, &root).unwrap_or_else(|e| panic!("{e}"));
+        let (send, answer) = std::sync::mpsc::sync_channel(1);
+        ws.local_browse.pending = Some(LocalBrowsePending { generation: ws.local_browse.generation, answer });
+        local_browse_click(&ctx, &mut ws, 1920., &mut time, "Cancel");
+        assert!(!ws.local_browse.open && ws.local_browse.pending.is_some(), "single reservation retained while worker in flight");
+        local_browse_click(&ctx, &mut ws, 1920., &mut time, "Browse local folder");
+        send.send(Ok(listing.clone())).unwrap_or_else(|e| panic!("{e}"));
+        local_browse_wait(&ctx, &mut ws, 1920., &mut time);
+        assert!(ws.local_browse.listing.is_none() && ws.local_browse.selected.is_none());
+        let (send, answer) = std::sync::mpsc::sync_channel(1);
+        ws.local_browse.pending = Some(LocalBrowsePending { generation: ws.local_browse.generation, answer });
+        local_browse_click(&ctx, &mut ws, 1920., &mut time, "Home");
+        assert_eq!(ws.backstage_page, BackstagePage::Home);
+        send.send(Ok(listing)).unwrap_or_else(|e| panic!("{e}"));
+        local_browse_wait(&ctx, &mut ws, 1920., &mut time);
+        assert!(!ws.local_browse.open && ws.local_browse.listing.is_none());
+        assert!(ws.root_document.is_none() && ws.recent.is_empty() && state::load_recent(&root).is_empty());
     }
 
     fn recent_root_frame(ctx: &egui::Context, ws: &mut Workspace, width: f32, time: &mut f64, events: Vec<egui::Event>) -> egui::FullOutput {

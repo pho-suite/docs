@@ -900,6 +900,18 @@ impl DocumentWindow {
         Self::from_session(session, session_id, prefs, file_root)
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn open_browsed(
+        config: EngineConfig,
+        session_id: String,
+        selection: &pho_docs_engine::BrowseSelection,
+        prefs: Arc<Mutex<UiPreferences>>,
+        file_root: Option<PathBuf>,
+    ) -> Result<Self, EngineError> {
+        let session = Session::open_browsed(config, session_id.clone(), selection)?;
+        Self::from_session(session, session_id, prefs, file_root)
+    }
+
     /// Opens an engine-created New blank seed as an untitled document.
     pub(crate) fn open_seed(
         config: EngineConfig,

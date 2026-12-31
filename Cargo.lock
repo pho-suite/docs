@@ -3719,6 +3719,7 @@ version = "0.1.0"
 dependencies = [
  "pho-docs-core",
  "pho-docs-protocol",
+ "rustix 1.1.6",
 ]
 
 [[package]]

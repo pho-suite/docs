@@ -275,9 +275,35 @@ impl Session {
         Self::open_resolved(config, session_id, destination)
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn open_browsed(mut config: EngineConfig, session_id: impl Into<String>, selection: &crate::BrowseSelection) -> Result<Self, EngineError> {
+        let session_id = session_id.into();
+        validate_session_id(&session_id)?;
+        normalize_config(&mut config)?;
+        let destination = validate_user_path(selection.path(), &config.state_root)?;
+        let extension = allowed_open_extension(&destination)?;
+        let source = selection.open_checked(&config.state_root)?;
+        let state_root = config.state_root.clone();
+        Self::open_resolved_file(config, session_id, destination, extension, source, Some(selection.identity()), || {
+            selection.verify_current(&state_root)
+        })
+    }
+
     fn open_resolved(config: EngineConfig, session_id: String, destination: PathBuf) -> Result<Self, EngineError> {
         let extension = allowed_open_extension(&destination)?;
-        let mut source = open_nofollow(&destination).map_err(|error| EngineError::UnsafePath(format!("{}: {error}", destination.display())))?;
+        let source = open_nofollow(&destination).map_err(|error| EngineError::UnsafePath(format!("{}: {error}", destination.display())))?;
+        Self::open_resolved_file(config, session_id, destination, extension, source, None, || Ok(()))
+    }
+
+    fn open_resolved_file(
+        config: EngineConfig,
+        session_id: String,
+        destination: PathBuf,
+        extension: String,
+        mut source: fs::File,
+        expected: Option<&crate::FileIdentity>,
+        revalidate: impl FnOnce() -> Result<(), EngineError>,
+    ) -> Result<Self, EngineError> {
         let metadata = source.metadata()?;
         if !metadata.is_file() {
             return Err(EngineError::UnsafePath("not a regular file".into()));
@@ -286,10 +312,28 @@ impl Session {
             return Err(EngineError::TooLarge(metadata.len()));
         }
         let baseline_identity = crate::fs_safe::file_identity(&metadata);
+        if expected.is_some_and(|identity| *identity != baseline_identity) {
+            return Err(EngineError::SourceChanged);
+        }
         let session_dir = config.state_root.join("pho-docs").join("session").join(&session_id);
         ensure_private_dir(&config.state_root.join("pho-docs"))?;
         ensure_private_dir(&config.state_root.join("pho-docs").join("session"))?;
-        ensure_private_dir(&session_dir)?;
+        // Browse is a checked selection, never reuse an old private session.
+        // Its post-copy stale check must not remove an unrelated profile or
+        // a pre-existing directory with the same session identifier.
+        let new_browse_dir = if expected.is_some() {
+            let mut builder = fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            builder.create(&session_dir)?;
+            Some(crate::fs_safe::file_identity(&fs::symlink_metadata(&session_dir)?))
+        } else {
+            ensure_private_dir(&session_dir)?;
+            None
+        };
         let mut cleanup_guard = OpenCleanup { state_root: config.state_root.clone(), session_id: session_id.clone(), armed: true };
         let source_name = format!("source.{extension}");
         let source_path = session_dir.join(&source_name);
@@ -306,10 +350,26 @@ impl Session {
             let _ = fs::remove_file(&source_path);
             return Err(EngineError::Io(error));
         }
+        let copied_identity = if new_browse_dir.is_some() { Some(crate::fs_safe::file_identity(&copy.metadata()?)) } else { None };
         drop(copy);
-        if copied != metadata.len() {
-            let _ = fs::remove_file(&source_path);
-            return Err(EngineError::SourceChanged);
+        let checked = if copied != metadata.len()
+            || expected.is_some_and(|identity| source.metadata().map_or(true, |meta| crate::fs_safe::file_identity(&meta) != *identity))
+        {
+            Err(EngineError::SourceChanged)
+        } else {
+            revalidate()
+        };
+        if let Err(error) = checked {
+            if let (Some(dir_id), Some(copy_id)) = (&new_browse_dir, &copied_identity) {
+                // No bridge/profile was started. Disarm recursive cleanup;
+                // remove only the exact copied source and the exact empty
+                // newly-created session directory, preserving unrelated data.
+                cleanup_guard.armed = false;
+                cleanup_stale_browse_copy(&session_dir, &source_path, dir_id, copy_id)?;
+            } else {
+                let _ = fs::remove_file(&source_path);
+            }
+            return Err(error);
         }
         let baseline = Baseline { identity: baseline_identity, hash };
         let mut core_config = CoreConfig::new(&config.bridge, &config.lo_program, &config.state_root, &session_id);
@@ -924,6 +984,56 @@ fn validate_seed_path(path: &Path, state_root: &Path) -> Result<PathBuf, EngineE
     Ok(clean)
 }
 
+#[cfg(target_os = "linux")]
+fn cleanup_stale_browse_copy(
+    session_dir: &Path,
+    source_path: &Path,
+    directory: &crate::FileIdentity,
+    copy: &crate::FileIdentity,
+) -> Result<(), EngineError> {
+    use rustix::fs::{AtFlags, Mode, OFlags, open, openat, unlinkat};
+    let io = |error: rustix::io::Errno| EngineError::Io(error.into());
+    if source_path.parent() != Some(session_dir) {
+        return Err(EngineError::UnsafePath("browse copy is not in its exact new session".into()));
+    }
+    let parent_path = session_dir.parent().ok_or_else(|| EngineError::UnsafePath("new browse session parent unavailable".into()))?;
+    let session_name = session_dir.file_name().ok_or_else(|| EngineError::UnsafePath("new browse session name unavailable".into()))?;
+    let source_name = source_path.file_name().ok_or_else(|| EngineError::UnsafePath("new browse source name unavailable".into()))?;
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let parent = fs::File::from(open(parent_path, flags, Mode::empty()).map_err(io)?);
+    let exact_dir = || -> Result<fs::File, EngineError> {
+        let handle = fs::File::from(openat(&parent, session_name, flags, Mode::empty()).map_err(io)?);
+        let metadata = handle.metadata()?;
+        let identity = crate::fs_safe::file_identity(&metadata);
+        if !metadata.is_dir() || identity.dev != directory.dev || identity.ino != directory.ino {
+            return Err(EngineError::UnsafePath("new browse session directory changed during cleanup".into()));
+        }
+        Ok(handle)
+    };
+    let handle = exact_dir()?;
+    match openat(&handle, source_name, OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty()) {
+        Ok(file) => {
+            let metadata = fs::File::from(file).metadata()?;
+            if !metadata.is_file() || crate::fs_safe::file_identity(&metadata) != *copy {
+                return Err(EngineError::UnsafePath("new browse copy changed during cleanup".into()));
+            }
+            unlinkat(&handle, source_name, AtFlags::empty()).map_err(io)?;
+        }
+        Err(rustix::io::Errno::NOENT) => {}
+        Err(error) => return Err(io(error)),
+    }
+    exact_dir()?;
+    // Never recursive: a nonempty directory or a replaced directory is not
+    // ours to remove, and no profile was started by this open attempt.
+    unlinkat(&parent, session_name, AtFlags::REMOVEDIR).map_err(io)?;
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn cleanup_stale_browse_copy(_: &Path, _: &Path, _: &crate::FileIdentity, _: &crate::FileIdentity) -> Result<(), EngineError> {
+    Err(EngineError::UnsafePath("browse cleanup is Linux-only".into()))
+}
+
 fn cleanup_session(state_root: &Path, session_id: &str) {
     let base = state_root.join("pho-docs");
     let _ = fs::remove_dir_all(base.join("session").join(session_id));
@@ -958,4 +1068,70 @@ fn ensure_private_dir(path: &Path) -> io::Result<()> {
         fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
     }
     Ok(())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod browse_cleanup_tests {
+    use super::*;
+    #[test]
+    fn browse_post_copy_revalidation_failure_removes_only_own_copy_and_empty_session() {
+        let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let root = std::env::temp_dir().join(format!("pho-browse-copy-cleanup-{}-{unique}", std::process::id()));
+        fs::create_dir(&root).unwrap_or_else(|e| panic!("{e}"));
+        struct Temp(PathBuf);
+        impl Drop for Temp {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _temp = Temp(root.clone());
+        let state = root.join("state");
+        let source_path = root.join("synthetic.txt");
+        fs::write(&source_path, b"synthetic source").unwrap_or_else(|e| panic!("{e}"));
+        let config = EngineConfig::new(&state, root.join("never-started"), root.join("never-loaded"));
+        let session_id = "browse-stale-copy".to_owned();
+        let session = state.join("pho-docs/session").join(&session_id);
+        let profile = state.join("pho-docs/lo-profile").join(&session_id);
+        fs::create_dir_all(&profile).unwrap_or_else(|e| panic!("{e}"));
+        let sentinel = profile.join("unrelated.txt");
+        fs::write(&sentinel, b"preserve").unwrap_or_else(|e| panic!("{e}"));
+        let source = open_nofollow(&source_path).unwrap_or_else(|e| panic!("{e}"));
+        let identity = crate::fs_safe::file_identity(&source.metadata().unwrap_or_else(|e| panic!("{e}")));
+        let copied = session.join("source.txt");
+        let result =
+            Session::open_resolved_file(config.clone(), session_id.clone(), source_path.clone(), "txt".into(), source, Some(&identity), || {
+                // Deterministic failure exactly after the new copy exists and is synced.
+                assert_eq!(fs::read(&copied).unwrap_or_default(), b"synthetic source");
+                Err(EngineError::SourceChanged)
+            });
+        assert!(matches!(result, Err(EngineError::SourceChanged)));
+        assert!(!copied.exists() && !session.exists(), "no stale private copied source/session");
+        assert_eq!(fs::read(&sentinel).unwrap_or_default(), b"preserve");
+        assert_eq!(fs::read(&source_path).unwrap_or_default(), b"synthetic source");
+        // If unrelated data appears in the new directory, remove only
+        // the exact copy; never recursively remove the now-nonempty folder.
+        let nonempty_id = "browse-stale-nonempty".to_owned();
+        let nonempty = state.join("pho-docs/session").join(&nonempty_id);
+        let foreign = nonempty.join("unrelated.txt");
+        let source = open_nofollow(&source_path).unwrap_or_else(|e| panic!("{e}"));
+        let result = Session::open_resolved_file(config.clone(), nonempty_id, source_path.clone(), "txt".into(), source, Some(&identity), || {
+            fs::write(&foreign, b"keep").unwrap_or_else(|e| panic!("{e}"));
+            Err(EngineError::SourceChanged)
+        });
+        assert!(result.is_err());
+        assert_eq!(fs::read(&foreign).unwrap_or_default(), b"keep");
+        assert!(!nonempty.join("source.txt").exists());
+        // An existing session with the same ID must fail before creating a
+        // copy or arming recursive cleanup, and preserve its own sentinel.
+        fs::create_dir_all(&session).unwrap_or_else(|e| panic!("{e}"));
+        let existing = session.join("existing.txt");
+        fs::write(&existing, b"keep").unwrap_or_else(|e| panic!("{e}"));
+        let source = open_nofollow(&source_path).unwrap_or_else(|e| panic!("{e}"));
+        let result =
+            Session::open_resolved_file(config, session_id, source_path, "txt".into(), source, Some(&identity), || panic!("must fail before copy"));
+        assert!(result.is_err());
+        assert_eq!(fs::read(&existing).unwrap_or_default(), b"keep");
+        assert_eq!(fs::read(&sentinel).unwrap_or_default(), b"preserve");
+        assert!(!copied.exists());
+    }
 }

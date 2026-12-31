@@ -665,3 +665,14 @@
 	Cancel profile changes	Hủy thay đổi hồ sơ
 	Local profile was changed in another window. Cancel and reopen to avoid overwriting.	Hồ sơ cục bộ đã thay đổi ở cửa sổ khác. Hủy và mở lại để tránh ghi đè.
 	Local profile saved on this device.	Đã lưu hồ sơ cục bộ trên thiết bị này.
+	Browse local folder	Duyệt thư mục cục bộ
+	Local folder browser (inside PHO Docs)	Trình duyệt thư mục cục bộ (trong PHO Docs)
+	Enter an absolute folder path and choose Show files. Folders are not scanned automatically.	Nhập đường dẫn thư mục tuyệt đối và chọn Hiện tệp. Thư mục không được quét tự động.
+	Folder path	Đường dẫn thư mục
+	Show files	Hiện tệp
+	A folder request is still finishing.	Yêu cầu thư mục vẫn đang hoàn tất.
+	Could not list this folder. Check the path and permissions.	Không thể liệt kê thư mục này. Hãy kiểm tra đường dẫn và quyền truy cập.
+	Showing a limited list (up to 512 entries scanned and 128 rows shown).	Đang hiển thị danh sách giới hạn (quét tối đa 512 mục và hiển thị 128 hàng).
+	No supported documents or folders found.	Không tìm thấy tài liệu hoặc thư mục được hỗ trợ.
+	Choose a folder row to fill its path; choose Show files to list it.	Chọn một hàng thư mục để điền đường dẫn; chọn Hiện tệp để liệt kê.
+	Open selected document	Mở tài liệu đã chọn
