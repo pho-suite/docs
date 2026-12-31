@@ -1,0 +1,13 @@
+# Command Search populated result panel reference audit
+
+Baseline #115, exact code checkpoint d426d229. Private owner Word capture 184730 is command search (query Bold, Best Action and Find in Document), not a tooltip. No owner screenshot reproduced publicly.
+
+## Measured layout
+- Baseline actual logical area was already correct 368pt wide: [[784,8]-[1152,258]], title anchor [[784,7.5]-[1152,38.5]], Bold row y77–123. Earlier physical Xvfb 398px screenshot was a display-scale mismatch, not a width bug. No query/close/anchor refactor remains.
+- Exact candidate actual area [[784,8]-[1152,207]] (368×199, 51pt shorter), actual Bold y75–121, unchanged title anchor. Native isolated Xvfb deliberately 96×96 DPI, 1920×1032 synthetic document, before outer bottom border y257→after y206, x784..1151; Word reference outer bottom y206, border color #616161 matches actual candidate. Header/section spacing, 1pt divider and real 46pt action hits; retain Ctrl+F hint only when query empty. Outline existing Fluent glyph for exact supported Best Action, aligned labels and quoted Find query.
+- Deliberate truthful differences: keep existing keyboard shortcut in action row and actual Open text Find, no fabricated result counts. Word default selected row fill #F5F5F5 vs PHO #E8E8E8, different font rendering and authored Fluent Find icon (magnifier); no pixel-perfect claim. No fake result action or new core behavior.
+
+## Genuine native and unchanged gates
+- Native 96dpi White EN and Black VI at 1920/1100/640. Actual Alt+Q opened, native clipboard input “Đậm” remained query-owned and resolved supported localized Bold, no source mutation. Actual query Hello → Down → separately Return opens real Navigation pane with found status; combined same-pass keys focus the row without triggering it, not claimed as fixed. Actual Word Count query Enter opens actual dialog; not-reported data remains truthful. Original synthetic source bytes unchanged in these interactions.
+- Both existing strengthened actual Search tests pass (including 32 width/theme/language/DPI profiles, actual area and focus bounds, keyboard/AT/dismissal/registry/Find and no raw input). Exact code patch reconstructed byte-for-byte from cloud checkpoint SHA256 dfe69ce8f67ee265f245e2e1376ec4e10411429394322880da10c775d16959ea before this audit.
+- Exact local security 326 Rust tests including 281 UI, C++ sandbox/Landlock and bridge smoke, MSRV/advisories/licences/sources, fidelity corpus 12/12. Cloud earlier tested 280/281 UI with baseline-identical socket bind restriction and unsupported Landlock; actual compatible PopOS now passed both unchanged gates. No core/dependency edits, no gate weakening, no merge.

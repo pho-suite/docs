@@ -4909,6 +4909,7 @@ fn command_search_row(
     id: CommandId,
     tokens: theme::Tokens,
     default_candidate: bool,
+    best_action: bool,
 ) -> (egui::Response, Option<ToolbarAction>) {
     let spec = command_spec(id);
     let availability = if document.focus_mode && matches!(id, CommandId::Find | CommandId::Replace) {
@@ -4943,12 +4944,17 @@ fn command_search_row(
             let color = if enabled { tokens.text_primary } else { tokens.text_secondary };
             let env = pho_ui::runtime::env::Env::of(ui);
             let icon = icons::spec(icons::for_command_active(id, command_active(document, id))).color(pho_ui::style::StyleColor(color));
-            let glyph = egui::Rect::from_center_size(egui::pos2(rect.left() + 24.0, rect.center().y), egui::Vec2::splat(24.0));
+            let center = egui::pos2(rect.left() + 30.0, rect.center().y);
+            let glyph = egui::Rect::from_center_size(center, egui::Vec2::splat(24.0));
+            if best_action {
+                let well = egui::Rect::from_center_size(center, egui::Vec2::splat(28.0));
+                ui.painter().rect_stroke(well, 0.0, egui::Stroke::new(1.0, tokens.text_secondary), egui::StrokeKind::Inside);
+            }
             pho_ui::primitives::paint_icon(&ui.painter_at(glyph), &env.tokens, env.direction, glyph, &icon);
             let font = egui::FontId::proportional(theme::font::LABEL);
             let detail = if enabled { shortcut.as_str() } else { i18n::t("Unavailable") };
             let shortcut_width = ui.painter().layout_no_wrap(detail.to_owned(), font.clone(), tokens.text_secondary).size().x;
-            let left = rect.left() + 46.0;
+            let left = rect.left() + 54.0;
             let right = rect.right() - 12.0;
             let label_rect =
                 egui::Rect::from_min_max(egui::pos2(left, rect.top()), egui::pos2((right - shortcut_width - 12.0).max(left), rect.bottom()));
@@ -4993,16 +4999,16 @@ fn command_search_text_find_row(ui: &mut Ui, document: &DocumentWindow, tokens: 
                 ui.painter().rect_stroke(rect.shrink(1.0), 2.0, egui::Stroke::new(1.0, tokens.focus_ring), egui::StrokeKind::Inside);
             }
             let color = if enabled { tokens.text_primary } else { tokens.text_secondary };
-            let glyph = egui::Rect::from_center_size(egui::pos2(rect.left() + 24.0, rect.center().y), egui::Vec2::splat(24.0));
+            let glyph = egui::Rect::from_center_size(egui::pos2(rect.left() + 30.0, rect.center().y), egui::Vec2::splat(24.0));
             let env = pho_ui::runtime::env::Env::of(ui);
             let spec = icons::spec(UiIcon::Find).color(pho_ui::style::StyleColor(color));
             pho_ui::primitives::paint_icon(&ui.painter_at(glyph), &env.tokens, env.direction, glyph, &spec);
-            let left = rect.left() + 46.0;
+            let left = rect.left() + 62.0;
             let clip = egui::Rect::from_min_max(egui::pos2(left, rect.top()), egui::pos2(rect.right() - 10.0, rect.bottom()));
             ui.painter_at(clip).text(
                 egui::pos2(left, rect.top() + 13.0),
                 egui::Align2::LEFT_CENTER,
-                query,
+                format!("\"{query}\""),
                 egui::FontId::proportional(theme::font::LABEL),
                 color,
             );
@@ -5018,6 +5024,16 @@ fn command_search_text_find_row(ui: &mut Ui, document: &DocumentWindow, tokens: 
         .inner;
     let reason = if enabled { query.as_str() } else { i18n::t("Find and Replace are unavailable in this view.") };
     office::tip(response, enabled, reason)
+}
+
+fn command_search_section_header(ui: &mut Ui, heading: &str, tokens: theme::Tokens) {
+    // Word's narrow search panel uses a compact 34pt section heading.
+    // The label remains an actual text widget rather than decorative paint.
+    let width = ui.available_width();
+    ui.allocate_ui_with_layout(egui::vec2(width, 34.0), Layout::left_to_right(Align::Center), |ui| {
+        ui.add_space(14.0);
+        ui.label(RichText::new(heading).strong().size(theme::font::LABEL).color(tokens.text_primary));
+    });
 }
 
 fn render_command_search(document: &mut DocumentWindow, root: &mut Ui, anchor: Option<egui::Rect>) -> CommandSearchReceipt {
@@ -5085,7 +5101,7 @@ fn render_command_search(document: &mut DocumentWindow, root: &mut Ui, anchor: O
             !(spec.label.to_lowercase() == needle || i18n::t(spec.label).to_lowercase() == needle)
         });
         results.truncate(12);
-        egui::Frame::new().fill(tokens.raised).stroke(egui::Stroke::new(1.0, tokens.border)).corner_radius(3.0).show(ui, |ui| {
+        egui::Frame::new().fill(tokens.raised).stroke(egui::Stroke::new(1.0, tokens.ribbon_inline_edge)).corner_radius(3.0).show(ui, |ui| {
             ui.set_width(width - 2.0);
             if results.is_empty() {
                 ui.add_space(12.0);
@@ -5107,19 +5123,14 @@ fn render_command_search(document: &mut DocumentWindow, root: &mut Ui, anchor: O
                             && !(document.focus_mode && matches!(id, CommandId::Find | CommandId::Replace))
                     });
                 let heading = if best { i18n::t("Best Action") } else { i18n::t("Commands") };
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(12.0);
-                    ui.label(RichText::new(heading).strong().color(tokens.text_primary));
-                });
-                ui.add_space(2.0);
+                command_search_section_header(ui, heading, tokens);
                 let mut first_enabled = None;
                 egui::ScrollArea::vertical().max_height((screen.height() - 210.0).clamp(84.0, 294.0)).auto_shrink([false, true]).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     for id in results {
                         let (row, action) = ui
                             .push_id(("search-result", document.command_search_epoch, id as u32), |ui| {
-                                command_search_row(ui, document, id, tokens, query_focused && first_enabled.is_none())
+                                command_search_row(ui, document, id, tokens, query_focused && first_enabled.is_none(), best)
                             })
                             .inner;
                         if let Some(action) = action {
@@ -5139,13 +5150,9 @@ fn render_command_search(document: &mut DocumentWindow, root: &mut Ui, anchor: O
                 }
             }
             if !needle.is_empty() {
-                ui.separator();
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(12.0);
-                    ui.label(RichText::new(i18n::t("Find in Document")).strong().color(tokens.text_primary));
-                });
-                ui.add_space(2.0);
+                let (divider, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
+                ui.painter().rect_filled(divider, 0.0, tokens.border);
+                command_search_section_header(ui, i18n::t("Find in Document"), tokens);
                 let row = ui
                     .push_id(("search-find-text", document.command_search_epoch, &document.command_search_query), |ui| {
                         command_search_text_find_row(ui, document, tokens)
@@ -5157,13 +5164,19 @@ fn render_command_search(document: &mut DocumentWindow, root: &mut Ui, anchor: O
                     receipt.find_text |= row.clicked();
                 }
             }
-            ui.separator();
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.add_space(12.0);
-                ui.label(RichText::new(i18n::t("Ctrl+F finds document text.")).size(theme::font::CAPTION).color(tokens.text_secondary));
-            });
-            ui.add_space(8.0);
+            // The real Find route already explains itself for a typed query;
+            // keep the existing keyboard hint in the empty-query state only.
+            if needle.is_empty() {
+                ui.separator();
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(12.0);
+                    ui.label(RichText::new(i18n::t("Ctrl+F finds document text.")).size(theme::font::CAPTION).color(tokens.text_secondary));
+                });
+                ui.add_space(8.0);
+            } else {
+                ui.add_space(4.0);
+            }
         });
         // The actual local query, close and active command leaves own the
         // keyboard. Keep Tab/Shift+Tab and list navigation within that scope.
@@ -23006,6 +23019,12 @@ mod tests {
             (row.left() - anchor.left()).abs() <= 2. && row.top() >= 40. && row.top() < 82. && (row.height() - 46.).abs() < 1.,
             "{anchor:?} {row:?}"
         );
+        let area = egui::AreaState::load(&ctx, command_search_area_id(doc)).unwrap_or_else(|| panic!("actual search area")).rect();
+        assert!((area.width() - 368.0).abs() <= 2.0 && (area.left() - anchor.left()).abs() <= 2.0, "actual panel {area:?}");
+        assert!((area.height() - 199.0).abs() <= 8.0, "single-result measured search height {area:?}");
+        eprintln!("SEARCH GEOMETRY area={area:?} anchor={anchor:?} bold={row:?}");
+        let (_, find) = dux1b_named_node(&tree, "Find text: Bold").unwrap_or_else(|| panic!("actual Find route"));
+        assert!(!row.intersects(find) && find.bottom() <= area.bottom(), "real Find row {find:?}");
         assert_eq!(canvas(&tree), original);
         assert_eq!(dux1b_trace_counts(&trace), before, "query must not leak input");
         let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::ArrowDown, true, egui::Modifiers::NONE)]);
@@ -23119,6 +23138,9 @@ mod tests {
                                 "{lang}/{theme_name}/{scale}/{width}: {rect:?}"
                             );
                         }
+                        let area = egui::AreaState::load(&ctx, command_search_area_id(doc)).unwrap_or_else(|| panic!("actual search area")).rect();
+                        assert!((area.width() - 368.0).abs() <= 2.0 && area.left() >= 4.0 && area.right() <= width - 4.0, "actual panel {area:?}");
+                        assert!(area.contains_rect(close_rect) && area.contains_rect(query.1) && area.contains_rect(row));
                         assert!(!row.intersects(close_rect) && !row.intersects(query.1) && !close_rect.intersects(query.1));
                         assert_eq!(tree.focus, query.0);
                         let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Tab, true, egui::Modifiers::NONE)]);
