@@ -7,6 +7,7 @@ mod fs_safe;
 #[cfg(target_os = "linux")]
 mod handoff;
 mod hash;
+mod odt_validation;
 mod recovery;
 mod session;
 
