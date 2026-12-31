@@ -610,6 +610,8 @@ pub(crate) struct DocumentWindow {
     pub(crate) name: String,
     path: PathBuf,
     session: Session,
+    // Keep the typed publication warning visible until this window is reopened.
+    publication_uncertain: bool,
     pub(crate) document_width_px: u32,
     pub(crate) document_height_px: u32,
     pub(crate) tiles: Vec<RenderedTile>,
@@ -751,6 +753,7 @@ impl DocumentWindow {
             name,
             path: destination,
             session,
+            publication_uncertain: false,
             document_width_px: width_px,
             document_height_px: height_px,
             tiles: Vec::new(),
@@ -1114,6 +1117,7 @@ impl DocumentWindow {
 
     /// Explicitly restores the recovery draft into the editor (core reopened from the draft).
     pub(crate) fn restore_recovery_draft(&mut self) -> Result<(), EngineError> {
+        self.require_publication_durability()?;
         if !self.session.restore_draft()? {
             return Err(EngineError::InvalidDocument("no recovery draft is available".into()));
         }
@@ -1127,6 +1131,7 @@ impl DocumentWindow {
     }
 
     pub(crate) fn discard_recovery_draft(&mut self) -> Result<(), EngineError> {
+        self.require_publication_durability()?;
         self.session.discard_draft()?;
         self.recovery_dialog = false;
         self.recovery_draft_present = false;
@@ -1667,11 +1672,47 @@ impl DocumentWindow {
         self.action_panel = None;
     }
 
+    pub(crate) fn publication_durability_unconfirmed(&self) -> bool {
+        self.publication_uncertain || self.session.publication_durability_unconfirmed()
+    }
+
+    fn require_publication_durability(&self) -> Result<(), EngineError> {
+        if self.publication_durability_unconfirmed() {
+            Err(EngineError::PublicationDurabilityUnconfirmed { path: self.path.clone(), cause: None })
+        } else {
+            Ok(())
+        }
+    }
+
+    fn publication_uncertainty_notice(&mut self, path: &Path) -> Notice {
+        self.publication_uncertain = true;
+        self.path = path.to_owned();
+        self.name = path.file_name().and_then(|name| name.to_str()).unwrap_or("Untitled").to_owned();
+        // Stop the timer, but keep the live document dirty and all recovery/seed files.
+        self.last_edit = None;
+        self.recovery_draft_present |= self.session.recovery_draft_exists();
+        let notice = Notice {
+            title: i18n::t("Save publication uncertain").to_owned(),
+            body: i18n::t("The destination link or rename completed, but directory durability could not be confirmed. The file may be visible now, but is not confirmed saved. Further saving and automatic recovery are paused. Close and reopen the destination after checking it and any previous recovery drafts; those drafts were kept.").to_owned(),
+        };
+        self.status = Some(notice.title.clone());
+        self.dialog = Some(notice.clone());
+        notice
+    }
+
+    fn observe_save_error(&mut self, error: EngineError) -> EngineError {
+        if let EngineError::PublicationDurabilityUnconfirmed { path, .. } = &error {
+            self.publication_uncertainty_notice(path);
+        }
+        error
+    }
+
     pub(crate) fn save(&mut self) -> Result<PathBuf, EngineError> {
+        self.require_publication_durability()?;
         if self.is_untitled() {
             return Err(EngineError::InvalidDocument("a new document needs a Save As destination".into()));
         }
-        match self.session.execute(Command::Save)? {
+        match self.session.execute(Command::Save).map_err(|error| self.observe_save_error(error))? {
             CommandResult::Saved(path) => {
                 self.after_save(&path);
                 self.record_verified_save(&path);
@@ -1682,7 +1723,8 @@ impl DocumentWindow {
     }
 
     pub(crate) fn save_as(&mut self, path: &Path, confirmed: Option<&Overwrite>) -> Result<PathBuf, EngineError> {
-        let saved = self.session.save_as_checked(path, confirmed)?;
+        self.require_publication_durability()?;
+        let saved = self.session.save_as_checked(path, confirmed).map_err(|error| self.observe_save_error(error))?;
         self.path = saved.clone();
         self.name = saved.file_name().and_then(|name| name.to_str()).unwrap_or("Untitled").to_owned();
         if self.untitled_seed.as_deref() != Some(saved.as_path())
@@ -1748,6 +1790,7 @@ impl DocumentWindow {
         if !autosave {
             return Ok(false);
         }
+        self.require_publication_durability()?;
         let Some(last) = self.last_edit else { return Ok(false) };
         if now.saturating_duration_since(last) < AUTOSAVE_DELAY {
             return Ok(false);
@@ -1772,6 +1815,7 @@ impl DocumentWindow {
     }
 
     pub(crate) fn discard_draft(&mut self) -> Result<(), EngineError> {
+        self.require_publication_durability()?;
         let result = self.session.discard_draft();
         if result.is_ok() {
             self.recovery_draft_present = false;
@@ -1864,6 +1908,7 @@ impl DocumentWindow {
                     }
                 }
             }
+            EngineError::PublicationDurabilityUnconfirmed { path, .. } => self.publication_uncertainty_notice(path),
             EngineError::DestinationBaselineUnverified => Notice {
                 title: i18n::t("Destination verification unavailable").to_owned(),
                 body: i18n::t("Further saving and automatic recovery are paused because the last published destination could not be verified. Close and reopen the saved document. Any previous recovery drafts were kept.").to_owned(),
@@ -1899,7 +1944,7 @@ impl DocumentWindow {
     }
 
     pub(crate) fn is_untitled(&self) -> bool {
-        self.untitled_seed.is_some()
+        self.untitled_seed.is_some() && !self.publication_durability_unconfirmed()
     }
 
     pub(crate) fn toggle_styles_pane(&mut self) {
