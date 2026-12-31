@@ -5073,7 +5073,7 @@ fn render_command_search(document: &mut DocumentWindow, root: &mut Ui, anchor: O
                     let _ = Icon::new(icons::spec(UiIcon::Search)).size(ControlSize::Md).show(ui);
                     let query = ui.add_sized(
                         [(ui.available_width() - 32.0).max(1.0), 24.0],
-                        egui::TextEdit::singleline(&mut document.command_search_query)
+                        office::centered_singleline(&mut document.command_search_query)
                             .id(query_id)
                             .frame(egui::Frame::NONE)
                             .hint_text(i18n::t("Search commands and shortcuts")),
@@ -7078,7 +7078,7 @@ fn destination_field(ui: &mut Ui, tokens: theme::Tokens, value: &mut String, id:
         visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, tokens.focus_ring);
         ui.add_sized(
             [width, 26.0],
-            egui::TextEdit::singleline(value).id(id).desired_width(width).margin(egui::Margin::symmetric(6, 3)).hint_text(hint),
+            office::centered_singleline(value).id(id).desired_width(width).margin(egui::Margin::symmetric(6, 3)).hint_text(hint),
         )
         .labelled_by(label_id)
     });
@@ -7255,7 +7255,7 @@ fn table_dimension_row(
                 visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(1);
                 visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, tokens.accent_border);
                 visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, tokens.focus_ring);
-                ui.add_sized([58.0, 24.0], egui::TextEdit::singleline(value).id(field_id).desired_width(58.0).margin(egui::Margin::symmetric(4, 2)))
+                ui.add_sized([58.0, 24.0], office::centered_singleline(value).id(field_id).desired_width(58.0).margin(egui::Margin::symmetric(4, 2)))
             })
             .inner
             .labelled_by(label_response.id);
@@ -7816,7 +7816,7 @@ fn show_zoom_dialog(document: &mut DocumentWindow, ui: &mut Ui) {
                         visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, tokens.focus_ring);
                         ui.add_sized(
                             [48.0, 24.0],
-                            egui::TextEdit::singleline(&mut draft.percent).id(field_id).desired_width(48.0).margin(egui::Margin::symmetric(4, 2)),
+                            office::centered_singleline(&mut draft.percent).id(field_id).desired_width(48.0).margin(egui::Margin::symmetric(4, 2)),
                         )
                     })
                     .inner
@@ -8206,7 +8206,7 @@ fn replace_field_row(ui: &mut Ui, tokens: theme::Tokens, label: &str, hint: &str
                     let width = (ui.available_width() - 2.0).max(80.0);
                     ui.add_sized(
                         [width, 24.0],
-                        egui::TextEdit::singleline(value).id(field_id).desired_width(width).margin(egui::Margin::symmetric(4, 2)).hint_text(hint),
+                        office::centered_singleline(value).id(field_id).desired_width(width).margin(egui::Margin::symmetric(4, 2)).hint_text(hint),
                     )
                 })
                 .inner;
@@ -14050,6 +14050,7 @@ mod tests {
                     let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![egui::Event::Text("Hello".into())]);
                     assert_eq!(doc.find_query, "Hello");
                     let output = settle(doc, &mut time);
+                    assert_centered_input_text(&output, query.1, "Hello");
                     let tree = output.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("tree"));
                     let prev = node(tree, i18n::t("Previous"), egui::accesskit::Role::Button);
                     let next = node(tree, i18n::t("Next"), egui::accesskit::Role::Button);
@@ -19057,6 +19058,8 @@ mod tests {
         let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(launch, Action::Click)]);
         let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
         assert_eq!(doc.zoom_dialog.as_ref().map(|draft| draft.percent.as_str()), Some("100"));
+        let output = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![]);
+        assert_centered_input_text(&output, zoom_modal_node(&tree, Role::TextInput, i18n::t("Percent:")).1, "100");
         let (radio, _, disabled) = zoom_modal_node(&tree, Role::RadioButton, "200%");
         assert!(!disabled);
         let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(radio, Action::Click)]);
@@ -23098,6 +23101,24 @@ mod tests {
         assert_eq!(fs::read(&source).unwrap_or_else(|e| panic!("source: {e}")), source_bytes());
     }
 
+    // Assert actual painted text layout, not a separately recreated mockup.
+    // Font ink can be optically offset within a centered line box; test the
+    // real galley center so font fallback or accents do not change the invariant.
+    fn assert_centered_input_text(output: &egui::FullOutput, field: egui::Rect, value: &str) {
+        fn find(shape: &egui::Shape, field: egui::Rect, value: &str) -> Option<egui::Rect> {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text() == value => {
+                    let r = t.galley.rect.translate(t.pos.to_vec2());
+                    (field.expand(1.).contains(egui::pos2(r.left(), r.center().y))).then_some(r)
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| find(s, field, value)),
+                _ => None,
+            }
+        }
+        let text = output.shapes.iter().find_map(|s| find(&s.shape, field, value)).unwrap_or_else(|| panic!("missing actual text for {field:?}"));
+        assert!((text.center().y - field.center().y).abs() <= 1.0, "actual input line not centered: {text:?} in {field:?}");
+    }
+
     #[test]
     fn command_search_actual_compact_theme_focus_and_bounds() {
         let dir = TestDir::new("search-geometry");
@@ -23117,10 +23138,12 @@ mod tests {
                     for width in [640., 900., 1100., 1920.] {
                         doc.open_command_search();
                         doc.command_search_query = "Word Count".to_owned();
-                        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                        let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                        let output = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![]);
+                        let tree = output.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("tree"));
                         let (count, row) =
-                            dux1b_named_node(&tree, "Word Count").unwrap_or_else(|| panic!("count {lang}/{theme_name}/{scale}/{width}"));
-                        let (close, close_rect) = dux1b_named_node(&tree, "Close command search").unwrap_or_else(|| panic!("close"));
+                            dux1b_named_node(tree, "Word Count").unwrap_or_else(|| panic!("count {lang}/{theme_name}/{scale}/{width}"));
+                        let (close, close_rect) = dux1b_named_node(tree, "Close command search").unwrap_or_else(|| panic!("close"));
                         let query = tree
                             .nodes
                             .iter()
@@ -23142,6 +23165,7 @@ mod tests {
                         assert!((area.width() - 368.0).abs() <= 2.0 && area.left() >= 4.0 && area.right() <= width - 4.0, "actual panel {area:?}");
                         assert!(area.contains_rect(close_rect) && area.contains_rect(query.1) && area.contains_rect(row));
                         assert!(!row.intersects(close_rect) && !row.intersects(query.1) && !close_rect.intersects(query.1));
+                        assert_centered_input_text(&output, query.1, "Word Count");
                         assert_eq!(tree.focus, query.0);
                         let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Tab, true, egui::Modifiers::NONE)]);
                         let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Tab, false, egui::Modifiers::NONE)]);
@@ -23791,6 +23815,10 @@ mod tests {
         let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_button(replacement, false)]);
         let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![egui::Event::Text("Hi".to_owned())]);
         assert_eq!(doc.find_replacement, "Hi");
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let output = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![]);
+        assert_centered_input_text(&output, replace_modal_field(&tree, "Find what").1, "Hello");
+        assert_centered_input_text(&output, replace_modal_field(&tree, "Replace with").1, "Hi");
         let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
         let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
         assert_eq!(doc.find_status.as_deref(), Some("Replaced 1 match"));
@@ -23966,6 +23994,9 @@ mod tests {
                     for width in [1920., 1366., 1100., 900., 640.] {
                         let tree = recent_root_tree(&rootctx, &mut ws, width, &mut time);
                         let sid = recent_geometry(&tree, &long, &short, width, 112., true);
+                        let field = recent_actual_node(&tree, i18n::t("Search for a file"), egui::accesskit::Role::TextInput, 112.).1;
+                        let output = recent_root_frame(&rootctx, &mut ws, width, &mut time, vec![]);
+                        assert_centered_input_text(&output, field, i18n::t("Search for a file"));
                         if let Some(old) = prior {
                             assert_eq!(old, sid, "stable Start search through resize");
                         }
@@ -23988,6 +24019,9 @@ mod tests {
                     for width in [1920., 1366., 1100., 900., 640.] {
                         let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
                         let sid = recent_geometry(&tree, &long, &short, width, 160., false);
+                        let field = recent_actual_node(&tree, i18n::t("Search for a file"), egui::accesskit::Role::TextInput, 160.).1;
+                        let output = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![]);
+                        assert_centered_input_text(&output, field, i18n::t("Search for a file"));
                         if let Some(old) = prior {
                             assert_eq!(old, sid, "stable File search through resize");
                         }
@@ -24255,6 +24289,7 @@ mod tests {
                                     buttons.push(destination_actual_button(tree, "Replace file"));
                                 } else {
                                     let field = destination_actual_field(tree).1;
+                                    assert_centered_input_text(&out, field, &target.to_string_lossy());
                                     buttons.push(destination_actual_button(tree, submit));
                                     let action = buttons[1].1;
                                     assert!(
@@ -24836,6 +24871,8 @@ mod tests {
                         assert!(dialog.width() > 220. && dialog.width() < 285., "compact Table role {dialog:?}");
                         let (_, col) = table_dialog_field(tree, "Columns (1-20)");
                         let (_, row) = table_dialog_field(tree, "Rows (1-20)");
+                        assert_centered_input_text(&out, col, "3");
+                        assert_centered_input_text(&out, row, "2");
                         assert!(
                             (col.width() - 58.).abs() < 1.
                                 && (col.height() - 24.).abs() < 1.

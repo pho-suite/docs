@@ -1413,6 +1413,12 @@ pub(crate) fn chip(ui: &mut Ui, tokens: theme::Tokens, label: &str, active: bool
     clicked
 }
 
+/// Keep text, placeholder and caret centered together inside our fixed-height
+/// Office input roles without changing the frame, horizontal alignment or ID.
+pub(crate) fn centered_singleline(text: &mut dyn egui::TextBuffer) -> egui::TextEdit<'_> {
+    egui::TextEdit::singleline(text).align(egui::Align2::LEFT_CENTER)
+}
+
 /// Exact-width file search with actual stable TextEdit identity and visible
 /// focus/hover border; the icon is only a visual affordance, not a fake action.
 pub(crate) fn search_field(ui: &mut Ui, tokens: theme::Tokens, query: &mut String, hint: &str, width: f32, id: egui::Id) -> egui::Response {
@@ -1426,7 +1432,7 @@ pub(crate) fn search_field(ui: &mut Ui, tokens: theme::Tokens, query: &mut Strin
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(field).layout(Layout::top_down(Align::Min)));
     child.set_clip_rect(field.intersect(ui.clip_rect()));
     let response =
-        child.add_sized(field.size(), egui::TextEdit::singleline(query).id(id).frame(egui::Frame::NONE).desired_width(field.width()).hint_text(hint));
+        child.add_sized(field.size(), centered_singleline(query).id(id).frame(egui::Frame::NONE).desired_width(field.width()).hint_text(hint));
     if outer.clicked() {
         response.request_focus();
     }
@@ -1465,7 +1471,7 @@ pub(crate) fn navigation_search_field(
     child.spacing_mut().interact_size.y = 20.0;
     let response = child.add_sized(
         field.size(),
-        egui::TextEdit::singleline(query)
+        centered_singleline(query)
             .id(id)
             .frame(egui::Frame::NONE)
             .font(egui::FontId::proportional(theme::font::LABEL))
