@@ -1349,7 +1349,8 @@ fn titlebar_regions(rect: egui::Rect, has_captions: bool, right_inset: f32, has_
     let mut search = if show_search {
         let height = 31.0;
         let bottom = rect.bottom() - if has_colorful_accent { 3.0 } else { 0.0 };
-        let center_y = (rect.center().y + 3.5).min(bottom - height / 2.0);
+        // Center within the actual local title row, excluding the Colorful accent.
+        let center_y = (rect.top() + bottom) / 2.0;
         egui::Rect::from_center_size(egui::pos2(rect.center().x + 8.0, center_y), egui::vec2(reserved_search_width - 2.0, height))
     } else {
         egui::Rect::NOTHING
@@ -3681,11 +3682,23 @@ fn show_document_with_root_paste(
                     let active = command_active(document, command);
                     let label = i18n::t(command_spec(command).label);
                     let shown = left_ui.add_enabled_ui(enabled, |ui| {
-                        IconButton::new(icons::spec(icons::for_command_active(command, active)))
-                            .label(label)
-                            .size(ControlSize::Md)
-                            .selected(active)
-                            .show(ui)
+                        pho_ui::runtime::env::with_env(
+                            ui,
+                            |overrides| {
+                                // Local glyph slot only: the existing hit target, disabled
+                                // shield, toolbar action and titlebar budget remain intact.
+                                overrides.values.set(ControlPlace::Ribbon);
+                                overrides.values.set(RibbonLook::new(0, 21));
+                            },
+                            |ui| {
+                                IconButton::new(icons::spec(icons::for_command_active(command, active)))
+                                    .label(label)
+                                    .size(ControlSize::Md)
+                                    .glyphs(GlyphRole::Tool)
+                                    .selected(active)
+                                    .show(ui)
+                            },
+                        )
                     });
                     let response_rect = shown.response.rect;
                     if enabled {
@@ -13021,6 +13034,20 @@ mod tests {
                                     _ => None,
                                 })
                                 .collect::<Vec<_>>();
+                            if let Some(field) = painted.first() {
+                                let text = output
+                                    .shapes
+                                    .iter()
+                                    .find_map(|shape| match &shape.shape {
+                                        egui::Shape::Text(t) if t.galley.text() == i18n::t("Search") && field.contains(t.pos) => Some(t),
+                                        _ => None,
+                                    })
+                                    .unwrap_or_else(|| panic!("actual titlebar search label"));
+                                assert!(
+                                    (text.pos.y + text.galley.size().y / 2.0 - field.center().y).abs() <= 1.0,
+                                    "Search label not vertically centered"
+                                );
+                            }
                             let tree = dux1a_tree(output);
                             let actual = dux1a_search_node(&tree);
                             if width >= 1616.0 {
@@ -13100,7 +13127,8 @@ mod tests {
                 .flat_map(|v| &v.commands)
                 .any(|command| matches!(command, egui::ViewportCommand::StartDrag | egui::ViewportCommand::Maximized(_)))
         };
-        for pos in [egui::pos2(target.right() - 1.5, target.center().y), egui::pos2(target.center().x, target.bottom() - 1.5)] {
+        // The centered field gains the top strip rather than the old bottom strip.
+        for pos in [egui::pos2(target.right() - 1.5, target.center().y), egui::pos2(target.center().x, target.top() + 1.5)] {
             assert!(target.contains(pos) && !legacy.contains(pos), "actual newly gained field hit");
             let pointer =
                 |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
@@ -17360,6 +17388,66 @@ mod tests {
     }
 
     #[test]
+    fn titlebar_qat_save_real_hit_and_authority_are_unchanged() {
+        use egui::accesskit::{Action, Role};
+        assert!(i18n::set_language("en"));
+        for pointer in [false, true] {
+            let dir = TestDir::new("titlebar-qat-save");
+            let (config, trace) = dux1b_traced_config(&dir);
+            let mut ws = Workspace::new(None, Some(config));
+            let source = dir.user_doc("qat-save.odt", source_bytes());
+            let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+            let menu = ws.window_menu();
+            let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+            let ctx = dux1a_context();
+            let mut time = 0.0;
+            let save_node = |tree: &egui::accesskit::TreeUpdate| {
+                let mut nodes = tree.nodes.iter().filter_map(|(id, node)| {
+                    let b = node.bounds()?;
+                    (node.label() == Some("Save") && node.role() == Role::Button && b.y0 < 40.0 && b.y1 <= 40.0 && !node.is_disabled())
+                        .then_some((*id, egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))))
+                });
+                let result = nodes.next().unwrap_or_else(|| panic!("actual titlebar Save"));
+                assert!(nodes.next().is_none(), "one real Save in titlebar");
+                assert!((result.1.width() - 24.0).abs() <= 0.5 && (result.1.height() - 24.0).abs() <= 0.5, "preserved Save hit {:?}", result.1);
+                result
+            };
+            doc.insert_text("synthetic titlebar save").unwrap_or_else(|e| panic!("{e}"));
+            assert!(doc.is_dirty());
+            let before = dux1b_trace_counts(&trace);
+            let saves = fs::read_to_string(&trace).unwrap_or_default().lines().filter(|l| *l == "save|").count();
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, 1920., &mut time);
+            let (save, rect) = save_node(&tree);
+            if pointer {
+                status_input_click(&ctx, doc, &menu, 1920., &mut time, rect.center());
+            } else {
+                let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![dux1a_at(save, Action::Click)]);
+            }
+            assert!(!doc.is_dirty(), "one real Save accepted");
+            assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+            assert_eq!(fs::read_to_string(&trace).unwrap_or_default().lines().filter(|l| *l == "save|").count(), saves + 1);
+            assert_eq!(dux1b_trace_counts(&trace), before, "Save click must not become canvas input");
+
+            // A real external replacement is not overwritten by the larger
+            // icon. The existing typed error and recovery draft remain.
+            doc.insert_text("synthetic unsaved edit").unwrap_or_else(|e| panic!("{e}"));
+            fs::write(&source, b"external bytes").unwrap_or_else(|e| panic!("{e}"));
+            let before = dux1b_trace_counts(&trace);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, 1920., &mut time);
+            let (save, rect) = save_node(&tree);
+            if pointer {
+                status_input_click(&ctx, doc, &menu, 1920., &mut time, rect.center());
+            } else {
+                let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![dux1a_at(save, Action::Click)]);
+            }
+            assert!(doc.is_dirty() && doc.recovery_draft_exists(), "rejected Save retains dirty state and recovery");
+            assert_eq!(doc.dialog.as_ref().map(|notice| notice.title.as_str()), Some("Source file changed"));
+            assert_eq!(fs::read(&source).unwrap_or_default(), b"external bytes");
+            assert_eq!(dux1b_trace_counts(&trace), before, "rejected Save must not become canvas input");
+        }
+    }
+
+    #[test]
     fn titlebar_regions_center_search_and_leave_room_at_1100() {
         let small = titlebar_regions(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1100.0, 40.0)), true, 0.0, false);
         assert!(!small.show_search);
@@ -17367,7 +17455,7 @@ mod tests {
         assert!(small.left.right() < small.right.left());
         let wide = titlebar_regions(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1920.0, 40.0)), true, 0.0, false);
         assert!(wide.show_search);
-        assert_eq!(wide.search, egui::Rect::from_min_max(egui::pos2(784.0, 8.0), egui::pos2(1152.0, 39.0)));
+        assert_eq!(wide.search, egui::Rect::from_min_max(egui::pos2(784.0, 4.5), egui::pos2(1152.0, 35.5)));
         assert_eq!(wide.left.right(), 767.0);
         assert!(wide.left.right() < wide.search.left());
         assert!(wide.search.right() < wide.right.left());
@@ -17392,8 +17480,10 @@ mod tests {
                     if regions.show_search {
                         assert!(regions.search.width() >= 240.0 && bar.contains_rect(regions.search));
                         assert!(regions.left.right() < regions.search.left() && regions.search.right() <= regions.right.left() - theme::spacing::SM);
+                        let usable_bottom = bar.bottom() - if colorful { 3.0 } else { 0.0 };
+                        assert!((regions.search.top() - bar.top() - (usable_bottom - regions.search.bottom())).abs() <= 0.01);
                         if colorful {
-                            assert!(regions.search.bottom() <= bar.bottom() - 3.0);
+                            assert!(regions.search.bottom() <= usable_bottom);
                         }
                     }
                 }

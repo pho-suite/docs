@@ -1452,14 +1452,14 @@ fn font_density_actual_geometry(
     );
     let launcher = *surface.leaves.last().unwrap_or_else(|| panic!("actual Font launcher"));
     let launch = ctx.widget_rect_last_pass(launcher).unwrap_or_else(|| panic!("actual launcher rect")).interact_rect;
-    let caption_id = surface.caption.unwrap_or_else(|| panic!("actual legacy left caption"));
+    let caption_id = surface.caption.unwrap_or_else(|| panic!("actual legacy natural caption"));
     let caption = ctx.widget_rect_last_pass(caption_id).unwrap_or_else(|| panic!("actual Font caption"));
     assert!(surface.rect.contains_rect(launch) && (launch.width() - 16.).abs() <= 0.05 && (launch.height() - 16.).abs() <= 0.05);
     assert!(
-        (caption.rect.left() - surface.rect.left()).abs() <= 1.0
+        (caption.rect.center().x - surface.rect.center().x).abs() <= 1.0
             && surface.rect.contains_rect(caption.interact_rect)
             && !caption.interact_rect.intersects(launch),
-        "legacy left natural caption and launcher {caption:?} {launch:?}"
+        "legacy centered natural caption and launcher {caption:?} {launch:?}"
     );
     let node = &tree.nodes.iter().find(|(id, _)| *id == caption_id.accesskit_id()).unwrap_or_else(|| panic!("actual caption node")).1;
     assert_eq!(node.role(), Role::Label);
@@ -1668,20 +1668,20 @@ fn font_density_retired_pickers_never_reuse_actual_option_ids() {
 }
 
 #[test]
-fn font_density_retired_legacy_left_caption_screen_reader_focus() {
+fn font_density_retired_legacy_centered_caption_screen_reader_focus() {
     use egui::accesskit::{Action, Role};
     font_probe_fixture("font-density-reader-caption", |ctx, doc, menu, trace, time| {
         ctx.options_mut(|o| o.screen_reader = true);
         let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
         let surface = current_font_route(ctx, doc).surface.unwrap_or_else(|| panic!("actual Font surface"));
-        let old = surface.caption.unwrap_or_else(|| panic!("actual legacy Font left caption"));
+        let old = surface.caption.unwrap_or_else(|| panic!("actual legacy Font centered caption"));
         let node = &tree.nodes.iter().find(|(id, _)| *id == old.accesskit_id()).unwrap_or_else(|| panic!("real caption AT node")).1;
         assert_eq!(node.role(), Role::Label);
         assert_eq!(node.value(), Some("Font"));
         assert!(node.supports_action(Action::Focus) && node.supports_action(Action::Click));
         let widget = ctx.widget_rect_last_pass(old).unwrap_or_else(|| panic!("real caption rect/sense"));
         assert!(widget.sense.is_focusable() && widget.sense.senses_click() && widget.sense.senses_drag());
-        assert!((widget.rect.left() - surface.rect.left()).abs() <= 1.0);
+        assert!((widget.rect.center().x - surface.rect.center().x).abs() <= 1.0);
         let before = status_input_trace(trace);
         font_probe_focus(ctx, doc, menu, time, old.accesskit_id());
         assert_eq!(status_input_trace(trace), before);
