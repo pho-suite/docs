@@ -3628,6 +3628,228 @@ impl WorkspacePaneRoute {
     }
 }
 
+// Word's quick toolbar menu customizes membership, not command execution.
+// Only commands already supported by the registry and persisted QAT list
+// are offered; unsupported Word-only entries are intentionally omitted.
+const QAT_QUICK_COMMANDS: [CommandId; 5] = [CommandId::NewBlank, CommandId::Save, CommandId::PrintPreview, CommandId::Undo, CommandId::Redo];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum QatQuickChoice {
+    Toggle(CommandId),
+    More,
+}
+
+#[derive(Clone)]
+struct QatQuickMenuState {
+    trigger: egui::Id,
+    epoch: u64,
+    leaves: Vec<egui::Id>,
+}
+
+fn qat_quick_menu_id(document: &DocumentWindow) -> egui::Id {
+    egui::Id::unique(("pho-docs-qat-quick-menu", &document.session_id))
+}
+
+fn qat_quick_menu_open(document: &DocumentWindow, ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<QatQuickMenuState>(qat_quick_menu_id(document))).is_some_and(|s| egui::ComboBox::is_open(ctx, s.trigger))
+}
+
+fn retire_qat_quick_menu(document: &DocumentWindow, ctx: &egui::Context) {
+    let id = qat_quick_menu_id(document);
+    if let Some(state) = ctx.data(|d| d.get_temp::<QatQuickMenuState>(id)) {
+        egui::Popup::close_id(ctx, state.trigger.with("popup"));
+        for leaf in state.leaves.into_iter().chain([state.trigger]) {
+            if ctx.memory(|m| m.has_focus(leaf)) {
+                ctx.memory_mut(|m| m.surrender_focus(leaf));
+            }
+        }
+        ctx.data_mut(|d| d.remove::<QatQuickMenuState>(id));
+    }
+}
+
+fn qat_quick_menu_row(ui: &mut Ui, label: &str, width: f32, checked: Option<bool>, enabled: bool) -> egui::Response {
+    let tokens = theme::tokens(ui);
+    let response = ui
+        .add_enabled_ui(enabled, |ui| {
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 28.0), egui::Sense::click());
+            response.widget_info(|| {
+                if let Some(checked) = checked {
+                    egui::WidgetInfo::selected(egui::Role::CheckBox, response.enabled(), checked, label)
+                } else {
+                    egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), label)
+                }
+            });
+            if enabled && (response.hovered() || response.has_focus() || response.is_pointer_button_down_on()) {
+                ui.painter().rect_filled(rect, 2.0, if response.is_pointer_button_down_on() { tokens.pressed } else { tokens.hover });
+            }
+            if enabled && response.has_focus() {
+                ui.painter().rect_stroke(rect.shrink(1.0), 2.0, egui::Stroke::new(1.0, tokens.focus_ring), egui::StrokeKind::Inside);
+            }
+            let ink = if enabled { tokens.text_primary } else { tokens.text_secondary };
+            if checked == Some(true) {
+                let glyph = egui::Rect::from_center_size(egui::pos2(rect.left() + 20.0, rect.center().y), egui::Vec2::splat(16.0));
+                paint_ribbon_picker_glyph(ui, glyph, UiIcon::Check, ink);
+            }
+            let text_rect = egui::Rect::from_min_max(egui::pos2(rect.left() + 38.0, rect.top()), rect.right_bottom());
+            ui.painter_at(text_rect).text(
+                egui::pos2(text_rect.left(), rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                label,
+                egui::FontId::proportional(theme::font::LABEL),
+                ink,
+            );
+            response
+        })
+        .inner;
+    if enabled {
+        response
+    } else {
+        office::disabled_tip(response, &i18n::tf("Add a command (maximum {count})", &[("count", &state::MAX_QAT.to_string())]))
+    }
+}
+
+struct QatQuickReceipt {
+    choice: Option<QatQuickChoice>,
+    owns_background: bool,
+    trigger_hit: bool,
+    hits: Vec<(egui::Rect, egui::Id)>,
+}
+
+fn render_qat_quick_menu(document: &DocumentWindow, ui: &mut Ui) -> QatQuickReceipt {
+    let id = qat_quick_menu_id(document);
+    let old = ui.ctx().data(|d| d.get_temp::<QatQuickMenuState>(id));
+    let tokens = theme::tokens(ui);
+    let was_open = old.as_ref().is_some_and(|state| egui::ComboBox::is_open(ui.ctx(), state.trigger));
+    let label = i18n::t("Customize Quick Access Toolbar");
+    let response = ui
+        .push_id(("qat-quick-trigger", &document.session_id), |ui| {
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 30.0), egui::Sense::click());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+            if was_open || response.hovered() || response.is_pointer_button_down_on() {
+                ui.painter().rect_filled(rect, 2.0, if response.is_pointer_button_down_on() { tokens.pressed } else { tokens.hover });
+            }
+            if was_open || response.has_focus() || response.hovered() {
+                let ink = if response.has_focus() { tokens.focus_ring } else { tokens.ribbon_inline_edge };
+                ui.painter().rect_stroke(rect.shrink(1.0), 2.0, egui::Stroke::new(1.0, ink), egui::StrokeKind::Inside);
+            }
+            let glyph = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(12.0));
+            paint_ribbon_picker_glyph(ui, glyph, UiIcon::ChevronDown, tokens.text_primary);
+            response
+        })
+        .inner;
+    let trigger_hit = ui.input(|input| input.pointer.press_origin().or(input.pointer.interact_pos()).is_some_and(|pos| response.rect.contains(pos)));
+    let escape = was_open && ui.input(|input| input.key_pressed(egui::Key::Escape));
+    let activated = response.clicked() && !escape;
+    let epoch = if activated && !was_open {
+        ui.ctx().data_mut(|d| {
+            let key = id.with("epoch");
+            let value = d.get_temp::<u64>(key).unwrap_or(0).wrapping_add(1);
+            d.insert_temp(key, value);
+            value
+        })
+    } else {
+        old.as_ref().map_or(0, |state| state.epoch)
+    };
+    let keyboard_open = activated && !was_open && !response.clicked_by(egui::PointerButton::Primary);
+    let current = document.qat_commands();
+    let mut leaves = Vec::new();
+    let mut hits = vec![(response.rect, response.id)];
+    let mut chosen = Vec::new();
+    if escape {
+        egui::Popup::close_id(ui.ctx(), response.id.with("popup"));
+        response.request_focus();
+    } else {
+        let heading_width =
+            ui.painter().layout_no_wrap(label.to_owned(), egui::FontId::proportional(theme::font::LABEL), tokens.text_primary).size().x;
+        let width = (heading_width + 28.0).max(204.0).min((ui.ctx().content_rect().width() - 16.0).max(1.0));
+        egui::Popup::menu(&response)
+            .open_memory(activated.then_some(egui::SetOpenCommand::Toggle))
+            .width(width)
+            .frame(egui::Frame::new().fill(tokens.raised).stroke(egui::Stroke::new(1.0, tokens.ribbon_inline_edge)).corner_radius(3.0))
+            .show(|ui| {
+                ui.set_width(width);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.allocate_ui_with_layout(egui::vec2(width, 28.0), Layout::left_to_right(Align::Center), |ui| {
+                    ui.add_space(14.0);
+                    ui.label(RichText::new(label).strong().size(theme::font::LABEL).color(tokens.text_primary));
+                });
+                // Arrow / Tab navigation stays within the actual enabled rows.
+                let direction = ui.input_mut(|input| {
+                    if input.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab) || input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) {
+                        -1
+                    } else if input.consume_key(egui::Modifiers::NONE, egui::Key::Tab)
+                        || input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)
+                    {
+                        1
+                    } else {
+                        0
+                    }
+                });
+                if direction != 0 {
+                    ui.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+                }
+                let old_focus = old.as_ref().and_then(|s| s.leaves.iter().position(|leaf| ui.memory(|m| m.has_focus(*leaf))));
+                let enabled_count =
+                    QAT_QUICK_COMMANDS.iter().filter(|command| current.contains(command) || current.len() < state::MAX_QAT).count() + 1;
+                let focus_index = if direction != 0 {
+                    Some(old_focus.map_or(if direction > 0 { 0 } else { enabled_count - 1 }, |index| {
+                        if direction > 0 { (index + 1) % enabled_count } else { (index + enabled_count - 1) % enabled_count }
+                    }))
+                } else if keyboard_open {
+                    Some(0)
+                } else {
+                    None
+                };
+                ui.push_id(("qat-quick-rows", epoch), |ui| {
+                    for command in QAT_QUICK_COMMANDS {
+                        let checked = current.contains(&command);
+                        let enabled = checked || current.len() < state::MAX_QAT;
+                        let row = ui
+                            .push_id(command as u8, |ui| qat_quick_menu_row(ui, i18n::t(command_spec(command).label), width, Some(checked), enabled))
+                            .inner;
+                        hits.push((row.rect, row.id));
+                        if enabled {
+                            if focus_index == Some(leaves.len()) {
+                                row.request_focus();
+                            }
+                            leaves.push(row.id);
+                            if row.clicked() {
+                                chosen.push(QatQuickChoice::Toggle(command));
+                            }
+                        }
+                    }
+                    let (divider, _) = ui.allocate_exact_size(egui::vec2(width, 1.0), egui::Sense::hover());
+                    ui.painter().rect_filled(divider, 0.0, tokens.border);
+                    let row = ui.push_id("more", |ui| qat_quick_menu_row(ui, i18n::t("More Commands..."), width, None, true)).inner;
+                    hits.push((row.rect, row.id));
+                    if focus_index == Some(leaves.len()) {
+                        row.request_focus();
+                    }
+                    leaves.push(row.id);
+                    if row.clicked() {
+                        chosen.push(QatQuickChoice::More);
+                    }
+                    if !chosen.is_empty() {
+                        ui.close();
+                    }
+                });
+            });
+    }
+    let choice = (chosen.len() == 1).then(|| chosen[0]);
+    if !chosen.is_empty() {
+        egui::Popup::close_id(ui.ctx(), response.id.with("popup"));
+        response.request_focus();
+    }
+    let expanded = egui::ComboBox::is_open(ui.ctx(), response.id);
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_has_popup(egui::accesskit::HasPopup::Menu);
+        node.set_expanded(expanded);
+    });
+    ui.ctx().data_mut(|d| d.insert_temp(id, QatQuickMenuState { trigger: response.id, epoch, leaves }));
+    let _ = response.on_hover_text(label);
+    QatQuickReceipt { choice, owns_background: was_open || expanded || activated, trigger_hit, hits }
+}
+
 fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) -> Option<DocAction> {
     show_document_with_root_paste(document, ui, menu, None)
 }
@@ -3653,6 +3875,12 @@ fn show_document_with_root_paste(
     let qat_route_id = egui::Id::unique(("pho-docs-qat-input-route", &document.session_id));
     let qat_focused_before = WorkspacePaneRoute::focused_before_at(ui.ctx(), qat_route_id);
     let mut qat_strips = Vec::new();
+    let qat_menu_capture_id = qat_quick_menu_id(document).with("pointer-capture");
+    let qat_menu_owned_before =
+        qat_quick_menu_open(document, ui.ctx()) || ui.ctx().data(|d| d.get_temp::<bool>(qat_menu_capture_id)).unwrap_or(false);
+    let mut qat_menu_owned = qat_menu_owned_before;
+    let mut qat_menu_choice = None;
+    let mut qat_menu_trigger_hit = false;
     let editing_route_id = egui::Id::unique(("pho-docs-editing-input-route", &document.session_id));
     let editing_focused_before = WorkspacePaneRoute::focused_before_at(ui.ctx(), editing_route_id);
     let mut editing_strips = Vec::new();
@@ -3676,7 +3904,7 @@ fn show_document_with_root_paste(
     document.command_search_pointer_capture = search_owned_before && ui.input(|i| i.pointer.any_down());
     let word_count_open_before = document.word_count_dialog;
     let backstage_open_before = document.backstage.is_some();
-    let owned_popup = adaptive_ribbon_popup_open(document, ui.ctx()) || tab_popup_open;
+    let owned_popup = adaptive_ribbon_popup_open(document, ui.ctx()) || tab_popup_open || qat_menu_owned_before;
     let pager_had_focus = ui.ctx().data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).is_some_and(|page| {
         page.nav
             .into_iter()
@@ -3713,6 +3941,7 @@ fn show_document_with_root_paste(
         } else {
             retire_ribbon_page(document, ui.ctx());
             retire_compact_tabs(document, ui.ctx());
+            retire_qat_quick_menu(document, ui.ctx());
             wide_paragraph.retire(ui.ctx(), &status_input.events);
             wide_font.retire(ui.ctx(), &status_input.events);
             wide_clipboard.retire(ui.ctx(), &status_input.events);
@@ -3724,6 +3953,7 @@ fn show_document_with_root_paste(
     if document.text_fallback {
         retire_ribbon_page(document, ui.ctx());
         retire_compact_tabs(document, ui.ctx());
+        retire_qat_quick_menu(document, ui.ctx());
         wide_paragraph.retire(ui.ctx(), &status_input.events);
         wide_font.retire(ui.ctx(), &status_input.events);
         wide_clipboard.retire(ui.ctx(), &status_input.events);
@@ -3734,6 +3964,7 @@ fn show_document_with_root_paste(
     if let Some(page) = document.backstage {
         retire_ribbon_page(document, ui.ctx());
         retire_compact_tabs(document, ui.ctx());
+        retire_qat_quick_menu(document, ui.ctx());
         wide_paragraph.retire(ui.ctx(), &status_input.events);
         wide_font.retire(ui.ctx(), &status_input.events);
         wide_clipboard.retire(ui.ctx(), &status_input.events);
@@ -3749,6 +3980,7 @@ fn show_document_with_root_paste(
 
     if !tab_popup_open
         && !insert_popup_open
+        && !qat_menu_owned_before
         && !status_input.keyboard_before
         && !wide_paragraph.keyboard_before
         && !wide_font.keyboard_before
@@ -3799,6 +4031,7 @@ fn show_document_with_root_paste(
             }));
     if !tab_popup_open
         && !insert_popup_open
+        && !qat_menu_owned_before
         && (!status_input.keyboard_before || status_focus_can_exit)
         && !wide_paragraph.keyboard_before
         && !wide_font.keyboard_before
@@ -3826,6 +4059,7 @@ fn show_document_with_root_paste(
 
     if !tab_popup_open
         && !insert_popup_open
+        && !qat_menu_owned_before
         && !status_input.keyboard_before
         && !wide_paragraph.popup_shortcuts_before
         && !wide_font.popup_shortcuts_before
@@ -3988,6 +4222,18 @@ fn show_document_with_root_paste(
                         }
                     }
                 }
+                // Do not consume the existing compact Search slot or title/status
+                // budget merely to add a new affordance. File > Options remains
+                // the genuine customization route at constrained widths.
+                if !compact_chrome && !command_search_blocked && !search_owned_before && left_ui.available_width() >= 170.0 {
+                    let receipt = render_qat_quick_menu(document, &mut left_ui);
+                    qat_menu_owned |= receipt.owns_background;
+                    qat_menu_choice = receipt.choice;
+                    qat_menu_trigger_hit = receipt.trigger_hit;
+                    qat_strips.extend(receipt.hits);
+                } else {
+                    retire_qat_quick_menu(document, ui.ctx());
+                }
                 let (state_label, state_detail) =
                     if document.is_dirty() { (i18n::t("Modified"), i18n::t("Unsaved changes")) } else { (i18n::t("Saved"), i18n::t("Saved")) };
                 let state_width = left_ui
@@ -4099,14 +4345,14 @@ fn show_document_with_root_paste(
                 {
                     search_trigger = Some(trigger.id);
                     search_anchor = Some(trigger.rect);
-                    if picked && !search_owned_before {
+                    if picked && !search_owned_before && !qat_menu_owned {
                         document.open_command_search();
                         ui.ctx().request_repaint();
                     }
                 }
                 // The titlebar helper also uses last-pass control bounds. A first frame after a resize can
                 // put either Search control where the previous frame had empty draggable background.
-                if !on_current_search && !search_owned_before {
+                if !on_current_search && !search_owned_before && !qat_menu_owned && !qat_menu_trigger_hit {
                     office::apply_titlebar_action(ui.ctx(), Some(document.viewport_id), title_action, maximized);
                 }
                 if tokens.ribbon_accent.a() > 0 {
@@ -4119,8 +4365,46 @@ fn show_document_with_root_paste(
             })
     });
     let _ = header_panel;
+    if native_focus {
+        retire_qat_quick_menu(document, ui.ctx());
+    }
     let search_owns_background = search_owned_before || document.command_search_open;
-    if top_autosave_toggle && !search_owns_background {
+    let foreground_owns_background = search_owns_background || qat_menu_owned;
+    if qat_menu_owned {
+        document.ribbon_navigation_input = true;
+        document.ribbon_pointer_input = true;
+        document.ribbon_pointer_capture |= ui.input(|i| i.pointer.any_down());
+        document.ribbon_keyboard_capture |=
+            ui.input(|i| [egui::Key::Enter, egui::Key::Space, egui::Key::Tab, egui::Key::Escape].into_iter().any(|key| i.key_down(key)));
+    }
+    let qat_menu_pointer_held = qat_menu_owned && ui.input(|i| i.pointer.any_down());
+    ui.ctx().data_mut(|d| d.insert_temp(qat_menu_capture_id, qat_menu_pointer_held));
+    // QAT choices only modify the existing private preference list; no
+    // document command is executed through this membership menu.
+    if !search_owns_background
+        && !command_search_blocked
+        && let Some(choice) = qat_menu_choice
+    {
+        match choice {
+            QatQuickChoice::Toggle(command) => {
+                let prefs = Arc::clone(&document.prefs);
+                let root = document.file_root.clone();
+                let mut status = document.status.clone();
+                update_preferences(&prefs, root.as_deref(), &mut status, |next| {
+                    if !next.remove_qat(command) {
+                        next.add_qat(command);
+                    }
+                });
+                document.status = status;
+            }
+            QatQuickChoice::More => {
+                document.options_page = OptionsPage::Keyboard;
+                document.open_options_dialog();
+            }
+        }
+        ui.ctx().request_repaint();
+    }
+    if top_autosave_toggle && !foreground_owns_background {
         let prefs = Arc::clone(&document.prefs);
         let root = document.file_root.clone();
         let mut status = document.status.clone();
@@ -4255,6 +4539,7 @@ fn show_document_with_root_paste(
             || tab_request.is_some_and(|tab| tab != active_tab)
             || modal_overlay_open(document)
             || document.command_search_open
+            || qat_menu_owned
             || backstage_request.is_some()
             || ribbon_display_change.is_some();
         if let Some(mode) = render_ribbon(
@@ -4272,7 +4557,7 @@ fn show_document_with_root_paste(
     } else {
         retire_ribbon_page(document, ui.ctx());
     }
-    if search_owns_background {
+    if foreground_owns_background {
         ribbon_display_change = None;
         toolbar = None;
         tab_request = None;
@@ -4372,7 +4657,7 @@ fn show_document_with_root_paste(
                     let items = status_metadata(document, proofing_reason, predictions_reason, accessibility_reason);
                     let plan = status_layout_plan(ui, tokens, &items);
                     let (mut responsive, status_fenced) = StatusResponsiveState::begin(ui.ctx(), &status_input, &plan);
-                    let status_fenced = status_fenced || search_owns_background;
+                    let status_fenced = status_fenced || foreground_owns_background;
                     let dismiss_status_popup = dismiss_status_popup || status_fenced;
                     let compact_scope = status_responsive_id(status_input.id).with(responsive.epoch);
                     if plan.compact {
@@ -4661,7 +4946,7 @@ fn show_document_with_root_paste(
     let mut pane_strips = Vec::new();
     let mut pane_leaves = Vec::new();
     let (left_width, style_width) = workspace_pane_widths(ui.available_width(), document.find_open || document.nav_open, document.styles_open);
-    let pane_enabled = !canvas_input_blocked(document) && !search_owns_background;
+    let pane_enabled = !canvas_input_blocked(document) && !foreground_owns_background;
     if !compact_chrome && document.find_open {
         let pane = egui::Panel::left(("pho-docs-find-pane", &document.session_id))
             .exact_size(left_width)
@@ -4702,7 +4987,7 @@ fn show_document_with_root_paste(
         // A preceding Find or Refresh action can open a real Notice in this
         // same pass. Do not accept a style mutation behind the newer modal or
         // concurrently with a search which is changing the selection.
-        let styles_enabled = !canvas_input_blocked(document) && !search_owns_background && !find_competing;
+        let styles_enabled = !canvas_input_blocked(document) && !foreground_owns_background && !find_competing;
         let pane = egui::Panel::right(("pho-docs-styles-pane", &document.session_id))
             .exact_size(style_width)
             .resizable(false)
@@ -4720,9 +5005,14 @@ fn show_document_with_root_paste(
     // a blanket titlebar fence. Explicit existing global shortcuts still use
     // their established path; only raw events owned by the focused QAT leaf
     // are prevented from leaking into the editor.
-    WorkspacePaneRoute::include_command_strip(ui.ctx(), qat_route_id, qat_focused_before, qat_strips, &mut status_canvas);
+    if qat_menu_owned {
+        let leaves = qat_strips.iter().map(|(_, leaf)| *leaf).collect();
+        WorkspacePaneRoute::include_at(ui.ctx(), qat_route_id, qat_focused_before, qat_strips, leaves, true, &mut status_canvas);
+    } else {
+        WorkspacePaneRoute::include_command_strip(ui.ctx(), qat_route_id, qat_focused_before, qat_strips, &mut status_canvas);
+    }
     WorkspacePaneRoute::include_command_strip(ui.ctx(), editing_route_id, editing_focused_before, editing_strips, &mut status_canvas);
-    if search_owns_background {
+    if foreground_owns_background {
         toolbar = None;
     }
     // Only the actual root Workspace caller opts into the deferred route.
@@ -25114,6 +25404,209 @@ mod tests {
         assert!(visible_ribbon_tabs(&persisted.hidden_tabs).contains(&RibbonTab::Home));
         assert_eq!(status_input_trace(&trace), before);
         assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
+    }
+
+    fn qat_quick_actual_node(
+        tree: &egui::accesskit::TreeUpdate,
+        label: &str,
+        role: egui::accesskit::Role,
+    ) -> Option<(egui::accesskit::NodeId, egui::Rect, bool, Option<egui::accesskit::Toggled>)> {
+        tree.nodes.iter().find_map(|(id, node)| {
+            let b = node.bounds()?;
+            (node.role() == role && node.label() == Some(label)).then(|| {
+                (
+                    *id,
+                    egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)),
+                    node.is_disabled(),
+                    node.toggled(),
+                )
+            })
+        })
+    }
+
+    #[test]
+    fn qat_quick_menu_actual_membership_geometry_focus_and_persistence() {
+        use egui::accesskit::{Action, Role, Toggled};
+        for (width, lang, chrome, scale) in [(1920., "en", "white", 1.), (1100., "vi", "black", 1.25)] {
+            let dir = TestDir::new("qat-quick-live");
+            let (config, trace) = dux1b_traced_config(&dir);
+            let state_root = config.state_root.clone();
+            let mut ws = Workspace::new(None, Some(config));
+            let source = dir.user_doc("qat.odt", source_bytes());
+            let window = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+            let menu = ws.window_menu();
+            let doc = ws.windows.get_mut(window).unwrap_or_else(|| panic!("doc"));
+            let ctx = dux1a_context();
+            theme::apply_preference(&ctx, Some(chrome), false);
+            ctx.set_pixels_per_point(scale);
+            assert!(i18n::set_language(lang));
+            let mut time = 0.;
+            let trace_before = dux1b_trace_counts(&trace);
+            let defaults = doc.qat_commands();
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let trigger = dux1b_named_node(&tree, "Customize Quick Access Toolbar").unwrap_or_else(|| panic!("quick menu launcher {width}"));
+            assert_eq!(trigger.1.size(), egui::vec2(28., 30.));
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(trigger.0, Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert!(qat_quick_menu_open(doc, &ctx));
+            let row = |tree: &egui::accesskit::TreeUpdate, command: CommandId| {
+                qat_quick_actual_node(tree, i18n::t(command_spec(command).label), Role::CheckBox)
+                    .unwrap_or_else(|| panic!("actual quick checkbox {command:?}"))
+            };
+            let mut prev: Option<egui::Rect> = None;
+            for command in QAT_QUICK_COMMANDS {
+                let (_, rect, disabled, checked) = row(&tree, command);
+                assert_eq!(checked, Some(if defaults.contains(&command) { Toggled::True } else { Toggled::False }));
+                assert!(!disabled && rect.height() == 28. && rect.width() >= 204. && rect.left() > 0. && rect.right() < width);
+                if let Some(prev) = prev {
+                    assert_eq!(rect.top(), prev.bottom());
+                }
+                prev = Some(rect);
+            }
+            assert_eq!(tree.focus, row(&tree, CommandId::NewBlank).0);
+            let print = row(&tree, CommandId::PrintPreview);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(print.0, Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert!(!qat_quick_menu_open(doc, &ctx));
+            let mut expected = defaults.clone();
+            expected.push(CommandId::PrintPreview);
+            assert_eq!(doc.qat_commands(), expected);
+            assert_eq!(state::load_preferences(&state_root).qat, expected);
+            let trigger = dux1b_named_node(&tree, "Customize Quick Access Toolbar").unwrap_or_else(|| panic!("current trigger"));
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(trigger.0, Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let print = row(&tree, CommandId::PrintPreview);
+            assert_eq!(print.3, Some(Toggled::True));
+            // Actual focus and physical keyboard activation, including the raw
+            // Space text event that would otherwise reach the editor.
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(print.0, Action::Focus)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(tree.focus, print.0);
+            let _ = dux1b_frame(
+                &ctx,
+                doc,
+                &menu,
+                width,
+                &mut time,
+                vec![status_input_key(egui::Key::Space, true, egui::Modifiers::NONE), egui::Event::Text(" ".into())],
+            );
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Space, false, egui::Modifiers::NONE)]);
+            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(doc.qat_commands(), defaults);
+            assert_eq!(state::load_preferences(&state_root).qat, defaults);
+            assert!(!qat_quick_menu_open(doc, &ctx));
+
+            // Word permits the quick menu over an open Navigation pane. Its
+            // Escape dismisses only the top popup, not the underlying Find.
+            doc.open_find(false);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let trigger = dux1b_named_node(&tree, "Customize Quick Access Toolbar").unwrap_or_else(|| panic!("find-visible trigger"));
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(trigger.0, Action::Click)]);
+            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert!(qat_quick_menu_open(doc, &ctx) && doc.find_open);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_key(egui::Key::Escape, egui::Modifiers::NONE)]);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
+            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert!(!qat_quick_menu_open(doc, &ctx) && doc.find_open);
+            doc.close_find();
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let trigger = dux1b_named_node(&tree, "Customize Quick Access Toolbar").unwrap_or_else(|| panic!("trigger"));
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(trigger.0, Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let more = dux1b_named_node(&tree, "More Commands...").unwrap_or_else(|| panic!("more"));
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(more.0, Action::Click)]);
+            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert!(doc.options_dialog && doc.options_page == OptionsPage::Keyboard);
+            assert!(doc.options_draft.as_ref().is_some_and(|draft| draft.qat == defaults));
+            assert!(!qat_quick_menu_open(doc, &ctx));
+            doc.cancel_options_dialog();
+            assert_eq!(dux1b_trace_counts(&trace), trace_before, "membership menu must not send raw editor events");
+            assert!(!doc.is_dirty());
+            assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+
+            // Compact layout can use the actual established File > Options
+            // route instead of shrinking the title/status/Search to fit.
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+            if let Some((_, launcher)) = dux1b_named_node(&tree, "Customize Quick Access Toolbar") {
+                assert!(launcher.left() > 0. && launcher.right() < 640.);
+            } else {
+                assert!(dux1b_named_node(&tree, "File").is_some());
+            }
+            assert_eq!(doc.qat_commands(), defaults);
+        }
+        let _ = i18n::set_language("en");
+    }
+
+    #[test]
+    fn qat_quick_menu_capacity_stale_pointer_dismiss_and_keyboard() {
+        use egui::accesskit::{Action, Role, Toggled};
+        let dir = TestDir::new("qat-quick-capacity");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let state_root = config.state_root.clone();
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("qat.odt", source_bytes());
+        let window = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(window).unwrap_or_else(|| panic!("doc"));
+        let ctx = dux1a_context();
+        assert!(i18n::set_language("en"));
+        let mut time = 0.;
+        let width = 3200.;
+        let mut prefs = UiPreferences::default();
+        for spec in crate::commands::COMMAND_SPECS {
+            if !matches!(spec.id, CommandId::NewBlank | CommandId::PrintPreview) {
+                let _ = prefs.add_qat(spec.id);
+            }
+        }
+        assert_eq!(prefs.qat.len(), state::MAX_QAT);
+        state::save_preferences(&state_root, &prefs).unwrap_or_else(|e| panic!("{e}"));
+        *doc.prefs.lock().unwrap_or_else(|e| e.into_inner()) = prefs.clone();
+        let expected = prefs.qat.clone();
+        let before = dux1b_trace_counts(&trace);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let (trigger, rect) = dux1b_named_node(&tree, "Customize Quick Access Toolbar").unwrap_or_else(|| panic!("full-width quick menu"));
+        let point = rect.center();
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(point), status_input_button(point, true)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_button(point, false)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        assert!(qat_quick_menu_open(doc, &ctx));
+        let row = |tree: &egui::accesskit::TreeUpdate, command| {
+            qat_quick_actual_node(tree, i18n::t(command_spec(command).label), Role::CheckBox).unwrap_or_else(|| panic!("row"))
+        };
+        let new = row(&tree, CommandId::NewBlank);
+        let print = row(&tree, CommandId::PrintPreview);
+        assert!(new.2 && print.2);
+        assert_eq!(new.3, Some(Toggled::False));
+        assert_eq!(print.3, Some(Toggled::False));
+        let save = row(&tree, CommandId::Save);
+        assert!(!save.2 && save.3 == Some(Toggled::True));
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(new.0, Action::Click)]);
+        assert_eq!(doc.qat_commands(), expected);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_key(egui::Key::ArrowDown, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::ArrowDown, false, egui::Modifiers::NONE)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        assert_eq!(tree.focus, save.0, "keyboard skips disabled unchecked entries");
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_key(egui::Key::Escape, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        assert!(!qat_quick_menu_open(doc, &ctx));
+        assert_eq!(tree.focus, trigger);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(trigger, Action::Click)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let fresh = row(&tree, CommandId::Save).0;
+        assert_ne!(fresh, save.0, "new popup generation uses fresh leaf identity");
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(save.0, Action::Click)]);
+        assert_eq!(doc.qat_commands(), expected, "retired accessibility node cannot alter current menu");
+        let canvas = egui::pos2(width / 2., 500.);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(canvas), status_input_button(canvas, true)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_button(canvas, false)]);
+        let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        assert!(!qat_quick_menu_open(doc, &ctx));
+        assert_eq!(doc.qat_commands(), expected);
+        assert_eq!(state::load_preferences(&state_root).qat, expected);
+        assert_eq!(dux1b_trace_counts(&trace), before, "dismissal must not leak raw keyboard/mouse to editor");
+        assert!(!doc.is_dirty());
+        assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
     }
 
     #[test]

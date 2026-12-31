@@ -713,10 +713,18 @@ fn wide_paragraph_input_accesskit_off_actual_pointer_focus() {
     assert_eq!(status_input_trace(&trace), before, "no leaked input from actual pointer opener/dismissal with AT disabled");
     // Independent real keyboard navigation. Measure only the scoped combo's
     // action after it has genuine focus, not unrelated preceding wide groups.
+    let quick = ctx.data(|d| d.get_temp::<QatQuickMenuState>(qat_quick_menu_id(doc))).unwrap_or_else(|| panic!("actual QAT trigger"));
+    let quick_rect = ctx.widget_rect_last_pass(quick.trigger).unwrap_or_else(|| panic!("actual QAT trigger geometry")).interact_rect;
+    assert_eq!(quick_rect.size(), egui::vec2(28., 30.));
+    assert!(quick_rect.bottom() <= 40. && quick_rect.left() >= 0.);
+    let mut quick_stops = 0;
     let mut reached = None;
     for n in 0..120 {
         wide_para_key_action(&ctx, doc, &menu, &mut time, egui::Key::Tab);
         let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![]);
+        if ctx.memory(|m| m.has_focus(quick.trigger)) {
+            quick_stops += 1;
+        }
         if ctx.memory(|m| m.has_focus(surface.combo)) {
             reached = Some(n + 1);
             break;
@@ -735,7 +743,10 @@ fn wide_paragraph_input_accesskit_off_actual_pointer_focus() {
     for command in [CommandId::Cut, CommandId::Copy] {
         assert!(matches!(command_availability(command, CommandState::for_document(doc)), Availability::Disabled(_)));
     }
-    let expected = (if office::has_integrated_frame(&ctx) { 64 } else { 38 }) - 3 + 9 - 2;
+    // The real Quick Access Toolbar customization trigger is now a
+    // single additional focusable leaf before the ribbon at 1920.
+    assert_eq!(quick_stops, 1, "real QAT trigger contributes exactly one preceding Tab stop");
+    let expected = (if office::has_integrated_frame(&ctx) { 64 } else { 38 }) - 3 + 9 - 2 + 1;
     println!("WIDE_PARAGRAPH_NO_AT real_Tab_steps={reached:?}, reference_word_row_order={expected}");
     assert_eq!(reached, Some(expected), "actual bounded traversal matches the nine real preceding Word-row controls");
     assert_eq!(actual.combo, surface.combo);
