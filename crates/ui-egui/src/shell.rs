@@ -3903,7 +3903,8 @@ fn show_document_with_root_paste(
     document.command_search_pointer_capture = search_owned_before && ui.input(|i| i.pointer.any_down());
     let word_count_open_before = document.word_count_dialog;
     let backstage_open_before = document.backstage.is_some();
-    let owned_popup = adaptive_ribbon_popup_open(document, ui.ctx()) || tab_popup_open || qat_menu_owned_before;
+    let display_popup_before = ribbon_display_popup_open(document, ui.ctx());
+    let owned_popup = adaptive_ribbon_popup_open(document, ui.ctx()) || tab_popup_open || qat_menu_owned_before || display_popup_before;
     let pager_had_focus = ui.ctx().data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).is_some_and(|page| {
         page.nav
             .into_iter()
@@ -3941,6 +3942,7 @@ fn show_document_with_root_paste(
             retire_ribbon_page(document, ui.ctx());
             retire_compact_tabs(document, ui.ctx());
             retire_qat_quick_menu(document, ui.ctx());
+            retire_ribbon_display_menu(document, ui.ctx());
             wide_paragraph.retire(ui.ctx(), &status_input.events);
             wide_font.retire(ui.ctx(), &status_input.events);
             wide_clipboard.retire(ui.ctx(), &status_input.events);
@@ -3953,6 +3955,7 @@ fn show_document_with_root_paste(
         retire_ribbon_page(document, ui.ctx());
         retire_compact_tabs(document, ui.ctx());
         retire_qat_quick_menu(document, ui.ctx());
+        retire_ribbon_display_menu(document, ui.ctx());
         wide_paragraph.retire(ui.ctx(), &status_input.events);
         wide_font.retire(ui.ctx(), &status_input.events);
         wide_clipboard.retire(ui.ctx(), &status_input.events);
@@ -3964,6 +3967,7 @@ fn show_document_with_root_paste(
         retire_ribbon_page(document, ui.ctx());
         retire_compact_tabs(document, ui.ctx());
         retire_qat_quick_menu(document, ui.ctx());
+        retire_ribbon_display_menu(document, ui.ctx());
         wide_paragraph.retire(ui.ctx(), &status_input.events);
         wide_font.retire(ui.ctx(), &status_input.events);
         wide_clipboard.retire(ui.ctx(), &status_input.events);
@@ -3980,6 +3984,7 @@ fn show_document_with_root_paste(
     if !tab_popup_open
         && !insert_popup_open
         && !qat_menu_owned_before
+        && !display_popup_before
         && !status_input.keyboard_before
         && !wide_paragraph.keyboard_before
         && !wide_font.keyboard_before
@@ -4032,6 +4037,7 @@ fn show_document_with_root_paste(
     if !tab_popup_open
         && !insert_popup_open
         && !qat_menu_owned_before
+        && !display_popup_before
         && (!status_input.keyboard_before || status_focus_can_exit)
         && !wide_paragraph.keyboard_before
         && !wide_font.keyboard_before
@@ -4060,6 +4066,7 @@ fn show_document_with_root_paste(
     if !tab_popup_open
         && !insert_popup_open
         && !qat_menu_owned_before
+        && !display_popup_before
         && !status_input.keyboard_before
         && !wide_paragraph.popup_shortcuts_before
         && !wide_font.popup_shortcuts_before
@@ -4369,7 +4376,7 @@ fn show_document_with_root_paste(
         retire_qat_quick_menu(document, ui.ctx());
     }
     let search_owns_background = search_owned_before || document.command_search_open;
-    let foreground_owns_background = search_owns_background || qat_menu_owned;
+    let mut foreground_owns_background = search_owns_background || qat_menu_owned || display_popup_before;
     if qat_menu_owned {
         document.ribbon_navigation_input = true;
         document.ribbon_pointer_input = true;
@@ -4488,7 +4495,7 @@ fn show_document_with_root_paste(
                             });
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if !show_ribbon && let Some(mode) = ribbon_display_menu(ui, tokens, ribbon_display) {
+                        if !show_ribbon && let Some(mode) = ribbon_display_menu(document, ui, tokens, ribbon_display) {
                             ribbon_display_change = Some(mode);
                         }
                         let state = CommandState::for_document(document);
@@ -4524,6 +4531,7 @@ fn show_document_with_root_paste(
 
     if compact_chrome {
         retire_compact_tabs(document, ui.ctx());
+        retire_ribbon_display_menu(document, ui.ctx());
     }
 
     // Ribbon body: inset Word-style card within the fixed band, from the registry + truthful placeholder groups.
@@ -4557,8 +4565,22 @@ fn show_document_with_root_paste(
     } else {
         retire_ribbon_page(document, ui.ctx());
     }
+    let display_popup_owned = display_popup_before || ribbon_display_popup_open(document, ui.ctx());
+    if display_popup_owned {
+        // Same foreground popup input fence as the other existing ribbon
+        // menus. Keep the actual display preference action available, but
+        // never send dismissal keys or pointer events into the document.
+        document.ribbon_navigation_input = true;
+        document.ribbon_pointer_input = true;
+        document.ribbon_pointer_capture |= ui.input(|i| i.pointer.any_down());
+        document.ribbon_keyboard_capture |=
+            ui.input(|i| [egui::Key::Enter, egui::Key::Space, egui::Key::Tab, egui::Key::Escape].into_iter().any(|key| i.key_down(key)));
+        foreground_owns_background = true;
+    }
     if foreground_owns_background {
-        ribbon_display_change = None;
+        if search_owns_background || qat_menu_owned {
+            ribbon_display_change = None;
+        }
         toolbar = None;
         tab_request = None;
         backstage_request = None;
@@ -6875,23 +6897,98 @@ fn ribbon_display_label(mode: RibbonDisplay) -> &'static str {
     }
 }
 
-fn ribbon_display_menu(ui: &mut Ui, tokens: theme::Tokens, current: RibbonDisplay) -> Option<RibbonDisplay> {
+fn ribbon_display_menu_id(document: &DocumentWindow) -> egui::Id {
+    egui::Id::unique(("pho-docs-ribbon-display-menu", &document.session_id))
+}
+
+fn ribbon_display_popup_open(document: &DocumentWindow, ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<egui::Id>(ribbon_display_menu_id(document))).is_some_and(|id| egui::Popup::is_id_open(ctx, id.with("popup")))
+}
+
+fn retire_ribbon_display_menu(document: &DocumentWindow, ctx: &egui::Context) {
+    let menu_id = ribbon_display_menu_id(document);
+    if let Some(id) = ctx.data(|d| d.get_temp::<egui::Id>(menu_id)) {
+        egui::Popup::close_id(ctx, id.with("popup"));
+        ctx.data_mut(|d| d.remove::<egui::Id>(menu_id));
+    }
+}
+
+fn ribbon_display_menu(document: &DocumentWindow, ui: &mut Ui, tokens: theme::Tokens, current: RibbonDisplay) -> Option<RibbonDisplay> {
+    // Inferred from the measured QAT/inline ribbon roles, not a direct Word
+    // Ribbon Display Options reference. Preserve the three existing actions.
+    let label = i18n::t("Ribbon Display Options");
+    let response = ui.add(egui::Button::new("").min_size(egui::vec2(20.0, 20.0)).frame(false));
+    response.widget_info(|| {
+        let mut info = egui::WidgetInfo::labeled(egui::Role::Button, true, label);
+        info.current_text_value = Some(ribbon_display_label(current).to_owned());
+        info
+    });
+    let menu_id = ribbon_display_menu_id(document);
+    if let Some(old) = ui.ctx().data(|d| d.get_temp::<egui::Id>(menu_id)).filter(|id| *id != response.id) {
+        egui::Popup::close_id(ui.ctx(), old.with("popup"));
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(menu_id, response.id));
+    let open = egui::Popup::is_id_open(ui.ctx(), response.id.with("popup"));
+    if open || response.hovered() || response.has_focus() || response.is_pointer_button_down_on() {
+        let fill = if response.is_pointer_button_down_on() { tokens.pressed } else { tokens.hover };
+        ui.painter().rect_filled(response.rect, 2.0, fill);
+    }
+    if open || response.has_focus() {
+        let edge = if response.has_focus() { tokens.focus_ring } else { tokens.ribbon_inline_edge };
+        ui.painter().rect_stroke(response.rect, 2.0, egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+    }
+    let glyph = egui::Rect::from_center_size(response.rect.center(), egui::Vec2::splat(12.0));
+    paint_ribbon_picker_glyph(ui, glyph, UiIcon::ChevronDown, tokens.text_primary);
+    let font = egui::FontId::proportional(theme::font::LABEL);
+    let width = RibbonDisplay::ALL
+        .into_iter()
+        .map(ribbon_display_label)
+        .chain([label])
+        .map(|name| ui.painter().layout_no_wrap(name.to_owned(), font.clone(), tokens.text_primary).size().x)
+        .fold(0.0_f32, f32::max);
+    let width = (width + 46.0).max(204.0).min((ui.ctx().content_rect().width() - 16.0).max(1.0));
     let mut chosen = None;
-    let (response, _) =
-        egui::containers::menu::MenuButton::from_button(egui::Button::new("").min_size(egui::vec2(20.0, 20.0)).frame(false)).ui(ui, |ui| {
-            ui.label(RichText::new(i18n::t("Ribbon Display Options")).strong().size(theme::font::CAPTION).color(tokens.text_secondary));
+    egui::Popup::menu(&response)
+        .width(width)
+        .frame(egui::Frame::new().fill(tokens.raised).stroke(egui::Stroke::new(1.0, tokens.ribbon_inline_edge)).corner_radius(3.0))
+        .show(|ui| {
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.allocate_ui_with_layout(egui::vec2(width, 28.0), Layout::left_to_right(Align::Center), |ui| {
+                ui.add_space(14.0);
+                ui.label(RichText::new(label).strong().size(theme::font::LABEL).color(tokens.text_primary));
+            });
+            ui.separator();
             for mode in RibbonDisplay::ALL {
-                if ui.selectable_label(mode == current, ribbon_display_label(mode)).clicked() {
+                let selected = mode == current;
+                let name = ribbon_display_label(mode);
+                let (rect, row) = ui.allocate_exact_size(egui::vec2(width, 28.0), egui::Sense::click());
+                row.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, name));
+                if row.hovered() || row.has_focus() || row.is_pointer_button_down_on() {
+                    ui.painter().rect_filled(rect, 2.0, if row.is_pointer_button_down_on() { tokens.pressed } else { tokens.hover });
+                }
+                if row.has_focus() {
+                    ui.painter().rect_stroke(rect.shrink(1.0), 2.0, egui::Stroke::new(1.0, tokens.focus_ring), egui::StrokeKind::Inside);
+                }
+                if selected {
+                    let check = egui::Rect::from_center_size(egui::pos2(rect.left() + 20.0, rect.center().y), egui::Vec2::splat(16.0));
+                    paint_ribbon_picker_glyph(ui, check, UiIcon::Check, tokens.text_primary);
+                }
+                let text_rect = egui::Rect::from_min_max(egui::pos2(rect.left() + 38.0, rect.top()), rect.right_bottom());
+                ui.painter_at(text_rect).text(
+                    egui::pos2(text_rect.left(), rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    name,
+                    font.clone(),
+                    tokens.text_primary,
+                );
+                if row.clicked() {
                     chosen = Some(mode);
                     ui.close();
                 }
             }
         });
-    let mut icon_ui = ui.new_child(egui::UiBuilder::new().max_rect(response.rect));
-    icon_ui.set_clip_rect(response.rect.intersect(ui.clip_rect()));
-    let _ = Icon::new(icons::spec(UiIcon::ChevronDown)).show(&mut icon_ui);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::t("Ribbon Display Options")));
-    response.on_hover_text(i18n::t("Ribbon Display Options"));
+    response.on_hover_text(label);
     chosen
 }
 
@@ -11804,7 +11901,7 @@ fn render_ribbon(
             }
 
             ui.with_layout(Layout::right_to_left(Align::Max), |ui| {
-                chosen = ribbon_display_menu(ui, tokens, display);
+                chosen = ribbon_display_menu(document, ui, tokens, display);
             });
             let combos = ui.ctx().data(|data| data.get_temp::<Vec<egui::Id>>(ribbon_combo_id(document))).unwrap_or_default();
             if (adaptive || matches!(tab, RibbonTab::Layout | RibbonTab::Insert)) && combos.iter().any(|id| egui::ComboBox::is_open(ui.ctx(), *id)) {
@@ -23848,6 +23945,76 @@ mod tests {
         assert_eq!(RibbonDisplay::ALL.len(), 3);
         assert_eq!(RibbonDisplay::from_key("tabs"), Some(RibbonDisplay::TabsOnly));
         assert_eq!(RibbonDisplay::from_key("bogus"), None);
+    }
+
+    #[test]
+    fn ribbon_display_menu_actual_mode_rows_and_temporary_reveal() {
+        use egui::accesskit::{Action, Role, Toggled};
+        for (width, language, chrome, scale) in [(1920., "en", "white", 1.), (640., "vi", "black", 1.25)] {
+            let dir = TestDir::new("ribbon-display-visual");
+            let (config, trace) = dux1b_traced_config(&dir);
+            let state_root = config.state_root.clone();
+            let mut workspace = Workspace::new(None, Some(config));
+            let path = dir.user_doc("ribbon-display.odt", source_bytes());
+            let id = workspace.open_path_from_root(&path).unwrap_or_else(|e| panic!("{e}"));
+            let menu = workspace.window_menu();
+            let doc = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+            let ctx = dux1a_context();
+            theme::apply_preference(&ctx, Some(chrome), false);
+            ctx.set_pixels_per_point(scale);
+            assert!(i18n::set_language(language));
+            let mut time = 0.;
+            let trace_before = dux1b_trace_counts(&trace);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let trigger = dux1b_named_node(&tree, "Ribbon Display Options").unwrap_or_else(|| panic!("display trigger"));
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(trigger.0, Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let row = |tree: &egui::accesskit::TreeUpdate, mode| {
+                qat_quick_actual_node(tree, ribbon_display_label(mode), Role::RadioButton).unwrap_or_else(|| panic!("real mode {mode:?}"))
+            };
+            let mut prev: Option<egui::Rect> = None;
+            for mode in RibbonDisplay::ALL {
+                let (_, rect, disabled, checked) = row(&tree, mode);
+                assert!(!disabled && rect.height() == 28. && rect.width() >= 204. && rect.left() >= 0. && rect.right() <= width);
+                assert_eq!(checked, Some(if mode == RibbonDisplay::Always { Toggled::True } else { Toggled::False }));
+                if let Some(prev) = prev {
+                    assert_eq!(rect.top(), prev.bottom());
+                }
+                prev = Some(rect);
+            }
+            let tabs = row(&tree, RibbonDisplay::TabsOnly);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(tabs.0, Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(state::load_preferences(&state_root).ribbon_display, RibbonDisplay::TabsOnly);
+            assert!(!doc.ribbon_reveal && !doc.ribbon_collapsed);
+            assert!(tree.nodes.iter().all(|(_, node)| node.role() != Role::RadioButton));
+            let trigger = dux1b_named_node(&tree, "Ribbon Display Options").unwrap_or_else(|| panic!("collapsed display trigger"));
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(trigger.0, Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(row(&tree, RibbonDisplay::TabsOnly).3, Some(Toggled::True));
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_key(egui::Key::Escape, egui::Modifiers::NONE)]);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert!(tree.nodes.iter().all(|(_, node)| node.role() != Role::RadioButton));
+            let tab = dux1b_named_node(&tree, "Home").unwrap_or_else(|| panic!("visible tab"));
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(tab.0, Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert!(doc.ribbon_reveal && !doc.ribbon_collapsed, "actual tab selection temporarily reveals same ribbon");
+            assert_eq!(state::load_preferences(&state_root).ribbon_display, RibbonDisplay::TabsOnly);
+            let trigger = dux1b_named_node(&tree, "Ribbon Display Options").unwrap_or_else(|| panic!("revealed display trigger"));
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(trigger.0, Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let always = row(&tree, RibbonDisplay::Always).1.center();
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(always), status_input_button(always, true)]);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_button(always, false)]);
+            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(state::load_preferences(&state_root).ribbon_display, RibbonDisplay::Always);
+            assert!(!doc.ribbon_reveal && !doc.ribbon_collapsed);
+            assert_eq!(dux1b_trace_counts(&trace), trace_before, "display menu never edits the underlying document");
+            assert_eq!(fs::read(path).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+            assert!(!doc.is_dirty());
+        }
+        assert!(i18n::set_language("en"));
     }
 
     #[test]
