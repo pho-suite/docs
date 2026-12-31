@@ -520,16 +520,137 @@ fn font_modal_actual_x_footer_and_clickaway_keep_close_behavior() {
             run.fresh_canvas();
         });
     }
-    // F0 measured compact footer is completely clipped; do not fabricate a hit there.
-    font_modal_fixture(true, |run| {
+    // The previously clipped compact footer is now a genuine visible hit.
+    for wide in [true, false] {
+        font_modal_fixture(wide, |run| {
+            let shown = run.open();
+            let (_, pos) = run.painted_button(&shown, i18n::t("Close"));
+            let before = status_input_trace(run.trace).len();
+            run.tap(pos, true);
+            let _ = run.settle();
+            assert!(!run.doc.font_dialog && !run.doc.is_dirty(), "actual visible footer Close");
+            assert_eq!(status_input_trace(run.trace).len(), before);
+            run.fresh_canvas();
+        });
+    }
+}
+
+#[test]
+fn font_modal_actual_list_and_fixed_footer_geometry_matrix() {
+    for lang in ["en", "vi"] {
+        for theme_name in ["white", "black"] {
+            for scale in [1., 1.25] {
+                font_modal_fixture(true, |run| {
+                    assert!(i18n::set_language(lang));
+                    theme::apply_preference(run.ctx, Some(theme_name), true);
+                    run.scale = scale;
+                    let _ = run.open();
+                    for (width, height) in [(1920., 1032.), (1366., 768.), (1100., 800.), (900., 600.), (640., 480.)] {
+                        run.viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+                        let shown = run.settle();
+                        let tree = font_modal_tree(&shown);
+                        let members = font_modal_members(tree);
+                        let row = |label: &str| {
+                            tree.nodes
+                                .iter()
+                                .find_map(|(id, n)| {
+                                    (members.contains(id) && n.role() == ModalAtRole::Button && n.label() == Some(label) && n.toggled().is_some())
+                                        .then_some((font_modal_bounds(n)?, n.toggled() == Some(egui::accesskit::Toggled::True)))
+                                })
+                                .unwrap_or_else(|| panic!("actual list row {label}"))
+                        };
+                        for labels in [FONT_FAMILIES.to_vec(), ["Regular", "Italic", "Bold", "Bold Italic"].into_iter().map(i18n::t).collect()] {
+                            let mut previous: Option<egui::Rect> = None;
+                            let mut selected = 0;
+                            for label in labels {
+                                let (rect, active) = row(label);
+                                selected += usize::from(active);
+                                assert!((rect.height() - 22.).abs() < 1., "row {label} {rect:?}");
+                                assert!(run.viewport.contains_rect(rect), "row clipped {label} {rect:?} at {width}");
+                                if let Some(prev) = previous {
+                                    assert!((rect.left() - prev.left()).abs() < 1. && (rect.width() - prev.width()).abs() < 1.);
+                                    assert!((rect.top() - prev.bottom()).abs() < 1., "actual contiguous list rows");
+                                }
+                                previous = Some(rect);
+                            }
+                            assert_eq!(selected, 1);
+                        }
+                        let (close, _) = run.painted_button(&shown, i18n::t("Close"));
+                        let (_, node) = tree.nodes.iter().find(|(id, _)| *id == close).unwrap_or_else(|| panic!("close"));
+                        let bound = font_modal_bounds(node).unwrap_or_else(|| panic!("footer bounds"));
+                        assert!(
+                            (bound.width() - 74.).abs() < 1. && (bound.height() - 24.).abs() < 1. && run.viewport.contains_rect(bound),
+                            "footer {bound:?}"
+                        );
+                        fn footer_border(shape: &egui::Shape, clip: egui::Rect, rect: egui::Rect) -> bool {
+                            match shape {
+                                egui::Shape::Rect(r) => {
+                                    (r.rect.center() - rect.center()).length() < 1.5
+                                        && (r.rect.size() - rect.shrink(0.5).size()).length() < 1.5
+                                        && r.stroke.width > 0.
+                                        && clip.expand(1.0).contains_rect(r.rect)
+                                }
+                                egui::Shape::Vec(shapes) => shapes.iter().any(|shape| footer_border(shape, clip, rect)),
+                                _ => false,
+                            }
+                        }
+                        let full_border = |rect: egui::Rect| shown.shapes.iter().any(|clip| footer_border(&clip.shape, clip.clip_rect, rect));
+                        assert!(full_border(bound), "actual footer border is fully inside the modal clip at {width}");
+                        for label in ["Set As Default", "Text Effects..."] {
+                            let (_, n) = tree
+                                .nodes
+                                .iter()
+                                .find(|(id, n)| members.contains(id) && n.role() == ModalAtRole::Button && n.label() == Some(i18n::t(label)))
+                                .unwrap_or_else(|| panic!("disabled footer {label}"));
+                            assert!(n.is_disabled());
+                            let rect = font_modal_bounds(n).unwrap_or_else(|| panic!("footer bounds"));
+                            assert!(run.viewport.contains_rect(rect) && rect.right() < bound.left() && rect.top() == bound.top());
+                            assert!(full_border(rect), "disabled footer border must also remain fully visible");
+                        }
+                    }
+                    let shown = run.settle();
+                    let (_, pos) = run.target(&shown);
+                    let wheel = egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::vec2(0., -400.),
+                        phase: egui::TouchPhase::Move,
+                        modifiers: egui::Modifiers::NONE,
+                        source: egui::MouseWheelSource::Unknown,
+                    };
+                    let _ = run.frame(vec![egui::Event::PointerMoved(pos), wheel], false, None, true, false);
+                    let scrolled = run.settle();
+                    let _ = run.painted_button(&scrolled, i18n::t("Close"));
+                    let label = i18n::tf("Preview: {font}", &[("font", run.doc.format.font_name)]);
+                    let mut hits = Vec::new();
+                    for shape in &scrolled.shapes {
+                        font_modal_painted_text(&shape.shape, shape.clip_rect, run.viewport, &label, &mut hits);
+                    }
+                    assert_eq!(hits.len(), 1, "actual preview is reachable after body scroll");
+                    assert!(!run.doc.is_dirty());
+                    run.escape();
+                });
+            }
+        }
+    }
+}
+
+#[test]
+fn font_modal_actual_family_row_and_footer_route() {
+    font_modal_fixture(false, |run| {
         let shown = run.open();
-        let (_, pos) = run.painted_button(&shown, i18n::t("Close"));
         let before = status_input_trace(run.trace).len();
-        run.tap(pos, true);
+        let (_, family) = run.painted_button(&shown, "Noto Sans Math");
+        run.tap(family, true);
+        let shown = run.settle();
+        assert!(run.doc.font_dialog && run.doc.is_dirty());
+        assert_eq!(run.doc.format.font_name, "Noto Sans Math");
+        let trace = status_input_trace(run.trace);
+        assert_eq!(trace[before..].iter().filter(|row| row.contains(".uno:CharFontName")).count(), 1);
+        let (_, close) = run.painted_button(&shown, i18n::t("Close"));
+        run.tap(close, true);
         let _ = run.settle();
-        assert!(!run.doc.font_dialog && !run.doc.is_dirty(), "actual visible footer Close");
-        assert_eq!(status_input_trace(run.trace).len(), before);
-        run.fresh_canvas();
+        assert!(!run.doc.font_dialog && run.doc.is_dirty());
+        assert_eq!(status_input_trace(run.trace), trace, "Close neither rolls back nor dispatches extra raw input");
     });
 }
 

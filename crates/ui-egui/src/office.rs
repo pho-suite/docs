@@ -8,7 +8,7 @@ use egui::{Align, Layout, RichText, Ui};
 use pho_theme::ControlSize;
 use pho_ui::buttons::{Arrangement, Button};
 use pho_ui::contract::{Bind, Pad, Props as _, Show as _, ShowContainer as _};
-use pho_ui::dialog::Dialog;
+use pho_ui::dialog::{Alert, Dialog};
 use pho_ui::display::Icon;
 use pho_ui::runtime::env::ThemeScope;
 use pho_ui::shell::{Caption, CaptionButton, CaptionEnd, CaptionPlan, Captions};
@@ -203,6 +203,12 @@ pub(crate) fn ribbon_group(ui: &mut Ui, tokens: theme::Tokens, label: &str, add:
     let _ = ribbon_group_with_launcher(ui, tokens, label, add, None);
 }
 
+/// Centered caption for the classic Word-style View ribbon, which has no
+/// dialog launcher. Leave the Home groups' measured/guarded layout untouched.
+pub(crate) fn ribbon_group_centered(ui: &mut Ui, tokens: theme::Tokens, label: &str, add: impl FnOnce(&mut Ui)) {
+    let _ = ribbon_group_with_launcher_layout(ui, tokens, label, add, None, Some(RibbonGroupLayout::Centered));
+}
+
 /// Actual existing group geometry, including its caption and optional launcher.
 pub(crate) struct RibbonGroupReceipt {
     pub clicked: bool,
@@ -253,6 +259,7 @@ pub(crate) fn ribbon_group_with_launcher_dense_font(
 
 #[derive(Clone, Copy)]
 enum RibbonGroupLayout {
+    Centered,
     BalancedParagraph(egui::Id),
     DenseFont(egui::Id),
 }
@@ -273,12 +280,13 @@ fn ribbon_group_with_launcher_layout(
         ui.set_min_height((theme::size::RIBBON - 8.0).max(24.0));
         add(ui);
         let mut group_width = ui.min_rect().width().max(40.0);
-        let caption_galley = matches!(scoped_layout, Some(RibbonGroupLayout::BalancedParagraph(_))).then(|| {
+        let centered = matches!(scoped_layout, Some(RibbonGroupLayout::Centered | RibbonGroupLayout::BalancedParagraph(_)));
+        let caption_galley = centered.then(|| {
             // Use the actual natural text measurement for both layout and the
             // selectable Label: do not make the whole blank lane a click target.
             let caption = egui::WidgetText::from(RichText::new(label).size(theme::font::CAPTION).color(tokens.text_secondary));
             let galley = caption.into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::FontSelection::Default);
-            group_width = group_width.max(galley.size().x + 40.0);
+            group_width = group_width.max(galley.size().x + if launcher.is_some() { 40.0 } else { 14.0 });
             galley
         });
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
@@ -375,36 +383,235 @@ pub(crate) fn ribbon_tab(ui: &mut Ui, tokens: theme::Tokens, label: &str, active
     response.clicked()
 }
 
-/// A Backstage/Start left-rail item (icon + label, selected accent strip).
-pub(crate) fn rail_item(ui: &mut Ui, tokens: theme::Tokens, label: &'static str, icon: UiIcon, selected: bool, enabled: bool, tooltip: &str) -> bool {
-    let variant = if selected { Variant::PRIMARY } else { Variant::GHOST };
-    let shown = ui.add_enabled_ui(enabled, |ui| Button::new(label).icon(crate::icons::spec(icon)).variant(variant).size(ControlSize::Sm).show(ui));
-    let clicked = shown.inner.clicked();
-    let _ = tip(shown.response, enabled, tooltip);
-    let _ = tokens;
-    clicked
+/// The File rail uses Word-like 40-point full-width rows. Selection and
+/// keyboard focus are distinct; the actual hit and accessibility rect is
+/// exactly the painted row, not a small label-sized pill.
+pub(crate) fn rail_item(
+    ui: &mut Ui,
+    tokens: theme::Tokens,
+    label: &'static str,
+    icon: UiIcon,
+    selected: bool,
+    enabled: bool,
+    tooltip: &str,
+) -> egui::Response {
+    let shown = ui.add_enabled_ui(enabled, |ui| {
+        let back = icon == UiIcon::Back;
+        let height = if back { theme::size::BACKSTAGE_BACK } else { theme::size::BACKSTAGE_ROW };
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::click());
+        response.widget_info(|| {
+            if back {
+                egui::WidgetInfo::labeled(egui::Role::Button, enabled, label)
+            } else {
+                egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, label)
+            }
+        });
+        let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+        let ink = if enabled { tokens.text_primary } else { tokens.text_secondary.gamma_multiply(0.6) };
+        if enabled && (response.hovered() || response.is_pointer_button_down_on()) {
+            painter.rect_filled(rect, 0.0, if response.is_pointer_button_down_on() { tokens.pressed } else { tokens.hover });
+        }
+        if selected {
+            painter.rect_stroke(rect.shrink(1.0), 0.0, egui::Stroke::new(2.0, tokens.text_primary), egui::StrokeKind::Inside);
+            painter.rect_filled(
+                egui::Rect::from_min_max(egui::pos2(rect.left() + 3.0, rect.top() + 4.0), egui::pos2(rect.left() + 5.0, rect.bottom() - 4.0)),
+                0.0,
+                tokens.accent,
+            );
+        }
+        if enabled && response.has_focus() {
+            painter.rect_stroke(rect.shrink(1.0), 0.0, egui::Stroke::new(2.0, tokens.focus_ring), egui::StrokeKind::Inside);
+        }
+        let icon_center = egui::pos2(rect.left() + 25.0, rect.center().y);
+        if back {
+            painter.circle_stroke(icon_center, 10.0, egui::Stroke::new(1.0, ink));
+        }
+        let icon_side = if back { 14.0 } else { 16.0 };
+        let icon_rect = egui::Rect::from_center_size(icon_center, egui::vec2(icon_side, icon_side));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(icon_rect).layout(Layout::centered_and_justified(egui::Direction::LeftToRight)));
+        child.set_clip_rect(icon_rect.intersect(ui.clip_rect()));
+        let _ = Icon::new(crate::icons::spec(icon)).size(if back { ControlSize::Sm } else { ControlSize::Md }).show(&mut child);
+        if !back {
+            painter.text(
+                egui::pos2(rect.left() + 43.0, rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                label,
+                egui::FontId::proportional(theme::font::LABEL),
+                ink,
+            );
+        }
+        if response.gained_focus() && (rect.top() < ui.clip_rect().top() + 2.0 || rect.bottom() > ui.clip_rect().bottom() - 2.0) {
+            response.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
+        }
+        response
+    });
+    tip(shown.inner, enabled, tooltip)
 }
 
-/// Modal Office dialog frame (craft-ui focus trap + Escape/close handling), with a body width.
-pub(crate) fn dialog_shell<R>(ui: &mut Ui, title: &'static str, open: &mut bool, width: f32, mut body: impl FnMut(&mut Ui) -> R) -> Option<R> {
+pub(crate) fn backstage_rail_separator(ui: &mut Ui, tokens: theme::Tokens, height: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::hover());
+    ui.painter().line_segment(
+        [egui::pos2(rect.left() + 20.0, rect.center().y), egui::pos2(rect.right() - 20.0, rect.center().y)],
+        egui::Stroke::new(1.0, tokens.divider),
+    );
+}
+
+/// Bounded legacy Office modal for local immediate-action forms. It uses
+/// the existing Craft modal trap and light legacy role;
+/// only the sizing/backdrop change for callers with a pinned footer.
+pub(crate) fn bounded_dialog_shell<R>(
+    ui: &mut Ui,
+    title: &'static str,
+    open: &mut bool,
+    width: f32,
+    mut body: impl FnMut(&mut Ui) -> R,
+) -> Option<R> {
     let mut result = None;
     let previous = theme::begin_dialog_theme(ui.ctx());
     pho_ui::layout_components::Stack::new().theme(ThemeScope::new().theme(theme::dialog_theme())).show(ui, |ui, _cx| {
         let mut ambient_style = ui.style().as_ref().clone();
         ambient_style.visuals = egui::Visuals::light();
         ui.set_style(ambient_style);
-        Dialog::new(title).pad(Pad::Control).opened(Bind::bound(open)).show(ui, |ui, _cx| {
-            let mut style = ui.style().as_ref().clone();
-            style.visuals = egui::Visuals::light();
-            ui.set_style(style);
-            ui.set_min_width(width);
-            ui.set_max_width(width);
-            result = Some(body(ui));
-            let _ = ui.allocate_space(egui::vec2(1.0, theme::spacing::SM));
-        });
+        let dialog = Dialog::new(title);
+        let dialog = if width < 300.0 { dialog.least_width(pho_ui::contract::LeastWidth::Popup) } else { dialog };
+        dialog
+            .pad(Pad::Control)
+            .backdrop(pho_ui::runtime::overlay::Backdrop::None)
+            .overlay(|overlay| {
+                overlay.fit(pho_ui::contract::overlay::OverlayFit::ContentCapped(pho_ui::contract::overlay::ViewportShare::new(0.94, 0.96)))
+            })
+            .opened(Bind::bound(open))
+            .show(ui, |ui, _cx| {
+                let mut style = ui.style().as_ref().clone();
+                style.visuals = egui::Visuals::light();
+                ui.set_style(style);
+                ui.set_min_width(width);
+                ui.set_max_width(width);
+                result = Some(body(ui));
+                let _ = ui.allocate_space(egui::vec2(1.0, theme::spacing::SM));
+            });
     });
     theme::end_dialog_theme(ui.ctx(), previous);
     result
+}
+
+/// Preserve Craft's true AlertDialog role and close/default behavior, with
+/// the modern theme-specific rectangular Office button role. The existing
+/// pinned Alert API does not expose its own backdrop or header layout.
+pub(crate) fn show_notice(ui: &mut Ui, title: &str, body: &str) -> bool {
+    let mut closed = false;
+    // The caller's pending Notice is the authoritative open state. Craft's
+    // own unbound prompt memory otherwise stays closed when a later error
+    // reuses the same slot, even with a different title/message.
+    let mut open = true;
+    pho_ui::layout_components::Stack::new().fill_width().theme(ThemeScope::new().theme(theme::notice_theme(theme::active_theme(ui.ctx())))).show(
+        ui,
+        |ui, _cx| {
+            closed = Alert::new(title.to_owned(), body.to_owned()).opened(Bind::bound(&mut open)).show(ui).closed.is_some();
+        },
+    );
+    closed || !open
+}
+
+/// Modern Word confirmation role: ambient light/dark theme, bounded prompt,
+/// no visual scrim. The Craft modal retains the actual input trap.
+pub(crate) fn confirmation_dialog_shell(ui: &mut Ui, title: &'static str, open: &mut bool, mut body: impl FnMut(&mut Ui)) -> bool {
+    let shown = Dialog::prompt(title)
+        .pad(Pad::Control)
+        .backdrop(pho_ui::runtime::overlay::Backdrop::None)
+        .overlay(|overlay| {
+            overlay.fit(pho_ui::contract::overlay::OverlayFit::ContentCapped(pho_ui::contract::overlay::ViewportShare::new(0.94, 0.96)))
+        })
+        .opened(Bind::bound(open))
+        .show(ui, |ui, _cx| {
+            let width = 420.0_f32.min(ui.ctx().content_rect().width() - 48.0).max(220.0);
+            ui.set_min_width(width);
+            ui.set_max_width(width);
+            egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 8)).show(ui, |ui| body(ui));
+            let _ = ui.allocate_space(egui::vec2(1.0, theme::spacing::SM));
+        });
+    shown.output.closed.is_some()
+}
+
+pub(crate) fn confirmation_heading(ui: &mut Ui, tokens: theme::Tokens, label: &str) {
+    ui.label(RichText::new(label).size(18.0).strong().color(tokens.accent_text));
+}
+
+/// The confirmation's known metadata is static, not a location chooser.
+pub(crate) fn confirmation_metadata(ui: &mut Ui, tokens: theme::Tokens, label: &str, value: &str) {
+    ui.label(RichText::new(label).size(theme::font::LABEL).color(tokens.text_primary));
+    egui::Frame::new()
+        .fill(tokens.sunken)
+        .stroke(egui::Stroke::new(1.0, tokens.border))
+        .corner_radius(2.0)
+        .inner_margin(egui::Margin::symmetric(8, 4))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.add(egui::Label::new(RichText::new(value).color(tokens.text_primary)).truncate()).on_hover_text(value);
+        });
+}
+
+pub(crate) fn confirmation_action_row(ui: &mut Ui, tokens: theme::Tokens, labels: [(&str, f32); 3]) -> [bool; 3] {
+    let mut picked = [false; 3];
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let font = egui::FontId::proportional(theme::font::LABEL);
+        let width = labels
+            .iter()
+            .map(|(label, min)| min.max(ui.painter().layout_no_wrap((*label).to_owned(), font.clone(), tokens.text_primary).size().x + 14.0))
+            .sum::<f32>()
+            + 16.0;
+        let gap = (ui.available_width() - width - 8.0).max(0.0);
+        if gap > 0.0 {
+            ui.add_space(gap);
+        }
+        for (index, (label, min)) in labels.into_iter().enumerate() {
+            picked[index] = confirmation_action_button(ui, tokens, label, min, index == 0).clicked();
+        }
+    });
+    picked
+}
+
+/// Unlike legacy editing forms, modern confirmation has a filled primary
+/// action and outlined text-only secondary actions of the same hit height.
+pub(crate) fn confirmation_action_button(ui: &mut Ui, tokens: theme::Tokens, label: &str, width: f32, primary: bool) -> egui::Response {
+    if !primary {
+        return dialog_action_button(ui, tokens, label, width, true, false);
+    }
+    let font = egui::FontId::proportional(theme::font::LABEL);
+    let needed = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), tokens.text_primary).size().x + 14.0;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width.max(needed), 24.0), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    let fill = if response.is_pointer_button_down_on() {
+        tokens.accent.gamma_multiply(0.82)
+    } else if response.hovered() {
+        tokens.accent.gamma_multiply(0.92)
+    } else {
+        tokens.accent
+    };
+    let stroke = if response.has_focus() { egui::Stroke::new(2.0, tokens.focus_ring) } else { egui::Stroke::NONE };
+    ui.painter().rect(rect.shrink(0.5), 3.0, fill, stroke, egui::StrokeKind::Inside);
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, font, tokens.on_accent);
+    response
+}
+
+/// Compact, read-only statistics modal. Craft owns focus and title/Escape dismissal.
+pub(crate) fn statistics_dialog_shell(ui: &mut Ui, title: &'static str, open: &mut bool, mut body: impl FnMut(&mut Ui)) {
+    let previous = theme::begin_dialog_theme(ui.ctx());
+    pho_ui::layout_components::Stack::new().theme(ThemeScope::new().theme(theme::dialog_theme())).show(ui, |ui, _cx| {
+        let mut style = ui.style().as_ref().clone();
+        style.visuals = egui::Visuals::light();
+        ui.set_style(style);
+        Dialog::new(title).pad(Pad::Control).least_width(pho_ui::contract::LeastWidth::Popup).opened(Bind::bound(open)).show(ui, |ui, _cx| {
+            let mut style = ui.style().as_ref().clone();
+            style.visuals = egui::Visuals::light();
+            ui.set_style(style);
+            ui.set_min_width(244.0);
+            ui.set_max_width(244.0);
+            body(ui);
+        });
+    });
+    theme::end_dialog_theme(ui.ctx(), previous);
 }
 
 /// Font-only variant of the current Office modal shell. Keep its layout/theme and
@@ -430,24 +637,31 @@ pub(crate) fn font_dialog_shell(
         let mut ambient_style = ui.style().as_ref().clone();
         ambient_style.visuals = egui::Visuals::light();
         ui.set_style(ambient_style);
-        let shown = Dialog::new(title).pad(Pad::Control).opened(Bind::bound(open)).show(ui, |ui, cx| {
-            let mut style = ui.style().as_ref().clone();
-            style.visuals = egui::Visuals::light();
-            ui.set_style(style);
-            ui.set_min_width(width);
-            ui.set_max_width(width);
-            if !pho_ui::runtime::measure::active(ui.ctx()) && !ui.is_sizing_pass() && cx.is_open() && !cx.is_exiting() {
-                receipt.live = Some(cx.resolved.id);
-                if dismiss_id == receipt.live {
-                    // The current real body's resolved id is the same actual
-                    // scoped modal that received Escape, not an inferred flag.
-                    cx.request_close_as(pho_ui::runtime::overlay::CloseReason::Escape);
-                    receipt.dismiss_requested = true;
+        let shown = Dialog::new(title)
+            .pad(Pad::Control)
+            .backdrop(pho_ui::runtime::overlay::Backdrop::None)
+            .overlay(|overlay| {
+                overlay.fit(pho_ui::contract::overlay::OverlayFit::ContentCapped(pho_ui::contract::overlay::ViewportShare::new(0.94, 0.96)))
+            })
+            .opened(Bind::bound(open))
+            .show(ui, |ui, cx| {
+                let mut style = ui.style().as_ref().clone();
+                style.visuals = egui::Visuals::light();
+                ui.set_style(style);
+                ui.set_min_width(width);
+                ui.set_max_width(width);
+                if !pho_ui::runtime::measure::active(ui.ctx()) && !ui.is_sizing_pass() && cx.is_open() && !cx.is_exiting() {
+                    receipt.live = Some(cx.resolved.id);
+                    if dismiss_id == receipt.live {
+                        // The current real body's resolved id is the same actual
+                        // scoped modal that received Escape, not an inferred flag.
+                        cx.request_close_as(pho_ui::runtime::overlay::CloseReason::Escape);
+                        receipt.dismiss_requested = true;
+                    }
                 }
-            }
-            body(ui);
-            let _ = ui.allocate_space(egui::vec2(1.0, theme::spacing::SM));
-        });
+                body(ui);
+                let _ = ui.allocate_space(egui::vec2(1.0, theme::spacing::SM));
+            });
         receipt.closed = shown.closed.is_some();
         receipt.dismiss_requested &= dismiss_id == Some(shown.response.id);
         if receipt.closed || !*open || receipt.live != Some(shown.response.id) {
@@ -466,102 +680,335 @@ pub(crate) enum OptionsDialogOutcome {
     Cancelled,
 }
 
-/// Reusable Options dialog: left category rail, right scrollable content and OK/Cancel footer.
+/// Word Options uses a flat, text-only category rail and distinct rectangular
+/// footer buttons. Keep its modal rules while letting each column scroll.
 pub(crate) fn options_dialog(
     ui: &mut Ui,
     title: &'static str,
     open: &mut bool,
     nav: &[(&'static str, bool, &'static str, crate::icons::UiIcon)],
-    mut selected: usize,
+    selected: usize,
     on_nav: &mut dyn FnMut(usize) -> usize,
     mut body: impl FnMut(&mut Ui),
 ) -> OptionsDialogOutcome {
-    let tokens = theme::dialog_tokens();
+    let tokens = theme::tokens(ui);
+    let view = ui.ctx().input(|input| input.viewport_rect());
+    // Craft caps modal content against the physical viewport; reserve its
+    // title band, padding and footer before budgeting the two scroll panes.
+    let width = (view.width() * 0.94 - 30.0).clamp(300.0, 802.0);
+    let body_height = (view.height() * 0.91 - 84.0).clamp(160.0, 604.0);
+    let rail_width = if width < 650.0 { 146.0 } else { 140.0 };
     let mut accepted = false;
-    let mut chosen_nav: Option<usize> = None;
+    let mut chosen_nav = None;
     let mut cancel_pressed = false;
-    let body_height = (ui.ctx().input(|input| input.viewport_rect().height()) - 230.0).clamp(380.0, 640.0);
-    let shown = dialog_shell(ui, title, open, 820.0, |ui| {
-        ui.horizontal(|ui| {
-            ui.set_min_height(body_height);
-            ui.vertical(|ui| {
-                ui.set_width(160.0);
-                for (index, (label, enabled, tooltip, icon)) in nav.iter().enumerate() {
-                    let active = index == selected;
-                    let text = if !*enabled {
-                        tokens.text_secondary
-                    } else if active {
-                        tokens.accent_text
-                    } else {
-                        tokens.text_primary
-                    };
-                    let fill = if !*enabled || !active { tokens.frame } else { tokens.selected };
-                    let response = ui
-                        .horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            let _ = Icon::new(crate::icons::spec(*icon)).show(ui);
-                            ui.add_enabled(
-                                *enabled,
-                                egui::Button::new(RichText::new(*label).size(theme::font::LABEL).color(text))
-                                    .fill(fill)
-                                    .stroke(egui::Stroke::new(1.0, if active && *enabled { tokens.accent } else { tokens.frame }))
-                                    .corner_radius(theme::radius::SM)
-                                    .min_size(egui::vec2(140.0, 28.0)),
-                            )
-                        })
-                        .inner;
-                    if *enabled && response.clicked() {
-                        chosen_nav = Some(index);
-                    }
-                    let _ = tip(response, *enabled, tooltip);
-                }
+    pho_ui::layout_components::Stack::new().show(ui, |ui, _cx| {
+        Dialog::new(title)
+            .pad(Pad::Control)
+            .backdrop(pho_ui::runtime::overlay::Backdrop::None)
+            .overlay(|overlay| {
+                overlay.fit(pho_ui::contract::overlay::OverlayFit::ContentCapped(pho_ui::contract::overlay::ViewportShare::new(0.94, 0.94)))
+            })
+            .opened(Bind::bound(open))
+            .show(ui, |ui, _cx| {
+                ui.set_width(width);
+                ui.set_max_width(width);
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    egui::Frame::new()
+                        .fill(if ui.visuals().dark_mode { tokens.raised } else { tokens.frame })
+                        .stroke(egui::Stroke::new(1.0, tokens.border))
+                        .show(ui, |ui| {
+                            ui.set_width(rail_width);
+                            ui.set_max_width(rail_width);
+                            egui::ScrollArea::vertical()
+                                .id_salt("pho-docs-options-rail-scroll")
+                                .max_height(body_height - 2.0)
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    ui.vertical(|ui| {
+                                        ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+                                        for (index, (label, enabled, tooltip, _icon)) in nav.iter().enumerate() {
+                                            let active = index == selected;
+                                            let response = ui
+                                                .push_id(("options-category", index), |ui| {
+                                                    options_category(ui, tokens, label, active, *enabled, tooltip)
+                                                })
+                                                .inner;
+                                            if response.clicked() && *enabled {
+                                                chosen_nav = Some(index);
+                                            }
+                                        }
+                                    });
+                                });
+                        });
+                    let content_width = (width - rail_width - 16.0).max(100.0);
+                    ui.vertical(|ui| {
+                        ui.set_width(content_width);
+                        ui.set_max_width(content_width);
+                        egui::ScrollArea::vertical()
+                            .id_salt(("pho-docs-office-options-scroll", selected))
+                            .max_height(body_height)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                ui.set_max_width(ui.available_width());
+                                // The Word General rows are roughly 22–24
+                                // points apart rather than the ribbon's spacing.
+                                ui.spacing_mut().item_spacing.y = 4.0;
+                                // The content uses the existing staged settings handlers.
+                                // A narrower body wraps fields instead of growing the modal.
+                                body(ui);
+                                ui.add_space(theme::spacing::SM);
+                            });
+                    });
+                });
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        cancel_pressed = options_footer_button(ui, tokens, crate::i18n::t("Cancel"), false).clicked();
+                        accepted = options_footer_button(ui, tokens, crate::i18n::t("OK"), true).clicked();
+                    });
+                });
             });
-            ui.separator();
-            ui.vertical(|ui| {
-                ui.set_min_width(620.0);
-                egui::ScrollArea::vertical().id_salt("pho-docs-office-options-scroll").max_height(body_height).auto_shrink([false, false]).show(
-                    ui,
-                    |ui| {
-                        body(ui);
-                        ui.add_space(theme::spacing::SM);
-                    },
-                );
-            });
-        });
-        ui.separator();
-        ui.horizontal(|ui| {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let cancel = Button::new(crate::i18n::t("Cancel"))
-                    .icon(crate::icons::spec(crate::icons::UiIcon::Close))
-                    .variant(Variant::GHOST)
-                    .size(ControlSize::Sm)
-                    .show(ui);
-                if cancel.clicked() {
-                    cancel_pressed = true;
-                }
-                let ok = Button::new(crate::i18n::t("OK"))
-                    .icon(crate::icons::spec(crate::icons::UiIcon::Check))
-                    .variant(Variant::PRIMARY)
-                    .size(ControlSize::Sm)
-                    .show(ui);
-                if ok.clicked() {
-                    accepted = true;
-                }
-            });
-        });
     });
     if let Some(index) = chosen_nav {
-        selected = on_nav(index);
+        let _ = on_nav(index);
     }
-    let _ = shown;
     if accepted {
         return OptionsDialogOutcome::Accepted;
     }
     if cancel_pressed || !*open {
         return OptionsDialogOutcome::Cancelled;
     }
-    let _ = selected;
     OptionsDialogOutcome::Open
+}
+
+fn options_category(ui: &mut Ui, tokens: theme::Tokens, label: &str, selected: bool, enabled: bool, tooltip: &str) -> egui::Response {
+    let response = ui
+        .add_enabled_ui(enabled, |ui| {
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 29.0), egui::Sense::click());
+            response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, label));
+            let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+            let ink = if enabled { tokens.text_primary } else { tokens.text_secondary.gamma_multiply(0.65) };
+            if enabled && (response.hovered() || response.is_pointer_button_down_on()) {
+                painter.rect_filled(rect, 0.0, if response.is_pointer_button_down_on() { tokens.pressed } else { tokens.hover });
+            } else if selected {
+                painter.rect_filled(rect, 0.0, if ui.visuals().dark_mode { tokens.hover } else { tokens.raised });
+            }
+            if selected {
+                painter.rect_stroke(rect.shrink(0.5), 1.0, egui::Stroke::new(1.0, tokens.text_secondary), egui::StrokeKind::Inside);
+            }
+            if enabled && response.has_focus() {
+                painter.rect_stroke(rect.shrink(1.0), 1.0, egui::Stroke::new(2.0, tokens.focus_ring), egui::StrokeKind::Inside);
+            }
+            // Labels use the exact full accessibility name and tooltip even at
+            // small widths; text is allowed two lines for translated categories.
+            let galley = painter.layout(label.to_owned(), egui::FontId::proportional(theme::font::LABEL), ink, (rect.width() - 16.0).max(1.0));
+            painter.galley(egui::pos2(rect.left() + 8.0 - galley.rect.left(), rect.center().y - galley.rect.center().y), galley, ink);
+            if response.gained_focus() {
+                response.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
+            }
+            response
+        })
+        .inner;
+    tip(response, enabled, tooltip)
+}
+
+/// The ordinary/default dialog roles are both outlined and text-only in
+/// Word's Options footer. Neutral rest, distinct hover/press and focus.
+fn options_footer_button(ui: &mut Ui, tokens: theme::Tokens, label: &str, default: bool) -> egui::Response {
+    dialog_action_button(ui, tokens, label, 74.0, true, default)
+}
+
+/// A text-only rectangular Office dialog action. The width is a minimum
+/// measured role and expands only for the actual localized label.
+pub(crate) fn dialog_action_button(ui: &mut Ui, tokens: theme::Tokens, label: &str, width: f32, enabled: bool, default: bool) -> egui::Response {
+    ui.add_enabled_ui(enabled, |ui| {
+        let font = egui::FontId::proportional(theme::font::LABEL);
+        let needed = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), tokens.text_primary).size().x + 14.0;
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(width.max(needed), 24.0), egui::Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+        let fill = if !enabled {
+            tokens.frame
+        } else if response.is_pointer_button_down_on() {
+            tokens.pressed
+        } else if response.hovered() {
+            tokens.hover
+        } else {
+            tokens.raised
+        };
+        let edge = if enabled && response.has_focus() {
+            tokens.focus_ring
+        } else if enabled && default {
+            tokens.text_secondary
+        } else {
+            tokens.border
+        };
+        ui.painter().rect(
+            rect.shrink(0.5),
+            3.0,
+            fill,
+            egui::Stroke::new(if enabled && response.has_focus() { 2.0 } else { 1.0 }, edge),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, font, if enabled { tokens.text_primary } else { tokens.text_secondary });
+        response
+    })
+    .inner
+}
+
+/// Local form choice with a selected outline distinct from keyboard focus.
+pub(crate) fn dialog_choice_button(ui: &mut Ui, tokens: theme::Tokens, label: &str, width: f32, selected: bool) -> egui::Response {
+    let font = egui::FontId::proportional(theme::font::LABEL);
+    let needed = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), tokens.text_primary).size().x + 14.0;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width.max(needed), 24.0), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label));
+    let fill = if response.is_pointer_button_down_on() {
+        tokens.pressed
+    } else if response.hovered() {
+        tokens.hover
+    } else if selected {
+        tokens.selected
+    } else {
+        tokens.raised
+    };
+    let edge = if response.has_focus() {
+        tokens.focus_ring
+    } else if selected {
+        tokens.accent
+    } else {
+        tokens.border
+    };
+    ui.painter().rect(rect.shrink(0.5), 3.0, fill, egui::Stroke::new(if response.has_focus() { 2.0 } else { 1.0 }, edge), egui::StrokeKind::Inside);
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, font, tokens.text_primary);
+    if response.gained_focus() {
+        response.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
+    }
+    response
+}
+
+/// Local immediate formatting action, rectangular dialog role with the
+/// existing audited Fluent icon and its full localized accessible label.
+pub(crate) fn dialog_icon_action_button(ui: &mut Ui, tokens: theme::Tokens, label: &str, icon: UiIcon) -> egui::Response {
+    let font = egui::FontId::proportional(theme::font::LABEL);
+    let text_width = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), tokens.text_primary).size().x;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2((text_width + 38.0).max(80.0), 24.0), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    let fill = if response.is_pointer_button_down_on() {
+        tokens.pressed
+    } else if response.hovered() {
+        tokens.hover
+    } else {
+        tokens.raised
+    };
+    let edge = if response.has_focus() { tokens.focus_ring } else { tokens.border };
+    ui.painter().rect(rect.shrink(0.5), 3.0, fill, egui::Stroke::new(if response.has_focus() { 2.0 } else { 1.0 }, edge), egui::StrokeKind::Inside);
+    let start = rect.center().x - (text_width + 20.0) / 2.0;
+    let icon_rect = egui::Rect::from_center_size(egui::pos2(start + 8.0, rect.center().y), egui::vec2(16.0, 16.0));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(icon_rect).layout(Layout::centered_and_justified(egui::Direction::LeftToRight)));
+    child.set_clip_rect(icon_rect.intersect(ui.clip_rect()));
+    let _ = Icon::new(crate::icons::spec(icon)).size(ControlSize::Sm).show(&mut child);
+    ui.painter().text(egui::pos2(start + 20.0, rect.center().y), egui::Align2::LEFT_CENTER, label, font, tokens.text_primary);
+    if response.gained_focus() {
+        response.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
+    }
+    response
+}
+
+/// Small bounded spinner arrow. The audited chevron glyph is centered
+/// in the actual 18×12 step hit; its accessible name describes the action.
+pub(crate) fn dialog_spin_step(ui: &mut Ui, tokens: theme::Tokens, label: &str, icon: UiIcon, enabled: bool) -> egui::Response {
+    ui.add_enabled_ui(enabled, |ui| {
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(18.0, 12.0), egui::Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+        let fill = if !enabled {
+            tokens.frame
+        } else if response.is_pointer_button_down_on() {
+            tokens.pressed
+        } else if response.hovered() {
+            tokens.hover
+        } else {
+            tokens.raised
+        };
+        let edge = if enabled && response.has_focus() { tokens.focus_ring } else { tokens.border };
+        ui.painter().rect(
+            rect.shrink(0.5),
+            0.0,
+            fill,
+            egui::Stroke::new(if enabled && response.has_focus() { 2.0 } else { 1.0 }, edge),
+            egui::StrokeKind::Inside,
+        );
+        let glyph = egui::Rect::from_center_size(rect.center(), egui::vec2(14.0, 12.0));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(glyph).layout(Layout::centered_and_justified(egui::Direction::LeftToRight)));
+        child.set_clip_rect(glyph.intersect(ui.clip_rect()));
+        let _ = Icon::new(crate::icons::spec(icon)).size(ControlSize::Sm).show(&mut child);
+        response
+    })
+    .inner
+    .on_hover_text(label)
+}
+
+/// Contiguous listbox rows in the Font dialog; preserve the real Button
+/// focus/click route and selected state, not separate rounded pills.
+pub(crate) fn font_list_choice(ui: &mut Ui, tokens: theme::Tokens, label: &str, selected: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), egui::Sense::click());
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label));
+    let fill = if selected {
+        tokens.accent
+    } else if response.is_pointer_button_down_on() {
+        tokens.pressed
+    } else if response.hovered() {
+        tokens.hover
+    } else {
+        tokens.raised
+    };
+    painter.rect_filled(rect, 0.0, fill);
+    let ink = if selected { tokens.on_accent } else { tokens.text_primary };
+    painter.text(
+        egui::pos2(rect.left() + 5.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(theme::font::LABEL),
+        ink,
+    );
+    if response.has_focus() {
+        painter.rect_stroke(
+            rect.shrink(1.0),
+            0.0,
+            egui::Stroke::new(2.0, if selected { tokens.on_accent } else { tokens.focus_ring }),
+            egui::StrokeKind::Inside,
+        );
+    }
+    if response.gained_focus() {
+        response.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
+    }
+    response.on_hover_text(label)
+}
+
+pub(crate) fn dialog_tab(ui: &mut Ui, tokens: theme::Tokens, label: &str, selected: bool, enabled: bool) -> egui::Response {
+    ui.add_enabled_ui(enabled, |ui| {
+        let font = egui::FontId::proportional(theme::font::LABEL);
+        let width = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), tokens.text_primary).size().x + 16.0;
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(width.max(48.0), 24.0), egui::Sense::click());
+        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, label));
+        let fill = if selected {
+            tokens.raised
+        } else if enabled && response.is_pointer_button_down_on() {
+            tokens.pressed
+        } else if enabled && response.hovered() {
+            tokens.hover
+        } else {
+            tokens.frame
+        };
+        ui.painter().rect(rect, 1.0, fill, egui::Stroke::new(1.0, tokens.border), egui::StrokeKind::Inside);
+        if enabled && response.has_focus() {
+            ui.painter().rect_stroke(rect.shrink(1.0), 1.0, egui::Stroke::new(2.0, tokens.focus_ring), egui::StrokeKind::Inside);
+        }
+        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, font, if enabled { tokens.text_primary } else { tokens.text_secondary });
+        response
+    })
+    .inner
 }
 
 /// A compact label + optional icon used by status bars and inline metadata.
@@ -570,74 +1017,120 @@ pub(crate) fn status_label(ui: &mut Ui, tokens: theme::Tokens, label: &str, tool
     if let Some(tooltip) = tooltip { response.on_hover_text(tooltip) } else { response }
 }
 
-/// Flat table header/row helper for Backstage recent lists (no external data source).
-/// Returns `(primary_clicked, secondary_clicked)`; the optional secondary action sits left of the primary.
-pub(crate) fn table_row(
+/// One actual Word-like recent document row. The primary target is the
+/// row (name/path/date), and the pin is a distinct non-overlapping action.
+pub(crate) fn recent_file_row(
     ui: &mut Ui,
+    id: egui::Id,
     name: &str,
-    detail: &str,
+    folder: &str,
+    full_path: &str,
     date: &str,
-    action_label: &str,
-    enabled: bool,
-    secondary_label: Option<&str>,
+    pinned: Option<bool>,
 ) -> (bool, bool) {
     let tokens = theme::tokens(ui);
-    let mut clicked = false;
-    let mut secondary_clicked = false;
-    ui.horizontal(|ui| {
-        let _ = Icon::new(crate::icons::spec(UiIcon::File)).show(ui);
-        ui.vertical(|ui| {
-            ui.label(RichText::new(name).size(theme::font::LABEL).color(tokens.text_primary));
-            if !detail.is_empty() {
-                ui.label(RichText::new(detail).size(theme::font::CAPTION).color(tokens.text_secondary));
-            }
+    let width = ui.available_width();
+    let wide = width >= 560.0;
+    let height = if wide { 54.0 } else { 64.0 };
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+    let open_rect = egui::Rect::from_min_max(rect.min, egui::pos2(rect.right() - if pinned.is_some() { 40.0 } else { 0.0 }, rect.bottom()));
+    let pin_rect = egui::Rect::from_center_size(egui::pos2(rect.right() - 20.0, rect.center().y), egui::vec2(32.0, 32.0));
+    let open = ui.interact(open_rect, id, egui::Sense::click());
+    let title = crate::i18n::tf("Open {name}", &[("name", name)]);
+    open.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title.clone()));
+    open.describe_for_accessibility(&format!("{full_path}\n{date}"));
+    let mut pin = None;
+    if let Some(is_pinned) = pinned {
+        let response = ui.interact(pin_rect, id.with("pin"), egui::Sense::click());
+        let label = crate::i18n::tf(if is_pinned { "Unpin {name}" } else { "Pin {name}" }, &[("name", name)]);
+        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, is_pinned, label.clone()));
+        let _ = ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_toggled(if is_pinned { egui::accesskit::Toggled::True } else { egui::accesskit::Toggled::False })
         });
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.add_sized([110.0, 20.0], egui::Label::new(RichText::new(date).size(theme::font::CAPTION).color(tokens.text_secondary)));
-            let response = ui
-                .add_enabled(enabled, egui::Button::new(RichText::new(action_label).size(theme::font::LABEL).color(tokens.accent_text)).frame(false));
-            if response.clicked() {
-                clicked = true;
-            }
-            if let Some(label) = secondary_label {
-                let response =
-                    ui.add_enabled(enabled, egui::Button::new(RichText::new(label).size(theme::font::LABEL).color(tokens.text_primary)).frame(false));
-                if response.clicked() {
-                    secondary_clicked = true;
-                }
-            }
-        });
-    });
-    (clicked, secondary_clicked)
-}
-/// A selectable list/dialog option row (used by Font/Paragraph dialogs and similar Office pickers).
-pub(crate) fn choice_button(ui: &mut Ui, tokens: theme::Tokens, label: &str, selected: bool, enabled: bool, width: f32) -> bool {
-    let text_color = if !enabled {
-        tokens.text_secondary
-    } else if selected {
-        tokens.accent_text
-    } else {
-        tokens.text_primary
+        response.describe_for_accessibility(full_path);
+        pin = Some((response, label, is_pinned));
+    }
+    let painter = ui.painter_at(rect);
+    if open.is_pointer_button_down_on() {
+        painter.rect_filled(rect, 0.0, tokens.pressed);
+    } else if open.hovered() || pin.as_ref().is_some_and(|(r, _, _)| r.hovered()) {
+        painter.rect_filled(rect, 0.0, tokens.hover);
+    }
+    if open.has_focus() {
+        painter.rect_stroke(open_rect.shrink(0.5), 1.0, egui::Stroke::new(2.0, tokens.focus_ring), egui::StrokeKind::Inside);
+    }
+    let icon_rect = egui::Rect::from_center_size(egui::pos2(rect.left() + 20.0, rect.center().y), egui::vec2(26.0, 26.0));
+    let mut icon_ui = ui.new_child(egui::UiBuilder::new().max_rect(icon_rect).layout(Layout::centered_and_justified(egui::Direction::LeftToRight)));
+    icon_ui.set_clip_rect(icon_rect.intersect(ui.clip_rect()));
+    let _ = Icon::new(crate::icons::spec(UiIcon::File)).size(ControlSize::Md).show(&mut icon_ui);
+    let text_left = rect.left() + 42.0;
+    let date_left = if wide { open_rect.right() - 128.0 } else { text_left };
+    let text_right = if wide { date_left - 12.0 } else { open_rect.right() - 8.0 };
+    let line = |text: &str, x: f32, y: f32, right: f32, size: f32, ink: egui::Color32| {
+        let w = (right - x).max(1.0);
+        let mut job = egui::text::LayoutJob::simple(text.to_owned(), egui::FontId::proportional(size), ink, w);
+        job.wrap.max_rows = 1;
+        job.wrap.break_anywhere = true;
+        let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+        let clip = egui::Rect::from_min_max(egui::pos2(x, y), egui::pos2(right.max(x + 1.0), y + size + 5.0));
+        painter.with_clip_rect(clip.intersect(ui.clip_rect())).galley(egui::pos2(x, y), galley, ink);
     };
-    let fill = if !enabled {
-        tokens.frame
-    } else if selected {
-        tokens.selected
-    } else {
-        tokens.raised
-    };
-    let stroke = if selected { tokens.accent } else { tokens.border };
-    let response = ui.add_enabled(
-        enabled,
-        egui::Button::new(RichText::new(label).size(theme::font::LABEL).color(text_color))
-            .fill(fill)
-            .stroke(egui::Stroke::new(1.0, stroke))
-            .corner_radius(theme::radius::SM)
-            .min_size(egui::vec2(width, 22.0)),
+    line(name, text_left, rect.top() + if wide { 9.0 } else { 6.0 }, text_right, theme::font::LABEL, tokens.text_primary);
+    line(folder, text_left, rect.top() + if wide { 27.0 } else { 24.0 }, text_right, theme::font::CAPTION, tokens.text_secondary);
+    line(
+        date,
+        date_left,
+        if wide { rect.center().y - 7.0 } else { rect.top() + 41.0 },
+        open_rect.right() - 8.0,
+        theme::font::CAPTION,
+        tokens.text_secondary,
     );
-    let clicked = response.clicked();
-    response.on_hover_text(label);
-    clicked
+    painter.line_segment(
+        [egui::pos2(rect.left(), rect.bottom() - 0.5), egui::pos2(rect.right(), rect.bottom() - 0.5)],
+        egui::Stroke::new(1.0, tokens.divider),
+    );
+    let mut pinned_clicked = false;
+    if let Some((response, label, is_pinned)) = pin {
+        let fill = if response.is_pointer_button_down_on() {
+            tokens.pressed
+        } else if response.hovered() {
+            tokens.hover
+        } else if is_pinned {
+            tokens.selected
+        } else {
+            tokens.raised
+        };
+        let edge = if response.has_focus() {
+            tokens.focus_ring
+        } else if is_pinned {
+            tokens.accent_border
+        } else {
+            tokens.border
+        };
+        painter.rect(
+            pin_rect.shrink(0.5),
+            3.0,
+            fill,
+            egui::Stroke::new(if response.has_focus() { 2.0 } else { 1.0 }, edge),
+            egui::StrokeKind::Inside,
+        );
+        let glyph_rect = egui::Rect::from_center_size(pin_rect.center(), egui::vec2(18.0, 18.0));
+        let mut glyph =
+            ui.new_child(egui::UiBuilder::new().max_rect(glyph_rect).layout(Layout::centered_and_justified(egui::Direction::LeftToRight)));
+        glyph.set_clip_rect(glyph_rect.intersect(ui.clip_rect()));
+        let _ = Icon::new(crate::icons::spec(UiIcon::Pin)).size(ControlSize::Sm).show(&mut glyph);
+        pinned_clicked = response.clicked();
+        if response.gained_focus() {
+            response.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
+        }
+        let _ = response.on_hover_text(label);
+    }
+    if open.gained_focus() {
+        open.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
+    }
+    let clicked = open.clicked() && !pinned_clicked;
+    let _ = open.on_hover_text(full_path);
+    (clicked, pinned_clicked)
 }
 
 /// Original local template thumbnail kinds for the Start/New gallery.
@@ -660,42 +1153,34 @@ pub(crate) fn template_card_preview(
     title: &str,
     tooltip: &str,
     preview: TemplatePreview,
-    size: egui::Vec2,
+    id: egui::Id,
     selected: bool,
-) -> bool {
-    let (width, height) = (size.x, size.y);
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title.to_owned()));
-    let clicked = response.clicked();
+) -> egui::Response {
+    let size = egui::vec2(theme::size::TEMPLATE_CARD_WIDTH, theme::size::TEMPLATE_CARD_HEIGHT);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    // Stable card identity follows the template, not its adaptive row.
+    let response = ui.interact(rect, id, egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, title.to_owned()));
     let hovered = response.hovered();
-    response.on_hover_text(tooltip);
-    let card_fill = if selected {
-        tokens.selected
-    } else if hovered {
-        tokens.raised
-    } else {
-        tokens.frame
-    };
+    let focused = response.has_focus();
+    let card_fill = if selected || hovered { tokens.raised } else { tokens.frame };
     ui.painter().rect_filled(rect, theme::radius::SM, card_fill);
     ui.painter().rect_stroke(
         rect,
         theme::radius::SM,
         egui::Stroke::new(
-            if selected {
+            if focused {
                 2.0
-            } else if hovered {
+            } else if selected || hovered {
                 1.0
             } else {
                 0.0
             },
-            tokens.accent,
+            if focused { tokens.focus_ring } else { tokens.accent },
         ),
         egui::StrokeKind::Inside,
     );
-    let thumb = egui::Rect::from_center_size(
-        egui::pos2(rect.center().x, rect.top() + 12.0 + (height - 54.0) * 0.5),
-        egui::vec2((width - 28.0).min(100.0), (height - 54.0).min(96.0)),
-    );
+    let thumb = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + 60.0), egui::vec2(72.0, 96.0));
     let p = ui.painter();
     p.rect_filled(thumb, 0.0, tokens.page);
     p.rect_stroke(thumb, 0.0, egui::Stroke::new(1.0, tokens.border), egui::StrokeKind::Inside);
@@ -810,56 +1295,106 @@ pub(crate) fn template_card_preview(
             line(0.76, 0.16, 0.78, faint);
         }
     }
-    ui.painter().text(
-        egui::pos2(rect.center().x, rect.bottom() - 14.0),
-        egui::Align2::CENTER_CENTER,
-        title,
-        egui::FontId::proportional(theme::font::LABEL),
-        tokens.text_primary,
-    );
-    clicked
+    // Localized names retain a full accessible/tooltip label. The painted
+    // caption wraps to at most two centered lines within its own card.
+    let label_rect = egui::Rect::from_min_max(egui::pos2(rect.left() + 4.0, rect.top() + 111.0), egui::pos2(rect.right() - 4.0, rect.bottom() - 4.0));
+    let mut job =
+        egui::text::LayoutJob::simple(title.to_owned(), egui::FontId::proportional(theme::font::LABEL), tokens.text_primary, label_rect.width());
+    job.halign = Align::Center;
+    job.wrap.max_rows = 2;
+    let galley = ui.fonts_mut(|f| f.layout_job(job));
+    // A centered LayoutJob has a signed galley origin; center its
+    // actual rect rather than subtracting half its positive size.
+    let origin = label_rect.center() - galley.rect.center().to_vec2();
+    ui.painter().with_clip_rect(label_rect.intersect(ui.clip_rect())).galley(origin, galley, tokens.text_primary);
+    response.on_hover_text(format!("{title}\n{tooltip}"))
 }
 
 /// A pill chip used for Backstage Recent/Favorites/Shared filters.
 pub(crate) fn chip(ui: &mut Ui, tokens: theme::Tokens, label: &str, active: bool, enabled: bool, tooltip: &str) -> bool {
-    let color = if !enabled {
-        tokens.text_secondary
-    } else if active {
-        tokens.on_accent
-    } else {
-        tokens.text_primary
-    };
-    let fill = if active { tokens.accent } else { tokens.raised };
-    let stroke = if active { tokens.accent } else { tokens.border };
-    let response = ui.add_enabled(
-        enabled,
-        egui::Button::new(RichText::new(label).size(theme::font::LABEL).color(color))
-            .fill(fill)
-            .stroke(egui::Stroke::new(1.0, stroke))
-            .corner_radius(14.0)
-            .min_size(egui::vec2(64.0, 26.0)),
-    );
+    let response = ui
+        .add_enabled_ui(enabled, |ui| {
+            let font = egui::FontId::proportional(theme::font::LABEL);
+            let needed = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), tokens.text_primary).size().x + 18.0;
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(64.0_f32.max(needed), 28.0), egui::Sense::click());
+            response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, active, label));
+            let fill = if !enabled {
+                tokens.frame
+            } else if active && response.is_pointer_button_down_on() {
+                tokens.accent.gamma_multiply(0.82)
+            } else if active && response.hovered() {
+                tokens.accent.gamma_multiply(0.92)
+            } else if active {
+                tokens.accent
+            } else if response.is_pointer_button_down_on() {
+                tokens.pressed
+            } else if response.hovered() {
+                tokens.hover
+            } else {
+                tokens.raised
+            };
+            let edge = if enabled && response.has_focus() {
+                tokens.focus_ring
+            } else if active {
+                tokens.accent
+            } else {
+                tokens.border
+            };
+            ui.painter().rect(
+                rect.shrink(0.5),
+                14.0,
+                fill,
+                egui::Stroke::new(if enabled && response.has_focus() { 2.0 } else { 1.0 }, edge),
+                egui::StrokeKind::Inside,
+            );
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                label,
+                font,
+                if !enabled {
+                    tokens.text_secondary
+                } else if active {
+                    tokens.on_accent
+                } else {
+                    tokens.text_primary
+                },
+            );
+            response
+        })
+        .inner;
     let clicked = response.clicked();
     let _ = tip(response, enabled, tooltip);
     clicked
 }
 
-/// A rounded Backstage/toolbar search field with a leading search icon; returns the text response.
-pub(crate) fn search_field(ui: &mut Ui, tokens: theme::Tokens, query: &mut String, hint: &str, width: f32) -> egui::Response {
-    let frame = egui::Frame::new()
-        .fill(tokens.raised)
-        .stroke(egui::Stroke::new(1.0, tokens.border))
-        .corner_radius(theme::radius::SM)
-        .inner_margin(egui::Margin::symmetric(theme::spacing::SM as i8, theme::spacing::XS as i8));
-    let mut response: Option<egui::Response> = None;
-    frame.show(ui, |ui| {
-        ui.horizontal(|ui| {
-            let _ = Icon::new(crate::icons::spec(UiIcon::Search)).show(ui);
-            response =
-                Some(ui.add(egui::TextEdit::singleline(query).frame(egui::Frame::NONE).desired_width((width - 30.0).max(60.0)).hint_text(hint)));
-        });
-    });
-    response.unwrap_or_else(|| ui.interact(egui::Rect::NOTHING, ui.make_persistent_id("pho-docs-search-field"), egui::Sense::hover()))
+/// Exact-width file search with actual stable TextEdit identity and visible
+/// focus/hover border; the icon is only a visual affordance, not a fake action.
+pub(crate) fn search_field(ui: &mut Ui, tokens: theme::Tokens, query: &mut String, hint: &str, width: f32, id: egui::Id) -> egui::Response {
+    let (rect, outer) = ui.allocate_exact_size(egui::vec2(width, 32.0), egui::Sense::click());
+    ui.painter().rect_filled(rect, 4.0, tokens.raised);
+    let icon_rect = egui::Rect::from_center_size(egui::pos2(rect.left() + 16.0, rect.center().y), egui::vec2(18.0, 18.0));
+    let mut glyph = ui.new_child(egui::UiBuilder::new().max_rect(icon_rect).layout(Layout::centered_and_justified(egui::Direction::LeftToRight)));
+    glyph.set_clip_rect(icon_rect.intersect(ui.clip_rect()));
+    let _ = Icon::new(crate::icons::spec(UiIcon::Search)).size(ControlSize::Sm).show(&mut glyph);
+    let field = egui::Rect::from_min_max(egui::pos2(rect.left() + 30.0, rect.top() + 2.0), egui::pos2(rect.right() - 5.0, rect.bottom() - 2.0));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(field).layout(Layout::top_down(Align::Min)));
+    child.set_clip_rect(field.intersect(ui.clip_rect()));
+    let response =
+        child.add_sized(field.size(), egui::TextEdit::singleline(query).id(id).frame(egui::Frame::NONE).desired_width(field.width()).hint_text(hint));
+    if outer.clicked() {
+        response.request_focus();
+    }
+    let _ = ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(hint.to_owned()));
+    let edge = if response.has_focus() {
+        tokens.focus_ring
+    } else if outer.hovered() || response.hovered() {
+        tokens.accent_border
+    } else {
+        tokens.border
+    };
+    ui.painter().rect_stroke(rect.shrink(0.5), 4.0, egui::Stroke::new(if response.has_focus() { 2.0 } else { 1.0 }, edge), egui::StrokeKind::Inside);
+    response
 }
 
 /// A stacked icon-above-label rail item used by the Start/Home rail (narrow rail).
@@ -1184,6 +1719,153 @@ mod tests {
         let input =
             RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 500.0))), events, time: Some(time), ..Default::default() };
         ctx.run_ui(input, |ui| body(ui))
+    }
+
+    #[test]
+    fn options_footer_actual_painted_button_role_states() {
+        for choice in [theme::ThemeChoice::White, theme::ThemeChoice::Black] {
+            let ctx = egui::Context::default();
+            let tokens = theme::Tokens::from_theme(choice, true, false);
+            let mut time = 0.0;
+            let mut frame = |events: Vec<Event>, focus: bool| {
+                time += 0.1;
+                let mut rect = Rect::NOTHING;
+                let mut id = egui::Id::NULL;
+                let mut clicked = false;
+                let mut output = run(&ctx, events, time, |ui| {
+                    let response = options_footer_button(ui, tokens, "OK", true);
+                    rect = response.rect;
+                    id = response.id;
+                    clicked = response.clicked();
+                    if focus {
+                        response.request_focus();
+                    }
+                });
+                let shape = output
+                    .shapes
+                    .iter()
+                    .find_map(|clipped| {
+                        if let egui::Shape::Rect(r) = &clipped.shape
+                            && r.rect == rect.shrink(0.5)
+                        {
+                            Some(r.clone())
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or_else(|| panic!("painted button rect"));
+                output.textures_delta.clear();
+                (rect, id, shape, clicked)
+            };
+            let (rect, _, normal, clicked) = frame(vec![], false);
+            assert!(!clicked);
+            assert_eq!(normal.corner_radius, egui::CornerRadius::same(3));
+            assert_eq!(normal.fill, tokens.raised);
+            assert_eq!(normal.stroke, egui::Stroke::new(1., tokens.text_secondary));
+            let (_, _, hover, _) = frame(vec![Event::PointerMoved(rect.center())], false);
+            assert_eq!(hover.fill, tokens.hover);
+            let (_, _, pressed, activated) = frame(vec![pointer(rect.center(), true)], false);
+            assert_eq!(pressed.fill, tokens.pressed);
+            assert!(!activated);
+            let (_, _, _, clicked) = frame(vec![pointer(rect.center(), false)], false);
+            assert!(clicked);
+            let _ = frame(vec![Event::PointerGone], true);
+            let (_, _, focus, _) = frame(vec![], false);
+            assert_eq!(focus.stroke, egui::Stroke::new(2., tokens.focus_ring));
+        }
+    }
+
+    #[test]
+    fn font_list_actual_painted_selected_hover_pressed_and_focus() {
+        let ctx = egui::Context::default();
+        let tokens = theme::dialog_tokens();
+        let mut time = 0.;
+        let mut frame = |events: Vec<Event>, selected: bool, focus: bool| {
+            time += 0.1;
+            let mut rect = Rect::NOTHING;
+            let mut output = run(&ctx, events, time, |ui| {
+                ui.set_width(180.);
+                let response = font_list_choice(ui, tokens, "Regular", selected);
+                rect = response.rect;
+                if focus {
+                    response.request_focus();
+                }
+            });
+            let shapes: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|clip| {
+                    if let egui::Shape::Rect(r) = &clip.shape
+                        && (r.rect == rect || r.rect == rect.shrink(1.0))
+                    {
+                        Some(r.clone())
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            output.textures_delta.clear();
+            (rect, shapes)
+        };
+        let (rect, shapes) = frame(vec![], false, false);
+        assert!(shapes.iter().any(|r| r.rect == rect && r.fill == tokens.raised));
+        let (_, shapes) = frame(vec![Event::PointerMoved(rect.center())], false, false);
+        assert!(shapes.iter().any(|r| r.fill == tokens.hover));
+        let (_, shapes) = frame(vec![pointer(rect.center(), true)], false, false);
+        assert!(shapes.iter().any(|r| r.fill == tokens.pressed));
+        let _ = frame(vec![pointer(rect.center(), false), Event::PointerGone], true, true);
+        let (_, shapes) = frame(vec![], true, false);
+        assert!(shapes.iter().any(|r| r.fill == tokens.accent && r.corner_radius == egui::CornerRadius::ZERO));
+        assert!(shapes.iter().any(|r| r.stroke == egui::Stroke::new(2., tokens.on_accent)));
+    }
+
+    #[test]
+    fn paragraph_choice_actual_paint_states() {
+        let ctx = egui::Context::default();
+        let tokens = theme::dialog_tokens();
+        let mut time = 0.;
+        let mut frame = |events: Vec<Event>, selected: bool, focus: bool| {
+            time += 0.1;
+            let mut rect = Rect::NOTHING;
+            let mut output = run(&ctx, events, time, |ui| {
+                let response = dialog_choice_button(ui, tokens, "Left", 92., selected);
+                rect = response.rect;
+                if focus {
+                    response.request_focus();
+                }
+            });
+            let shape = output
+                .shapes
+                .iter()
+                .find_map(|clipped| {
+                    if let egui::Shape::Rect(r) = &clipped.shape
+                        && r.rect == rect.shrink(0.5)
+                    {
+                        Some(r.clone())
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or_else(|| panic!("actual choice paint"));
+            output.textures_delta.clear();
+            (rect, shape)
+        };
+        let (rect, normal) = frame(vec![], false, false);
+        assert_eq!(normal.fill, tokens.raised);
+        assert_eq!(normal.corner_radius, egui::CornerRadius::same(3));
+        assert_eq!(normal.stroke, egui::Stroke::new(1., tokens.border));
+        let (_, hover) = frame(vec![Event::PointerMoved(rect.center())], false, false);
+        assert_eq!(hover.fill, tokens.hover);
+        let (_, pressed) = frame(vec![pointer(rect.center(), true)], false, false);
+        assert_eq!(pressed.fill, tokens.pressed);
+        let _ = frame(vec![pointer(rect.center(), false), Event::PointerGone], true, false);
+        ctx.memory_mut(|m| m.surrender_focus(m.focused().unwrap_or(egui::Id::NULL)));
+        let (_, selected) = frame(vec![], true, false);
+        assert_eq!(selected.fill, tokens.selected);
+        assert_eq!(selected.stroke, egui::Stroke::new(1., tokens.accent));
+        let _ = frame(vec![], true, true);
+        let (_, focused) = frame(vec![], true, false);
+        assert_eq!(focused.stroke, egui::Stroke::new(2., tokens.focus_ring));
     }
 
     fn commands(output: &egui::FullOutput) -> Vec<ViewportCommand> {
