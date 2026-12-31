@@ -6123,6 +6123,95 @@ fn theme_choice_label(choice: theme::ThemeChoice) -> &'static str {
     }
 }
 
+// The Options form has its own compact legacy input roles. Keep these
+// local to General; the ribbon, path dialogs, and other Options pages retain
+// their established controls.
+fn general_option_label(ui: &mut Ui, tokens: theme::Tokens, label: &str, width: f32) -> egui::Response {
+    ui.add_space(12.0);
+    ui.allocate_ui_with_layout(egui::vec2(width, 22.0), Layout::left_to_right(Align::Center), |ui| {
+        ui.set_width(width);
+        ui.label(RichText::new(label).size(theme::font::LABEL).color(tokens.text_primary))
+    })
+    .inner
+}
+
+fn general_option_input_style(ui: &mut Ui, tokens: theme::Tokens) {
+    ui.spacing_mut().interact_size.y = 22.0;
+    ui.spacing_mut().button_padding = egui::vec2(6.0, 2.0);
+    let visuals = ui.visuals_mut();
+    visuals.extreme_bg_color = tokens.options_inset;
+    visuals.widgets.inactive.bg_fill = tokens.options_inset;
+    visuals.widgets.inactive.weak_bg_fill = tokens.options_inset;
+    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, tokens.options_edge);
+    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, tokens.accent_border);
+    visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, tokens.focus_ring);
+    for widget in [&mut visuals.widgets.inactive, &mut visuals.widgets.hovered, &mut visuals.widgets.active] {
+        widget.corner_radius = egui::CornerRadius::same(1);
+    }
+    visuals.menu_corner_radius = egui::CornerRadius::same(2);
+}
+
+fn general_option_combo(
+    ui: &mut Ui,
+    tokens: theme::Tokens,
+    id: &str,
+    selected: &str,
+    width: f32,
+    enabled: bool,
+    contents: impl FnOnce(&mut Ui),
+) -> egui::Response {
+    let text_width = ui.painter().layout_no_wrap(selected.to_owned(), egui::FontId::proportional(theme::font::LABEL), tokens.text_primary).size().x;
+    let width = width.max(text_width + 36.0).min(ui.available_width().max(80.0));
+    ui.scope(|ui| {
+        general_option_input_style(ui, tokens);
+        // ComboBox::width is a minimum, not a maximum. Bound the real
+        // child lane too so a localized disabled value wraps inside the
+        // Options scroll body instead of expanding or clipping its footer.
+        ui.set_max_width(width);
+        ui.add_enabled_ui(enabled, |ui| {
+            egui::ComboBox::from_id_salt(id)
+                .width(width)
+                .wrap_mode(egui::TextWrapMode::Wrap)
+                .selected_text(RichText::new(selected).size(theme::font::LABEL))
+                .icon(|ui, rect, visuals, _open| {
+                    let glyph = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(10.0));
+                    paint_ribbon_picker_glyph(ui, glyph, UiIcon::ChevronDown, visuals.fg_stroke.color);
+                })
+                .show_ui(ui, contents)
+                .response
+        })
+        .inner
+    })
+    .inner
+}
+
+fn general_option_text(ui: &mut Ui, tokens: theme::Tokens, value: &mut String, width: f32, label: egui::Id, reason: &str) {
+    let width = width.min(ui.available_width().max(80.0));
+    let response = ui
+        .scope(|ui| {
+            general_option_input_style(ui, tokens);
+            ui.set_max_width(width);
+            ui.add_enabled_ui(false, |ui| {
+                ui.add_sized([width, 22.0], office::centered_singleline(value).desired_width(width).margin(egui::Margin::symmetric(4, 2)))
+                    .labelled_by(label)
+            })
+            .inner
+        })
+        .inner;
+    let _ = office::disabled_tip(response, reason);
+}
+
+fn general_disabled_check(ui: &mut Ui, checked: bool, label: &str, reason: &str) {
+    let shown = ui.add_enabled_ui(false, |ui| {
+        pho_ui::choice::Checkbox::new(Bind::given(checked))
+            .label(label.to_owned())
+            .id_salt(("pho-docs-disabled-option", label))
+            .size(ControlSize::Sm)
+            .show(ui)
+    });
+    let _ = office::disabled_tip(shown.response, reason);
+}
+
 fn render_theme_controls(
     ui: &mut Ui,
     prefs: &Arc<Mutex<UiPreferences>>,
@@ -6132,6 +6221,17 @@ fn render_theme_controls(
     commit: bool,
 ) {
     let tokens = theme::tokens(ui);
+    let previous_spacing = ui.spacing().item_spacing;
+    let previous_interact = ui.spacing().interact_size;
+    ui.spacing_mut().item_spacing.y = 2.0;
+    ui.spacing_mut().interact_size.y = 22.0;
+    let label_width = ["User name:", "Initials:", "Office Background:", "Office Theme:", "ScreenTip style:"]
+        .into_iter()
+        .map(|label| {
+            ui.painter().layout_no_wrap(i18n::t(label).to_owned(), egui::FontId::proportional(theme::font::LABEL), tokens.text_primary).size().x + 4.0
+        })
+        .fold(104.0_f32, f32::max)
+        .min((ui.available_width() * 0.42).max(104.0));
     let current = prefs.lock().unwrap_or_else(|poison| poison.into_inner()).clone();
     let not_configurable = i18n::t("This option is not configurable in this local-first prototype.");
     let background_reason = i18n::t("Office background images require network/cloud assets and are out of scope; No Background is used.");
@@ -6141,10 +6241,27 @@ fn render_theme_controls(
         let _ = Icon::new(icons::spec(UiIcon::Options)).show(ui);
         ui.label(RichText::new(i18n::t("General options for working with PHO Docs.")).color(tokens.text_primary));
     });
-    ui.add_space(theme::spacing::MD);
+    ui.add_space(theme::spacing::SM);
     office::section_heading(ui, tokens, i18n::t("User Interface options"));
     ui.separator();
-    ui.add_space(theme::spacing::XS);
+    // Word groups the existing fixed mutually exclusive display choices
+    // first. They are not configurable here, so both actual radios stay
+    // disabled and retain the old reason rather than implying a new option.
+    let multi_reason = i18n::t("Multiple-display optimization is not configurable in this local prototype; windows use the system scale.");
+    ui.horizontal(|ui| {
+        ui.add_space(12.0);
+        ui.label(RichText::new(i18n::t("When using multiple displays")).size(theme::font::LABEL).color(tokens.text_primary));
+    });
+    for (label, checked) in
+        [(i18n::t("Optimize for best appearance"), true), (i18n::t("Optimize for compatibility (application restart required)"), false)]
+    {
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(24.0);
+            ui.spacing_mut().interact_size.y = 20.0;
+            let shown = ui.add_enabled(false, egui::RadioButton::new(checked, label));
+            let _ = office::disabled_tip(shown, multi_reason);
+        });
+    }
     for (label, checked) in [
         (i18n::t("Show Mini Toolbar on selection"), true),
         (i18n::t("Enable Live Preview"), true),
@@ -6153,60 +6270,55 @@ fn render_theme_controls(
         (i18n::t("Collapse the Search box by default"), false),
         (i18n::t("Enable modern comments"), false),
     ] {
-        office::disabled_checkbox(ui, checked, label, not_configurable);
-    }
-    ui.horizontal_wrapped(|ui| {
-        ui.add_sized([100.0, 20.0], egui::Label::new(RichText::new(i18n::t("ScreenTip style:")).color(tokens.text_primary)));
-        let shown = ui.add_enabled_ui(false, |ui| {
-            egui::ComboBox::from_id_salt("pho-docs-options-screentip")
-                .width(ui.available_width().clamp(120.0, 230.0))
-                .selected_text(i18n::t("Show feature descriptions in ScreenTips"))
-                .show_ui(ui, |_ui| {});
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(12.0);
+            general_disabled_check(ui, checked, label, not_configurable);
         });
-        let _ = office::disabled_tip(shown.response, not_configurable);
+    }
+    ui.horizontal(|ui| {
+        let label = general_option_label(ui, tokens, i18n::t("ScreenTip style:"), label_width);
+        let shown = general_option_combo(
+            ui,
+            tokens,
+            "pho-docs-options-screentip",
+            i18n::t("Show feature descriptions in ScreenTips"),
+            266.0,
+            false,
+            |_ui| {},
+        )
+        .labelled_by(label.id);
+        let _ = office::disabled_tip(shown, not_configurable);
     });
-    ui.add_space(theme::spacing::MD);
-    office::section_heading(ui, tokens, i18n::t("When using multiple displays"));
-    ui.separator();
-    ui.add_space(theme::spacing::XS);
-    let multi_reason = i18n::t("Multiple-display optimization is not configurable in this local prototype; windows use the system scale.");
-    office::disabled_checkbox(ui, true, i18n::t("Optimize for best appearance"), multi_reason);
-    office::disabled_checkbox(ui, false, i18n::t("Optimize for compatibility (application restart required)"), multi_reason);
-    ui.add_space(theme::spacing::MD);
+    ui.add_space(theme::spacing::SM);
     office::section_heading(ui, tokens, i18n::t("Personalize your copy of PHO Docs"));
     ui.separator();
-    ui.add_space(theme::spacing::XS);
     let mut user_name = i18n::t("PHO Docs").to_owned();
-    let shown = ui.add_enabled_ui(false, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.add_sized([100.0, 20.0], egui::Label::new(RichText::new(i18n::t("User name:")).color(tokens.text_primary)));
-            ui.add(egui::TextEdit::singleline(&mut user_name).desired_width(170.0));
-        });
+    ui.horizontal(|ui| {
+        let label = general_option_label(ui, tokens, i18n::t("User name:"), label_width);
+        general_option_text(ui, tokens, &mut user_name, 224.0, label.id, not_configurable);
     });
-    let _ = office::disabled_tip(shown.response, not_configurable);
     let mut initials = i18n::t("PD").to_owned();
-    let shown = ui.add_enabled_ui(false, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.add_sized([100.0, 20.0], egui::Label::new(RichText::new(i18n::t("Initials:")).color(tokens.text_primary)));
-            ui.add(egui::TextEdit::singleline(&mut initials).desired_width(70.0));
-        });
+    ui.horizontal(|ui| {
+        let label = general_option_label(ui, tokens, i18n::t("Initials:"), label_width);
+        general_option_text(ui, tokens, &mut initials, 70.0, label.id, not_configurable);
     });
-    let _ = office::disabled_tip(shown.response, not_configurable);
-    office::disabled_checkbox(ui, true, i18n::t("Always use these values regardless of sign in to Office."), not_configurable);
     ui.horizontal_wrapped(|ui| {
-        ui.add_sized([110.0, 20.0], egui::Label::new(RichText::new(i18n::t("Office Background:")).color(tokens.text_primary)));
-        let shown = ui.add_enabled_ui(false, |ui| {
-            egui::ComboBox::from_id_salt("pho-docs-options-background").width(170.0).selected_text(i18n::t("No Background")).show_ui(ui, |_ui| {});
-        });
-        let _ = office::disabled_tip(shown.response, background_reason);
+        ui.add_space(12.0);
+        general_disabled_check(ui, true, i18n::t("Always use these values regardless of sign in to Office."), not_configurable);
+    });
+    ui.horizontal(|ui| {
+        let label = general_option_label(ui, tokens, i18n::t("Office Background:"), label_width);
+        let shown =
+            general_option_combo(ui, tokens, "pho-docs-options-background", i18n::t("No Background"), 126.0, false, |_ui| {}).labelled_by(label.id);
+        let _ = office::disabled_tip(shown, background_reason);
     });
     let current_choice = theme::ThemeChoice::from_preference(current.theme.as_deref());
     let mut selected_theme: Option<Option<&'static str>> = None;
     let never = current.never_change_page_color;
     let mut selected_never = never;
     ui.horizontal_wrapped(|ui| {
-        ui.add_sized([110.0, 20.0], egui::Label::new(RichText::new(i18n::t("Office Theme:")).color(tokens.text_primary)));
-        egui::ComboBox::from_id_salt("pho-docs-options-theme").width(170.0).selected_text(theme_choice_label(current_choice)).show_ui(ui, |ui| {
+        let label = general_option_label(ui, tokens, i18n::t("Office Theme:"), label_width);
+        let _ = general_option_combo(ui, tokens, "pho-docs-options-theme", theme_choice_label(current_choice), 126.0, true, |ui| {
             for (label, value) in [
                 (i18n::t("Use system setting"), None),
                 (i18n::t("White"), Some("white")),
@@ -6218,11 +6330,13 @@ fn render_theme_controls(
                     selected_theme = Some(value);
                 }
             }
-        });
-        ui.add_space(theme::spacing::MD);
+        })
+        .labelled_by(label.id);
+        ui.add_space(theme::spacing::SM);
         let shown = pho_ui::choice::Checkbox::new(Bind::given(never))
             .label(i18n::t("Never change the document page color"))
             .id_salt("pho-docs-never-change-page-color")
+            .size(ControlSize::Sm)
             .show(ui);
         selected_never = shown.value().copied().unwrap_or(never);
     });
@@ -6261,13 +6375,15 @@ fn render_theme_controls(
     office::section_heading(ui, tokens, i18n::t("Privacy Settings"));
     ui.separator();
     ui.add_space(theme::spacing::XS);
-    let shown = ui.add_enabled_ui(false, |ui| Button::new(i18n::t("Privacy Settings...")).variant(Variant::GHOST).size(ControlSize::Sm).show(ui));
-    let _ = office::disabled_tip(shown.response, privacy_reason);
+    let shown = office::dialog_action_button(ui, tokens, i18n::t("Privacy Settings..."), 106.0, false, false);
+    let _ = office::disabled_tip(shown, privacy_reason);
     ui.add_space(theme::spacing::MD);
     office::section_heading(ui, tokens, i18n::t("Start up options"));
     ui.separator();
     ui.add_space(theme::spacing::XS);
-    office::disabled_checkbox(ui, true, i18n::t("Show the Start screen when this application starts"), start_reason);
+    general_disabled_check(ui, true, i18n::t("Show the Start screen when this application starts"), start_reason);
+    ui.spacing_mut().item_spacing = previous_spacing;
+    ui.spacing_mut().interact_size = previous_interact;
 }
 
 /// The Info properties panel reflects only state reported by the local core.
@@ -26142,6 +26258,220 @@ mod tests {
                 doc.cancel_options_dialog();
             }
         }
+        assert_eq!(dux1b_trace_counts(&trace), before);
+        assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
+    }
+
+    fn general_actual_field(
+        tree: &egui::accesskit::TreeUpdate,
+        label: &'static str,
+        role: egui::accesskit::Role,
+    ) -> (egui::accesskit::NodeId, egui::Rect, bool) {
+        tree.nodes
+            .iter()
+            .find_map(|(id, n)| {
+                let b = n.bounds()?;
+                let labelled = n
+                    .labelled_by()
+                    .iter()
+                    .any(|lid| tree.nodes.iter().any(|(nid, ln)| nid == lid && ln.label().or(ln.value()) == Some(i18n::t(label))));
+                (n.role() == role && (n.label() == Some(i18n::t(label)) || labelled)).then_some((
+                    *id,
+                    egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)),
+                    n.is_disabled(),
+                ))
+            })
+            .unwrap_or_else(|| panic!("actual General field {label} {role:?}"))
+    }
+
+    #[test]
+    fn general_options_actual_aligned_compact_roles_and_disabled_truth() {
+        use egui::accesskit::Role;
+        let dir = TestDir::new("general-reference");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("general.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for tm in ["white", "black"] {
+                doc.prefs.lock().unwrap_or_else(|e| e.into_inner()).theme = Some(tm.to_owned());
+                for scale in [1., 1.25] {
+                    let ctx = dux1a_context();
+                    theme::apply_preference(&ctx, Some(tm), true);
+                    ctx.set_pixels_per_point(scale);
+                    let mut time = 0.;
+                    for width in [1920., 1100., 640.] {
+                        doc.open_options_dialog();
+                        doc.options_page = OptionsPage::General;
+                        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                        let name = general_actual_field(&tree, "User name:", Role::TextInput);
+                        let initials = general_actual_field(&tree, "Initials:", Role::TextInput);
+                        let background = general_actual_field(&tree, "Office Background:", Role::ComboBox);
+                        let theme = general_actual_field(&tree, "Office Theme:", Role::ComboBox);
+                        let screen = general_actual_field(&tree, "ScreenTip style:", Role::ComboBox);
+                        assert!(name.2 && initials.2 && background.2 && screen.2 && !theme.2);
+                        for (_, r, _) in [name, initials, background, theme] {
+                            assert!(
+                                (r.left() - name.1.left()).abs() <= 1.,
+                                "actual aligned label/field column {lang}/{tm}/{scale}/{width}: {r:?}/{:?}",
+                                name.1
+                            );
+                            assert!((r.height() - 22.).abs() <= 1., "actual compact 22pt role {r:?}");
+                            assert!(r.left() > 0. && r.right() < width, "input stays inside Options width");
+                        }
+                        assert!((screen.1.left() - name.1.left()).abs() <= 1. && screen.1.right() < width);
+                        assert!(
+                            if width >= 1100. { (screen.1.height() - 22.).abs() <= 1. } else { (22.0..=38.0).contains(&screen.1.height()) },
+                            "actual readable disabled ScreenTip may wrap only at compact: {:?}",
+                            screen.1
+                        );
+                        assert!((name.1.width() - 224.).abs() <= 1. && (initials.1.width() - 70.).abs() <= 1.);
+                        assert!(background.1.width() >= 126. && theme.1.width() >= 126.);
+                        let appearance = options_actual_node(&tree, i18n::t("Optimize for best appearance"), Role::RadioButton);
+                        let compat =
+                            options_actual_node(&tree, i18n::t("Optimize for compatibility (application restart required)"), Role::RadioButton);
+                        let mini = options_actual_node(&tree, i18n::t("Show Mini Toolbar on selection"), Role::CheckBox);
+                        let never = options_actual_node(&tree, i18n::t("Never change the document page color"), Role::CheckBox);
+                        assert!(appearance.2 && compat.2 && mini.2 && !never.2 && never.3);
+                        assert!(
+                            appearance.1.top() < compat.1.top() && compat.1.bottom() < mini.1.top(),
+                            "existing disabled options ordered like Word"
+                        );
+                        if width >= 1100. {
+                            assert!(
+                                (theme.1.center().y - never.1.center().y).abs() <= 2. && theme.1.right() < never.1.left(),
+                                "desktop supported theme/check share a lane"
+                            );
+                        } else {
+                            // A compact visible body scroll keeps the actual
+                            // theme control reachable without moving the footer.
+                            let mut visible = false;
+                            for _ in 0..7 {
+                                let wheel = egui::Event::MouseWheel {
+                                    unit: egui::MouseWheelUnit::Point,
+                                    delta: egui::vec2(0., -100.),
+                                    phase: egui::TouchPhase::Move,
+                                    source: egui::MouseWheelSource::Unknown,
+                                    modifiers: egui::Modifiers::NONE,
+                                };
+                                let _ =
+                                    dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(egui::pos2(430., 240.)), wheel]);
+                                let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                                let current = general_actual_field(&tree, "Office Theme:", Role::ComboBox);
+                                let never = options_actual_node(&tree, i18n::t("Never change the document page color"), Role::CheckBox);
+                                let footer = options_actual_node(&tree, i18n::t("OK"), Role::Button);
+                                let rail = options_actual_node(&tree, i18n::t("General"), Role::Button);
+                                assert_eq!(footer.1.size(), egui::vec2(74., 24.));
+                                if current.1.top() >= rail.1.top() && never.1.bottom() < footer.1.top() {
+                                    visible = true;
+                                    break;
+                                }
+                            }
+                            assert!(visible, "actual compact Theme and change-page-color both reachable with body wheel");
+                        }
+                        doc.cancel_options_dialog();
+                        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![]);
+                    }
+                }
+            }
+        }
+        assert!(i18n::set_language("en"));
+        assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
+    }
+
+    #[test]
+    fn general_options_actual_checkbox_staged_cancel_and_persist() {
+        use egui::accesskit::{Action, Role};
+        let dir = TestDir::new("general-theme-live");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let state_root = config.state_root.clone();
+        let original = UiPreferences { theme: Some("white".to_owned()), ..UiPreferences::default() };
+        state::save_preferences(&state_root, &original).unwrap_or_else(|e| panic!("{e}"));
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("general.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        theme::apply_preference(&ctx, Some("white"), true);
+        let mut time = 0.;
+        let width = 640.;
+        let before = dux1b_trace_counts(&trace);
+        for commit in [false, true] {
+            doc.open_options_dialog();
+            doc.options_page = OptionsPage::General;
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let disabled = options_actual_node(&tree, i18n::t("Optimize for compatibility (application restart required)"), Role::RadioButton);
+            assert!(disabled.2);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(disabled.0, Action::Click)]);
+            assert_eq!(doc.options_draft.as_ref(), Some(&original));
+            let mut theme = None;
+            for _ in 0..8 {
+                let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                let actual = general_actual_field(&tree, "Office Theme:", Role::ComboBox);
+                let never = options_actual_node(&tree, i18n::t("Never change the document page color"), Role::CheckBox);
+                let footer = options_actual_node(&tree, i18n::t("OK"), Role::Button);
+                let rail = options_actual_node(&tree, i18n::t("General"), Role::Button);
+                if actual.1.top() >= rail.1.top() && never.1.bottom() < footer.1.top() {
+                    theme = Some(actual);
+                    break;
+                }
+                let wheel = egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0., -100.),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(egui::pos2(430., 240.)), wheel]);
+            }
+            let theme = theme.unwrap_or_else(|| panic!("actual compact Theme reachable"));
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(theme.0, Action::Focus)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(tree.focus, theme.0, "actual Theme ComboBox focus");
+            // The separate native General regression exercises the true
+            // ComboBox pointer and keyboard popup path. This headless Craft
+            // modal fixture exposes its real AT focus/Click capability, but
+            // does not reproduce the external window popup lifetime; do not
+            // fake popup state or change production keyboard semantics.
+            assert!(tree.nodes.iter().any(|(id, n)| *id == theme.0 && n.supports_action(Action::Click) && !n.is_disabled()));
+            let never = options_actual_node(&tree, i18n::t("Never change the document page color"), Role::CheckBox);
+            if commit {
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(never.0, Action::Focus)]);
+                let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                assert_eq!(tree.focus, never.0);
+                let _ = dux1b_frame(
+                    &ctx,
+                    doc,
+                    &menu,
+                    width,
+                    &mut time,
+                    vec![status_input_key(egui::Key::Space, true, egui::Modifiers::NONE), egui::Event::Text(" ".into())],
+                );
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Space, false, egui::Modifiers::NONE)]);
+            } else {
+                status_input_click(&ctx, doc, &menu, width, &mut time, never.1.center());
+            }
+            assert!(doc.options_draft.as_ref().is_some_and(|d| !d.never_change_page_color));
+            assert_eq!(*doc.prefs.lock().unwrap_or_else(|e| e.into_inner()), original);
+            assert_eq!(state::load_preferences(&state_root), original);
+            assert_eq!(theme::active_theme(&ctx), theme::ThemeChoice::White);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let button = options_actual_node(&tree, i18n::t(if commit { "OK" } else { "Cancel" }), Role::Button);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(button.0, Action::Click)]);
+            assert!(!doc.options_dialog);
+            if !commit {
+                assert_eq!(state::load_preferences(&state_root), original);
+            }
+        }
+        let saved = state::load_preferences(&state_root);
+        assert_eq!(saved.theme.as_deref(), Some("white"));
+        assert!(!saved.never_change_page_color);
+        assert_eq!(*doc.prefs.lock().unwrap_or_else(|e| e.into_inner()), saved);
+        assert_eq!(theme::active_theme(&ctx), theme::ThemeChoice::White);
         assert_eq!(dux1b_trace_counts(&trace), before);
         assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
     }
