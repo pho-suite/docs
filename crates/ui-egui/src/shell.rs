@@ -1389,7 +1389,10 @@ fn titlebar_regions(rect: egui::Rect, has_captions: bool, right_inset: f32, has_
     let mut search = if show_search {
         let height = 31.0;
         let bottom = rect.bottom() - if has_colorful_accent { 3.0 } else { 0.0 };
-        let center_y = (rect.center().y + 3.5).min(bottom - height / 2.0);
+        // Center within the actual local title row, excluding only the
+        // Colorful accent. The old absolute Word-like y=8 top left the
+        // Search field about 3.5 points below PHO's own caption/toolbar center.
+        let center_y = (rect.top() + bottom) / 2.0;
         egui::Rect::from_center_size(egui::pos2(rect.center().x + 8.0, center_y), egui::vec2(reserved_search_width - 2.0, height))
     } else {
         egui::Rect::NOTHING
@@ -4201,12 +4204,23 @@ fn show_document_with_root_paste(
                             // A QAT leaf is a compact ribbon tool, not a tiny
                             // generic inline glyph. Keep the existing 24pt hit,
                             // state/disabled shield and natural titlebar spacing.
-                            IconButton::new(icons::spec(icons::for_command_active(command, active)))
-                                .label(label)
-                                .size(ControlSize::Md)
-                                .glyphs(GlyphRole::Tool)
-                                .selected(active)
-                                .show(ui)
+                            pho_ui::runtime::env::with_env(
+                                ui,
+                                |overrides| {
+                                    // Use the toolkit's local glyph slot override,
+                                    // not muted ToolRail ink or a larger hit target.
+                                    overrides.values.set(ControlPlace::Ribbon);
+                                    overrides.values.set(RibbonLook::new(0, 21));
+                                },
+                                |ui| {
+                                    IconButton::new(icons::spec(icons::for_command_active(command, active)))
+                                        .label(label)
+                                        .size(ControlSize::Md)
+                                        .glyphs(GlyphRole::Tool)
+                                        .selected(active)
+                                        .show(ui)
+                                },
+                            )
                         });
                         let response_rect = shown.response.rect;
                         let leaf = shown.inner.response.id;
@@ -17371,6 +17385,20 @@ mod tests {
                                     _ => None,
                                 })
                                 .collect::<Vec<_>>();
+                            if let Some(field) = painted.first() {
+                                let text = output
+                                    .shapes
+                                    .iter()
+                                    .find_map(|shape| match &shape.shape {
+                                        egui::Shape::Text(t) if t.galley.text() == i18n::t("Search") && field.contains(t.pos) => Some(t),
+                                        _ => None,
+                                    })
+                                    .unwrap_or_else(|| panic!("actual titlebar search label"));
+                                assert!(
+                                    (text.pos.y + text.galley.size().y / 2.0 - field.center().y).abs() <= 1.0,
+                                    "Search label not vertically centered"
+                                );
+                            }
                             let tree = dux1a_tree(output);
                             let actual = dux1a_search_node(&tree);
                             if width >= 1616.0 {
@@ -17450,7 +17478,10 @@ mod tests {
                 .flat_map(|v| &v.commands)
                 .any(|command| matches!(command, egui::ViewportCommand::StartDrag | egui::ViewportCommand::Maximized(_)))
         };
-        for pos in [egui::pos2(target.right() - 1.5, target.center().y), egui::pos2(target.center().x, target.bottom() - 1.5)] {
+        // The owner-requested center shift moves the newly gained
+        // vertical strip from the old bottom to the top. Retain both
+        // actual gained-edge pointer and stale-drag assertions.
+        for pos in [egui::pos2(target.right() - 1.5, target.center().y), egui::pos2(target.center().x, target.top() + 1.5)] {
             assert!(target.contains(pos) && !legacy.contains(pos), "actual newly gained field hit");
             let pointer =
                 |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
@@ -23876,7 +23907,7 @@ mod tests {
         assert!(small.left.right() < small.right.left());
         let wide = titlebar_regions(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1920.0, 40.0)), true, 0.0, false);
         assert!(wide.show_search);
-        assert_eq!(wide.search, egui::Rect::from_min_max(egui::pos2(784.0, 8.0), egui::pos2(1152.0, 39.0)));
+        assert_eq!(wide.search, egui::Rect::from_min_max(egui::pos2(784.0, 4.5), egui::pos2(1152.0, 35.5)));
         assert_eq!(wide.left.right(), 767.0);
         assert!(wide.left.right() < wide.search.left());
         assert!(wide.search.right() < wide.right.left());
@@ -23901,8 +23932,10 @@ mod tests {
                     if regions.show_search {
                         assert!(regions.search.width() >= 240.0 && bar.contains_rect(regions.search));
                         assert!(regions.left.right() < regions.search.left() && regions.search.right() <= regions.right.left() - theme::spacing::SM);
+                        let usable_bottom = bar.bottom() - if colorful { 3.0 } else { 0.0 };
+                        assert!((regions.search.top() - bar.top() - (usable_bottom - regions.search.bottom())).abs() <= 0.01);
                         if colorful {
-                            assert!(regions.search.bottom() <= bar.bottom() - 3.0);
+                            assert!(regions.search.bottom() <= usable_bottom);
                         }
                     }
                 }
