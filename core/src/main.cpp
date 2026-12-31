@@ -7,6 +7,8 @@
 #include <LibreOfficeKit/LibreOfficeKitEnums.h>
 #include <LibreOfficeKit/LibreOfficeKitInit.h>
 
+#include "ordered_command_completion.hpp"
+
 #if defined(__linux__)
 #include "sandbox.hpp"
 #endif
@@ -142,228 +144,9 @@ std::string escape_json(const std::string &value) {
     return out;
 }
 
-enum class ScalarKind : std::uint8_t { String, Number, Bool, Null };
-
-struct JsonScalar {
-    std::string text;
-    ScalarKind kind = ScalarKind::Null;
-};
-
-class JsonParser {
-  public:
-    explicit JsonParser(const std::string &text) : text_(text) {}
-
-    bool parse_flat_object(std::map<std::string, JsonScalar> &out) {
-        skip_ws();
-        if (!consume('{'))
-            return false;
-        skip_ws();
-        if (consume('}'))
-            return at_end();
-        while (true) {
-            std::string key;
-            skip_ws();
-            if (!parse_string(key))
-                return false;
-            skip_ws();
-            if (!consume(':'))
-                return false;
-            skip_ws();
-            JsonScalar value;
-            if (!parse_scalar(value))
-                return false;
-            out[key] = std::move(value);
-            skip_ws();
-            if (consume('}'))
-                return at_end();
-            if (!consume(','))
-                return false;
-        }
-    }
-
-  private:
-    const std::string &text_;
-    std::size_t pos_ = 0;
-
-    bool at_end() {
-        skip_ws();
-        return pos_ == text_.size();
-    }
-    void skip_ws() {
-        while (pos_ < text_.size() && (text_[pos_] == ' ' || text_[pos_] == '\n' || text_[pos_] == '\r' || text_[pos_] == '\t'))
-            ++pos_;
-    }
-    bool consume(char expected) {
-        if (pos_ < text_.size() && text_[pos_] == expected) {
-            ++pos_;
-            return true;
-        }
-        return false;
-    }
-    bool parse_scalar(JsonScalar &out) {
-        if (pos_ >= text_.size())
-            return false;
-        const char c = text_[pos_];
-        if (c == '"') {
-            out.kind = ScalarKind::String;
-            return parse_string(out.text);
-        }
-        if (c == 't' && text_.compare(pos_, 4, "true") == 0) {
-            pos_ += 4;
-            out.text = "true";
-            out.kind = ScalarKind::Bool;
-            return true;
-        }
-        if (c == 'f' && text_.compare(pos_, 5, "false") == 0) {
-            pos_ += 5;
-            out.text = "false";
-            out.kind = ScalarKind::Bool;
-            return true;
-        }
-        if (c == 'n' && text_.compare(pos_, 4, "null") == 0) {
-            pos_ += 4;
-            out.text = "null";
-            out.kind = ScalarKind::Null;
-            return true;
-        }
-        if (c == '-' || (c >= '0' && c <= '9')) {
-            out.kind = ScalarKind::Number;
-            return parse_number(out.text);
-        }
-        return false;
-    }
-    bool parse_string(std::string &out) {
-        if (!consume('"'))
-            return false;
-        out.clear();
-        while (pos_ < text_.size()) {
-            const unsigned char c = static_cast<unsigned char>(text_[pos_++]);
-            if (c == '"')
-                return true;
-            if (c < 0x20)
-                return false;
-            if (c != '\\') {
-                out.push_back(static_cast<char>(c));
-                continue;
-            }
-            if (pos_ >= text_.size())
-                return false;
-            const char esc = text_[pos_++];
-            switch (esc) {
-            case '"':
-            case '\\':
-            case '/':
-                out.push_back(esc);
-                break;
-            case 'b':
-                out.push_back('\b');
-                break;
-            case 'f':
-                out.push_back('\f');
-                break;
-            case 'n':
-                out.push_back('\n');
-                break;
-            case 'r':
-                out.push_back('\r');
-                break;
-            case 't':
-                out.push_back('\t');
-                break;
-            case 'u': {
-                unsigned int codepoint = 0;
-                if (!parse_hex4(codepoint))
-                    return false;
-                if (codepoint >= 0xD800 && codepoint <= 0xDBFF) {
-                    if (!consume('\\') || !consume('u'))
-                        return false;
-                    unsigned int low = 0;
-                    if (!parse_hex4(low) || low < 0xDC00 || low > 0xDFFF)
-                        return false;
-                    codepoint = 0x10000 + ((codepoint - 0xD800) << 10) + (low - 0xDC00);
-                } else if (codepoint >= 0xDC00 && codepoint <= 0xDFFF) {
-                    return false;
-                }
-                append_utf8(out, codepoint);
-                break;
-            }
-            default:
-                return false;
-            }
-        }
-        return false;
-    }
-    bool parse_hex4(unsigned int &codepoint) {
-        if (pos_ + 4 > text_.size())
-            return false;
-        codepoint = 0;
-        for (int i = 0; i < 4; ++i) {
-            const char hex = text_[pos_ + static_cast<std::size_t>(i)];
-            unsigned int value = 0;
-            if (hex >= '0' && hex <= '9')
-                value = static_cast<unsigned int>(hex - '0');
-            else if (hex >= 'a' && hex <= 'f')
-                value = static_cast<unsigned int>(hex - 'a') + 10u;
-            else if (hex >= 'A' && hex <= 'F')
-                value = static_cast<unsigned int>(hex - 'A') + 10u;
-            else
-                return false;
-            codepoint = (codepoint << 4) | value;
-        }
-        pos_ += 4;
-        return true;
-    }
-    static void append_utf8(std::string &out, unsigned int codepoint) {
-        if (codepoint <= 0x7F) {
-            out.push_back(static_cast<char>(codepoint));
-        } else if (codepoint <= 0x7FF) {
-            out.push_back(static_cast<char>(0xC0u | (codepoint >> 6)));
-            out.push_back(static_cast<char>(0x80u | (codepoint & 0x3Fu)));
-        } else if (codepoint <= 0xFFFF) {
-            out.push_back(static_cast<char>(0xE0u | (codepoint >> 12)));
-            out.push_back(static_cast<char>(0x80u | ((codepoint >> 6) & 0x3Fu)));
-            out.push_back(static_cast<char>(0x80u | (codepoint & 0x3Fu)));
-        } else {
-            out.push_back(static_cast<char>(0xF0u | (codepoint >> 18)));
-            out.push_back(static_cast<char>(0x80u | ((codepoint >> 12) & 0x3Fu)));
-            out.push_back(static_cast<char>(0x80u | ((codepoint >> 6) & 0x3Fu)));
-            out.push_back(static_cast<char>(0x80u | (codepoint & 0x3Fu)));
-        }
-    }
-    bool parse_number(std::string &out) {
-        const std::size_t start = pos_;
-        if (pos_ < text_.size() && text_[pos_] == '-')
-            ++pos_;
-        if (pos_ >= text_.size() || text_[pos_] < '0' || text_[pos_] > '9')
-            return false;
-        if (text_[pos_] == '0') {
-            ++pos_;
-        } else {
-            while (pos_ < text_.size() && text_[pos_] >= '0' && text_[pos_] <= '9')
-                ++pos_;
-        }
-        if (pos_ < text_.size() && text_[pos_] == '.') {
-            ++pos_;
-            const std::size_t frac = pos_;
-            while (pos_ < text_.size() && text_[pos_] >= '0' && text_[pos_] <= '9')
-                ++pos_;
-            if (pos_ == frac)
-                return false;
-        }
-        if (pos_ < text_.size() && (text_[pos_] == 'e' || text_[pos_] == 'E')) {
-            ++pos_;
-            if (pos_ < text_.size() && (text_[pos_] == '+' || text_[pos_] == '-'))
-                ++pos_;
-            const std::size_t exp = pos_;
-            while (pos_ < text_.size() && text_[pos_] >= '0' && text_[pos_] <= '9')
-                ++pos_;
-            if (pos_ == exp)
-                return false;
-        }
-        out = text_.substr(start, pos_ - start);
-        return true;
-    }
-};
+using pho::JsonParser;
+using pho::JsonScalar;
+using pho::ScalarKind;
 
 bool json_string(const std::map<std::string, JsonScalar> &object, const char *key, std::string &out) {
     const auto it = object.find(key);
@@ -412,13 +195,23 @@ struct CallbackEvent {
 
 std::mutex g_events_mutex;
 std::vector<CallbackEvent> g_events;
+pho::OrderedCommandCompletion g_ordered_completion;
 
 void bridge_callback(int type, const char *payload, void *) {
     std::lock_guard<std::mutex> lock(g_events_mutex);
-    if (g_events.size() >= kMaxEvents)
+    if (type != LOK_CALLBACK_UNO_COMMAND_RESULT && g_events.size() >= kMaxEvents)
         return;
-    const char *kind = lokCallbackTypeToString(type);
     std::string payload_text = bounded_prefix(payload, kMaxEventPayload);
+    // Track the exact native receipt even when the ordinary event queue is
+    // full. Oversize/truncated callbacks cannot authorize completion.
+    const bool matched = type == LOK_CALLBACK_UNO_COMMAND_RESULT && payload != nullptr &&
+                         ::strnlen(payload, kMaxEventPayload + 1) <= kMaxEventPayload && g_ordered_completion.observe(payload_text);
+    if (g_events.size() >= kMaxEvents) {
+        if (!matched)
+            return;
+        g_events.pop_back();
+    }
+    const char *kind = lokCallbackTypeToString(type);
     g_events.push_back(CallbackEvent{kind != nullptr ? kind : "LOK_CALLBACK_UNKNOWN", std::move(payload_text)});
 }
 
@@ -1407,7 +1200,20 @@ int main(int argc, char **argv) {
             }
             const auto args_it = request.find("args");
             const char *args = args_it != request.end() && args_it->second.kind == ScalarKind::String ? args_it->second.text.c_str() : nullptr;
-            state.doc->pClass->postUnoCommand(state.doc, command.c_str(), args, false);
+            // Only the four verified existing typed UNO commands are ordered.
+            // Raw Right/IME and all other commands retain their existing contract.
+            const auto fence = pho::ordered_command(command);
+            if (fence && (state.doc->pClass->registerCallback == nullptr || !g_ordered_completion.begin(*fence))) {
+                (void)send_error("ordered_completion_unavailable", "command completion cannot be monitored");
+                exit_code = 1;
+                break;
+            }
+            state.doc->pClass->postUnoCommand(state.doc, command.c_str(), args, fence.has_value());
+            if (fence && !g_ordered_completion.wait_for(std::chrono::seconds(3))) {
+                (void)send_error("ordered_completion_timeout", "command completion is uncertain; reopen the document");
+                exit_code = 1;
+                break;
+            }
             if (!flush_events() || !send_json("{\"type\":\"accepted\",\"operation\":\"" + escape_json(command) + "\"}"))
                 exit_code = 1;
             if (exit_code != 0)

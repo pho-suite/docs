@@ -20,6 +20,7 @@ import tempfile
 import threading
 import time
 import zipfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 DEADLINE_SECONDS = 30.0
@@ -87,6 +88,7 @@ def read_exact(fd, count, deadline):
 
 class Bridge:
     def __init__(self, bridge, lo_program, session, profile):
+        self.last_ordered_stamp = -1
         prefix = lo_program.parent
         env = {
             "PATH": os.environ.get("PATH", ""),
@@ -150,6 +152,15 @@ class Bridge:
         reply, events, _ = self.request(request)
         if reply.get("type") != "accepted":
             raise RuntimeError(f"command {command} failed: {reply}")
+        if command in {".uno:ExecuteSearch", ".uno:SelectAll", ".uno:Undo", ".uno:Redo"}:
+            matching = [json.loads(event["payload"]) for event in events if event.get("kind") == "LOK_CALLBACK_UNO_COMMAND_RESULT"]
+            matching = [receipt for receipt in matching if receipt.get("commandName") == command]
+            if len(matching) != 1:
+                raise RuntimeError(f"{command} accepted before its unique receipt: {matching}")
+            stamp = matching[0].get("startUnixTimeMics")
+            if type(stamp) is not int or stamp <= self.last_ordered_stamp:
+                raise RuntimeError(f"{command} completion receipt was not unique and increasing")
+            self.last_ordered_stamp = stamp
         return events
 
     def key(self, code, modifiers=0):
@@ -483,6 +494,26 @@ def run_negative_tests(bridge_bin, lo_program, fixtures_dir, tmp):
         bridge.close()
     return "NEGATIVE PASS: traversal/symlink/hash/duplicate/malformed fixtures rejected; helper self-tests PASS"
 
+def full_xml_document(path, fmt):
+    """Decode actual ordered paragraphs and core structure from fixed XML fixtures."""
+    with zipfile.ZipFile(path) as archive:
+        root = ET.fromstring(archive.read("word/document.xml" if fmt == "docx" else "content.xml"))
+    if fmt == "docx":
+        ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+        body = root.find(ns + "body")
+        paragraphs = [("p", "".join(node.text or "" for node in p.iter(ns + "t"))) for p in body.iter(ns + "p")]
+        tags = [ns + name for name in ("p", "tbl", "sectPr", "tab", "br")]
+    elif fmt == "odt":
+        ns = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
+        office = "{urn:oasis:names:tc:opendocument:xmlns:office:1.0}"
+        body = root.find(office + "body/" + office + "text")
+        paragraphs = [(p.tag, "".join(p.itertext())) for p in body.iter() if p.tag in (ns + "h", ns + "p")]
+        tags = [ns + name for name in ("p", "h", "list", "list-item")] + ["{urn:oasis:names:tc:opendocument:xmlns:table:1.0}table"]
+    else:
+        raise ValueError("full XML document check is defined only for DOCX/ODT")
+    return paragraphs, {tag: sum(node.tag == tag for node in body.iter()) for tag in tags}
+
+
 def run_fixture(entry, data, fixtures_dir, bridge_bin, lo_program, out_dir, tmp, update_golden):
     fid, fmt, expected = entry["fixture_id"], entry["format"], entry["expected"]
     artifacts = out_dir / f"{fid}-{fmt}"
@@ -591,6 +622,10 @@ def run_fixture(entry, data, fixtures_dir, bridge_bin, lo_program, out_dir, tmp,
     # Part-scoped structural + decoded text checks on saved outputs.
     token_map = expected.get("structure_tokens", {})
     markers = expected.get("text_markers", [])
+    original_text = extract_text(session / source_name, fmt)
+    if EDIT_MARKER in original_text:
+        raise RuntimeError("fidelity original already contains the unique edit marker")
+    original_xml = full_xml_document(session / source_name, fmt) if fmt in ("docx", "odt") else None
     for stage in ("edited", "undo", "redo"):
         path = session / f"{stage}.{fmt}"
         parts = structure_parts(path, fmt)
@@ -605,6 +640,19 @@ def run_fixture(entry, data, fixtures_dir, bridge_bin, lo_program, out_dir, tmp,
         else:
             check(f"{stage}_marker_present", has_marker, {"has_marker": has_marker})
         check(f"{stage}_text_markers", not missing_markers, {"missing": missing_markers})
+        if original_xml is not None:
+            paragraphs, counts = full_xml_document(path, fmt)
+            original_paragraphs, original_counts = original_xml
+            expected_text = normalize(original_text) + (normalize(EDIT_MARKER) if stage != "undo" else "")
+            same_paragraphs = [(tag, value.replace(EDIT_MARKER, "")) for tag, value in paragraphs] == original_paragraphs
+            check(f"{stage}_full_text_and_structure", norm == expected_text and same_paragraphs and counts == original_counts,
+                  {"full_text_equal": norm == expected_text, "paragraphs_equal": same_paragraphs,
+                   "structure_counts": counts, "original_counts": original_counts})
+        elif fmt == "txt":
+            original = (session / source_name).read_text(encoding="utf-8-sig")
+            expected_text = original if stage == "undo" else original.rstrip("\n") + EDIT_MARKER + "\n" * (len(original) - len(original.rstrip("\n")))
+            actual = path.read_text(encoding="utf-8-sig")
+            check(f"{stage}_full_text", actual == expected_text, {"exact_text_equal": actual == expected_text})
     check("source_unchanged", sha256_file(session / source_name) == source_hash, {"sha256": source_hash})
     # Reopen redo in a fresh bridge/process profile.
     verify = Bridge(bridge_bin, lo_program, session, tmp / f"profile-{fid}-{fmt}-verify")

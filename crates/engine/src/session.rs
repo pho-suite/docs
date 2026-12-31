@@ -177,6 +177,7 @@ pub enum EngineError {
     OverwriteRequired(Box<Overwrite>),
     InvalidReply(String),
     Recovery(RecoveryError),
+    OrderedCommandCompletionUncertain,
     DestinationBaselineUnverified,
     PublicationDurabilityUnconfirmed { path: PathBuf, cause: Option<io::Error> },
 }
@@ -204,6 +205,9 @@ impl std::fmt::Display for EngineError {
                     write!(f, ": {error}")?;
                 }
                 Ok(())
+            }
+            Self::OrderedCommandCompletionUncertain => {
+                write!(f, "command completion is uncertain; close and reopen before further editing, saving or recovery")
             }
             Self::DestinationBaselineUnverified => write!(f, "saved destination could not be verified; reopen before further saving or recovery"),
         }
@@ -263,6 +267,7 @@ pub struct Session {
     baseline: Baseline,
     destination_baseline_verified: bool,
     publication_durability_unconfirmed: bool,
+    ordered_command_completion_uncertain: bool,
     dirty: bool,
     autosave_enabled: bool,
     supervisor: Supervisor,
@@ -351,6 +356,7 @@ impl Session {
             baseline,
             destination_baseline_verified: true,
             publication_durability_unconfirmed: false,
+            ordered_command_completion_uncertain: false,
             dirty: false,
             autosave_enabled: true,
             supervisor,
@@ -392,6 +398,12 @@ impl Session {
     pub fn publication_durability_unconfirmed(&self) -> bool {
         self.publication_durability_unconfirmed
     }
+    pub fn ordered_command_completion_uncertain(&self) -> bool {
+        self.ordered_command_completion_uncertain
+    }
+    fn require_known_command_completion(&self) -> Result<(), EngineError> {
+        if self.ordered_command_completion_uncertain { Err(EngineError::OrderedCommandCompletionUncertain) } else { Ok(()) }
+    }
     fn require_publication_durability(&self) -> Result<(), EngineError> {
         if self.publication_durability_unconfirmed {
             Err(EngineError::PublicationDurabilityUnconfirmed { path: self.destination.clone(), cause: None })
@@ -400,6 +412,7 @@ impl Session {
         }
     }
     fn require_verified_destination(&self) -> Result<(), EngineError> {
+        self.require_known_command_completion()?;
         self.require_publication_durability()?;
         if self.destination_baseline_verified { Ok(()) } else { Err(EngineError::DestinationBaselineUnverified) }
     }
@@ -467,8 +480,20 @@ impl Session {
     }
 
     fn bridge_request(&mut self, request: BridgeRequest) -> Result<BridgeReply, EngineError> {
+        self.require_known_command_completion()?;
+        let ordered = matches!(&request, BridgeRequest::Command { command, .. } if matches!(command.as_str(), ".uno:ExecuteSearch" | ".uno:SelectAll" | ".uno:Undo" | ".uno:Redo"));
         let result = self.bridge_request_inner(request);
-        if matches!(result, Err(EngineError::Core(_)) | Err(EngineError::Protocol(_)) | Err(EngineError::InvalidReply(_))) {
+        let transport_failure = matches!(&result, Err(EngineError::Core(_)) | Err(EngineError::Protocol(_)) | Err(EngineError::InvalidReply(_)));
+        let receipt_failure = matches!(&result, Err(EngineError::Bridge { code, .. }) if code == "ordered_completion_timeout" || code == "ordered_completion_unavailable");
+        if ordered && (transport_failure || receipt_failure) {
+            // The dispatch may have already affected the live document. Never
+            // restart or publish from an older private cache/draft automatically.
+            self.ordered_command_completion_uncertain = true;
+            self.dirty = true;
+            let _ = self.supervisor.kill();
+            return Err(EngineError::OrderedCommandCompletionUncertain);
+        }
+        if transport_failure {
             let _ = self.supervisor.kill();
         }
         result
@@ -716,6 +741,7 @@ impl Session {
     }
 
     fn bridge_export(&mut self, format: &str) -> Result<Vec<u8>, EngineError> {
+        self.require_known_command_completion()?;
         let name = self.next_export_name(format);
         let reply = self.bridge_request(BridgeRequest::Save { name: name.clone(), format: format.to_string() })?;
         match reply.response {
@@ -845,6 +871,7 @@ impl Session {
     }
 
     pub fn export_pdf_checked(&mut self, path: &Path, confirmed: Option<&Overwrite>) -> Result<PathBuf, EngineError> {
+        self.require_known_command_completion()?;
         let destination = validate_user_path(path, &self.config.state_root)?;
         if extension_of(&destination)? != "pdf" {
             return Err(EngineError::InvalidDocument("export destination must end in .pdf".into()));
@@ -942,6 +969,7 @@ impl Session {
     }
 
     pub fn discard_draft(&self) -> Result<(), EngineError> {
+        self.require_known_command_completion()?;
         self.require_publication_durability()?;
         self.recovery.clear_draft(&self.recovery_key)?;
         Ok(())
