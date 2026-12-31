@@ -9074,6 +9074,61 @@ mod tests {
     }
 
     #[test]
+    fn durable_save_as_reports_stale_recovery_cache_without_losing_saved_path() {
+        let dir = TestDir::new("save-as-cache-warning");
+        let config = dir.config();
+        let state = config.state_root.clone();
+        let source = dir.user_doc("original.txt", b"Original text\n");
+        let target = dir.path().join("saved.txt");
+        let fixture = dir.path().join("fake_bridge.py");
+        let script = fs::read_to_string(&fixture).unwrap_or_else(|error| panic!("read fixture: {error}"));
+        let receipt = "        send({\"type\": \"saved\", \"name\": name, \"format\": fmt, \"bytes\": (session_dir / name).stat().st_size})";
+        assert_eq!(script.matches(receipt).count(), 1);
+        let injected = format!(
+            "        if fmt == 'txt':\n            (session_dir / name).write_bytes(b'New saved text\\n')\n            session_dir.chmod(0o500)\n{receipt}"
+        );
+        fs::write(&fixture, script.replace(receipt, &injected)).unwrap_or_else(|error| panic!("inject synthetic refresh failure: {error}"));
+        let mut workspace = Workspace::new(None, Some(config));
+        let id = workspace.open_path(&source).unwrap_or_else(|error| panic!("open: {error}"));
+        let menu = workspace.window_menu();
+        let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        let session_dir = state.join("pho-docs").join("session").join(&document.session_id);
+        document.mark_edited();
+        let saved = document.save_as(&target, None);
+        fs::set_permissions(&session_dir, fs::Permissions::from_mode(0o700)).unwrap_or_else(|error| panic!("restore synthetic permissions: {error}"));
+        assert_eq!(saved.unwrap_or_else(|error| panic!("durable save as: {error}")), target);
+        assert_eq!(document.destination_path(), target.as_path());
+        assert_eq!(document.window_title(), "saved.txt — PHO Docs");
+        assert!(!document.is_dirty());
+        assert_eq!(fs::read(&source).unwrap_or_default(), b"Original text\n");
+        assert_eq!(fs::read(&target).unwrap_or_default(), b"New saved text\n");
+        assert_eq!(document.status.as_deref(), Some("Saved with recovery cache warning"));
+        let notice = document.dialog.as_ref().unwrap_or_else(|| panic!("missing durable save warning"));
+        assert_eq!(notice.title, "Saved with recovery cache warning");
+        assert!(notice.body.contains("saved to disk") && notice.body.contains("Reopen the saved document"));
+        let ctx = dux1a_context();
+        let mut time = 0.0;
+        let _ = dux1a_frame(&ctx, document, &menu, 1200.0, &mut time, Vec::new());
+        let tree = dux1a_tree(dux1a_frame(&ctx, document, &menu, 1200.0, &mut time, Vec::new()));
+        assert!(
+            tree.nodes.iter().any(|(_, node)| node.label().or(node.value()).is_some_and(|text| text.contains("Saved with recovery cache warning")))
+        );
+        assert!(tree.nodes.iter().any(|(_, node)| node.label().or(node.value()).is_some_and(|text| text.contains("Reopen the saved document"))));
+        document.mark_edited();
+        document.last_edit = Some(Instant::now() - AUTOSAVE_DELAY);
+        let error = document.autosave_if_due(Instant::now()).err().unwrap_or_else(|| panic!("stale autosave must fail"));
+        assert!(matches!(error, EngineError::RecoverySourceStale));
+        let notice = document.handle_error(error);
+        assert_eq!(notice.title, "Recovery cache unavailable");
+        let error = document.send_command(".uno:TestCrash", None).err().unwrap_or_else(|| panic!("fake core crash must fail"));
+        let notice = document.handle_error(error);
+        assert!(document.core_crashed);
+        assert_eq!(notice.title, "Document core stopped");
+        assert!(notice.body.contains("reopen the document"));
+        assert_eq!(fs::read(&target).unwrap_or_default(), b"New saved text\n");
+    }
+
+    #[test]
     fn clipboard_selection_command_and_paste_caps() {
         let dir = TestDir::new("clipboard");
         let mut workspace = Workspace::new(None, Some(dir.config()));

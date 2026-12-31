@@ -1675,6 +1675,7 @@ impl DocumentWindow {
             CommandResult::Saved(path) => {
                 self.after_save(&path);
                 self.record_version_snapshot(&path);
+                self.warn_stale_source_after_save();
                 Ok(path)
             }
             other => Err(EngineError::InvalidReply(format!("unexpected save result: {other:?}"))),
@@ -1692,6 +1693,7 @@ impl DocumentWindow {
         }
         self.after_save(&saved);
         self.record_version_snapshot(&saved);
+        self.warn_stale_source_after_save();
         Ok(saved)
     }
 
@@ -1702,6 +1704,23 @@ impl DocumentWindow {
         self.close_dialog = false;
         self.needs_paint = true;
         self.status = Some(i18n::t("Saved").to_owned());
+    }
+
+    fn warn_stale_source_after_save(&mut self) {
+        let title = i18n::t("Saved with recovery cache warning");
+        if self.session.source_cache_current() {
+            if self.dialog.as_ref().is_some_and(|notice| notice.title == title) {
+                self.dialog = None;
+            }
+            return;
+        }
+        self.recovery_draft_present = self.session.recovery_draft_exists();
+        let notice = Notice {
+            title: title.to_owned(),
+            body: i18n::t("The document was saved to disk, but its private recovery cache could not be refreshed. Reopen the saved document before continuing. AutoSave and automatic restart are paused; any previous recovery drafts were kept.").to_owned(),
+        };
+        self.status = Some(notice.title.clone());
+        self.dialog = Some(notice);
     }
 
     fn record_version_snapshot(&mut self, path: &Path) {
@@ -1850,6 +1869,10 @@ impl DocumentWindow {
                     }
                 }
             }
+            EngineError::RecoverySourceStale => Notice {
+                title: i18n::t("Recovery cache unavailable").to_owned(),
+                body: i18n::t("AutoSave and recovery restart are paused because the private source cache is stale. Save again if the document is still open, or close and reopen the saved document. Any previous recovery drafts were kept.").to_owned(),
+            },
             EngineError::Recovery(_) => Notice {
                 title: i18n::t("Recovery draft warning").to_owned(),
                 body: i18n::tf("The recovery draft could not be written: {detail}", &[("detail", &error.to_string())]),

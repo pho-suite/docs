@@ -164,6 +164,83 @@ fn source_changed_blocks_overwrite_and_recovery_draft_survives() {
 }
 
 #[test]
+fn stale_private_source_never_restarts_or_replaces_recovery_after_durable_save() {
+    use pho_docs_engine::RecoveryStore;
+    const OLD: &[u8] = b"OLD original text\n";
+    const NEW: &[u8] = b"NEW saved text\n";
+    for save_as in [false, true] {
+        let dir = TestDir::new(if save_as { "source-refresh-save-as" } else { "source-refresh-save" });
+        let config = dir.config();
+        let source = dir.user_doc("original.txt", OLD);
+        let target = if save_as { dir.path().join("saved.txt") } else { source.clone() };
+        let fixture = dir.path().join("fake_bridge.py");
+        let mut script = fs::read_to_string(&fixture).unwrap_or_else(|error| panic!("read fixture: {error}"));
+        // Model the active fake core text independently of the private restart cache.
+        let open_reply = "            send({\"type\": \"document_opened\", \"width_twips\": 12808, \"height_twips\": 16408, \"tile_mode\": 1})";
+        assert_eq!(script.matches(open_reply).count(), 1);
+        script = script.replace(open_reply, &format!("            live_text = (session_dir / name).read_bytes()\n{open_reply}"));
+        let receipt = "        send({\"type\": \"saved\", \"name\": name, \"format\": fmt, \"bytes\": (session_dir / name).stat().st_size})";
+        assert_eq!(script.matches(receipt).count(), 1);
+        let injected = format!(
+            "        if fmt == 'txt':\n            if (Path(__file__).parent / 'fail-refresh').is_file():\n                live_text = b'NEW saved text\\n'\n            (session_dir / name).write_bytes(live_text)\n            if (Path(__file__).parent / 'fail-refresh').is_file():\n                session_dir.chmod(0o500)\n{receipt}"
+        );
+        fs::write(&fixture, script.replace(receipt, &injected)).unwrap_or_else(|error| panic!("inject synthetic failure: {error}"));
+        let mut session = Session::open(config, "stale-cache", &source).unwrap_or_else(|error| panic!("open: {error}"));
+        let key = session.recovery_key().to_owned();
+        let target_key = RecoveryStore::key_for_path(&target);
+        let draft_bytes = include_bytes!("../../../sample/p0/hello.odt");
+        let old_draft = session.recovery().write_draft(&key, draft_bytes, true).unwrap_or_else(|error| panic!("source draft: {error}"));
+        let target_draft =
+            save_as.then(|| session.recovery().write_draft(&target_key, draft_bytes, true).unwrap_or_else(|error| panic!("target draft: {error}")));
+        let private_source = session.session_dir().join("source.txt");
+        session.mark_dirty();
+        fs::write(dir.path().join("fail-refresh"), b"").unwrap_or_else(|error| panic!("arm fixture: {error}"));
+        let saved = if save_as { session.save_as(&target) } else { session.save() };
+        // Undo only the deliberate synthetic permission fault before assertions or cleanup.
+        fs::set_permissions(session.session_dir(), fs::Permissions::from_mode(0o700)).unwrap_or_else(|error| panic!("restore permissions: {error}"));
+        fs::remove_file(dir.path().join("fail-refresh")).unwrap_or_else(|error| panic!("disarm fixture: {error}"));
+        assert_eq!(saved.unwrap_or_else(|error| panic!("durable save: {error}")), target);
+        assert_eq!(session.destination(), target.as_path());
+        assert_eq!(session.recovery_key(), target_key);
+        assert!(!session.is_dirty());
+        assert!(!session.source_cache_current());
+        assert_eq!(fs::read(&target).unwrap_or_default(), NEW);
+        assert_eq!(fs::read(&private_source).unwrap_or_default(), OLD);
+        assert_eq!(fs::read(&old_draft).unwrap_or_default(), draft_bytes);
+        assert!(matches!(session.restart_core(), Err(EngineError::RecoverySourceStale)));
+        assert!(matches!(session.restore_draft(), Err(EngineError::RecoverySourceStale)));
+        session.mark_dirty();
+        assert!(matches!(session.autosave(), Err(EngineError::RecoverySourceStale)));
+        assert!(matches!(session.restart_core(), Err(EngineError::RecoverySourceStale)));
+        assert_eq!(fs::read(&target).unwrap_or_default(), NEW);
+        assert_eq!(fs::read(&private_source).unwrap_or_default(), OLD);
+        assert_eq!(fs::read(&old_draft).unwrap_or_default(), draft_bytes);
+        if let Some(target_draft) = target_draft {
+            // Distinct destination and old-path recovery survive the failed refresh.
+            assert_eq!(fs::read(&target_draft).unwrap_or_default(), draft_bytes);
+            assert_eq!(fs::read(&source).unwrap_or_default(), OLD);
+            fs::write(&target, b"externally changed\n").unwrap_or_else(|error| panic!("external change: {error}"));
+            assert!(matches!(session.save(), Err(EngineError::SourceChanged)));
+            assert!(!session.source_cache_current());
+            assert_eq!(fs::read(&target).unwrap_or_default(), b"externally changed\n");
+            assert_eq!(fs::read(&target_draft).unwrap_or_default(), draft_bytes);
+            assert_eq!(fs::read(&old_draft).unwrap_or_default(), draft_bytes);
+        } else {
+            // A deliberate new successful Save refreshes the live document cache;
+            // restart and subsequent Save must keep the newly committed bytes.
+            session.save().unwrap_or_else(|error| panic!("save after refresh restored: {error}"));
+            assert!(session.source_cache_current());
+            assert!(!session.is_dirty());
+            assert!(!old_draft.exists());
+            assert_eq!(fs::read(&private_source).unwrap_or_default(), NEW);
+            assert!(!session.restart_core().unwrap_or_else(|error| panic!("restart current cache: {error}")));
+            session.save().unwrap_or_else(|error| panic!("save after restart: {error}"));
+            assert_eq!(fs::read(&target).unwrap_or_default(), NEW);
+        }
+    }
+}
+
+#[test]
 fn recovery_success_clears_draft_and_crash_breaker_stops_after_two() {
     let dir = TestDir::new("recovery");
     let config = dir.config();

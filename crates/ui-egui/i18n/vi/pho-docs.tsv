@@ -562,3 +562,7 @@
 	Replace file	Ghi đè tệp
 	Previous ribbon groups	Nhóm công cụ trước
 	More ribbon groups	Các nhóm công cụ tiếp theo
+	Saved with recovery cache warning	Đã lưu, có cảnh báo bộ đệm khôi phục
+	The document was saved to disk, but its private recovery cache could not be refreshed. Reopen the saved document before continuing. AutoSave and automatic restart are paused; any previous recovery drafts were kept.	Tài liệu đã được lưu vào đĩa nhưng không thể cập nhật bộ đệm khôi phục nội bộ. Hãy mở lại tài liệu đã lưu trước khi tiếp tục. Tự động lưu và tự khởi động lại đang tạm dừng; các bản nháp khôi phục trước đó được giữ nguyên.
+	Recovery cache unavailable	Bộ đệm khôi phục không khả dụng
+	AutoSave and recovery restart are paused because the private source cache is stale. Save again if the document is still open, or close and reopen the saved document. Any previous recovery drafts were kept.	Tự động lưu và khởi động lại để khôi phục đang tạm dừng vì bản sao nội bộ đã cũ. Hãy lưu lại nếu tài liệu vẫn đang mở, hoặc đóng rồi mở lại tài liệu đã lưu. Các bản nháp khôi phục trước đó được giữ nguyên.

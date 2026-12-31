@@ -177,6 +177,7 @@ pub enum EngineError {
     OverwriteRequired(Box<Overwrite>),
     InvalidReply(String),
     Recovery(RecoveryError),
+    RecoverySourceStale,
 }
 
 impl std::fmt::Display for EngineError {
@@ -194,6 +195,7 @@ impl std::fmt::Display for EngineError {
             Self::SourceChanged => write!(f, "source file changed; overwrite refused"),
             Self::InvalidReply(message) => write!(f, "invalid bridge reply: {message}"),
             Self::Recovery(error) => write!(f, "recovery error: {error}"),
+            Self::RecoverySourceStale => write!(f, "private source cache is stale; reopen the saved document"),
         }
     }
 }
@@ -241,6 +243,7 @@ pub struct Session {
     destination: PathBuf,
     session_dir: PathBuf,
     source_name: String,
+    source_cache_current: bool,
     baseline: Baseline,
     dirty: bool,
     autosave_enabled: bool,
@@ -327,6 +330,7 @@ impl Session {
             destination,
             session_dir,
             source_name,
+            source_cache_current: true,
             baseline,
             dirty: false,
             autosave_enabled: true,
@@ -362,6 +366,11 @@ impl Session {
     pub fn baseline(&self) -> &Baseline {
         &self.baseline
     }
+    /// True only if the private source is authoritative for automatic restart.
+    pub fn source_cache_current(&self) -> bool {
+        self.source_cache_current
+    }
+
     pub fn is_dirty(&self) -> bool {
         self.dirty
     }
@@ -645,6 +654,9 @@ impl Session {
     /// Restarts a stopped core; when dirty, restores the recovery draft first if one exists.
     /// Returns whether a draft was loaded.
     pub fn restart_core(&mut self) -> Result<bool, EngineError> {
+        if !self.source_cache_current {
+            return Err(EngineError::RecoverySourceStale);
+        }
         let recovered = if self.dirty && self.recovery_draft_exists() { self.load_draft_source(self.config.max_document_bytes)? } else { false };
         self.restart_core_process()?;
         self.dirty = recovered;
@@ -654,6 +666,9 @@ impl Session {
     /// Explicitly loads the recovery draft as the session source and restarts the core.
     /// Returns false when no draft exists; the draft stays on disk until save/discard.
     pub fn restore_draft(&mut self) -> Result<bool, EngineError> {
+        if !self.source_cache_current {
+            return Err(EngineError::RecoverySourceStale);
+        }
         if !self.load_draft_source(self.config.max_document_bytes)? {
             return Ok(false);
         }
@@ -704,12 +719,18 @@ impl Session {
             return Err(EngineError::SourceChanged);
         }
         self.write_destination(&destination, &bytes, Some(&self.baseline))?;
-        if let Err(error) = self.store_session_source(format, &bytes) {
-            eprintln!("pho-docs: destination saved, session copy refresh failed: {error}");
+        // External publication has committed. The old private source is no longer
+        // authoritative unless the entire refresh (including directory sync) succeeds.
+        self.source_cache_current = false;
+        match self.store_session_source(format, &bytes) {
+            Ok(()) => self.source_cache_current = true,
+            Err(error) => eprintln!("pho-docs: destination saved, session copy refresh failed: {error}"),
         }
         self.baseline = baseline_for_path(&destination, self.config.max_document_bytes)?;
         self.dirty = false;
-        self.recovery.clear_draft(&self.recovery_key)?;
+        if self.source_cache_current {
+            self.recovery.clear_draft(&self.recovery_key)?;
+        }
         self.crash_breaker.reset();
         Ok(destination)
     }
@@ -747,15 +768,21 @@ impl Session {
         let bytes = self.bridge_export(format)?;
         Self::validate_export_bytes(format, &bytes)?;
         self.write_destination(&destination, &bytes, confirmed.map(|c| &c.baseline))?;
-        if let Err(error) = self.store_session_source(format, &bytes) {
-            eprintln!("pho-docs: destination saved, session copy refresh failed: {error}");
+        // External publication has committed. The old private source is no longer
+        // authoritative unless the entire refresh (including directory sync) succeeds.
+        self.source_cache_current = false;
+        match self.store_session_source(format, &bytes) {
+            Ok(()) => self.source_cache_current = true,
+            Err(error) => eprintln!("pho-docs: destination saved, session copy refresh failed: {error}"),
         }
         let old_key = self.recovery_key.clone();
         self.destination = destination.clone();
         self.recovery_key = RecoveryStore::key_for_path(&destination);
         self.baseline = baseline_for_path(&destination, self.config.max_document_bytes)?;
-        let _ = self.recovery.clear_draft(&old_key);
-        self.recovery.clear_draft(&self.recovery_key)?;
+        if self.source_cache_current {
+            let _ = self.recovery.clear_draft(&old_key);
+            self.recovery.clear_draft(&self.recovery_key)?;
+        }
         self.dirty = false;
         self.crash_breaker.reset();
         Ok(destination)
@@ -829,6 +856,10 @@ impl Session {
         }
         if !self.dirty {
             return Ok(false);
+        }
+        if !self.source_cache_current {
+            // Preserve all recovery drafts while the saved source authority is uncertain.
+            return Err(EngineError::RecoverySourceStale);
         }
         let bytes = self.bridge_export("odt").map_err(|error| match error {
             EngineError::Bridge { code, message } if code == "bad_save_request" => EngineError::InvalidDocument(message),
