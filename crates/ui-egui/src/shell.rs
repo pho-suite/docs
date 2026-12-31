@@ -9074,6 +9074,79 @@ mod tests {
     }
 
     #[test]
+    fn durable_save_as_warns_when_published_destination_cannot_be_verified() {
+        use std::sync::{Arc, Barrier};
+        use std::thread;
+        use std::time::Duration;
+
+        let dir = TestDir::new("destination-verification-warning");
+        let config = dir.config();
+        let state = config.state_root.clone();
+        let source = dir.user_doc("original.txt", b"Original text\n");
+        let target = dir.path().join("saved.txt");
+        let fixture = dir.path().join("fake_bridge.py");
+        let script = fs::read_to_string(&fixture).unwrap_or_else(|error| panic!("read fixture: {error}"));
+        let receipt = "        send({\"type\": \"saved\", \"name\": name, \"format\": fmt, \"bytes\": (session_dir / name).stat().st_size})";
+        assert_eq!(script.matches(receipt).count(), 1);
+        let injected = format!(
+            "        if fmt == 'txt':\n            (session_dir / name).write_bytes(b'New saved text\\n' + b'x' * (32*1024*1024))\n{receipt}"
+        );
+        fs::write(&fixture, script.replace(receipt, &injected)).unwrap_or_else(|error| panic!("inject synthetic export: {error}"));
+        let mut workspace = Workspace::new(None, Some(config));
+        let id = workspace.open_path(&source).unwrap_or_else(|error| panic!("open: {error}"));
+        let menu = workspace.window_menu();
+        let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        document.mark_edited();
+        let barrier = Arc::new(Barrier::new(2));
+        let watch_barrier = barrier.clone();
+        let watched = target.clone();
+        let watcher = thread::spawn(move || {
+            watch_barrier.wait();
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_secs(15) {
+                if let Ok(metadata) = fs::metadata(&watched)
+                    && metadata.len() > 32 * 1024 * 1024
+                {
+                    let mode = metadata.permissions().mode();
+                    fs::set_permissions(&watched, fs::Permissions::from_mode(0o000)).unwrap_or_else(|error| panic!("synthetic permission: {error}"));
+                    return Some(mode);
+                }
+                thread::yield_now();
+            }
+            None
+        });
+        barrier.wait();
+        let saved = document.save_as(&target, None);
+        let mode = watcher.join().unwrap_or_else(|_| panic!("observer panicked")).unwrap_or_else(|| panic!("observer did not trigger"));
+        fs::set_permissions(&target, fs::Permissions::from_mode(mode & 0o777))
+            .unwrap_or_else(|error| panic!("restore synthetic permission: {error}"));
+        assert_eq!(saved.unwrap_or_else(|error| panic!("durable save as: {error}")), target);
+        assert_eq!(document.destination_path(), target.as_path());
+        assert_eq!(document.window_title(), "saved.txt — PHO Docs");
+        assert!(!document.is_dirty());
+        assert_eq!(fs::read(&source).unwrap_or_default(), b"Original text\n");
+        let saved_bytes = fs::read(&target).unwrap_or_else(|error| panic!("read saved: {error}"));
+        assert!(saved_bytes.starts_with(b"New saved text\n"));
+        assert!(versions::list_snapshots(&state, &target).is_empty(), "unverified destination must not become a saved version snapshot");
+        assert_eq!(document.status.as_deref(), Some("Saved with destination verification warning"));
+        let ctx = dux1a_context();
+        let mut time = 0.0;
+        let _ = dux1a_frame(&ctx, document, &menu, 1200.0, &mut time, Vec::new());
+        let tree = dux1a_tree(dux1a_frame(&ctx, document, &menu, 1200.0, &mut time, Vec::new()));
+        assert!(
+            tree.nodes
+                .iter()
+                .any(|(_, node)| node.label().or(node.value()).is_some_and(|text| text.contains("Saved with destination verification warning")))
+        );
+        assert!(tree.nodes.iter().any(|(_, node)| node.label().or(node.value()).is_some_and(|text| text.contains("Reopen the saved document"))));
+        let error = document.save().err().unwrap_or_else(|| panic!("unverified save must fail"));
+        assert!(matches!(error, EngineError::DestinationBaselineUnverified));
+        let notice = document.handle_error(error);
+        assert_eq!(notice.title, "Destination verification unavailable");
+        assert_eq!(fs::read(&target).unwrap_or_default(), saved_bytes);
+    }
+
+    #[test]
     fn clipboard_selection_command_and_paste_caps() {
         let dir = TestDir::new("clipboard");
         let mut workspace = Workspace::new(None, Some(dir.config()));

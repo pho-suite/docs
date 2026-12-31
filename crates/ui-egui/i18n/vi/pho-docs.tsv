@@ -562,3 +562,7 @@
 	Replace file	Ghi đè tệp
 	Previous ribbon groups	Nhóm công cụ trước
 	More ribbon groups	Các nhóm công cụ tiếp theo
+	Saved with destination verification warning	Đã lưu, có cảnh báo xác thực tệp đích
+	The write to disk completed, but the current destination could not be verified against the saved content. Reopen the saved document before further saving or recovery. Any previous recovery drafts were kept.	Đã ghi vào đĩa nhưng không thể xác minh tệp đích hiện tại khớp với nội dung vừa lưu. Hãy mở lại tài liệu đã lưu trước khi tiếp tục lưu hoặc khôi phục. Các bản nháp khôi phục trước đó được giữ nguyên.
+	Destination verification unavailable	Không thể xác thực tệp đích
+	Further saving and automatic recovery are paused because the last published destination could not be verified. Close and reopen the saved document. Any previous recovery drafts were kept.	Việc lưu tiếp và tự động khôi phục đang tạm dừng vì không thể xác minh tệp đích đã ghi gần nhất. Hãy đóng rồi mở lại tài liệu đã lưu. Các bản nháp khôi phục trước đó được giữ nguyên.
