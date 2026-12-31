@@ -177,6 +177,7 @@ pub enum EngineError {
     OverwriteRequired(Box<Overwrite>),
     InvalidReply(String),
     Recovery(RecoveryError),
+    DestinationBaselineUnverified,
 }
 
 impl std::fmt::Display for EngineError {
@@ -194,6 +195,7 @@ impl std::fmt::Display for EngineError {
             Self::SourceChanged => write!(f, "source file changed; overwrite refused"),
             Self::InvalidReply(message) => write!(f, "invalid bridge reply: {message}"),
             Self::Recovery(error) => write!(f, "recovery error: {error}"),
+            Self::DestinationBaselineUnverified => write!(f, "saved destination could not be verified; reopen before further saving or recovery"),
         }
     }
 }
@@ -242,6 +244,7 @@ pub struct Session {
     session_dir: PathBuf,
     source_name: String,
     baseline: Baseline,
+    destination_baseline_verified: bool,
     dirty: bool,
     autosave_enabled: bool,
     supervisor: Supervisor,
@@ -328,6 +331,7 @@ impl Session {
             session_dir,
             source_name,
             baseline,
+            destination_baseline_verified: true,
             dirty: false,
             autosave_enabled: true,
             supervisor,
@@ -359,8 +363,15 @@ impl Session {
     pub fn source_name(&self) -> &str {
         &self.source_name
     }
+    /// The baseline is authoritative only while `destination_baseline_verified()` is true.
     pub fn baseline(&self) -> &Baseline {
         &self.baseline
+    }
+    pub fn destination_baseline_verified(&self) -> bool {
+        self.destination_baseline_verified
+    }
+    fn require_verified_destination(&self) -> Result<(), EngineError> {
+        if self.destination_baseline_verified { Ok(()) } else { Err(EngineError::DestinationBaselineUnverified) }
     }
     pub fn is_dirty(&self) -> bool {
         self.dirty
@@ -645,6 +656,7 @@ impl Session {
     /// Restarts a stopped core; when dirty, restores the recovery draft first if one exists.
     /// Returns whether a draft was loaded.
     pub fn restart_core(&mut self) -> Result<bool, EngineError> {
+        self.require_verified_destination()?;
         let recovered = if self.dirty && self.recovery_draft_exists() { self.load_draft_source(self.config.max_document_bytes)? } else { false };
         self.restart_core_process()?;
         self.dirty = recovered;
@@ -654,6 +666,7 @@ impl Session {
     /// Explicitly loads the recovery draft as the session source and restarts the core.
     /// Returns false when no draft exists; the draft stays on disk until save/discard.
     pub fn restore_draft(&mut self) -> Result<bool, EngineError> {
+        self.require_verified_destination()?;
         if !self.load_draft_source(self.config.max_document_bytes)? {
             return Ok(false);
         }
@@ -693,6 +706,7 @@ impl Session {
     }
 
     pub fn save(&mut self) -> Result<PathBuf, EngineError> {
+        self.require_verified_destination()?;
         if is_protected_state_path(&self.destination, &self.config.state_root) {
             return Err(EngineError::UnsafePath("refusing to overwrite an engine state or new-document seed".into()));
         }
@@ -703,13 +717,17 @@ impl Session {
         if !verify_baseline(&destination, &self.baseline, self.config.max_document_bytes)? {
             return Err(EngineError::SourceChanged);
         }
-        self.write_destination(&destination, &bytes, Some(&self.baseline))?;
+        let published = self.write_destination(&destination, &bytes, Some(&self.baseline))?;
+        self.destination_baseline_verified = false;
         if let Err(error) = self.store_session_source(format, &bytes) {
             eprintln!("pho-docs: destination saved, session copy refresh failed: {error}");
         }
-        self.baseline = baseline_for_path(&destination, self.config.max_document_bytes)?;
         self.dirty = false;
-        self.recovery.clear_draft(&self.recovery_key)?;
+        if let Ok(baseline) = verified_published_baseline(&destination, &published, &bytes, self.config.max_document_bytes) {
+            self.baseline = baseline;
+            self.destination_baseline_verified = true;
+            self.recovery.clear_draft(&self.recovery_key)?;
+        }
         self.crash_breaker.reset();
         Ok(destination)
     }
@@ -734,6 +752,7 @@ impl Session {
     }
 
     pub fn save_as_checked(&mut self, path: &Path, confirmed: Option<&Overwrite>) -> Result<PathBuf, EngineError> {
+        self.require_verified_destination()?;
         let destination = validate_user_path(path, &self.config.state_root)?;
         if destination == self.destination {
             if confirmed.is_some() {
@@ -746,16 +765,20 @@ impl Session {
         self.check_overwrite(&destination, confirmed)?;
         let bytes = self.bridge_export(format)?;
         Self::validate_export_bytes(format, &bytes)?;
-        self.write_destination(&destination, &bytes, confirmed.map(|c| &c.baseline))?;
+        let published = self.write_destination(&destination, &bytes, confirmed.map(|c| &c.baseline))?;
+        self.destination_baseline_verified = false;
         if let Err(error) = self.store_session_source(format, &bytes) {
             eprintln!("pho-docs: destination saved, session copy refresh failed: {error}");
         }
         let old_key = self.recovery_key.clone();
         self.destination = destination.clone();
         self.recovery_key = RecoveryStore::key_for_path(&destination);
-        self.baseline = baseline_for_path(&destination, self.config.max_document_bytes)?;
-        let _ = self.recovery.clear_draft(&old_key);
-        self.recovery.clear_draft(&self.recovery_key)?;
+        if let Ok(baseline) = verified_published_baseline(&destination, &published, &bytes, self.config.max_document_bytes) {
+            self.baseline = baseline;
+            self.destination_baseline_verified = true;
+            let _ = self.recovery.clear_draft(&old_key);
+            self.recovery.clear_draft(&self.recovery_key)?;
+        }
         self.dirty = false;
         self.crash_breaker.reset();
         Ok(destination)
@@ -776,7 +799,7 @@ impl Session {
         Ok(destination)
     }
 
-    fn write_destination(&self, destination: &Path, bytes: &[u8], baseline: Option<&Baseline>) -> Result<(), EngineError> {
+    fn write_destination(&self, destination: &Path, bytes: &[u8], baseline: Option<&Baseline>) -> Result<fs::File, EngineError> {
         let parent = destination.parent().ok_or_else(|| EngineError::UnsafePath("destination has no parent".into()))?;
         if !fs::symlink_metadata(parent).is_ok_and(|metadata| metadata.is_dir() && !metadata.file_type().is_symlink()) {
             return Err(EngineError::UnsafePath("destination parent is not a regular directory".into()));
@@ -805,7 +828,8 @@ impl Session {
             }
         }
         let temp_identity = temp.metadata().map(|metadata| crate::fs_safe::file_identity(&metadata))?;
-        drop(temp);
+        // Retain the exact already-open file across publication; the inode cannot
+        // be recycled while this descriptor is alive.
         let current_temp = fs::symlink_metadata(&temp_path).map(|metadata| crate::fs_safe::file_identity(&metadata));
         if !matches!(current_temp, Ok(identity) if identity == temp_identity) {
             let _ = fs::remove_file(&temp_path);
@@ -819,7 +843,7 @@ impl Session {
             }
             return Err(EngineError::Io(error));
         }
-        Ok(())
+        Ok(temp)
     }
 
     /// Writes a recovery draft only when autosave is enabled; existing drafts are never evicted.
@@ -830,6 +854,7 @@ impl Session {
         if !self.dirty {
             return Ok(false);
         }
+        self.require_verified_destination()?;
         let bytes = self.bridge_export("odt").map_err(|error| match error {
             EngineError::Bridge { code, message } if code == "bad_save_request" => EngineError::InvalidDocument(message),
             other => other,
@@ -853,6 +878,30 @@ impl Session {
         result?;
         Ok(())
     }
+}
+
+/// Verify the actual published inode and the exact bytes supplied to the publisher,
+/// rather than adopting whatever happens to exist at the destination after Save.
+fn verified_published_baseline(destination: &Path, published: &fs::File, expected: &[u8], max_bytes: u64) -> Result<Baseline, EngineError> {
+    use crate::fs_safe::{file_identity, read_and_hash};
+    let mut file = open_nofollow(destination)?;
+    let metadata = file.metadata()?;
+    let identity = file_identity(&metadata);
+    if !metadata.is_file() || identity.len != expected.len() as u64 || identity.len > max_bytes || file_identity(&published.metadata()?) != identity {
+        return Err(EngineError::DestinationBaselineUnverified);
+    }
+    let (hash, count) = read_and_hash(&mut file, max_bytes)?;
+    let path_metadata = fs::symlink_metadata(destination)?;
+    if count != identity.len
+        || hash != crate::hash::sha256(expected)
+        || file_identity(&file.metadata()?) != identity
+        || file_identity(&published.metadata()?) != identity
+        || !path_metadata.is_file()
+        || file_identity(&path_metadata) != identity
+    {
+        return Err(EngineError::DestinationBaselineUnverified);
+    }
+    Ok(Baseline { identity, hash })
 }
 
 fn validate_session_id(session_id: &str) -> Result<(), EngineError> {

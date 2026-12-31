@@ -1674,7 +1674,7 @@ impl DocumentWindow {
         match self.session.execute(Command::Save)? {
             CommandResult::Saved(path) => {
                 self.after_save(&path);
-                self.record_version_snapshot(&path);
+                self.record_verified_save(&path);
                 Ok(path)
             }
             other => Err(EngineError::InvalidReply(format!("unexpected save result: {other:?}"))),
@@ -1691,7 +1691,7 @@ impl DocumentWindow {
             let _ = std::fs::remove_file(seed);
         }
         self.after_save(&saved);
-        self.record_version_snapshot(&saved);
+        self.record_verified_save(&saved);
         Ok(saved)
     }
 
@@ -1702,6 +1702,20 @@ impl DocumentWindow {
         self.close_dialog = false;
         self.needs_paint = true;
         self.status = Some(i18n::t("Saved").to_owned());
+    }
+
+    fn record_verified_save(&mut self, path: &Path) {
+        if self.session.destination_baseline_verified() {
+            self.record_version_snapshot(path);
+        } else {
+            self.recovery_draft_present = self.session.recovery_draft_exists();
+            let notice = Notice {
+                title: i18n::t("Saved with destination verification warning").to_owned(),
+                body: i18n::t("The write to disk completed, but the current destination could not be verified against the saved content. Reopen the saved document before further saving or recovery. Any previous recovery drafts were kept.").to_owned(),
+            };
+            self.status = Some(notice.title.clone());
+            self.dialog = Some(notice);
+        }
     }
 
     fn record_version_snapshot(&mut self, path: &Path) {
@@ -1850,6 +1864,10 @@ impl DocumentWindow {
                     }
                 }
             }
+            EngineError::DestinationBaselineUnverified => Notice {
+                title: i18n::t("Destination verification unavailable").to_owned(),
+                body: i18n::t("Further saving and automatic recovery are paused because the last published destination could not be verified. Close and reopen the saved document. Any previous recovery drafts were kept.").to_owned(),
+            },
             EngineError::Recovery(_) => Notice {
                 title: i18n::t("Recovery draft warning").to_owned(),
                 body: i18n::tf("The recovery draft could not be written: {detail}", &[("detail", &error.to_string())]),

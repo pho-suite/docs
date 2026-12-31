@@ -164,6 +164,123 @@ fn source_changed_blocks_overwrite_and_recovery_draft_survives() {
 }
 
 #[test]
+fn published_destination_requires_verified_identity_and_expected_bytes_before_reuse() {
+    use pho_docs_engine::RecoveryStore;
+    use std::io::Write;
+    use std::os::unix::fs::MetadataExt;
+    use std::sync::{Arc, Barrier};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    const PREFIX: &[u8] = b"NEW durable synthetic bytes\n";
+    const ALTERED: &[u8] = b"BAD durable synthetic bytes\n";
+    const PAYLOAD: usize = 32 * 1024 * 1024;
+    let mut expected = PREFIX.to_vec();
+    expected.resize(PREFIX.len() + PAYLOAD, b'x');
+    for (save_as, fault) in [(false, "permission"), (true, "permission"), (false, "altered"), (true, "replaced")] {
+        let dir = TestDir::new(fault);
+        let config = dir.config();
+        let source = dir.user_doc("original.txt", b"old source\n");
+        let target = if save_as { dir.path().join("destination.txt") } else { source.clone() };
+        let old_inode = fs::metadata(&target).ok().map(|m| m.ino());
+        let fixture = dir.path().join("fake_bridge.py");
+        let script = fs::read_to_string(&fixture).unwrap_or_else(|error| panic!("read fixture: {error}"));
+        let receipt = "        send({\"type\": \"saved\", \"name\": name, \"format\": fmt, \"bytes\": (session_dir / name).stat().st_size})";
+        assert_eq!(script.matches(receipt).count(), 1);
+        let injected = format!(
+            "        if fmt == 'txt':\n            (session_dir / name).write_bytes(b'NEW durable synthetic bytes\\n' + b'x' * (32*1024*1024))\n{receipt}"
+        );
+        fs::write(&fixture, script.replace(receipt, &injected)).unwrap_or_else(|error| panic!("inject synthetic export: {error}"));
+        let mut session = Session::open(config, "published-baseline", &source).unwrap_or_else(|error| panic!("open: {error}"));
+        let old_key = session.recovery_key().to_owned();
+        let target_key = RecoveryStore::key_for_path(&target);
+        let draft_bytes = include_bytes!("../../../sample/p0/hello.odt");
+        let old_draft = session.recovery().write_draft(&old_key, draft_bytes, true).unwrap_or_else(|error| panic!("old draft: {error}"));
+        let target_draft =
+            save_as.then(|| session.recovery().write_draft(&target_key, draft_bytes, true).unwrap_or_else(|error| panic!("target draft: {error}")));
+        let replacement = dir.path().join("replacement.txt");
+        if fault == "replaced" {
+            // Same expected bytes but a distinct, already-existing inode.
+            fs::write(&replacement, &expected).unwrap_or_else(|error| panic!("replacement fixture: {error}"));
+        }
+        session.mark_dirty();
+        let barrier = Arc::new(Barrier::new(2));
+        let watch_barrier = barrier.clone();
+        let watched = target.clone();
+        let watcher = thread::spawn(move || {
+            watch_barrier.wait();
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_secs(15) {
+                if let Ok(metadata) = fs::metadata(&watched)
+                    && Some(metadata.ino()) != old_inode
+                    && metadata.len() > PAYLOAD as u64
+                {
+                    let mode = metadata.permissions().mode();
+                    match fault {
+                        "permission" => fs::set_permissions(&watched, fs::Permissions::from_mode(0o000))
+                            .unwrap_or_else(|error| panic!("synthetic permission: {error}")),
+                        "altered" => {
+                            let mut file =
+                                fs::OpenOptions::new().write(true).open(&watched).unwrap_or_else(|error| panic!("synthetic external edit: {error}"));
+                            file.write_all(ALTERED).unwrap_or_else(|error| panic!("synthetic write: {error}"));
+                            file.sync_all().unwrap_or_else(|error| panic!("synthetic sync: {error}"));
+                        }
+                        "replaced" => fs::rename(&replacement, &watched).unwrap_or_else(|error| panic!("synthetic replacement: {error}")),
+                        _ => panic!("unknown fixture fault"),
+                    }
+                    return Some((mode, metadata.ino()));
+                }
+                thread::yield_now();
+            }
+            None
+        });
+        barrier.wait();
+        let saved = if save_as { session.save_as(&target) } else { session.save() };
+        let (mode, published_inode) =
+            watcher.join().unwrap_or_else(|_| panic!("observer thread panicked")).unwrap_or_else(|| panic!("synthetic observer did not trigger"));
+        if fault == "permission" {
+            fs::set_permissions(&target, fs::Permissions::from_mode(mode & 0o777))
+                .unwrap_or_else(|error| panic!("restore synthetic permission: {error}"));
+        }
+        assert_eq!(saved.unwrap_or_else(|error| panic!("publication should succeed: {error}")), target);
+        assert_eq!(session.destination(), target.as_path());
+        assert_eq!(session.recovery_key(), target_key);
+        assert!(!session.destination_baseline_verified(), "{fault}: verification must not adopt uncertain bytes or identity");
+        assert!(!session.is_dirty(), "publication completed");
+        let actual = fs::read(&target).unwrap_or_else(|error| panic!("target: {error}"));
+        let mut expected_current = expected.clone();
+        if fault == "altered" {
+            expected_current[..ALTERED.len()].copy_from_slice(ALTERED);
+        }
+        assert_eq!(actual, expected_current);
+        let observed_inode = fs::metadata(&target).unwrap_or_else(|error| panic!("metadata: {error}")).ino();
+        assert_eq!(observed_inode != published_inode, fault == "replaced");
+        assert_eq!(fs::read(&old_draft).unwrap_or_default(), draft_bytes);
+        assert_eq!(fs::read(session.session_dir().join("source.txt")).unwrap_or_default(), expected);
+        if save_as {
+            assert_eq!(fs::read(&source).unwrap_or_default(), b"old source\n");
+        }
+        assert!(matches!(session.save(), Err(EngineError::DestinationBaselineUnverified)));
+        let other = dir.path().join("other.txt");
+        assert!(matches!(session.save_as(&other), Err(EngineError::DestinationBaselineUnverified)));
+        assert!(!other.exists());
+        assert!(matches!(session.restart_core(), Err(EngineError::DestinationBaselineUnverified)));
+        assert!(matches!(session.restore_draft(), Err(EngineError::DestinationBaselineUnverified)));
+        session.mark_dirty();
+        assert!(matches!(session.autosave(), Err(EngineError::DestinationBaselineUnverified)));
+        assert_eq!(fs::read(&target).unwrap_or_default(), actual);
+        assert_eq!(fs::read(&old_draft).unwrap_or_default(), draft_bytes);
+        if let Some(target_draft) = target_draft {
+            assert_eq!(fs::read(&target_draft).unwrap_or_default(), draft_bytes);
+        }
+        session.close().unwrap_or_else(|error| panic!("close: {error}"));
+        let reopened = Session::open(dir.config(), "verified-reopen", &target).unwrap_or_else(|error| panic!("explicit reopen: {error}"));
+        assert!(reopened.destination_baseline_verified());
+        assert_eq!(fs::read(reopened.session_dir().join("source.txt")).unwrap_or_default(), actual);
+    }
+}
+
+#[test]
 fn recovery_success_clears_draft_and_crash_breaker_stops_after_two() {
     let dir = TestDir::new("recovery");
     let config = dir.config();
