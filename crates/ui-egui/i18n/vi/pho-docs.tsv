@@ -520,7 +520,6 @@
 	Personalize your copy of PHO Docs	Cá nhân hóa bản PHO Docs của bạn
 	User name:	Tên người dùng:
 	Initials:	Tên viết tắt:
-	Always use these values regardless of sign in to Office.	Luôn dùng các giá trị này bất kể đăng nhập Office.
 	Office Background:	Nền Office:
 	No Background	Không nền
 	Office Theme:	Giao diện Office:
@@ -659,3 +658,10 @@
 	Decrease zoom percent	Giảm phần trăm thu phóng
 	Local profile	Hồ sơ cục bộ
 	No account or cloud connection	Không kết nối tài khoản hoặc đám mây
+	Display name must be at most 128 UTF-8 bytes and 64 characters, with no control or line-break characters.	Tên hiển thị tối đa 128 byte UTF-8 và 64 ký tự, không chứa ký tự điều khiển hoặc xuống dòng.
+	Initials must be at most 4 characters and 16 UTF-8 bytes, with no control or line-break characters.	Chữ viết tắt tối đa 4 ký tự và 16 byte UTF-8, không chứa ký tự điều khiển hoặc xuống dòng.
+	Local display only. This does not change document author metadata.	Chỉ hiển thị cục bộ. Không thay đổi siêu dữ liệu tác giả tài liệu.
+	Apply local profile	Áp dụng hồ sơ cục bộ
+	Cancel profile changes	Hủy thay đổi hồ sơ
+	Local profile was changed in another window. Cancel and reopen to avoid overwriting.	Hồ sơ cục bộ đã thay đổi ở cửa sổ khác. Hủy và mở lại để tránh ghi đè.
+	Local profile saved on this device.	Đã lưu hồ sơ cục bộ trên thiết bị này.

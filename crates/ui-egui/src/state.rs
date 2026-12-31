@@ -113,9 +113,51 @@ impl RibbonDisplay {
     }
 }
 
+/// Private local display preference only; never document-author metadata.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(crate) struct LocalDisplayIdentity {
+    pub(crate) name: String,
+    pub(crate) initials: String,
+}
+
+impl std::fmt::Debug for LocalDisplayIdentity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Local identity may be personal data. Even diagnostic Debug output
+        // should not print user-chosen names or initials.
+        f.debug_struct("LocalDisplayIdentity").field("name_set", &!self.name.is_empty()).field("initials_set", &!self.initials.is_empty()).finish()
+    }
+}
+
+impl LocalDisplayIdentity {
+    fn safe_value(value: &str, max_bytes: usize, max_chars: usize) -> bool {
+        value.len() <= max_bytes
+            && value.chars().count() <= max_chars
+            && !value.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
+    }
+
+    pub(crate) fn normalized(&self) -> Result<Self, &'static str> {
+        if !Self::safe_value(&self.name, 128, 64) {
+            return Err(crate::i18n::t("Display name must be at most 128 UTF-8 bytes and 64 characters, with no control or line-break characters."));
+        }
+        if !Self::safe_value(&self.initials, 16, 4) {
+            return Err(crate::i18n::t("Initials must be at most 4 characters and 16 UTF-8 bytes, with no control or line-break characters."));
+        }
+        Ok(Self { name: self.name.trim().to_owned(), initials: self.initials.trim().to_owned() })
+    }
+
+    pub(crate) fn display_name(&self) -> &str {
+        if self.name.is_empty() { crate::i18n::t("PHO Docs") } else { &self.name }
+    }
+
+    pub(crate) fn display_initials(&self) -> &str {
+        if self.initials.is_empty() { crate::i18n::t("PD") } else { &self.initials }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct UiPreferences {
     pub(crate) language: Option<String>,
+    pub(crate) identity: LocalDisplayIdentity,
     /// Office theme preference: `None` follows the system; otherwise canonical
     /// `"white"`, `"dark-gray"`, `"black"` or `"colorful"` (legacy light/dark normalize to white/black).
     pub(crate) theme: Option<String>,
@@ -134,6 +176,7 @@ impl Default for UiPreferences {
     fn default() -> Self {
         Self {
             language: None,
+            identity: LocalDisplayIdentity::default(),
             theme: None,
             never_change_page_color: true,
             ribbon_display: RibbonDisplay::Always,
@@ -277,6 +320,7 @@ pub(crate) fn load_preferences(state_root: &Path) -> UiPreferences {
     };
     let mut prefs = UiPreferences {
         language: None,
+        identity: LocalDisplayIdentity::default(),
         theme: None,
         never_change_page_color: true,
         ribbon_display: RibbonDisplay::Always,
@@ -291,6 +335,16 @@ pub(crate) fn load_preferences(state_root: &Path) -> UiPreferences {
         match key {
             "language" => {
                 prefs.language = matches!(value, "en" | "vi").then(|| value.to_owned());
+            }
+            "profile_name" => {
+                if LocalDisplayIdentity::safe_value(value, 128, 64) {
+                    prefs.identity.name = value.trim().to_owned();
+                }
+            }
+            "profile_initials" => {
+                if LocalDisplayIdentity::safe_value(value, 16, 4) {
+                    prefs.identity.initials = value.trim().to_owned();
+                }
             }
             "theme" => {
                 prefs.theme = theme::canonical_theme_preference(value).flatten().map(str::to_owned);
@@ -330,7 +384,9 @@ pub(crate) fn load_preferences(state_root: &Path) -> UiPreferences {
 }
 
 pub(crate) fn save_preferences(state_root: &Path, prefs: &UiPreferences) -> Result<(), String> {
+    let identity = prefs.identity.normalized().map_err(str::to_owned)?;
     let mut text = String::new();
+    text.push_str(&format!("profile_name={}\nprofile_initials={}\n", identity.name, identity.initials));
     text.push_str(&format!("language={}\n", prefs.language.as_deref().filter(|lang| matches!(*lang, "en" | "vi")).unwrap_or("system")));
     let theme_value = prefs.theme.as_deref().and_then(theme::canonical_theme_preference).flatten().unwrap_or("system");
     text.push_str(&format!("theme={theme_value}\n"));
@@ -423,10 +479,43 @@ mod tests {
     }
 
     #[test]
+    fn local_identity_roundtrip_validation_and_legacy_defaults() {
+        let root = temp_state("identity");
+        let mut prefs = UiPreferences::default();
+        assert_eq!(prefs.identity.display_initials(), "PD");
+        prefs.identity = LocalDisplayIdentity { name: "  Mây = Mẫu  ".into(), initials: "DEMO".into() };
+        save_preferences(&root, &prefs).unwrap_or_else(|e| panic!("{e}"));
+        let saved = root.join("pho-docs/ui/preferences.txt");
+        let exact = fs::read(&saved).unwrap_or_default();
+        let loaded = load_preferences(&root);
+        assert_eq!(loaded.identity.name, "Mây = Mẫu");
+        assert_eq!(loaded.identity.initials, "DEMO");
+        let debug = format!("{:?}", loaded.identity);
+        assert!(!debug.contains("Mây") && !debug.contains("DEMO"));
+        for invalid in [
+            LocalDisplayIdentity { name: "x\nprofile_initials=bad".into(), initials: "PD".into() },
+            LocalDisplayIdentity { name: "x\u{202E}".into(), initials: "PD".into() },
+            LocalDisplayIdentity { name: "a".repeat(65), initials: "PD".into() },
+            LocalDisplayIdentity { name: "😀".repeat(33), initials: "PD".into() },
+            LocalDisplayIdentity { name: "ok".into(), initials: "ABCDE".into() },
+        ] {
+            prefs.identity = invalid;
+            assert!(save_preferences(&root, &prefs).is_err());
+            assert_eq!(fs::read(&saved).unwrap_or_default(), exact);
+        }
+        fs::write(&saved, "theme=white\nprofile_name=bad\u{202E}\nprofile_initials=ABCDE\n").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(load_preferences(&root).identity, LocalDisplayIdentity::default());
+        fs::write(&saved, "theme=white\n").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(load_preferences(&root).identity, LocalDisplayIdentity::default());
+        fs::remove_dir_all(root).unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    #[test]
     fn preferences_roundtrip_private_permissions_and_validation() {
         let state = temp_state("prefs");
         let prefs = UiPreferences {
             language: Some("vi".into()),
+            identity: LocalDisplayIdentity::default(),
             theme: Some("black".into()),
             never_change_page_color: true,
             ribbon_display: RibbonDisplay::TabsOnly,
@@ -447,6 +536,7 @@ mod tests {
         // Explicitly empty QAT survives restart (sentinel line), not reloaded as default.
         let empty_qat = UiPreferences {
             language: None,
+            identity: LocalDisplayIdentity::default(),
             theme: None,
             never_change_page_color: false,
             ribbon_display: RibbonDisplay::Always,
