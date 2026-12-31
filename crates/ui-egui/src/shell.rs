@@ -7416,19 +7416,106 @@ fn render_options_content(
             );
         }
         OptionsPage::Language => {
-            ui.label(RichText::new(i18n::t("Interface language")).strong().color(tokens.text_primary));
-            ui.horizontal_wrapped(|ui| {
-                for (label, value) in [(i18n::t("System"), None), (i18n::t("English"), Some("en")), (i18n::t("Tiếng Việt"), Some("vi"))] {
-                    let active = current.language.as_deref() == value;
-                    let variant = if active { Variant::PRIMARY } else { Variant::GHOST };
-                    if button(ui, label, variant)
-                        && change_option_preferences(prefs, file_root, status, commit, |next| next.language = value.map(str::to_owned)).is_some()
-                        && commit
-                    {
-                        apply_language_preference(value, ctx);
-                    }
-                }
+            ui.horizontal(|ui| {
+                let (glyph, _) = ui.allocate_exact_size(egui::Vec2::splat(28.0), egui::Sense::hover());
+                paint_ribbon_picker_glyph(ui, glyph, UiIcon::Language, tokens.text_primary);
+                ui.label(RichText::new(i18n::t("Language")).size(theme::font::LABEL).color(tokens.text_primary));
             });
+            ui.add_space(10.0);
+            ui.label(RichText::new(i18n::t("Interface language")).strong().color(tokens.text_primary));
+            ui.separator();
+            let full_width = ui.available_width();
+            let width = (full_width - 4.0).clamp(80.0, 476.0);
+            let height: f32 = if full_width >= 500.0 && ctx.content_rect().height() >= 700.0 { 180.0 } else { 78.0 };
+            let choices = [(i18n::t("System"), None), (i18n::t("English"), Some("en")), (i18n::t("Tiếng Việt"), Some("vi"))];
+            // This is a single persisted preference, not Word's reorderable
+            // installed-language list. Only the real three choices appear.
+            let mut selected = None;
+            let mut keyboard = None;
+            let mut ids = Vec::with_capacity(choices.len());
+            ui.vertical(|ui| {
+                ui.set_width(width);
+                ui.set_max_width(width);
+                egui::Frame::new()
+                    .fill(tokens.options_inset)
+                    .stroke(egui::Stroke::new(1.0, tokens.options_edge))
+                    .corner_radius(2.0)
+                    .inner_margin(1.0)
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        for (index, (label, value)) in choices.iter().copied().enumerate() {
+                            ui.push_id(("pho-docs-language-choice", index), |ui| {
+                                let active = current.language.as_deref() == value;
+                                let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), egui::Sense::click());
+                                ids.push(response.id);
+                                response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
+                                ui.ctx().accesskit_node_builder(response.id, |node| node.set_selected(active));
+                                let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+                                let fill = if response.is_pointer_button_down_on() {
+                                    Some(tokens.pressed)
+                                } else if response.hovered() {
+                                    Some(tokens.hover)
+                                } else if active {
+                                    Some(tokens.raised)
+                                } else {
+                                    None
+                                };
+                                if let Some(fill) = fill {
+                                    painter.rect_filled(rect, 0.0, fill);
+                                }
+                                if active || response.has_focus() {
+                                    painter.rect_stroke(
+                                        rect.shrink(0.5),
+                                        1.0,
+                                        egui::Stroke::new(
+                                            if response.has_focus() { 2.0 } else { 1.0 },
+                                            if response.has_focus() { tokens.options_focus } else { tokens.options_edge },
+                                        ),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                }
+                                painter.text(
+                                    egui::pos2(rect.left() + 10.0, rect.center().y),
+                                    egui::Align2::LEFT_CENTER,
+                                    label,
+                                    egui::FontId::proportional(theme::font::LABEL),
+                                    tokens.text_primary,
+                                );
+                                if response.gained_focus() {
+                                    response.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
+                                }
+                                if response.has_focus() {
+                                    if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)) {
+                                        keyboard = Some(index.saturating_sub(1));
+                                    } else if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)) {
+                                        keyboard = Some((index + 1).min(choices.len() - 1));
+                                    }
+                                }
+                                if response.clicked() {
+                                    if response.clicked_by(egui::PointerButton::Primary) {
+                                        response.request_focus();
+                                    }
+                                    selected = Some(value);
+                                }
+                            });
+                        }
+                        ui.add_space((height - choices.len() as f32 * 24.0).max(0.0));
+                    });
+            });
+            if let Some(index) = keyboard {
+                selected = Some(choices[index].1);
+                ui.memory_mut(|memory| {
+                    memory.move_focus(egui::FocusDirection::None);
+                    memory.request_focus(ids[index]);
+                });
+            }
+            if let Some(value) = selected
+                && current.language.as_deref() != value
+                && change_option_preferences(prefs, file_root, status, commit, |next| next.language = value.map(str::to_owned)).is_some()
+                && commit
+            {
+                apply_language_preference(value, ctx);
+            }
             let language_note = if commit {
                 i18n::t("The language choice is saved locally and applied immediately.")
             } else {
@@ -26472,6 +26559,121 @@ mod tests {
         assert!(!saved.never_change_page_color);
         assert_eq!(*doc.prefs.lock().unwrap_or_else(|e| e.into_inner()), saved);
         assert_eq!(theme::active_theme(&ctx), theme::ThemeChoice::White);
+        assert_eq!(dux1b_trace_counts(&trace), before);
+        assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
+    }
+
+    #[test]
+    fn language_options_actual_list_geometry_and_states() {
+        use egui::accesskit::Role;
+        let dir = TestDir::new("language-reference-geometry");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("language.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for theme_name in ["white", "black"] {
+                for scale in [1., 1.25] {
+                    let ctx = dux1a_context();
+                    theme::apply_preference(&ctx, Some(theme_name), true);
+                    ctx.set_pixels_per_point(scale);
+                    let mut time = 0.;
+                    for width in [640., 1100., 1920.] {
+                        doc.cancel_options_dialog();
+                        doc.open_options_dialog();
+                        doc.options_page = OptionsPage::Language;
+                        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                        let system = options_actual_node(&tree, i18n::t("System"), Role::Button);
+                        let english = options_actual_node(&tree, i18n::t("English"), Role::Button);
+                        let vietnamese = options_actual_node(&tree, i18n::t("Tiếng Việt"), Role::Button);
+                        let authoring = options_actual_node(&tree, i18n::t("Office authoring languages and proofing"), Role::CheckBox);
+                        let footer = options_actual_node(&tree, i18n::t("OK"), Role::Button);
+                        assert!(!system.2 && !english.2 && !vietnamese.2 && authoring.2);
+                        assert_eq!(usize::from(system.3) + usize::from(english.3) + usize::from(vietnamese.3), 1);
+                        for row in [system.1, english.1, vietnamese.1] {
+                            assert!(
+                                (row.height() - 24.).abs() <= 1.
+                                    && (row.width() - system.1.width()).abs() <= 1.
+                                    && (row.left() - system.1.left()).abs() <= 1.
+                            );
+                            assert!(row.right() < width && row.bottom() < footer.1.top());
+                        }
+                        assert!((english.1.top() - system.1.bottom()).abs() <= 1. && (vietnamese.1.top() - english.1.bottom()).abs() <= 1.);
+                        if width >= 1100. {
+                            assert!(
+                                (system.1.width() - 472.).abs() <= 1.,
+                                "476pt outer inset minus two 1pt margins and two 1pt borders: {:?}",
+                                system.1
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert!(i18n::set_language("en"));
+        doc.cancel_options_dialog();
+        assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
+    }
+
+    #[test]
+    fn language_options_actual_pointer_arrow_stage_cancel_commit() {
+        use egui::accesskit::{Action, Role};
+        let dir = TestDir::new("language-reference-live");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let state_root = config.state_root.clone();
+        let original = UiPreferences { language: Some("en".to_owned()), ..UiPreferences::default() };
+        state::save_preferences(&state_root, &original).unwrap_or_else(|e| panic!("{e}"));
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("language.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        let width = 640.;
+        let before = dux1b_trace_counts(&trace);
+        for commit in [false, true] {
+            doc.open_options_dialog();
+            doc.options_page = OptionsPage::Language;
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let en = options_actual_node(&tree, i18n::t("English"), Role::Button);
+            let vi = options_actual_node(&tree, i18n::t("Tiếng Việt"), Role::Button);
+            assert!(en.3 && !vi.3);
+            if commit {
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(en.0, Action::Focus)]);
+                assert_eq!(dux1b_settled_tree(&ctx, doc, &menu, width, &mut time).focus, en.0);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::ArrowDown, true, egui::Modifiers::NONE)]);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::ArrowDown, false, egui::Modifiers::NONE)]);
+                assert_eq!(dux1b_settled_tree(&ctx, doc, &menu, width, &mut time).focus, vi.0);
+            } else {
+                status_input_click(&ctx, doc, &menu, width, &mut time, vi.1.center());
+                assert_eq!(dux1b_settled_tree(&ctx, doc, &menu, width, &mut time).focus, vi.0);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::ArrowUp, true, egui::Modifiers::NONE)]);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::ArrowUp, false, egui::Modifiers::NONE)]);
+                assert_eq!(dux1b_settled_tree(&ctx, doc, &menu, width, &mut time).focus, en.0);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::ArrowDown, true, egui::Modifiers::NONE)]);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::ArrowDown, false, egui::Modifiers::NONE)]);
+                assert_eq!(dux1b_settled_tree(&ctx, doc, &menu, width, &mut time).focus, vi.0);
+            }
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert!(options_actual_node(&tree, i18n::t("Tiếng Việt"), Role::Button).3);
+            assert!(doc.options_draft.as_ref().is_some_and(|d| d.language.as_deref() == Some("vi")));
+            assert_eq!(state::load_preferences(&state_root), original);
+            assert_eq!(*doc.prefs.lock().unwrap_or_else(|e| e.into_inner()), original);
+            assert_eq!(i18n::t("Cancel"), "Cancel");
+            let button = options_actual_node(&tree, i18n::t(if commit { "OK" } else { "Cancel" }), Role::Button);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(button.0, Action::Click)]);
+            assert!(!doc.options_dialog);
+            if !commit {
+                assert_eq!(state::load_preferences(&state_root), original);
+            }
+        }
+        assert_eq!(state::load_preferences(&state_root).language.as_deref(), Some("vi"));
+        assert_ne!(i18n::t("Cancel"), "Cancel");
+        assert!(i18n::set_language("en"));
         assert_eq!(dux1b_trace_counts(&trace), before);
         assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
     }
