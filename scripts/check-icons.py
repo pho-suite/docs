@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Verify the pinned Fluent UI System Icons (MIT) asset manifest, licence and hashes.
+"""Verify the pinned Fluent and original PHO icon manifests, licences and hashes.
 
 Checks that only manifest-listed 24 regular/filled SVG icons exist, all hashes and pinned commit match,
-the full MIT licence + Microsoft copyright notice are present, no fonts/logos/brand marks are
-bundled, and every `UiIcon` enum variant in icons.rs maps to a manifest entry.
+the full MIT licence + Microsoft copyright notice are present, original SVGs contain only
+self-contained monochrome paths, and every non-brand `UiIcon` maps to exactly one manifest.
 """
 import argparse
 import hashlib
@@ -12,6 +12,8 @@ import re
 import shutil
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
+from urllib.parse import unquote
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -25,8 +27,55 @@ FORBIDDEN = ("microsoft", "windows", "office", "excel", "powerpoint", "teams", "
 def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
-def check_dir(directory, icons_rs):
+def check_original(directory):
     errors = []
+    manifest_path = directory / "manifest.json"
+    try:
+        if directory.is_symlink() or manifest_path.is_symlink():
+            raise ValueError("symlinked original catalogue")
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if manifest.get("schema") != "pho-docs-original-icons/1" or manifest.get("source") != "PHO Docs original artwork" or manifest.get("license") != "MIT OR Apache-2.0":
+            raise ValueError("unexpected source/schema/license")
+        icons = manifest["icons"]
+        if not isinstance(icons, dict) or not icons:
+            raise ValueError("empty original icon catalogue")
+    except Exception as error:
+        return {}, [f"original manifest error: {error}"]
+    seen = set()
+    ns = "{http://www.w3.org/2000/svg}"
+    for variant, entry in icons.items():
+        if not re.fullmatch(r"[A-Z][A-Za-z0-9]*", variant) or not isinstance(entry, dict):
+            errors.append(f"invalid original icon entry: {variant}")
+            continue
+        name = entry.get("file", "")
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_]*\.svg", name) or name in seen:
+            errors.append(f"invalid or duplicate original icon filename: {name}")
+            continue
+        seen.add(name)
+        path = directory / name
+        try:
+            if not path.is_file() or path.is_symlink() or sha256(path) != entry.get("sha256"):
+                raise ValueError("missing/symlinked or hash mismatch")
+            raw = path.read_bytes()
+            if b"<!" in raw or b"<?" in raw:
+                raise ValueError("XML directives are not allowed")
+            svg = ET.fromstring(raw)
+            if svg.tag != ns + "svg" or svg.attrib != {"width": "24", "height": "24", "viewBox": "0 0 24 24"} or not list(svg):
+                raise ValueError("expected a 24-point SVG with filled paths")
+            for node in svg:
+                if node.tag != ns + "path" or list(node) or set(node.attrib) != {"d", "fill", "fill-rule"} or node.get("fill") != "#212121" or node.get("fill-rule") != "evenodd" or not re.fullmatch(r"[MmLlHhVvCcSsQqTtAaZz0-9., +\-]+", node.get("d", "")):
+                    raise ValueError("only self-contained monochrome filled paths allowed")
+        except (OSError, ET.ParseError, ValueError) as error:
+            errors.append(f"invalid original SVG {name}: {error}")
+    for path in directory.iterdir():
+        if path.name not in seen | {"manifest.json", "README.md"} or path.is_symlink():
+            errors.append(f"unexpected file in original icon directory: {path.name}")
+    return icons, errors
+
+
+def check_dir(directory, icons_rs, original_directory=None):
+    original_directory = original_directory or directory.parent / "pho"
+    original, errors = check_original(original_directory)
     manifest_path = directory / "manifest.json"
     if not manifest_path.is_file() or manifest_path.is_symlink():
         return ["manifest.json missing or symlink"]
@@ -92,9 +141,9 @@ def check_dir(directory, icons_rs):
             continue
         if sha256(path) != entry.get("sha256"):
             errors.append(f"sha256 mismatch for {file_name}")
-        if not entry.get("source_path", "").endswith(f"/SVG/{file_name}") or not entry.get("source_path", "").startswith("assets/"):
+        if not re.fullmatch(r"assets/[^/]+/SVG/" + re.escape(file_name), entry.get("source_path", "")):
             errors.append(f"invalid source_path for {variant}")
-        if EXPECTED_COMMIT not in entry.get("source_url", "") or not entry.get("source_url", "").startswith("https://raw.githubusercontent.com/microsoft/fluentui-system-icons/"):
+        if unquote(entry.get("source_url", "")) != f"https://raw.githubusercontent.com/microsoft/fluentui-system-icons/{EXPECTED_COMMIT}/{entry.get('source_path', '')}":
             errors.append(f"invalid source_url for {variant}")
         seen_files.setdefault(file_name, variant)
     allowed = set(seen_files) | {"manifest.json", "LICENSE-MIT", "NOTICE.md"}
@@ -103,6 +152,25 @@ def check_dir(directory, icons_rs):
             errors.append(f"unexpected file in Fluent icon directory: {path.name}")
         if path.suffix.lower() in {".ttf", ".otf", ".woff", ".woff2", ".eot", ".png", ".jpg", ".jpeg", ".svg"} and path.name not in seen_files and path.suffix.lower() == ".svg":
             errors.append(f"unlisted SVG: {path.name}")
+    if set(icons) & set(original):
+        errors.append("original and Fluent variants overlap")
+    # Filename aliases can carry identical SVG bytes. Keep only the established
+    # equivalent-metaphor groups; a different command must not accidentally
+    # borrow another command's glyph merely because the filename differs.
+    shared_metaphors = {
+        frozenset(("Find", "Search")),
+        frozenset(("BlankPage", "File")),
+        frozenset(("Modified", "Edit")),
+    }
+    by_digest = {}
+    for variant, entry in list(icons.items()) + list(original.items()):
+        if isinstance(entry, dict) and isinstance(entry.get("sha256"), str):
+            by_digest.setdefault(entry["sha256"], []).append(variant)
+    for variants in by_digest.values():
+        if len(variants) > 1 and frozenset(variants) not in shared_metaphors:
+            errors.append(f"unexpected identical glyphs: {sorted(variants)}")
+    combined = {k: "fluent/" + v["file"] for k, v in icons.items() if isinstance(v, dict) and isinstance(v.get("file"), str)}
+    combined.update({k: "pho/" + v["file"] for k, v in original.items() if isinstance(v, dict) and isinstance(v.get("file"), str)})
     if icons_rs is not None:
         source = icons_rs.read_text(encoding="utf-8")
         match = re.search(r"pub\(crate\) enum UiIcon \{(.*?)\}", source, re.S)
@@ -112,13 +180,13 @@ def check_dir(directory, icons_rs):
             variants = [line.strip().rstrip(",") for line in match.group(1).splitlines() if line.strip() and not line.strip().startswith("//")]
             brand_variants = {"AppMark"}
             expected_variants = set(variants) - brand_variants
-            if expected_variants != set(icons):
-                missing = sorted(expected_variants - set(icons))
-                extra = sorted(set(icons) - expected_variants)
+            if expected_variants != set(combined):
+                missing = sorted(expected_variants - set(combined))
+                extra = sorted(set(combined) - expected_variants)
                 errors.append(f"UiIcon/manifest mismatch: missing={missing} extra={extra}")
             variants = [variant for variant in variants if variant not in brand_variants]
-        includes = re.findall(r'include_bytes!\("\.\./icons/fluent/([^"]+)"\)', source)
-        if set(includes) != set(seen_files):
+        includes = re.findall(r'include_bytes!\("\.\./icons/([^"]+)"\)', source)
+        if set(includes) != set(combined.values()):
             errors.append("include_bytes SVG set differs from manifest")
         if match:
             variants = [
@@ -133,16 +201,15 @@ def check_dir(directory, icons_rs):
                 glyphs = re.findall(r"UiIcon::([A-Za-z0-9_]+)", glyphs_match.group(1))
                 if glyphs != variants:
                     errors.append("GLYPHS order differs from UiIcon enum order")
-            files_match = re.search(r"static FLUENT_ICON_FILES: &\[\(&str, &\[u8\]\)\] = &\[(.*?)\];", source, re.S)
+            files_match = re.search(r"static ICON_FILES: &\[\(&str, &\[u8\]\)\] = &\[(.*?)\];", source, re.S)
             if not files_match:
-                errors.append("FLUENT_ICON_FILES table not found in icons.rs")
+                errors.append("ICON_FILES table not found in icons.rs")
             else:
-                entries = re.findall(r'\("([^"]+)", include_bytes!\("\.\./icons/fluent/([^"]+)"\)\)', files_match.group(1))
+                entries = re.findall(r'\("([^"]+)", include_bytes!\("\.\./icons/([^"]+)"\)\)', files_match.group(1))
                 if len(entries) != len(variants):
-                    errors.append(f"FLUENT_ICON_FILES/entry count mismatch: {len(entries)} vs {len(variants)}")
+                    errors.append(f"ICON_FILES/entry count mismatch: {len(entries)} vs {len(variants)}")
                 for index, (variant, (asset_name, file_name)) in enumerate(zip(variants, entries)):
-                    entry = icons.get(variant)
-                    expected = entry.get("file") if isinstance(entry, dict) else None
+                    expected = combined.get(variant)
                     if expected != file_name:
                         errors.append(
                             f"positional icon mismatch at index {index} ({variant}): UiIcon -> {asset_name} -> {file_name}, manifest expects {expected}"
@@ -151,6 +218,8 @@ def check_dir(directory, icons_rs):
 
 def self_test(directory, icons_rs):
     with tempfile.TemporaryDirectory(prefix="pho-icons-selftest-") as tmp:
+        original = Path(tmp) / "pho"
+        shutil.copytree(directory.parent / "pho", original)
         copy = Path(tmp) / "fluent"
         shutil.copytree(directory, copy)
         manifest_path = copy / "manifest.json"
@@ -174,6 +243,33 @@ def self_test(directory, icons_rs):
         (copy / "ic_fluent_unlisted_24_regular.svg").write_text("<svg/>", encoding="utf-8")
         if not check_dir(copy, icons_rs):
             raise RuntimeError("self-test: unlisted SVG was accepted")
+        shutil.rmtree(copy)
+        shutil.copytree(directory, copy)
+        data = json.loads((copy / "manifest.json").read_text(encoding="utf-8"))
+        entry = data["icons"]["Bold"]
+        entry["source_path"] = entry["source_path"].replace("/SVG/", "/uk/SVG/")
+        entry["source_url"] = entry["source_url"].replace("/SVG/", "/uk/SVG/")
+        (copy / "manifest.json").write_text(json.dumps(data), encoding="utf-8")
+        if not check_dir(copy, icons_rs):
+            raise RuntimeError("self-test: localized glyph accepted")
+        shutil.rmtree(copy)
+        shutil.copytree(directory, copy)
+        native = Path(tmp) / "pho"
+        data = json.loads((native / "manifest.json").read_text(encoding="utf-8"))
+        entry = next(iter(data["icons"].values()))
+        glyph = native / entry["file"]
+        glyph.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><image href="external.png"/></svg>')
+        entry["sha256"] = sha256(glyph)
+        (native / "manifest.json").write_text(json.dumps(data), encoding="utf-8")
+        if not check_dir(copy, icons_rs):
+            raise RuntimeError("self-test: external image accepted")
+        shutil.rmtree(native)
+        shutil.copytree(directory.parent / "pho", native)
+        data = json.loads((copy / "manifest.json").read_text(encoding="utf-8"))
+        data["icons"]["Copy"] = dict(data["icons"]["Save"])
+        (copy / "manifest.json").write_text(json.dumps(data), encoding="utf-8")
+        if not any("unexpected identical glyphs" in error for error in check_dir(copy, icons_rs)):
+            raise RuntimeError("self-test: unrelated identical glyph accepted")
         source = icons_rs.read_text(encoding="utf-8")
         swapped = re.sub(r'(ic_fluent_save_24_regular\.svg)(.*?)(ic_fluent_copy_24_regular\.svg)', r'\3\2\1', source, count=1, flags=re.S)
         if swapped == source:
@@ -181,9 +277,9 @@ def self_test(directory, icons_rs):
         bad_rs = Path(tmp) / "icons_reordered.rs"
         bad_rs.write_text(swapped, encoding="utf-8")
         if not check_dir(directory, bad_rs):
-            raise RuntimeError("self-test: reordered FLUENT_ICON_FILES mapping was accepted")
+            raise RuntimeError("self-test: reordered ICON_FILES mapping was accepted")
     print(
-        "ICONS CHECK SELF-TEST PASS: tampered hash, extra font, missing licence, unlisted SVG and reordered mapping rejected"
+        "ICONS CHECK SELF-TEST PASS: tampered hash, extra font, missing licence, unlisted SVG and reordered mapping, localized source, external SVG content and unrelated identical glyph rejected"
     )
 
 def main():
@@ -197,7 +293,8 @@ def main():
         sys.stderr.write("ICONS CHECK FAIL:\n  " + "\n  ".join(errors) + "\n")
         return 1
     manifest = json.loads((args.dir / "manifest.json").read_text(encoding="utf-8"))
-    print(f"ICONS CHECK PASS: {len(manifest['icons'])} mapped UiIcon entries, {len(set(e['file'] for e in manifest['icons'].values()))} Fluent SVG files, MIT licence + pinned commit verified")
+    original = json.loads((args.dir.parent / "pho" / "manifest.json").read_text(encoding="utf-8"))
+    print(f"ICONS CHECK PASS: {len(manifest['icons']) + len(original['icons'])} mapped UiIcon entries, {len(set(e['file'] for e in manifest['icons'].values()))} Fluent SVGs, {len(original['icons'])} original SVGs, licences + pinned commit verified")
     if args.self_test:
         self_test(args.dir, args.icons_rs)
     return 0

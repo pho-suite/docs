@@ -458,6 +458,7 @@
 	Text Effects...	Hiệu ứng chữ...
 	Text Predictions are off: local predictions are not implemented in this prototype.	Dự đoán văn bản đang tắt: chưa triển khai dự đoán cục bộ trong bản thử nghiệm này.
 	Text Predictions: Off	Dự đoán văn bản: Tắt
+	No Spacing	Không giãn cách
 	The No Spacing paragraph style is not available in the pinned LibreOfficeKit style set.	Kiểu đoạn No Spacing không có trong bộ kiểu LibreOfficeKit đã ghim.
 	This text effect is not exposed by pinned LibreOfficeKit in this prototype.	Hiệu ứng chữ này không được LibreOfficeKit ghim cung cấp trong bản thử nghiệm này.
 	Type in the search box to find text. Enter goes to the next match and Shift+Enter to the previous match.	Nhập vào ô tìm kiếm để tìm chữ. Enter tới kết quả tiếp theo và Shift+Enter tới kết quả trước.

@@ -1,17 +1,8 @@
-//! Fluent UI System Icons (MIT) used by the PHO Docs shell.
-//!
-//! Assets live in `crates/ui-egui/icons/fluent/` with `LICENSE-MIT`, `NOTICE.md` and
-//! `manifest.json` (pinned commit and SHA-256). Raw colours are never stored here; craft-ui
-//! tints each SVG through the current theme ink/state tokens.
-//!
-//! All assets are monochrome regular/filled SVGs tinted by the active theme (no color/fixed-layer
-//! assets). Documented approximations at the pinned commit: `SpacingIncrease` uses
-//! `text_add_space_before` and `SpacingDecrease` uses `text_add_space_after` (no direct
-//! remove-spacing glyph in the selected set); `FirstLineIndent`/`RightIndent` share `HangingIndent`;
-//! `FormattingMarks` uses `text_paragraph`; `Design`/`Mailings`/`Help` planned surfaces borrow
-//! `ThemeLight`/`File`/`Help`. Borders/Shading map to `border_all`/`paint_bucket` as truthful
-//! disabled placeholders; `text_replace`, `text_grammar_checkmark`, `pen_sparkle` and `shield`
-//! are the closer Word metaphors for Replace, proofing, Editor and Sensitivity.
+//! PHO Docs monochrome icon catalog. Generic MIT Fluent assets use the canonical (not
+//! language-specific) pinned SVGs. Original PHO pictograms in `icons/pho` clarify the
+//! word-processing commands without an appropriate generic icon. Both sets use the
+//! current theme ink and state tokens; neither contains proprietary Word artwork.
+//! Find/Search, BlankPage/File and Modified/Edit intentionally share familiar metaphors.
 
 use std::borrow::Cow;
 
@@ -158,6 +149,8 @@ pub(crate) enum UiIcon {
     TextEffects,
     MultilevelList,
     Sort,
+    FirstLineIndent,
+    RightIndent,
     Next,
 }
 
@@ -298,10 +291,12 @@ static GLYPHS: [UiIcon; GLYPH_COUNT] = [
     UiIcon::TextEffects,
     UiIcon::MultilevelList,
     UiIcon::Sort,
+    UiIcon::FirstLineIndent,
+    UiIcon::RightIndent,
     UiIcon::Next,
 ];
 
-static FLUENT_ICON_FILES: &[(&str, &[u8])] = &[
+static ICON_FILES: &[(&str, &[u8])] = &[
     ("pho_save", include_bytes!("../icons/fluent/ic_fluent_save_24_regular.svg")),
     ("pho_save_as", include_bytes!("../icons/fluent/ic_fluent_save_copy_24_regular.svg")),
     ("pho_undo", include_bytes!("../icons/fluent/ic_fluent_arrow_undo_24_regular.svg")),
@@ -327,7 +322,7 @@ static FLUENT_ICON_FILES: &[(&str, &[u8])] = &[
     ("pho_numbering", include_bytes!("../icons/fluent/ic_fluent_text_number_list_ltr_24_regular.svg")),
     ("pho_indent_increase", include_bytes!("../icons/fluent/ic_fluent_text_indent_increase_24_regular.svg")),
     ("pho_indent_decrease", include_bytes!("../icons/fluent/ic_fluent_text_indent_decrease_24_regular.svg")),
-    ("pho_hanging_indent", include_bytes!("../icons/fluent/ic_fluent_text_indent_decrease_ltr_24_regular.svg")),
+    ("pho_hanging_indent", include_bytes!("../icons/pho/hanging_indent.svg")),
     ("pho_spacing_increase", include_bytes!("../icons/fluent/ic_fluent_text_add_space_before_24_regular.svg")),
     ("pho_spacing_decrease", include_bytes!("../icons/fluent/ic_fluent_text_add_space_after_24_regular.svg")),
     ("pho_paragraph_style", include_bytes!("../icons/fluent/ic_fluent_text_edit_style_24_regular.svg")),
@@ -336,11 +331,11 @@ static FLUENT_ICON_FILES: &[(&str, &[u8])] = &[
     ("pho_super_script", include_bytes!("../icons/fluent/ic_fluent_text_superscript_24_regular.svg")),
     ("pho_clear_formatting", include_bytes!("../icons/fluent/ic_fluent_text_clear_formatting_24_regular.svg")),
     ("pho_formatting_marks", include_bytes!("../icons/fluent/ic_fluent_text_paragraph_24_regular.svg")),
-    ("pho_format_painter", include_bytes!("../icons/fluent/ic_fluent_paint_brush_24_regular.svg")),
+    ("pho_format_painter", include_bytes!("../icons/fluent/ic_fluent_clipboard_brush_24_regular.svg")),
     ("pho_font_size", include_bytes!("../icons/fluent/ic_fluent_text_font_size_24_regular.svg")),
     ("pho_zoom_out", include_bytes!("../icons/fluent/ic_fluent_zoom_out_24_regular.svg")),
     ("pho_zoom_in", include_bytes!("../icons/fluent/ic_fluent_zoom_in_24_regular.svg")),
-    ("pho_zoom_reset", include_bytes!("../icons/fluent/ic_fluent_zoom_fit_24_regular.svg")),
+    ("pho_zoom_reset", include_bytes!("../icons/fluent/ic_fluent_document_100_24_regular.svg")),
     ("pho_zoom_page_width", include_bytes!("../icons/fluent/ic_fluent_arrow_autofit_width_24_regular.svg")),
     ("pho_zoom_page", include_bytes!("../icons/fluent/ic_fluent_page_fit_24_regular.svg")),
     ("pho_discard_draft", include_bytes!("../icons/fluent/ic_fluent_delete_24_regular.svg")),
@@ -352,26 +347,26 @@ static FLUENT_ICON_FILES: &[(&str, &[u8])] = &[
     ("pho_styles_pane", include_bytes!("../icons/fluent/ic_fluent_panel_right_24_regular.svg")),
     ("pho_read_mode", include_bytes!("../icons/fluent/ic_fluent_book_open_24_regular.svg")),
     ("pho_focus_mode", include_bytes!("../icons/fluent/ic_fluent_eye_tracking_24_regular.svg")),
-    ("pho_outline_view", include_bytes!("../icons/fluent/ic_fluent_text_bullet_list_ltr_24_regular.svg")),
+    ("pho_outline_view", include_bytes!("../icons/fluent/ic_fluent_document_bullet_list_24_regular.svg")),
     ("pho_draft_view", include_bytes!("../icons/fluent/ic_fluent_drafts_24_regular.svg")),
     ("pho_web_layout", include_bytes!("../icons/fluent/ic_fluent_globe_24_regular.svg")),
     ("pho_side_by_side", include_bytes!("../icons/fluent/ic_fluent_dual_screen_24_regular.svg")),
-    ("pho_split_view", include_bytes!("../icons/fluent/ic_fluent_split_vertical_24_regular.svg")),
-    ("pho_vertical_ruler", include_bytes!("../icons/fluent/ic_fluent_text_direction_vertical_24_regular.svg")),
-    ("pho_page_gaps", include_bytes!("../icons/fluent/ic_fluent_document_page_bottom_center_24_regular.svg")),
-    ("pho_go_to_page", include_bytes!("../icons/fluent/ic_fluent_target_arrow_24_regular.svg")),
+    ("pho_split_view", include_bytes!("../icons/fluent/ic_fluent_split_horizontal_24_regular.svg")),
+    ("pho_vertical_ruler", include_bytes!("../icons/pho/vertical_ruler.svg")),
+    ("pho_page_gaps", include_bytes!("../icons/pho/page_gaps.svg")),
+    ("pho_go_to_page", include_bytes!("../icons/fluent/ic_fluent_document_arrow_right_24_regular.svg")),
     ("pho_word_count", include_bytes!("../icons/fluent/ic_fluent_text_word_count_24_regular.svg")),
     ("pho_font_paragraph", include_bytes!("../icons/fluent/ic_fluent_text_font_info_24_regular.svg")),
     ("pho_page_break", include_bytes!("../icons/fluent/ic_fluent_document_page_break_24_regular.svg")),
     ("pho_table", include_bytes!("../icons/fluent/ic_fluent_table_24_regular.svg")),
     ("pho_picture", include_bytes!("../icons/fluent/ic_fluent_image_24_regular.svg")),
     ("pho_link", include_bytes!("../icons/fluent/ic_fluent_link_24_regular.svg")),
-    ("pho_cover_page", include_bytes!("../icons/fluent/ic_fluent_book_letter_24_regular.svg")),
+    ("pho_cover_page", include_bytes!("../icons/fluent/ic_fluent_document_header_24_regular.svg")),
     ("pho_blank_page", include_bytes!("../icons/fluent/ic_fluent_document_24_regular.svg")),
     ("pho_page_margins", include_bytes!("../icons/fluent/ic_fluent_document_margins_24_regular.svg")),
     ("pho_landscape", include_bytes!("../icons/fluent/ic_fluent_document_landscape_24_regular.svg")),
     ("pho_portrait", include_bytes!("../icons/fluent/ic_fluent_orientation_portrait_24_regular.svg")),
-    ("pho_page_size", include_bytes!("../icons/fluent/ic_fluent_document_fit_24_regular.svg")),
+    ("pho_page_size", include_bytes!("../icons/fluent/ic_fluent_document_width_24_regular.svg")),
     ("pho_toc", include_bytes!("../icons/fluent/ic_fluent_text_bullet_list_tree_24_regular.svg")),
     ("pho_footnote", include_bytes!("../icons/fluent/ic_fluent_text_footnote_24_regular.svg")),
     ("pho_comments", include_bytes!("../icons/fluent/ic_fluent_comment_24_regular.svg")),
@@ -435,12 +430,14 @@ static FLUENT_ICON_FILES: &[(&str, &[u8])] = &[
     ("pho_shading", include_bytes!("../icons/fluent/ic_fluent_paint_bucket_24_regular.svg")),
     ("pho_change_case", include_bytes!("../icons/fluent/ic_fluent_text_change_case_24_regular.svg")),
     ("pho_text_effects", include_bytes!("../icons/fluent/ic_fluent_text_effects_24_regular.svg")),
-    ("pho_multilevel_list", include_bytes!("../icons/fluent/ic_fluent_text_bullet_list_ltr_24_regular.svg")),
-    ("pho_sort", include_bytes!("../icons/fluent/ic_fluent_arrow_sort_24_regular.svg")),
+    ("pho_multilevel_list", include_bytes!("../icons/pho/multilevel_list.svg")),
+    ("pho_sort", include_bytes!("../icons/fluent/ic_fluent_text_sort_ascending_24_regular.svg")),
+    ("pho_first_line_indent", include_bytes!("../icons/pho/first_line_indent.svg")),
+    ("pho_right_indent", include_bytes!("../icons/fluent/ic_fluent_text_indent_increase_rtl_24_regular.svg")),
     ("pho_next", include_bytes!("../icons/fluent/ic_fluent_arrow_right_24_regular.svg")),
 ];
 
-static FLUENT_ICONS: AppIcons = AppIcons::new("pho-docs-fluent", None, FLUENT_ICON_FILES);
+static DOCS_ICONS: AppIcons = AppIcons::new("pho-docs-icons", None, ICON_FILES);
 
 /// Original PHO Docs brand artwork (PHO Suite logo set, unmodified source file). The runtime copy
 /// adds only the craft-ui `fixed` layer class so the renderer preserves the supplied colours.
@@ -461,7 +458,7 @@ fn brand_icons() -> &'static AppIcons {
 }
 
 pub(crate) fn install() {
-    register_app_icons(&FLUENT_ICONS);
+    register_app_icons(&DOCS_ICONS);
     register_app_icons(brand_icons());
 }
 
@@ -471,7 +468,7 @@ pub(crate) fn spec(icon: UiIcon) -> IconSpec<'static> {
         return IconSpec::svg(id);
     }
     debug_assert_eq!(GLYPHS[icon as usize - 1], icon);
-    let name = FLUENT_ICON_FILES[icon as usize - 1].0;
+    let name = ICON_FILES[icon as usize - 1].0;
     let id = Cow::Borrowed(name).into();
     IconSpec::svg(id)
 }
@@ -505,7 +502,8 @@ pub(crate) fn for_command(id: CommandId) -> UiIcon {
         IndentIncrease => UiIcon::IndentIncrease,
         IndentDecrease => UiIcon::IndentDecrease,
         HangingIndent => UiIcon::HangingIndent,
-        FirstLineIndent | RightIndent => UiIcon::HangingIndent,
+        FirstLineIndent => UiIcon::FirstLineIndent,
+        RightIndent => UiIcon::RightIndent,
         ParagraphSpacingIncrease => UiIcon::SpacingIncrease,
         ParagraphSpacingDecrease => UiIcon::SpacingDecrease,
         ParagraphStyle => UiIcon::ParagraphStyle,
@@ -612,10 +610,10 @@ mod tests {
     use crate::commands::COMMAND_SPECS;
 
     #[test]
-    fn fluent_icon_catalog_covers_commands_and_backstage() {
+    fn icon_catalog_covers_commands_and_backstage() {
         install();
         assert_eq!(GLYPHS.len(), GLYPH_COUNT);
-        assert_eq!(FLUENT_ICON_FILES.len(), GLYPH_COUNT);
+        assert_eq!(ICON_FILES.len(), GLYPH_COUNT);
         assert_eq!(UiIcon::Next as usize, GLYPH_COUNT);
         for command_spec in COMMAND_SPECS {
             let _ = spec(for_command(command_spec.id));
@@ -623,8 +621,28 @@ mod tests {
         for page in crate::document::BackstagePage::ALL {
             let _ = spec(for_backstage(page));
         }
-        for glyph in GLYPHS {
-            assert!(spec(glyph) == spec(glyph));
+        let mut names = std::collections::HashSet::new();
+        for (glyph, (name, bytes)) in GLYPHS.into_iter().zip(ICON_FILES) {
+            assert!(names.insert(name), "duplicate registered name for {glyph:?}");
+            let icon = spec(glyph);
+            let pho_ui::primitives::IconSource::Svg(id) = &icon.source else { panic!("missing SVG source for {glyph:?}") };
+            assert!(pho_ui::primitives::has_icon(id), "unregistered glyph {glyph:?}");
+            let tree = pho_ui::primitives::svg_tree::parse(bytes).unwrap_or_else(|error| panic!("{glyph:?}: {error}"));
+            assert!(!tree.root().children().is_empty(), "empty rendered tree for {glyph:?}");
+            assert_eq!(tree.size().width(), 24.0, "{glyph:?}");
+            assert_eq!(tree.size().height(), 24.0, "{glyph:?}");
+        }
+        for (a, b) in [
+            (CommandId::HangingIndent, CommandId::FirstLineIndent),
+            (CommandId::FirstLineIndent, CommandId::RightIndent),
+            (CommandId::ParagraphSpacingIncrease, CommandId::ParagraphSpacingDecrease),
+            (CommandId::MultilevelList, CommandId::OutlineView),
+            (CommandId::ZoomReset, CommandId::ZoomPage),
+        ] {
+            let a = for_command(a);
+            let b = for_command(b);
+            assert_ne!(a, b);
+            assert_ne!(ICON_FILES[a as usize - 1].1, ICON_FILES[b as usize - 1].1);
         }
         assert!(spec(UiIcon::Save) != spec(UiIcon::Copy));
         assert!(spec(UiIcon::Minimize) != spec(UiIcon::Maximize));
@@ -643,7 +661,7 @@ mod tests {
             } else {
                 let index = icon as usize - 1;
                 assert_eq!(GLYPHS[index], icon);
-                assert!(!FLUENT_ICON_FILES[index].1.is_empty(), "empty icon asset for {icon:?}");
+                assert!(!ICON_FILES[index].1.is_empty(), "empty icon asset for {icon:?}");
             }
             let _ = spec(icon);
         };

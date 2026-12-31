@@ -1,0 +1,27 @@
+{
+  "schema": "pho-docs-original-icons/1",
+  "source": "PHO Docs original artwork",
+  "license": "MIT OR Apache-2.0",
+  "icons": {
+    "HangingIndent": {
+      "file": "hanging_indent.svg",
+      "sha256": "0f49438ada6bf72ff0c4b5c221eec1485202ff6db7af6a3331469e8da87cdaba"
+    },
+    "FirstLineIndent": {
+      "file": "first_line_indent.svg",
+      "sha256": "3086ddf2c06c4ff9c461dc31a9046712fda6a715d543799c132ca25a06437587"
+    },
+    "MultilevelList": {
+      "file": "multilevel_list.svg",
+      "sha256": "aef0bd998e9c5996356497d51335fc089843b344000682c4acacf7b2001f611d"
+    },
+    "VerticalRuler": {
+      "file": "vertical_ruler.svg",
+      "sha256": "290ed3976726ecf7cb4159ba5eadc1697aac1ee9472c58b91d4adf7703355fc9"
+    },
+    "PageGaps": {
+      "file": "page_gaps.svg",
+      "sha256": "e1f0b905d88e61a84ef71521a98dd14fc447b4b50728dfc3c484e7877ccbfc8e"
+    }
+  }
+}
