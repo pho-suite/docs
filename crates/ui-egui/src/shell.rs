@@ -474,9 +474,13 @@ impl Workspace {
                         ui.add_space(left_inset);
                     }
                     let _ = Icon::new(icons::spec(UiIcon::AppMark)).show(ui);
-                    ui.label(RichText::new("PHO Docs").strong().size(theme::font::TITLE).color(tokens.text_primary));
-                    ui.separator();
-                    ui.label(RichText::new(page.label()).size(theme::font::LABEL).color(tokens.text_secondary));
+                    if dashboard_page(page) {
+                        ui.label(RichText::new("PHO Docs").size(theme::font::LABEL).color(tokens.text_primary));
+                    } else {
+                        ui.label(RichText::new("PHO Docs").strong().size(theme::font::TITLE).color(tokens.text_primary));
+                        ui.separator();
+                        ui.label(RichText::new(page.label()).size(theme::font::LABEL).color(tokens.text_secondary));
+                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if right_inset > 0.0 {
                             ui.add_space(right_inset);
@@ -511,10 +515,10 @@ impl Workspace {
             .exact_size(theme::size::START_NAV)
             .resizable(false)
             .show_separator_line(true)
-            .frame(egui::Frame::new().fill(tokens.chrome).inner_margin(egui::Margin::symmetric(theme::spacing::SM as i8, theme::spacing::SM as i8)))
+            .frame(egui::Frame::new().fill(tokens.chrome).inner_margin(egui::Margin::symmetric(4, 4)))
             .show(ui, |ui| {
                 ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.spacing_mut().item_spacing.y = 8.0;
                     for entry in [BackstagePage::Home, BackstagePage::New, BackstagePage::Open] {
                         let availability = backstage_availability(entry, registry_state);
                         let enabled = matches!(availability, Availability::Enabled);
@@ -528,7 +532,7 @@ impl Workspace {
                         }
                     }
                     ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                        ui.spacing_mut().item_spacing.y = 4.0;
+                        ui.spacing_mut().item_spacing.y = 8.0;
                         if office::rail_item_stacked(
                             ui,
                             tokens,
@@ -555,18 +559,19 @@ impl Workspace {
 
         egui::CentralPanel::default().frame(egui::Frame::new().fill(tokens.frame)).show(ui, |ui| {
             egui::ScrollArea::vertical().id_salt("pho-docs-root-scroll").auto_shrink([false, false]).show(ui, |ui| {
-                egui::Frame::new().inner_margin(egui::Margin::symmetric(theme::spacing::XXL as i8, 0)).show(ui, |ui| {
-                    ui.add_space(theme::spacing::XL);
+                egui::Frame::new().inner_margin(egui::Margin::symmetric(dashboard_inset(ui, page, theme::spacing::XXL), 0)).show(ui, |ui| {
+                    dashboard_content_width(ui, page);
+                    ui.add_space(dashboard_top_space(page));
                     let samples = local_samples();
                     match page {
                         BackstagePage::Home => {
-                            page_heading(ui, tokens, i18n::t("New"));
+                            dashboard_heading(ui, tokens, i18n::t("New"));
                             if let Some(status) = &self.root_status {
                                 ui.label(RichText::new(status).color(tokens.text_secondary));
                             }
-                            ui.add_space(theme::spacing::MD);
+                            ui.add_space(theme::spacing::XS);
                             render_local_template_cards(ui, tokens, &mut template_selected, &mut open_template);
-                            ui.add_space(theme::spacing::MD);
+                            ui.add_space(32.0);
                             render_backstage_chips(ui, tokens, &mut self.backstage_search, &mut self.backstage_favorites);
                             ui.add_space(theme::spacing::SM);
                             let paths = if self.backstage_favorites { &pinned } else { &recent };
@@ -621,7 +626,8 @@ impl Workspace {
                             }
                         }
                         BackstagePage::Open => {
-                            page_heading(ui, tokens, i18n::t("Open"));
+                            dashboard_heading(ui, tokens, i18n::t("Open"));
+                            ui.add_space(theme::spacing::XS);
                             ui.label(RichText::new(i18n::t("Open a document from its absolute path.")).color(tokens.text_secondary));
                             ui.add_space(theme::spacing::SM);
                             (open_input,open_sample)=render_local_open_path(ui,tokens,&mut self.path_input,true);
@@ -1038,20 +1044,28 @@ fn template_label(key: &str) -> Option<&'static str> {
 
 /// Distribute original templates across a full desktop row and wrap
 /// narrower File/Start panes instead of hiding later cards horizontally.
+fn template_card_width(available: f32) -> f32 {
+    if available >= 1500.0 { theme::size::TEMPLATE_CARD_WIDE } else { theme::size::TEMPLATE_CARD_WIDTH }
+}
+
 fn template_gallery_layout(available: f32) -> (usize, f32) {
     let min_gap = 8.0;
-    let width = theme::size::TEMPLATE_CARD_WIDTH;
+    let width = template_card_width(available);
     let fit = (((available + min_gap) / (width + min_gap)).floor() as usize).clamp(1, LOCAL_TEMPLATES.len());
     // Prefer two balanced rows to a wide row plus an isolated last card.
     let columns = if (5..=7).contains(&fit) { 4 } else { fit };
-    let slot = (available / columns as f32).clamp(width, theme::size::TEMPLATE_SLOT_MAX);
+    let slot = if width == theme::size::TEMPLATE_CARD_WIDE && columns > 1 {
+        width + ((available - columns as f32 * width) / (columns - 1) as f32).clamp(8.0, theme::size::TEMPLATE_SLOT_MAX - width)
+    } else {
+        (available / columns as f32).clamp(width, theme::size::TEMPLATE_SLOT_MAX)
+    };
     (columns, slot)
 }
 
 fn render_local_template_cards(ui: &mut Ui, tokens: theme::Tokens, selected: &mut &'static str, open_template: &mut Option<&'static str>) {
     let tooltip = i18n::t("Original local template (no network templates)");
     let (columns, slot) = template_gallery_layout(ui.available_width());
-    let width = theme::size::TEMPLATE_CARD_WIDTH;
+    let width = template_card_width(ui.available_width());
     let gap = slot - width;
     let gallery_id = ui.make_persistent_id("pho-docs-template-cards");
     let reflow = ui.ctx().data_mut(|d| {
@@ -1059,7 +1073,7 @@ fn render_local_template_cards(ui: &mut Ui, tokens: theme::Tokens, selected: &mu
         d.insert_temp(gallery_id.with("columns"), columns);
         old.is_some_and(|old| old != columns)
     });
-    if columns == LOCAL_TEMPLATES.len() {
+    if columns == LOCAL_TEMPLATES.len() && width == theme::size::TEMPLATE_CARD_WIDTH {
         ui.add_space(16.0);
     }
     for (row, templates) in LOCAL_TEMPLATES.chunks(columns).enumerate() {
@@ -1068,12 +1082,15 @@ fn render_local_template_cards(ui: &mut Ui, tokens: theme::Tokens, selected: &mu
         }
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            ui.add_space(gap * 0.5);
+            if width != theme::size::TEMPLATE_CARD_WIDE {
+                ui.add_space(gap * 0.5);
+            }
             for (index, &(key, label, preview)) in templates.iter().enumerate() {
                 if index != 0 {
                     ui.add_space(gap);
                 }
-                let response = office::template_card_preview(ui, tokens, i18n::t(label), tooltip, preview, gallery_id.with(key), *selected == key);
+                let response =
+                    office::template_card_preview(ui, tokens, i18n::t(label), tooltip, (preview, width), gallery_id.with(key), *selected == key);
                 if (response.gained_focus() || (reflow && response.has_focus()))
                     && (response.rect.top() < ui.clip_rect().top() + 2.0 || response.rect.bottom() > ui.clip_rect().bottom() - 2.0)
                 {
@@ -1230,13 +1247,13 @@ fn render_backstage_chips(ui: &mut Ui, tokens: theme::Tokens, search: &mut Strin
             draw_chips(ui, favorites);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let width = (ui.available_width() - 4.0).clamp(160.0, 470.0);
-                let _ = office::search_field(ui, tokens, search, i18n::t("Search for a file"), width, search_id);
+                let _ = office::dashboard_search_field(ui, tokens, search, i18n::t("Search for a file"), width, search_id);
             });
         });
     } else {
         ui.horizontal_wrapped(|ui| draw_chips(ui, favorites));
         ui.add_space(theme::spacing::XS);
-        let _ = office::search_field(ui, tokens, search, i18n::t("Search for a file"), width.min(470.0), search_id);
+        let _ = office::dashboard_search_field(ui, tokens, search, i18n::t("Search for a file"), width.min(470.0), search_id);
     }
 }
 
@@ -1258,23 +1275,22 @@ fn render_local_open_path(ui: &mut Ui, tokens: theme::Tokens, path: &mut String,
         let label = ui.label(RichText::new(i18n::t("Document path")).strong().color(tokens.text_primary));
         let hint = i18n::t("Absolute path to an ODT, DOCX, RTF or TXT file");
         let draw_actions = |ui: &mut Ui, open: &mut bool, open_sample: &mut bool| {
-            *open |= office::dialog_icon_action_button(ui, tokens, i18n::t("Open"), UiIcon::Open).clicked();
+            *open |= dashboard_action_button(ui, tokens, i18n::t("Open"), Some(UiIcon::Open), 80.0).clicked();
             if sample {
-                *open_sample |= office::dialog_action_button(ui, tokens, i18n::t("Open sample"), 95.0, true, false).clicked();
+                *open_sample |= dashboard_action_button(ui, tokens, i18n::t("Open sample"), None, 95.0).clicked();
             }
         };
         if width >= 600.0 {
             let font = egui::FontId::proportional(theme::font::LABEL);
             let measured = |label: &str| ui.painter().layout_no_wrap(label.to_owned(), font.clone(), tokens.text_primary).size().x;
-            let action_width =
-                (measured(i18n::t("Open")) + 38.0).max(80.0) + if sample { (measured(i18n::t("Open sample")) + 14.0).max(95.0) + 24.0 } else { 16.0 };
+            let action_width = (measured(i18n::t("Open")) + 38.0).max(80.0) + (measured(i18n::t("Open sample")) + 14.0).max(95.0) + 24.0;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                destination_field(ui, tokens, path, id, label.id, width - action_width, hint);
+                dashboard_path_field(ui, tokens, path, id, label.id, width - action_width, hint);
                 draw_actions(ui, &mut open, &mut open_sample);
             });
         } else {
-            destination_field(ui, tokens, path, id, label.id, width, hint);
+            dashboard_path_field(ui, tokens, path, id, label.id, width, hint);
             ui.add_space(theme::spacing::XS);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
@@ -4814,9 +4830,13 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
                     ui.add_space(left_inset);
                 }
                 let _ = Icon::new(icons::spec(UiIcon::AppMark)).show(ui);
-                ui.separator();
-                ui.label(RichText::new(i18n::t("File")).strong().size(theme::font::TITLE).color(tokens.text_primary));
-                ui.add(egui::Label::new(RichText::new(&document.name).size(theme::font::LABEL).color(tokens.text_secondary)).truncate());
+                if dashboard_page(page) {
+                    ui.add(egui::Label::new(RichText::new(&document.name).size(theme::font::LABEL).color(tokens.text_primary)).truncate());
+                } else {
+                    ui.separator();
+                    ui.label(RichText::new(i18n::t("File")).strong().size(theme::font::TITLE).color(tokens.text_primary));
+                    ui.add(egui::Label::new(RichText::new(&document.name).size(theme::font::LABEL).color(tokens.text_secondary)).truncate());
+                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if right_inset > 0.0 {
                         ui.add_space(right_inset);
@@ -4961,15 +4981,21 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
 
     egui::CentralPanel::default().frame(egui::Frame::new().fill(tokens.frame)).show(ui, |ui| {
         egui::ScrollArea::vertical().id_salt(("pho-docs-backstage-scroll", &document.session_id)).auto_shrink([false, false]).show(ui, |ui| {
-        egui::Frame::new().inner_margin(egui::Margin::symmetric((theme::spacing::XL + theme::spacing::SM) as i8, 0)).show(ui, |ui| {
-        ui.add_space(theme::spacing::XL);
+        egui::Frame::new().inner_margin(egui::Margin::symmetric(dashboard_inset(ui, page, theme::spacing::XL + theme::spacing::SM), 0)).show(ui, |ui| {
+        dashboard_content_width(ui, page);
+        ui.add_space(dashboard_top_space(page));
         let heading = if page == BackstagePage::Home { i18n::t("New") } else { page.label() };
-        page_heading(ui, tokens, heading);
-        ui.add_space(theme::spacing::SM);
+        if dashboard_page(page) {
+            dashboard_heading(ui, tokens, heading);
+            ui.add_space(theme::spacing::XS);
+        } else {
+            page_heading(ui, tokens, heading);
+            ui.add_space(theme::spacing::SM);
+        }
         match page {
             BackstagePage::Home => {
                 render_local_template_cards(ui, tokens, &mut template_selected, &mut open_template);
-                ui.add_space(theme::spacing::MD);
+                ui.add_space(32.0);
                 render_backstage_chips(ui, tokens, &mut document.backstage_search, &mut document.backstage_favorites);
                 ui.add_space(theme::spacing::SM);
                 let paths = if document.backstage_favorites { &pinned_paths } else { &recent_paths };
@@ -10643,6 +10669,84 @@ fn page_card(ui: &mut Ui, tokens: theme::Tokens, add: impl FnOnce(&mut Ui)) {
                 });
         });
     });
+}
+
+/// The dashboard's real local Open field and buttons share the 32-point
+/// search role. Their layout is inferred because Word uses a native chooser.
+fn dashboard_path_field(ui: &mut Ui, tokens: theme::Tokens, value: &mut String, id: egui::Id, label_id: egui::Id, width: f32, hint: &str) {
+    let _ = ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = 32.0;
+        let visuals = ui.visuals_mut();
+        visuals.extreme_bg_color = tokens.raised;
+        visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, tokens.border);
+        visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(4);
+        visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, tokens.accent_border);
+        visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, tokens.focus_ring);
+        ui.add_sized(
+            [width, 32.0],
+            egui::TextEdit::singleline(value)
+                .align(egui::Align2::LEFT_CENTER)
+                .id(id)
+                .desired_width(width)
+                .margin(egui::Margin::symmetric(8, 4))
+                .hint_text(hint),
+        )
+        .labelled_by(label_id)
+    });
+}
+
+fn dashboard_action_button(ui: &mut Ui, tokens: theme::Tokens, label: &str, icon: Option<UiIcon>, minimum: f32) -> egui::Response {
+    let font = egui::FontId::proportional(theme::font::LABEL);
+    let text_width = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), tokens.text_primary).size().x;
+    let content_width = text_width + if icon.is_some() { 20.0 } else { 0.0 };
+    let (rect, r) = ui.allocate_exact_size(egui::vec2((content_width + 18.0).max(minimum), 32.0), egui::Sense::click());
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, r.enabled(), label));
+    let fill = if !r.enabled() {
+        tokens.frame
+    } else if r.is_pointer_button_down_on() {
+        tokens.pressed
+    } else if r.hovered() {
+        tokens.hover
+    } else {
+        tokens.raised
+    };
+    let edge = if r.has_focus() { tokens.focus_ring } else { tokens.border };
+    ui.painter().rect(rect.shrink(0.5), 4.0, fill, egui::Stroke::new(if r.has_focus() { 2.0 } else { 1.0 }, edge), egui::StrokeKind::Inside);
+    let ink = if r.enabled() { tokens.text_primary } else { tokens.text_secondary };
+    let mut x = rect.center().x - content_width / 2.0;
+    if let Some(icon) = icon {
+        let glyph = egui::Rect::from_center_size(egui::pos2(x + 8.0, rect.center().y), egui::Vec2::splat(16.0));
+        let env = pho_ui::runtime::env::Env::of(ui);
+        let spec = icons::spec(icon).color(pho_ui::style::StyleColor(ink));
+        pho_ui::primitives::paint_icon(&ui.painter_at(glyph), &env.tokens, env.direction, glyph, &spec);
+        x += 20.0;
+    }
+    ui.painter().text(egui::pos2(x, rect.center().y), egui::Align2::LEFT_CENTER, label, font, ink);
+    r
+}
+
+fn dashboard_page(page: BackstagePage) -> bool {
+    matches!(page, BackstagePage::Home | BackstagePage::Open | BackstagePage::Recent)
+}
+
+fn dashboard_inset(ui: &Ui, page: BackstagePage, fallback: f32) -> i8 {
+    if dashboard_page(page) { if ui.available_width() >= 950.0 { 48 } else { 16 } } else { fallback as i8 }
+}
+
+fn dashboard_content_width(ui: &mut Ui, page: BackstagePage) {
+    if dashboard_page(page) {
+        let width = ui.available_width().min(theme::size::DASHBOARD_CONTENT_MAX);
+        ui.set_min_width(width);
+        ui.set_max_width(width);
+    }
+}
+
+fn dashboard_top_space(page: BackstagePage) -> f32 {
+    if dashboard_page(page) { 40.0 } else { theme::spacing::XL }
+}
+
+fn dashboard_heading(ui: &mut Ui, tokens: theme::Tokens, text: &str) {
+    ui.label(RichText::new(text).strong().size(18.0).color(tokens.text_primary));
 }
 
 fn page_heading(ui: &mut Ui, tokens: theme::Tokens, text: &str) {
@@ -18153,6 +18257,176 @@ mod tests {
     }
 
     #[test]
+    fn dashboard_shared_home_open_recent_geometry_and_rail_roles() {
+        use egui::accesskit::Role;
+        let dir = TestDir::new("dashboard-consistency");
+        let config = dir.config();
+        let root = config.state_root.clone();
+        let source = dir.user_doc("Dashboard synthetic.odt", source_bytes());
+        state::save_recent(&root, std::slice::from_ref(&source)).unwrap_or_else(|e| panic!("{e}"));
+        let mut ws = Workspace::new(None, Some(config));
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let row_label = |path: &Path| recent_action_label("Open {name}", path);
+        for (lang, tm) in [("en", "white"), ("vi", "black"), ("en", "colorful")] {
+            assert!(i18n::set_language(lang));
+            let rootctx = dux1a_context();
+            theme::apply_preference(&rootctx, Some(tm), true);
+            let docctx = dux1a_context();
+            theme::apply_preference(&docctx, Some(tm), true);
+            let mut rtime = 0.;
+            let mut dtime = 0.;
+            for page in [BackstagePage::Home, BackstagePage::Open] {
+                ws.backstage_page = page;
+                let rtree = recent_root_tree(&rootctx, &mut ws, 1920., &mut rtime);
+                let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+                doc.open_backstage(page);
+                let dtree = dux1b_settled_tree(&docctx, doc, &menu, 1920., &mut dtime);
+                let rs = recent_actual_node(&rtree, i18n::t("Search for a file"), Role::TextInput, theme::size::START_NAV).1;
+                let ds = recent_actual_node(&dtree, i18n::t("Search for a file"), Role::TextInput, theme::size::BACKSTAGE_NAV).1;
+                assert!((ds.left() - rs.left() - 94.).abs() <= 2., "shared rail offset {rs:?}/{ds:?}");
+                assert!((rs.top() - ds.top()).abs() <= 2., "shared vertical rhythm {rs:?}/{ds:?}");
+                let (_, rr, _) = recent_actual_node(&rtree, &row_label(&source), Role::Button, theme::size::START_NAV);
+                let (_, dr, _) = recent_actual_node(&dtree, &row_label(&source), Role::Button, theme::size::BACKSTAGE_NAV);
+                assert!((rr.left() - 114.).abs() <= 2. && (dr.left() - 208.).abs() <= 2., "actual content inset {rr:?}/{dr:?}");
+                assert!((rr.width() - dr.width()).abs() <= 2. && (rr.top() - dr.top()).abs() <= 2.);
+                if page == BackstagePage::Open {
+                    let rp = recent_actual_path_field(&rtree);
+                    let dp = recent_actual_path_field(&dtree);
+                    assert!((rp.width() - dp.width()).abs() <= 2. && (rp.top() - dp.top()).abs() <= 2.);
+                    assert_eq!(rp.height(), 32.);
+                    assert_eq!(dp.height(), 32.);
+                    let root_button = recent_actual_node(&rtree, i18n::t("Open"), Role::Button, theme::size::START_NAV).1;
+                    let doc_button = recent_actual_node(&dtree, i18n::t("Open"), Role::Button, theme::size::BACKSTAGE_NAV).1;
+                    assert_eq!(root_button.height(), 32.);
+                    assert_eq!(doc_button.height(), 32.);
+                    assert!(!rp.intersects(root_button) && !dp.intersects(doc_button));
+                    assert!(!dtree.nodes.iter().any(|(_, n)| n.role() == Role::Button && n.label() == Some(i18n::t("Open sample"))));
+                }
+                for (tree, min_x) in [(&rtree, theme::size::START_NAV), (&dtree, theme::size::BACKSTAGE_NAV)] {
+                    let recent = recent_actual_node(tree, i18n::t("Recent"), Role::Button, min_x).1;
+                    assert_eq!(recent.height(), 32.);
+                    let (_, _, shared) = recent_actual_node(tree, i18n::t("Shared with Me"), Role::Button, min_x);
+                    assert!(shared.is_disabled(), "no invented cloud route");
+                }
+                // Start's real stacked rail retains enabled/disabled state,
+                // a full 56pt row and actual selected state; never an account.
+                for label in ["Home", "New", "Open", "Options", "Account"] {
+                    let (node, bounds) = rtree
+                        .nodes
+                        .iter()
+                        .find_map(|(_, n)| {
+                            let b = n.bounds()?;
+                            (n.role() == Role::Button
+                                && n.label() == Some(i18n::t(label))
+                                && b.x0 < theme::size::START_NAV as f64
+                                && b.x1 <= theme::size::START_NAV as f64)
+                                .then_some((n, b))
+                        })
+                        .unwrap_or_else(|| panic!("actual Start rail {label}"));
+                    assert!((bounds.y1 - bounds.y0 - 56.).abs() <= 1.);
+                    assert_eq!(node.is_disabled(), label == "Account");
+                    if i18n::t(label) == page.label() {
+                        assert_eq!(node.toggled(), Some(egui::accesskit::Toggled::True));
+                    }
+                }
+            }
+            let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+            doc.open_backstage(BackstagePage::Recent);
+            let tree = dux1b_settled_tree(&docctx, doc, &menu, 1920., &mut dtime);
+            let (_, rr, _) = recent_actual_node(&tree, &row_label(&source), Role::Button, theme::size::BACKSTAGE_NAV);
+            assert!((rr.left() - 208.).abs() <= 2.);
+            assert_eq!(recent_actual_node(&tree, i18n::t("Recent"), Role::Button, theme::size::BACKSTAGE_NAV).1.height(), 32.);
+            assert!(!doc.is_dirty());
+        }
+        assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+        assert!(i18n::set_language("en"));
+    }
+
+    #[test]
+    fn dashboard_start_rail_paints_complete_localized_captions_and_stable_actions() {
+        use egui::accesskit::{Action, Role};
+        let dir = TestDir::new("dashboard-rail-captions");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        for (lang, tm) in [("en", "white"), ("vi", "black")] {
+            assert!(i18n::set_language(lang));
+            for scale in [1., 1.25] {
+                ws.backstage_page = BackstagePage::Home;
+                let ctx = dux1a_context();
+                theme::apply_preference(&ctx, Some(tm), true);
+                ctx.set_pixels_per_point(scale);
+                let mut time = 0.;
+                let mut previous = None;
+                for width in [900., 1100., 1920., 640.] {
+                    let _ = recent_root_tree(&ctx, &mut ws, width, &mut time);
+                    let output = recent_root_frame(&ctx, &mut ws, width, &mut time, vec![]);
+                    let tree = output.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("actual rail tree"));
+                    let mut ids = Vec::new();
+                    for label in ["Home", "New", "Open", "Options", "Account"] {
+                        let localized = i18n::t(label);
+                        let (id, node, bounds) = tree
+                            .nodes
+                            .iter()
+                            .find_map(|(id, n)| {
+                                let b = n.bounds()?;
+                                (n.role() == Role::Button
+                                    && n.label() == Some(localized)
+                                    && b.x0 < theme::size::START_NAV as f64
+                                    && b.x1 <= theme::size::START_NAV as f64)
+                                    .then_some((
+                                        *id,
+                                        n,
+                                        egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)),
+                                    ))
+                            })
+                            .unwrap_or_else(|| panic!("actual Start rail {localized}"));
+                        ids.push(id);
+                        assert_eq!(node.is_disabled(), label == "Account");
+                        assert!((bounds.height() - 56.).abs() <= 1.);
+                        let (text, clip) = output
+                            .shapes
+                            .iter()
+                            .find_map(|shape| {
+                                if let egui::Shape::Text(t) = &shape.shape {
+                                    let drawn = t.galley.rect.translate(t.pos.to_vec2());
+                                    if t.galley.text() == localized && bounds.intersects(drawn) {
+                                        return Some((t, shape.clip_rect));
+                                    }
+                                }
+                                None
+                            })
+                            .unwrap_or_else(|| panic!("actual painted caption {localized}/{width}/{scale}"));
+                        let ink = text.galley.mesh_bounds.translate(text.pos.to_vec2());
+                        assert!(!text.galley.elided && text.galley.rows.len() <= 2, "truncated actual caption {localized}/{width}/{scale}");
+                        assert!(
+                            bounds.contains_rect(ink) && clip.expand(0.5).contains_rect(ink),
+                            "clipped actual caption {localized}/{width}/{scale}: {ink:?} {clip:?}"
+                        );
+                        assert!(ink.top() >= bounds.top() + 28., "caption overlaps glyph lane");
+                        if lang == "en" {
+                            assert_eq!(text.galley.rows.len(), 1);
+                        }
+                    }
+                    if let Some(old) = &previous {
+                        assert_eq!(old, &ids, "actual rail action IDs survive resize");
+                    }
+                    previous = Some(ids);
+                }
+                // The real existing Open action remains operable, not a
+                // decorative replacement or a newly exposed account route.
+                let ids = previous.unwrap_or_else(|| panic!("rail IDs"));
+                let _ = recent_root_frame(&ctx, &mut ws, 640., &mut time, vec![dux1a_at(ids[2], Action::Click)]);
+                assert_eq!(ws.backstage_page, BackstagePage::Open);
+                let _ = recent_root_tree(&ctx, &mut ws, 640., &mut time);
+                let _ = recent_root_frame(&ctx, &mut ws, 640., &mut time, vec![dux1a_at(ids[0], Action::Click)]);
+                assert_eq!(ws.backstage_page, BackstagePage::Home);
+                assert!(ws.windows.is_empty());
+            }
+        }
+        assert!(i18n::set_language("en"));
+    }
+
+    #[test]
     fn recent_actual_shared_geometry_and_stable_search() {
         let dir = TestDir::new("recent-geometry");
         let config = dir.config();
@@ -18176,17 +18450,21 @@ mod tests {
                     let mut prior = None;
                     for width in [1920., 1366., 1100., 900., 640.] {
                         let tree = recent_root_tree(&rootctx, &mut ws, width, &mut time);
-                        let sid = recent_geometry(&tree, &long, &short, width, 112., true);
+                        let sid = recent_geometry(&tree, &long, &short, width, theme::size::START_NAV, true);
                         if let Some(old) = prior {
                             assert_eq!(old, sid, "stable Start search through resize");
                         }
                         prior = Some(sid);
                     }
                     let tree = recent_root_tree(&rootctx, &mut ws, 640., &mut time);
-                    let bottom = recent_actual_node(&tree, &recent_action_label("Open {name}", &short), egui::accesskit::Role::Button, 112.).0;
+                    let bottom =
+                        recent_actual_node(&tree, &recent_action_label("Open {name}", &short), egui::accesskit::Role::Button, theme::size::START_NAV)
+                            .0;
                     let _ = recent_root_frame(&rootctx, &mut ws, 640., &mut time, vec![dux1a_at(bottom, egui::accesskit::Action::Focus)]);
                     let tree = recent_root_tree(&rootctx, &mut ws, 640., &mut time);
-                    let row = recent_actual_node(&tree, &recent_action_label("Open {name}", &short), egui::accesskit::Role::Button, 112.).1;
+                    let row =
+                        recent_actual_node(&tree, &recent_action_label("Open {name}", &short), egui::accesskit::Role::Button, theme::size::START_NAV)
+                            .1;
                     assert_eq!(tree.focus, bottom);
                     assert!(row.top() >= 40. && row.bottom() <= 480., "Start scrolls focused recent row {row:?}");
                     let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
@@ -18226,24 +18504,24 @@ mod tests {
         let ctx = dux1a_context();
         let mut time = 0.;
         let tree = recent_root_tree(&ctx, &mut ws, 640., &mut time);
-        let search = recent_actual_node(&tree, "Search for a file", egui::accesskit::Role::TextInput, 112.).1.center();
+        let search = recent_actual_node(&tree, "Search for a file", egui::accesskit::Role::TextInput, theme::size::START_NAV).1.center();
         let _ = recent_root_frame(&ctx, &mut ws, 640., &mut time, vec![egui::Event::PointerMoved(search), status_input_button(search, true)]);
         let _ = recent_root_frame(&ctx, &mut ws, 640., &mut time, vec![status_input_button(search, false)]);
         let _ = recent_root_frame(&ctx, &mut ws, 640., &mut time, vec![egui::Event::Text("quarterly".into())]);
         assert_eq!(ws.backstage_search, "quarterly");
         let tree = recent_root_tree(&ctx, &mut ws, 640., &mut time);
         assert!(!tree.nodes.iter().any(|(_, n)| n.label() == Some("Open Pinned.odt")));
-        let pin = recent_actual_node(&tree, "Pin Quarterly plan.odt", egui::accesskit::Role::Button, 112.).1.center();
+        let pin = recent_actual_node(&tree, "Pin Quarterly plan.odt", egui::accesskit::Role::Button, theme::size::START_NAV).1.center();
         let _ = recent_root_frame(&ctx, &mut ws, 640., &mut time, vec![egui::Event::PointerMoved(pin), status_input_button(pin, true)]);
         let _ = recent_root_frame(&ctx, &mut ws, 640., &mut time, vec![status_input_button(pin, false)]);
         assert!(ws.pinned.contains(&long) && state::load_pinned(&root).contains(&long) && ws.windows.is_empty());
         let tree = recent_root_tree(&ctx, &mut ws, 640., &mut time);
-        let fav = recent_actual_node(&tree, "Favorites", egui::accesskit::Role::Button, 112.).0;
+        let fav = recent_actual_node(&tree, "Favorites", egui::accesskit::Role::Button, theme::size::START_NAV).0;
         let _ = recent_root_frame(&ctx, &mut ws, 640., &mut time, vec![dux1a_at(fav, egui::accesskit::Action::Click)]);
         assert!(ws.backstage_favorites);
         let tree = recent_root_tree(&ctx, &mut ws, 640., &mut time);
-        let unpin = recent_actual_node(&tree, "Unpin Quarterly plan.odt", egui::accesskit::Role::Button, 112.).0;
-        let open = recent_actual_node(&tree, "Open Quarterly plan.odt", egui::accesskit::Role::Button, 112.).0;
+        let unpin = recent_actual_node(&tree, "Unpin Quarterly plan.odt", egui::accesskit::Role::Button, theme::size::START_NAV).0;
+        let open = recent_actual_node(&tree, "Open Quarterly plan.odt", egui::accesskit::Role::Button, theme::size::START_NAV).0;
         let _ = recent_root_frame(
             &ctx,
             &mut ws,
@@ -18253,11 +18531,11 @@ mod tests {
         );
         assert!(!ws.pinned.contains(&long) && !state::load_pinned(&root).contains(&long) && ws.windows.is_empty());
         let tree = recent_root_tree(&ctx, &mut ws, 640., &mut time);
-        let recent = recent_actual_node(&tree, "Recent", egui::accesskit::Role::Button, 112.).0;
+        let recent = recent_actual_node(&tree, "Recent", egui::accesskit::Role::Button, theme::size::START_NAV).0;
         let _ = recent_root_frame(&ctx, &mut ws, 640., &mut time, vec![dux1a_at(recent, egui::accesskit::Action::Click)]);
         assert!(!ws.backstage_favorites);
         let tree = recent_root_tree(&ctx, &mut ws, 640., &mut time);
-        let open = recent_actual_node(&tree, "Open Quarterly plan.odt", egui::accesskit::Role::Button, 112.).0;
+        let open = recent_actual_node(&tree, "Open Quarterly plan.odt", egui::accesskit::Role::Button, theme::size::START_NAV).0;
         let _ = recent_root_frame(&ctx, &mut ws, 640., &mut time, vec![dux1a_at(open, egui::accesskit::Action::Focus)]);
         let _ = recent_root_frame(&ctx, &mut ws, 640., &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
         let _ = recent_root_frame(&ctx, &mut ws, 640., &mut time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
@@ -19388,7 +19666,13 @@ mod tests {
                             let node = &tree.nodes.iter().find(|(n, _)| n == id).unwrap_or_else(|| panic!("node")).1;
                             assert!(!node.is_disabled() && node.supports_action(egui::accesskit::Action::Click));
                             assert_eq!(node.toggled() == Some(egui::accesskit::Toggled::True), index == 0);
-                            assert_eq!(rect.size(), egui::vec2(theme::size::TEMPLATE_CARD_WIDTH, theme::size::TEMPLATE_CARD_HEIGHT));
+                            assert_eq!(
+                                rect.size(),
+                                egui::vec2(
+                                    if width == 1920. { theme::size::TEMPLATE_CARD_WIDE } else { theme::size::TEMPLATE_CARD_WIDTH },
+                                    theme::size::TEMPLATE_CARD_HEIGHT
+                                )
+                            );
                             assert!(rect.left() >= theme::size::BACKSTAGE_NAV && rect.right() <= width, "{lang}/{page:?}/{width}: {rect:?}");
                             let first = cards[(index / columns) * columns].1;
                             assert!((rect.top() - first.top()).abs() < 1., "row pitch {index}");
@@ -19430,8 +19714,11 @@ mod tests {
                             }
                         }
                         if width == 1920. {
+                            // New retains its existing inset; Home uses the
+                            // measured common dashboard content column.
+                            let (first, last) = if page == BackstagePage::Home { (298., 1722.) } else { (282., 1710.) };
                             assert!(
-                                (cards[0].1.center().x - 294.).abs() <= 2. && (cards[7].1.center().x - 1722.).abs() <= 2.,
+                                (cards[0].1.center().x - first).abs() <= 2. && (cards[7].1.center().x - last).abs() <= 2.,
                                 "desktop centres: {:?}/{:?}",
                                 cards[0].1,
                                 cards[7].1

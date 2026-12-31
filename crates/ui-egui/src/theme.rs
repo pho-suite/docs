@@ -43,8 +43,10 @@ pub(crate) mod size {
     pub const BACKSTAGE_NAV: f32 = 160.0;
     pub const BACKSTAGE_ROW: f32 = 40.0;
     pub const BACKSTAGE_BACK: f32 = 48.0;
-    pub const START_NAV: f32 = 112.0;
+    pub const START_NAV: f32 = 66.0;
     pub const TEMPLATE_CARD_WIDTH: f32 = 126.0;
+    pub const TEMPLATE_CARD_WIDE: f32 = 180.0;
+    pub const DASHBOARD_CONTENT_MAX: f32 = 1604.0;
     pub const TEMPLATE_CARD_HEIGHT: f32 = 150.0;
     pub const TEMPLATE_SLOT_MAX: f32 = 204.0;
     pub const CONTROL: f32 = 28.0;
@@ -146,6 +148,9 @@ pub(crate) struct Tokens {
     pub hover: Color32,
     pub pressed: Color32,
     pub selected: Color32,
+    // Dashboard cards only: neutral selection independent of ribbon roles.
+    pub dashboard_selected: Color32,
+    pub dashboard_edge: Color32,
     pub accent_border: Color32,
     pub accent_text: Color32,
     pub on_accent: Color32,
@@ -189,6 +194,8 @@ const WHITE: Tokens = Tokens {
     hover: rgb(0xE8E8E8),
     pressed: rgb(0xDDDDDD),
     selected: rgb(0xD7E8F7),
+    dashboard_selected: rgb(0xEBEBEB),
+    dashboard_edge: rgb(0x616161),
     accent_border: rgb(0xB5D5F0),
     accent_text: rgb(0x185ABD),
     on_accent: rgb(0xFFFFFF),
@@ -225,6 +232,8 @@ const DARK_GRAY: Tokens = Tokens {
     hover: rgb(0x494949),
     pressed: rgb(0x555555),
     selected: rgb(0x264A66),
+    dashboard_selected: rgb(0x4A4A4A),
+    dashboard_edge: rgb(0xB0B0B0),
     accent_border: rgb(0x2B6A9E),
     accent_text: rgb(0x6CC4FF),
     on_accent: rgb(0xFFFFFF),
@@ -261,6 +270,8 @@ const BLACK: Tokens = Tokens {
     hover: rgb(0x333333),
     pressed: rgb(0x3F3F3F),
     selected: rgb(0x273B57),
+    dashboard_selected: rgb(0x383838),
+    dashboard_edge: rgb(0xADADAD),
     accent_border: rgb(0x2B5F8A),
     accent_text: rgb(0x8AB4F8),
     on_accent: rgb(0xFFFFFF),
@@ -621,13 +632,16 @@ mod tests {
                     ("primary/ribbon", t.text_primary, t.ribbon),
                     ("primary/workspace", t.text_primary, t.workspace),
                     ("primary/selected", t.text_primary, t.selected),
+                    ("primary/dashboard selected", t.text_primary, t.dashboard_selected),
                 ] {
                     let ratio = contrast(fg, bg);
                     assert!(ratio >= 7.0, "{choice:?} {name} AAA contrast {ratio:.2}");
                 }
-                for (name, fg, bg) in
-                    [("table grid cell/raised", t.table_grid_border, t.raised), ("table grid selected edge/fill", t.focus_ring, t.selected)]
-                {
+                for (name, fg, bg) in [
+                    ("table grid cell/raised", t.table_grid_border, t.raised),
+                    ("table grid selected edge/fill", t.focus_ring, t.selected),
+                    ("dashboard edge/selected", t.dashboard_edge, t.dashboard_selected),
+                ] {
                     let ratio = contrast(fg, bg);
                     assert!(ratio >= 3.0, "{choice:?} {name} graphical contrast {ratio:.2}");
                 }
