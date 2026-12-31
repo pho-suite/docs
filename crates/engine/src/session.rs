@@ -178,6 +178,11 @@ pub enum EngineError {
     InvalidReply(String),
     Recovery(RecoveryError),
     DestinationBaselineUnverified,
+    DestinationRecoveryExists,
+    RecoveryOwnershipUnverified,
+    RecoverySourceStale,
+    InvalidRecoveryPackage(&'static str),
+    RecoveryValidationLimit(&'static str),
 }
 
 impl std::fmt::Display for EngineError {
@@ -195,6 +200,13 @@ impl std::fmt::Display for EngineError {
             Self::SourceChanged => write!(f, "source file changed; overwrite refused"),
             Self::InvalidReply(message) => write!(f, "invalid bridge reply: {message}"),
             Self::Recovery(error) => write!(f, "recovery error: {error}"),
+            Self::DestinationRecoveryExists => write!(f, "save as destination has a recovery draft; choose another file"),
+            Self::RecoveryOwnershipUnverified => {
+                write!(f, "destination recovery ownership could not be verified; reopen and resolve the recovery draft")
+            }
+            Self::RecoverySourceStale => write!(f, "private source cache is stale; reopen the saved document"),
+            Self::InvalidRecoveryPackage(reason) => write!(f, "invalid recovery package: {reason}"),
+            Self::RecoveryValidationLimit(reason) => write!(f, "recovery validation limit: {reason}"),
             Self::DestinationBaselineUnverified => write!(f, "saved destination could not be verified; reopen before further saving or recovery"),
         }
     }
@@ -245,6 +257,8 @@ pub struct Session {
     source_name: String,
     baseline: Baseline,
     destination_baseline_verified: bool,
+    source_cache_current: bool,
+    recovery_ownership_verified: bool,
     dirty: bool,
     autosave_enabled: bool,
     supervisor: Supervisor,
@@ -332,6 +346,8 @@ impl Session {
             source_name,
             baseline,
             destination_baseline_verified: true,
+            source_cache_current: true,
+            recovery_ownership_verified: true,
             dirty: false,
             autosave_enabled: true,
             supervisor,
@@ -372,6 +388,23 @@ impl Session {
     }
     fn require_verified_destination(&self) -> Result<(), EngineError> {
         if self.destination_baseline_verified { Ok(()) } else { Err(EngineError::DestinationBaselineUnverified) }
+    }
+    pub fn source_cache_current(&self) -> bool {
+        self.source_cache_current
+    }
+    pub fn recovery_ownership_verified(&self) -> bool {
+        self.recovery_ownership_verified
+    }
+    fn require_owned_recovery(&self) -> Result<(), EngineError> {
+        if self.recovery_ownership_verified { Ok(()) } else { Err(EngineError::RecoveryOwnershipUnverified) }
+    }
+    fn require_write_authority(&self) -> Result<(), EngineError> {
+        self.require_verified_destination()?;
+        self.require_owned_recovery()
+    }
+    fn require_recovery_authority(&self) -> Result<(), EngineError> {
+        self.require_write_authority()?;
+        if self.source_cache_current { Ok(()) } else { Err(EngineError::RecoverySourceStale) }
     }
     pub fn is_dirty(&self) -> bool {
         self.dirty
@@ -656,7 +689,7 @@ impl Session {
     /// Restarts a stopped core; when dirty, restores the recovery draft first if one exists.
     /// Returns whether a draft was loaded.
     pub fn restart_core(&mut self) -> Result<bool, EngineError> {
-        self.require_verified_destination()?;
+        self.require_recovery_authority()?;
         let recovered = if self.dirty && self.recovery_draft_exists() { self.load_draft_source(self.config.max_document_bytes)? } else { false };
         self.restart_core_process()?;
         self.dirty = recovered;
@@ -666,7 +699,7 @@ impl Session {
     /// Explicitly loads the recovery draft as the session source and restarts the core.
     /// Returns false when no draft exists; the draft stays on disk until save/discard.
     pub fn restore_draft(&mut self) -> Result<bool, EngineError> {
-        self.require_verified_destination()?;
+        self.require_recovery_authority()?;
         if !self.load_draft_source(self.config.max_document_bytes)? {
             return Ok(false);
         }
@@ -706,7 +739,7 @@ impl Session {
     }
 
     pub fn save(&mut self) -> Result<PathBuf, EngineError> {
-        self.require_verified_destination()?;
+        self.require_write_authority()?;
         if is_protected_state_path(&self.destination, &self.config.state_root) {
             return Err(EngineError::UnsafePath("refusing to overwrite an engine state or new-document seed".into()));
         }
@@ -717,15 +750,19 @@ impl Session {
         if !verify_baseline(&destination, &self.baseline, self.config.max_document_bytes)? {
             return Err(EngineError::SourceChanged);
         }
-        let published = self.write_destination(&destination, &bytes, Some(&self.baseline))?;
+        let published = self.write_destination(&destination, &bytes, Some(&self.baseline), None)?;
         self.destination_baseline_verified = false;
-        if let Err(error) = self.store_session_source(format, &bytes) {
-            eprintln!("pho-docs: destination saved, session copy refresh failed: {error}");
+        self.source_cache_current = false;
+        match self.store_session_source(format, &bytes) {
+            Ok(()) => self.source_cache_current = true,
+            Err(error) => eprintln!("pho-docs: destination saved, session copy refresh failed: {error}"),
         }
         self.dirty = false;
         if let Ok(baseline) = verified_published_baseline(&destination, &published, &bytes, self.config.max_document_bytes) {
             self.baseline = baseline;
             self.destination_baseline_verified = true;
+        }
+        if self.destination_baseline_verified && self.source_cache_current && self.recovery_ownership_verified {
             self.recovery.clear_draft(&self.recovery_key)?;
         }
         self.crash_breaker.reset();
@@ -751,8 +788,18 @@ impl Session {
         }
     }
 
+    /// Only an absent target recovery entry is clear; uncertain metadata fails closed.
+    fn check_destination_recovery(&self, key: &str) -> Result<(), EngineError> {
+        let path = self.recovery.draft_path(key).ok_or(RecoveryError::InvalidKey)?;
+        match fs::symlink_metadata(path) {
+            Ok(_) => Err(EngineError::DestinationRecoveryExists),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(EngineError::Io(error)),
+        }
+    }
+
     pub fn save_as_checked(&mut self, path: &Path, confirmed: Option<&Overwrite>) -> Result<PathBuf, EngineError> {
-        self.require_verified_destination()?;
+        self.require_write_authority()?;
         let destination = validate_user_path(path, &self.config.state_root)?;
         if destination == self.destination {
             if confirmed.is_some() {
@@ -762,22 +809,30 @@ impl Session {
         }
         let ext = allowed_open_extension(&destination)?;
         let format = ext.as_str();
+        let destination_key = RecoveryStore::key_for_path(&destination);
+        self.check_destination_recovery(&destination_key)?;
         self.check_overwrite(&destination, confirmed)?;
         let bytes = self.bridge_export(format)?;
         Self::validate_export_bytes(format, &bytes)?;
-        let published = self.write_destination(&destination, &bytes, confirmed.map(|c| &c.baseline))?;
+        let published = self.write_destination(&destination, &bytes, confirmed.map(|c| &c.baseline), Some(&destination_key))?;
         self.destination_baseline_verified = false;
-        if let Err(error) = self.store_session_source(format, &bytes) {
-            eprintln!("pho-docs: destination saved, session copy refresh failed: {error}");
+        self.source_cache_current = false;
+        match self.store_session_source(format, &bytes) {
+            Ok(()) => self.source_cache_current = true,
+            Err(error) => eprintln!("pho-docs: destination saved, session copy refresh failed: {error}"),
         }
         let old_key = self.recovery_key.clone();
         self.destination = destination.clone();
-        self.recovery_key = RecoveryStore::key_for_path(&destination);
+        self.recovery_key = destination_key;
         if let Ok(baseline) = verified_published_baseline(&destination, &published, &bytes, self.config.max_document_bytes) {
             self.baseline = baseline;
             self.destination_baseline_verified = true;
+        }
+        // A distinct destination's draft belongs to a separate recovery history.
+        // A late entry or metadata uncertainty requires explicit reopen/resolve.
+        self.recovery_ownership_verified = self.check_destination_recovery(&self.recovery_key).is_ok();
+        if self.destination_baseline_verified && self.source_cache_current && self.recovery_ownership_verified {
             let _ = self.recovery.clear_draft(&old_key);
-            self.recovery.clear_draft(&self.recovery_key)?;
         }
         self.dirty = false;
         self.crash_breaker.reset();
@@ -795,11 +850,17 @@ impl Session {
         }
         self.check_overwrite(&destination, confirmed)?;
         let bytes = self.bridge_export("pdf")?;
-        self.write_destination(&destination, &bytes, confirmed.map(|c| &c.baseline))?;
+        self.write_destination(&destination, &bytes, confirmed.map(|c| &c.baseline), None)?;
         Ok(destination)
     }
 
-    fn write_destination(&self, destination: &Path, bytes: &[u8], baseline: Option<&Baseline>) -> Result<fs::File, EngineError> {
+    fn write_destination(
+        &self,
+        destination: &Path,
+        bytes: &[u8],
+        baseline: Option<&Baseline>,
+        destination_recovery_key: Option<&str>,
+    ) -> Result<fs::File, EngineError> {
         let parent = destination.parent().ok_or_else(|| EngineError::UnsafePath("destination has no parent".into()))?;
         if !fs::symlink_metadata(parent).is_ok_and(|metadata| metadata.is_dir() && !metadata.file_type().is_symlink()) {
             return Err(EngineError::UnsafePath("destination parent is not a regular directory".into()));
@@ -835,6 +896,12 @@ impl Session {
             let _ = fs::remove_file(&temp_path);
             return Err(EngineError::SourceChanged);
         }
+        if let Some(key) = destination_recovery_key
+            && let Err(error) = self.check_destination_recovery(key)
+        {
+            let _ = fs::remove_file(&temp_path);
+            return Err(error);
+        }
         let publish_result = publish_file(&temp_path, destination, baseline.is_some(), None);
         if let Err(error) = publish_result {
             let _ = fs::remove_file(&temp_path);
@@ -854,11 +921,12 @@ impl Session {
         if !self.dirty {
             return Ok(false);
         }
-        self.require_verified_destination()?;
+        self.require_recovery_authority()?;
         let bytes = self.bridge_export("odt").map_err(|error| match error {
             EngineError::Bridge { code, message } if code == "bad_save_request" => EngineError::InvalidDocument(message),
             other => other,
         })?;
+        crate::odt_validation::validate(&bytes, self.config.recovery_limits.per_draft, self.config.max_document_bytes)?;
         let key = self.recovery_key.clone();
         match self.recovery.write_draft(&key, &bytes, self.autosave_enabled) {
             Ok(_) => Ok(true),
@@ -868,6 +936,7 @@ impl Session {
     }
 
     pub fn discard_draft(&self) -> Result<(), EngineError> {
+        self.require_owned_recovery()?;
         self.recovery.clear_draft(&self.recovery_key)?;
         Ok(())
     }

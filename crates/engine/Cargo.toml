@@ -10,6 +10,8 @@ publish = false
 [dependencies]
 pho-docs-protocol.workspace = true
 pho-docs-core.workspace = true
+zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+roxmltree = { version = "=0.21.3", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true

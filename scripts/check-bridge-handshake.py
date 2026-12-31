@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Smoke/integration tests for the C++ LOK bridge against the pinned cache."""
+import hashlib
 import json
 import os
 import re
@@ -12,6 +13,7 @@ import tempfile
 import threading
 import time
 import zipfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 DEADLINE_SECONDS = 25.0
@@ -21,6 +23,105 @@ SAMPLE_FILES = {
     "source.rtf": "hello.rtf",
     "source.txt": "hello.txt",
 }
+
+
+ROUNDTRIP_MARKER = "PHO-SMOKE-EDIT xin chào"
+ROUNDTRIP_SOURCE_PARAGRAPHS = {
+    "odt": ["PHO Docs P0 sample", "Hello LibreOfficeKit — tiếng Việt: Xin chào!", "Second paragraph with numbers 12345 and punctuation."],
+    "docx": ["PHO Docs P0 sample", "Hello LibreOfficeKit - tiếng Việt: Xin chào!", "Second paragraph with numbers 12345 and punctuation."],
+    "rtf": ["PHO Docs P0 sample", "Hello LibreOfficeKit - tieng Viet: Xin chao!", "Second paragraph with numbers 12345 and punctuation."],
+    "txt": ["PHO Docs P0 sample", "", "Hello LibreOfficeKit — tiếng Việt: Xin chào!", "Second paragraph with numbers 12345 and punctuation."],
+}
+CARET_CALLBACKS = {
+    "LOK_CALLBACK_INVALIDATE_VISIBLE_CURSOR",
+    "LOK_CALLBACK_TEXT_SELECTION",
+    "LOK_CALLBACK_TEXT_SELECTION_START",
+    "LOK_CALLBACK_TEXT_SELECTION_END",
+}
+
+
+def callback_kinds_by_request(observations):
+    return {label: [event.get("kind") for event in events if event.get("type") == "callback"] for label, events in observations}
+
+
+def saw_caret_callback(observations):
+    return any(kind in CARET_CALLBACKS for kinds in callback_kinds_by_request(observations).values() for kind in kinds)
+
+
+def roundtrip_expected(ext):
+    paragraphs = ROUNDTRIP_SOURCE_PARAGRAPHS[ext]
+    if ROUNDTRIP_MARKER in "\n".join(paragraphs):
+        raise RuntimeError(f"roundtrip marker is already present in {ext} source expectation")
+    return [ROUNDTRIP_MARKER + paragraphs[0], *paragraphs[1:]]
+
+
+def decoded_package_paragraphs(path, ext):
+    # These are the deliberately simple, known synthetic fixtures, not a general
+    # document parser. Preserve paragraph boundaries and ODT heading structure.
+    with zipfile.ZipFile(path) as archive:
+        if ext == "docx":
+            ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+            body = ET.fromstring(archive.read("word/document.xml")).find(ns + "body")
+            paragraphs = [p for p in body if p.tag == ns + "p"]
+            texts = ["".join(t.text or "" for t in p.iter(ns + "t")) for p in paragraphs]
+            return texts, ["p"] * len(paragraphs), sum(1 for _ in body.iter(ns + "tbl"))
+        office = "{urn:oasis:names:tc:opendocument:xmlns:office:1.0}"
+        text = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
+        table = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}"
+        body = ET.fromstring(archive.read("content.xml")).find(office + "body/" + office + "text")
+        paragraphs = [p for p in body if p.tag in (text + "h", text + "p")]
+        return ["".join(p.itertext()) for p in paragraphs], [(p.tag, p.get(text + "outline-level")) for p in paragraphs], sum(1 for _ in body.iter(table + "table"))
+
+
+def verify_roundtrip_artifact(source, output, ext, source_bytes):
+    if ROUNDTRIP_MARKER.encode("utf-8") in source_bytes:
+        raise RuntimeError(f"roundtrip marker is already present in {ext} source bytes")
+    expected = roundtrip_expected(ext)
+    if ext in ("docx", "odt"):
+        original, original_structure, original_tables = decoded_package_paragraphs(source, ext)
+        if original != ROUNDTRIP_SOURCE_PARAGRAPHS[ext]:
+            raise RuntimeError(f"roundtrip {ext} source paragraphs changed: {original!r}")
+        actual, actual_structure, actual_tables = decoded_package_paragraphs(output, ext)
+        if actual != expected or actual_structure != original_structure or actual_tables != original_tables:
+            raise RuntimeError(f"roundtrip {ext} persisted content/structure mismatch: paragraphs={actual!r}, structure={actual_structure!r}, tables={actual_tables}")
+    elif ext == "txt":
+        if source_bytes.decode("utf-8").splitlines() != ROUNDTRIP_SOURCE_PARAGRAPHS[ext]:
+            raise RuntimeError("roundtrip txt source paragraphs changed")
+        # The pinned TXT exporter emits one UTF-8 BOM; preserve every other byte,
+        # including blank paragraphs and the final newline of this fixture.
+        expected_bytes = b"\xef\xbb\xbf" + ROUNDTRIP_MARKER.encode("utf-8") + source_bytes
+        if output.read_bytes() != expected_bytes:
+            raise RuntimeError("roundtrip txt persisted bytes mismatch")
+    else:
+        # RTF has no independent parser here; strict fresh native selection below
+        # verifies all paragraphs, not a substring of the encoded RTF runs.
+        if not output.read_bytes().startswith(b"{\\rtf1"):
+            raise RuntimeError("roundtrip RTF header missing")
+
+
+def verify_roundtrip_selection(reply, ext):
+    expected = "\n".join(roundtrip_expected(ext))
+    if reply.get("type") != "state" or reply.get("truncated") is not False or reply.get("selection") != expected:
+        raise RuntimeError(f"roundtrip {ext} native selection mismatch (persisted artifact checked separately): {reply}")
+
+
+def observation_self_test():
+    # Earlier input replies must not be lost just because a later mouse reply is empty.
+    earlier = [{"type": "callback", "kind": "LOK_CALLBACK_TEXT_SELECTION_END"}]
+    if not saw_caret_callback([("key", earlier), ("end", []), ("mouse", [])]):
+        raise RuntimeError("observer lost an earlier genuine callback")
+    if saw_caret_callback([("input", [{"type": "not_callback", "kind": "LOK_CALLBACK_TEXT_SELECTION_END"}]), ("mouse", [])]):
+        raise RuntimeError("observer accepted a non-callback event")
+    for ext, paragraphs in ROUNDTRIP_SOURCE_PARAGRAPHS.items():
+        expected = "\n".join(roundtrip_expected(ext))
+        verify_roundtrip_selection({"type": "state", "selection": expected, "truncated": False}, ext)
+        for invalid in ("\n".join(paragraphs), ROUNDTRIP_MARKER, expected + ROUNDTRIP_MARKER):
+            try:
+                verify_roundtrip_selection({"type": "state", "selection": invalid, "truncated": False}, ext)
+            except RuntimeError:
+                pass
+            else:
+                raise RuntimeError(f"observer accepted missing, lost, or duplicate {ext} marker/content")
 
 
 def read_exact(fd, count, deadline):
@@ -162,8 +263,12 @@ def run_handshake_and_open(bridge_bin, lo_program, session, tmp):
             if tile.get("type") != "tile" or len(pixels or b"") != tile.get("byte_len", -1) or not any(pixels or b""):
                 raise RuntimeError(f"tile failed for {session_name}: {tile}")
             ext = session_name.rsplit(".", 1)[1]
-            source_bytes = (session / session_name).read_bytes()
-            reply, _, _ = bridge.request({"type": "ext_text_input", "event": "input", "text": "xin chào"})
+            source = session / session_name
+            source_bytes = source.read_bytes()
+            if ROUNDTRIP_MARKER.encode("utf-8") in source_bytes:
+                raise RuntimeError(f"roundtrip marker is already present in {ext} source bytes")
+            roundtrip_expected(ext)
+            reply, _, _ = bridge.request({"type": "ext_text_input", "event": "input", "text": ROUNDTRIP_MARKER})
             if reply.get("type") != "accepted":
                 raise RuntimeError(f"edit failed for {session_name}: {reply}")
             reply, _, _ = bridge.request({"type": "ext_text_input", "event": "end", "text": ""})
@@ -173,9 +278,12 @@ def run_handshake_and_open(bridge_bin, lo_program, session, tmp):
             reply, _, _ = bridge.request({"type": "save", "name": out_name, "format": ext})
             if reply.get("type") != "saved" or reply.get("bytes", 0) <= 0:
                 raise RuntimeError(f"save {ext} failed: {reply}")
-            if (session / session_name).read_bytes() != source_bytes:
+            if source.read_bytes() != source_bytes:
                 raise RuntimeError(f"source {session_name} was modified by bridge edit/save")
             bridge.shutdown()
+            output = session / out_name
+            verify_roundtrip_artifact(source, output, ext, source_bytes)
+            output_digest = hashlib.sha256(output.read_bytes()).digest()
         finally:
             bridge.close()
 
@@ -191,9 +299,10 @@ def run_handshake_and_open(bridge_bin, lo_program, session, tmp):
             if reply.get("type") != "accepted":
                 raise RuntimeError(f"verify select-all {ext} failed: {reply}")
             reply, _, _ = verify.request({"type": "state"})
-            if reply.get("type") != "state" or "in chào" not in reply.get("selection", "").lower():
-                raise RuntimeError(f"roundtrip {ext} lost edited text: {reply}")
+            verify_roundtrip_selection(reply, ext)
             verify.shutdown()
+            if source.read_bytes() != source_bytes or hashlib.sha256(output.read_bytes()).digest() != output_digest:
+                raise RuntimeError(f"roundtrip {ext} source/output modified during reopen")
         finally:
             verify.close()
         opened += 1
@@ -439,28 +548,31 @@ def run_document_and_negative_tests(bridge, session):
     if "LOK_CALLBACK_STATE_CHANGED" not in callback_kinds:
         raise RuntimeError(f"expected state callback, got {callback_kinds}")
 
+    input_observations = []
     reply, events, _ = bridge.request({"type": "key", "event": "key_input", "char_code": 88, "key_code": 0})
     if reply.get("type") != "accepted":
         raise RuntimeError(f"key failed: {reply}")
+    input_observations.append(("key", events))
     reply, events, _ = bridge.request({"type": "ext_text_input", "event": "input", "text": "xin chào"})
     if reply.get("type") != "accepted":
         raise RuntimeError(f"ext text input failed: {reply}")
+    input_observations.append(("input", events))
     reply, events, _ = bridge.request({"type": "ext_text_input", "event": "end", "text": ""})
     if reply.get("type") != "accepted":
         raise RuntimeError(f"ext text input end failed: {reply}")
+    input_observations.append(("end", events))
     reply, events, _ = bridge.request({"type": "mouse", "event": "move", "x": 10, "y": 10, "count": 1, "button": 0, "modifiers": 0})
     if reply.get("type") != "accepted":
         raise RuntimeError(f"mouse failed: {reply}")
-    seen = {event.get("kind") for event in events if event.get("type") == "callback"}
-    if not any(kind in seen for kind in ("LOK_CALLBACK_INVALIDATE_VISIBLE_CURSOR", "LOK_CALLBACK_TEXT_SELECTION", "LOK_CALLBACK_TEXT_SELECTION_START", "LOK_CALLBACK_TEXT_SELECTION_END")):
+    input_observations.append(("mouse", events))
+    if not saw_caret_callback(input_observations):
         _, pump_events, _ = bridge.request({"type": "paint_tile", "width": 64, "height": 64, "x_twips": 0, "y_twips": 0})
-        events.extend(pump_events)
-        seen |= {event.get("kind") for event in pump_events if event.get("type") == "callback"}
-    if not any(kind in seen for kind in ("LOK_CALLBACK_INVALIDATE_VISIBLE_CURSOR", "LOK_CALLBACK_TEXT_SELECTION", "LOK_CALLBACK_TEXT_SELECTION_START", "LOK_CALLBACK_TEXT_SELECTION_END")):
-        raise RuntimeError(f"expected caret/selection callback, got {seen}")
+        input_observations.append(("paint", pump_events))
+    if not saw_caret_callback(input_observations):
+        raise RuntimeError(f"expected caret/selection callback, got {callback_kinds_by_request(input_observations)}")
     reply, _, _ = bridge.request({"type": "state"})
-    if reply.get("type") != "state" or "truncated" not in reply:
-        raise RuntimeError(f"state failed: {reply}")
+    if reply.get("type") != "state" or reply.get("truncated") is not False or reply.get("selection") != "":
+        raise RuntimeError(f"expected collapsed caret state after input: {reply}; callbacks={callback_kinds_by_request(input_observations)}")
 
     reply, _, _ = bridge.request({"type": "save", "name": "edited.odt", "format": "odt"})
     if reply.get("type") != "saved" or reply.get("bytes", 0) <= 0:
@@ -800,6 +912,7 @@ def main():
     if len(sys.argv) != 3:
         sys.stderr.write("usage: check-bridge-handshake.py <bridge> <lo_program_dir>\n")
         return 2
+    observation_self_test()
     bridge_bin, lo_program = Path(sys.argv[1]), Path(sys.argv[2])
     samples = Path(__file__).resolve().parent.parent / "sample" / "p0"
     with tempfile.TemporaryDirectory(prefix="pho-docs-bridge-smoke-") as tmp:
