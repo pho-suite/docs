@@ -124,6 +124,9 @@
 	Replace with	Thay bằng
 	Replace All	Thay thế tất cả
 	Close	Đóng
+	Close Find pane	Đóng ngăn tìm kiếm
+	Close Navigation pane	Đóng ngăn điều hướng
+	Close Styles pane	Đóng ngăn kiểu
 	Match found	Đã tìm thấy
 	No matches	Không có kết quả
 	Replaced 1 match	Đã thay thế 1 kết quả
@@ -169,6 +172,7 @@
 	Margins	Lề
 	Orientation	Hướng giấy
 	Size	Cỡ
+	Breaks	Ngắt trang
 	Table of Contents	Mục lục
 	Footnote	Chú thích chân trang
 	Comments	Nhận xét
@@ -186,6 +190,10 @@
 	Hyperlink insertion is disabled: pinned LibreOfficeKit exposes only an interactive dialog, with no non-interactive insert schema.	Chèn siêu liên kết bị tắt: LibreOfficeKit ghim chỉ có hộp thoại tương tác, không có schema chèn phi tương tác.
 	Insert Picture	Chèn ảnh
 	Insert Table	Chèn bảng
+	Insert Table…	Chèn bảng…
+	{columns} × {rows} Table	Bảng {columns} × {rows}
+	Insert table: {columns} columns, {rows} rows	Chèn bảng: {columns} cột, {rows} hàng
+	Pictures	Ảnh
 	Landscape orientation applied	Đã áp dụng hướng ngang
 	Local image path (PNG/JPEG/GIF/BMP, absolute, <=10 MiB)	Đường dẫn ảnh local (PNG/JPEG/GIF/BMP, tuyệt đối, <=10 MiB)
 	Page margins are disabled: pinned LibreOfficeKit exposes margin controls only through an interactive dialog.	Lề trang bị tắt: LibreOfficeKit ghim chỉ có điều khiển lề qua hộp thoại tương tác.
@@ -231,7 +239,6 @@
 	Command Search	Tìm lệnh
 	Customize Ribbon	Tùy chỉnh dải lệnh
 	Display	Hiển thị
-	Document core: {value}	Lõi tài liệu: {value}
 	Document properties are unavailable: pinned LibreOfficeKit exposes no ODT metadata read/write API.	Thuộc tính tài liệu không khả dụng: LibreOfficeKit được ghim không cung cấp API đọc/ghi siêu dữ liệu ODT.
 	Fit Page	Vừa trang
 	General	Chung
@@ -241,15 +248,14 @@
 	Local sample gallery (bundled sample/p0 files only)	Thư viện mẫu cục bộ (chỉ tệp sample/p0 đi kèm)
 	Local state directory: {path}	Thư mục trạng thái cục bộ: {path}
 	Local-first prototype: document processing runs through the bundled LibreOfficeKit core; no network access, accounts or automatic macros.	Bản thử nghiệm ưu tiên cục bộ: xử lý tài liệu chạy qua lõi LibreOfficeKit đi kèm; không truy cập mạng, tài khoản hay macro tự động.
-	Location: {value}	Vị trí: {value}
-	Name: {value}	Tên: {value}
 	No local sample documents are available.	Không có tài liệu mẫu cục bộ nào.
 	No matching commands.	Không có lệnh phù hợp.
 	Open a document to see local Inspect Document information.	Mở một tài liệu để xem thông tin Kiểm tra tài liệu cục bộ.
 	PHO Docs prototype: clean-room Office-style shell over LibreOfficeKit, local-first with no network access.	Bản thử nghiệm PHO Docs: giao diện kiểu Office thiết kế sạch trên LibreOfficeKit, ưu tiên cục bộ và không truy cập mạng.
 	Page Width	Rộng trang
-	Page size: {width} × {height} px	Kích thước trang: {width} × {height} px
-	Pages: {value}	Số trang: {value}
+	Manage Document	Quản lý tài liệu
+	Canvas size	Cỡ vùng vẽ
+	Document core	Lõi tài liệu
 	Pin	Ghim
 	Pinned	Đã ghim
 	On Unix, preferences and lists are stored only under the per-user state directory with private permissions (0700 directory, 0600 files, bounded size); other platforms use the per-user state directory ACLs until platform hardening.	Trên Unix, tùy chọn và danh sách chỉ được lưu trong thư mục trạng thái của người dùng với quyền riêng (thư mục 0700, tệp 0600, dung lượng có giới hạn); nền tảng khác dùng ACL thư mục trạng thái của người dùng cho tới khi cứng hoá theo nền tảng.
@@ -272,8 +278,7 @@
 	Unavailable	Không khả dụng
 	Unpin	Bỏ ghim
 	Version History	Lịch sử phiên bản
-	Words: {value}	Từ: {value}
-	Zoom presets (Page Width, Fit Page, 100%) are on the status bar.	Các mức thu phóng đặt sẵn (Rộng trang, Vừa trang, 100%) nằm trên thanh trạng thái.
+	Zoom presets (Page Width, Fit Page, 100%) are in the status menu and View tab.	Các mức thu phóng đặt sẵn (Rộng trang, Vừa trang, 100%) nằm trong menu trạng thái và thẻ Xem.
 	not reported	chưa báo cáo
 	running	đang chạy
 	stopped	đã dừng
@@ -288,7 +293,6 @@
 	Enable local recovery autosave	Bật tự lưu khôi phục cục bộ
 	Exit Focus	Thoát Tiêu điểm
 	Exit Read Mode	Thoát chế độ Đọc
-	Export format: PDF (implemented). Other export formats and options are planned for P4c3.	Định dạng xuất: PDF (đã hỗ trợ). Các định dạng và tùy chọn xuất khác dự kiến ở P4c3.
 	Focus mode	Chế độ Tiêu điểm
 	Footnote and endnote insertion is disabled: pinned LibreOfficeKit exposes interactive-dialog-only commands with no non-interactive schema (P4c1 probe).	Chèn chú thích cuối trang/cuối tài liệu bị tắt: LibreOfficeKit được ghim chỉ có lệnh dialog tương tác, không có schema phi tương tác (thăm dò P4c1).
 	Home stays visible; tab changes apply to open document windows and are saved locally.	Tab Home luôn hiện; thay đổi tab áp dụng cho các cửa sổ tài liệu đang mở và được lưu cục bộ.
@@ -317,6 +321,7 @@
 	Visible ribbon tabs	Tab dải lệnh hiển thị
 	{size} bytes	{size} byte
 	Views	Dạng xem
+	Immersive	Tập trung
 	Read Mode	Chế độ Đọc
 	Focus	Tiêu điểm
 	Outline View	Dạng xem Dàn ý
@@ -327,7 +332,15 @@
 	Version snapshot created, but cleanup failed: {detail}	Đã tạo ảnh chụp phiên bản nhưng dọn dẹp thất bại: {detail}
 	The file on disk changed after it was opened, or the destination changed before writing. Overwriting is blocked to protect external changes. Use Save As to keep your work in a new file; local AutoSave is off, so no recovery draft was written.	Tệp trên đĩa đã đổi sau khi mở, hoặc đích đã đổi trước khi ghi. Ghi đè bị chặn để bảo vệ thay đổi bên ngoài. Dùng Lưu thành để giữ công việc trong tệp mới; Tự lưu cục bộ đang tắt nên không có bản nháp khôi phục nào được ghi.
 	Saved; version snapshot skipped: file is larger than the 64 MiB snapshot cap.	Đã lưu; bỏ qua ảnh chụp phiên bản: tệp lớn hơn giới hạn ảnh chụp 64 MiB.
-	Current page: {value}	Trang hiện tại: {value}
+	Statistics:	Thống kê:
+	Total pages	Tổng số trang
+	Current page	Trang hiện tại
+	Words	Từ
+	Characters	Ký tự
+	Paragraphs	Đoạn văn
+	Lines	Dòng
+	Character breakdown and inclusion options are not reported.	Lõi tài liệu không báo số ký tự chi tiết hoặc tùy chọn tính thêm.
+	Tracking	Theo dõi
 	Font and Paragraph	Phông chữ và Đoạn
 	Keep Source Formatting	Giữ định dạng nguồn
 	Keep Text Only	Chỉ giữ văn bản
@@ -431,7 +444,6 @@
 	Line and Page Breaks	Ngắt dòng và Ngắt trang
 	Line and page break flags are not exposed by pinned LibreOfficeKit.	Cờ ngắt dòng/ngắt trang không được LibreOfficeKit ghim cung cấp.
 	Line spacing:	Giãn dòng:
-	Location	Vị trí
 	More >>	Thêm >>
 	More styles	Thêm kiểu
 	More styles (opens the Styles pane)	Thêm kiểu (mở pane Kiểu)
@@ -511,6 +523,8 @@
 	Date modified	Ngày sửa đổi
 	Local proofing languages require an offline dictionary backend; no network proofing is used.	Ngôn ngữ soát lỗi cục bộ cần backend từ điển ngoại tuyến; không dùng soát lỗi qua mạng.
 	Local status and controls	Trạng thái và điều khiển cục bộ
+	Zoom presets	Mức thu phóng đặt sẵn
+	Zoom presets and local status controls	Mức thu phóng đặt sẵn và điều khiển trạng thái cục bộ
 	Multiple-display optimization is not configurable in this local prototype; windows use the system scale.	Tối ưu nhiều màn hình không cấu hình được trong nguyên mẫu cục bộ này; cửa sổ dùng tỷ lệ hệ thống.
 	New document: {name}	Tài liệu mới: {name}
 	Office authoring languages and proofing	Ngôn ngữ soạn thảo Office và soát lỗi
@@ -568,3 +582,38 @@
 	Further saving and automatic recovery are paused because the last published destination could not be verified. Close and reopen the saved document. Any previous recovery drafts were kept.	Việc lưu tiếp và tự động khôi phục đang tạm dừng vì không thể xác minh tệp đích đã ghi gần nhất. Hãy đóng rồi mở lại tài liệu đã lưu. Các bản nháp khôi phục trước đó được giữ nguyên.
 	Save publication uncertain	Chưa xác nhận được việc lưu xuống đĩa
 	The destination link or rename completed, but directory durability could not be confirmed. The file may be visible now, but is not confirmed saved. Further saving and automatic recovery are paused. Close and reopen the destination after checking it and any previous recovery drafts; those drafts were kept.	Thao tác liên kết hoặc đổi tên tệp đích đã hoàn tất, nhưng chưa xác nhận được độ bền dữ liệu thư mục. Tệp có thể đang hiển thị nhưng chưa được xác nhận đã lưu. Lưu tiếp và khôi phục tự động đang tạm dừng. Hãy kiểm tra tệp đích và các bản nháp khôi phục (nếu có), sau đó đóng và mở lại tệp đích. Các bản nháp trước đó được giữ nguyên.
+	More tabs	Tab khác
+	Horizontal document scroll	Cuộn tài liệu ngang
+	Vertical document scroll	Cuộn tài liệu dọc
+	Table size	Kích thước bảng
+	AutoFit behavior	Chế độ tự điều chỉnh
+	AutoFit options are unavailable; the core uses its default table layout.	Không có tùy chọn tự điều chỉnh; lõi dùng bố cục bảng mặc định.
+	Increase columns	Tăng số cột
+	Decrease columns	Giảm số cột
+	Increase rows	Tăng số hàng
+	Decrease rows	Giảm số hàng
+	Save your changes to this file?	Lưu các thay đổi vào tệp này?
+	Choose a destination when saving.	Chọn vị trí đích khi lưu.
+	File name	Tên tệp
+	Save location	Vị trí lưu
+	Don't Save	Không lưu
+	Restore your recovery draft?	Khôi phục bản nháp của bạn?
+	Replacement is blocked if another application changes the destination before writing.	Không thể ghi đè nếu ứng dụng khác thay đổi tệp đích trước khi ghi.
+	Choose another path	Chọn đường dẫn khác
+	Save this document to a local destination. The new file becomes its save location.	Lưu tài liệu này vào một vị trí cục bộ. Tệp mới sẽ trở thành vị trí lưu của tài liệu.
+	Export a PDF copy. The original document does not change.	Xuất một bản PDF. Tài liệu gốc không thay đổi.
+	Supported file extensions: .odt, .docx, .rtf, .txt	Phần mở rộng tệp được hỗ trợ: .odt, .docx, .rtf, .txt
+	PDF destination must end in .pdf	Tệp đích PDF phải có phần mở rộng .pdf
+	Open {name}	Mở {name}
+	Pin {name}	Ghim {name}
+	Unpin {name}	Bỏ ghim {name}
+	Local file history is unavailable.	Lịch sử tệp cục bộ không khả dụng.
+	Pin update failed	Không thể cập nhật mục ghim
+	Saved file size	Kích thước tệp đã lưu
+	Last modified on disk	Sửa đổi lần cuối trên đĩa
+	Not saved yet	Chưa lưu
+	Copy local path	Sao chép đường dẫn cục bộ
+	Local path copied	Đã sao chép đường dẫn cục bộ
+	Restore {name} as copy	Khôi phục {name} dưới dạng bản sao
+	Save this new document before copying its local path.	Hãy lưu tài liệu mới trước khi sao chép đường dẫn cục bộ.
+	This local path cannot be copied as text.	Không thể sao chép đường dẫn cục bộ này dưới dạng văn bản.

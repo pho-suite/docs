@@ -1533,9 +1533,9 @@ fn font_density_geometry_threshold_and_dynamic_format_matrix() {
                     let (actual, t, off) = font_density_actual_geometry(&ctx, doc, &out, egui::vec2(width, height), scale, theme_name, true);
                     assert!((t - total).abs() <= 0.05 && (off - offset).abs() <= 0.05, "original threshold independent of alternate and width");
                     assert_eq!(actual, width > threshold);
-                    if lang == "vi" && width == 1920. {
-                        assert!(!actual, "1920 VI remains original adaptive");
-                    }
+                    // A smaller measured Clipboard group can now fit Vietnamese at
+                    // 1920px. The real measured threshold above, including probes on
+                    // both sides, remains the source of truth for adaptive routing.
                     profiles += 1;
                 }
                 // Long supported family and real typed size state: choose from actual

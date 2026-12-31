@@ -20,7 +20,6 @@ pub(crate) mod spacing {
 pub(crate) mod radius {
     pub const SM: f32 = 4.0;
     pub const LG: f32 = 8.0;
-    pub const PAGE: f32 = 4.0;
     pub const RIBBON: f32 = 6.0;
     pub const TITLE_SEARCH: f32 = 3.0;
 }
@@ -41,10 +40,19 @@ pub(crate) mod size {
     pub const STATUS_BAR: f32 = 22.0;
     pub const RULER: f32 = 20.0;
     pub const NAV: f32 = 270.0;
-    pub const BACKSTAGE_NAV: f32 = 168.0;
+    pub const BACKSTAGE_NAV: f32 = 160.0;
+    pub const BACKSTAGE_ROW: f32 = 40.0;
+    pub const BACKSTAGE_BACK: f32 = 48.0;
     pub const START_NAV: f32 = 112.0;
+    pub const TEMPLATE_CARD_WIDTH: f32 = 126.0;
+    pub const TEMPLATE_CARD_HEIGHT: f32 = 150.0;
+    pub const TEMPLATE_SLOT_MAX: f32 = 204.0;
     pub const CONTROL: f32 = 28.0;
-    pub const PAGE_MARGIN: f32 = 28.0;
+    pub const PAGE_MARGIN_X: f32 = 28.0;
+    /// The Word 100% reference has an 18-point gap before its one-pixel paper edge.
+    pub const PAGE_MARGIN_Y: f32 = 19.0;
+    pub const CANVAS_SCROLL_THUMB: f32 = 9.0;
+    pub const CANVAS_SCROLL_GUTTER: f32 = 4.0;
 }
 
 /// Office appearance choices. `System` follows the OS light/dark mode (White or Black).
@@ -126,9 +134,14 @@ pub(crate) struct Tokens {
     pub ribbon_accent: Color32,
     pub workspace: Color32,
     pub page: Color32,
-    pub page_shadow: Color32,
+    pub page_border: Color32,
+    pub canvas_scroll_track: Color32,
+    pub canvas_scroll_thumb: Color32,
+    pub canvas_scroll_hover: Color32,
     pub divider: Color32,
     pub border: Color32,
+    /// Interactive table matrix cells need a stronger edge than decorative dividers.
+    pub table_grid_border: Color32,
     pub sunken: Color32,
     pub hover: Color32,
     pub pressed: Color32,
@@ -141,8 +154,6 @@ pub(crate) struct Tokens {
 }
 
 const WHITE_PAPER: Color32 = Color32::from_rgb(0xff, 0xff, 0xff);
-const LIGHT_PAGE_SHADOW: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 48);
-const DARK_PAGE_SHADOW: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 132);
 const TRANSPARENT: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 0);
 
 const fn rgb(hex: u32) -> Color32 {
@@ -167,9 +178,13 @@ const WHITE: Tokens = Tokens {
     ribbon_accent: TRANSPARENT,
     workspace: rgb(0xF0F0F0),
     page: WHITE_PAPER,
-    page_shadow: LIGHT_PAGE_SHADOW,
+    page_border: rgb(0xC6C6C6),
+    canvas_scroll_track: rgb(0xF5F5F5),
+    canvas_scroll_thumb: rgb(0x707070),
+    canvas_scroll_hover: rgb(0x545454),
     divider: rgb(0xE0E0E0),
     border: rgb(0xD1D1D1),
+    table_grid_border: rgb(0x949494),
     sunken: rgb(0xFAFAFA),
     hover: rgb(0xE8E8E8),
     pressed: rgb(0xDDDDDD),
@@ -199,9 +214,13 @@ const DARK_GRAY: Tokens = Tokens {
     ribbon_accent: TRANSPARENT,
     workspace: rgb(0x202020),
     page: rgb(0x2C2C2C),
-    page_shadow: DARK_PAGE_SHADOW,
+    page_border: rgb(0x777777),
+    canvas_scroll_track: rgb(0x303030),
+    canvas_scroll_thumb: rgb(0x999999),
+    canvas_scroll_hover: rgb(0xBABABA),
     divider: rgb(0x404040),
     border: rgb(0x4C4C4C),
+    table_grid_border: rgb(0x979797),
     sunken: rgb(0x252525),
     hover: rgb(0x494949),
     pressed: rgb(0x555555),
@@ -231,9 +250,13 @@ const BLACK: Tokens = Tokens {
     ribbon_accent: TRANSPARENT,
     workspace: rgb(0x0A0A0A),
     page: rgb(0x1C1C1C),
-    page_shadow: DARK_PAGE_SHADOW,
+    page_border: rgb(0x8C8C8C),
+    canvas_scroll_track: rgb(0x141414),
+    canvas_scroll_thumb: rgb(0x999999),
+    canvas_scroll_hover: rgb(0xBABABA),
     divider: rgb(0x303030),
     border: rgb(0x3A3A3A),
+    table_grid_border: rgb(0x8C8C8C),
     sunken: rgb(0x1F1F1F),
     hover: rgb(0x333333),
     pressed: rgb(0x3F3F3F),
@@ -269,7 +292,6 @@ impl Tokens {
         };
         if never_change_page_color {
             tokens.page = WHITE_PAPER;
-            tokens.page_shadow = LIGHT_PAGE_SHADOW;
             tokens.page_recolor = false;
         }
         tokens
@@ -383,6 +405,39 @@ fn built_def(choice: ThemeChoice) -> &'static Arc<ThemeDef> {
         ThemeChoice::Black => &BLACK_DEF,
         ThemeChoice::Colorful => &COLORFUL_DEF,
     }
+}
+
+/// Scope the rectangular Word notice button role to actual Alerts; the pinned
+/// Craft Alert API owns its alert-dialog, default action and focus semantics.
+fn notice_def(choice: ThemeChoice) -> Arc<ThemeDef> {
+    let mut def = (**built_def(choice)).clone();
+    let shape = def.shape.get_or_insert(pho_theme::ShapeSeed {
+        radius: None,
+        radius_offset: None,
+        button_radius: None,
+        edge: None,
+        knob: None,
+        wells: None,
+        grip: None,
+        locator: None,
+    });
+    shape.button_radius = Some(3.0);
+    Arc::new(def)
+}
+
+pub(crate) fn notice_theme(choice: ThemeChoice) -> Arc<ThemeDef> {
+    static SYSTEM: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| notice_def(ThemeChoice::System));
+    static WHITE: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| notice_def(ThemeChoice::White));
+    static DARK: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| notice_def(ThemeChoice::DarkGray));
+    static BLACK: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| notice_def(ThemeChoice::Black));
+    static COLORFUL: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| notice_def(ThemeChoice::Colorful));
+    Arc::clone(match choice {
+        ThemeChoice::System => &SYSTEM,
+        ThemeChoice::White => &WHITE,
+        ThemeChoice::DarkGray => &DARK,
+        ThemeChoice::Black => &BLACK,
+        ThemeChoice::Colorful => &COLORFUL,
+    })
 }
 
 /// The suite theme used by both the shell and craft-ui's own controls for an Office choice/mode.
@@ -569,6 +624,12 @@ mod tests {
                 ] {
                     let ratio = contrast(fg, bg);
                     assert!(ratio >= 7.0, "{choice:?} {name} AAA contrast {ratio:.2}");
+                }
+                for (name, fg, bg) in
+                    [("table grid cell/raised", t.table_grid_border, t.raised), ("table grid selected edge/fill", t.focus_ring, t.selected)]
+                {
+                    let ratio = contrast(fg, bg);
+                    assert!(ratio >= 3.0, "{choice:?} {name} graphical contrast {ratio:.2}");
                 }
                 for (name, fg, bg) in [
                     ("secondary/frame", t.text_secondary, t.frame),

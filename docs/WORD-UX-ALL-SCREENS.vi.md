@@ -1,0 +1,87 @@
+# PHO Docs — roadmap toàn bộ màn hình theo Word desktop (PR #68)
+
+Mốc PHO 38fabe7, kế thừa #56–68; bổ sung [roadmap cũ](WORD-UX-ROADMAP.vi.md). Mục tiêu giống Word desktop nhất trên những gì PHO thực sự hỗ trợ, không làm giả chức năng hoặc sao chép tài sản thương mại. Bộ ảnh đối chiếu riêng Word 365 2611 build 20625.20262, Windows 11, 1920×1032/100%, EN, White/Black, fixture hello.docx A4: 44 trạng thái × 2 theme = 88 ảnh, Text Mode không có tương đương. Manifest ở ChatGPTReview/word-reference, không đưa ảnh Word vào repo.
+
+**Bằng chứng thực tại:** [Integrated audit](INTEGRATED-WORD-FIDELITY-AUDIT.md), [File gallery](FILE-TEMPLATE-GALLERY-AUDIT.md), [ảnh native](images/visual-polish/live/) của Home/Layout/Insert/Review/View, File rail/Home/Info, paper/status/zoom, compact tabs. Ví dụ rail 160×40, top bands 40/39/98, status 22, paper top y195; thumbnail centres x294–1722 vs Word ~298–1722; status Focus x1557 vs Word x1563. Start, Find, Font, Paragraph, Options, Replace: chỉ có ảnh PHO cũ, cần chụp lại ở mốc triển khai. Mục chưa đo không coi là đã khớp; mỗi milestone xác minh native trước khi chỉnh.
+
+## Ma trận màn hình
+
+A = UI trên chức năng có thật; B = backend/contract trước UI; R = cần đối chiếu mới; PHO = khác có chủ ý (local-first).
+
+| Màn hình | Hiện trạng / mục tiêu và phụ thuộc |
+|---|---|
+| Start | A2/R local blank/template/open/recent, gallery chung với File Home; đo rail/header/recent, root→editor; không cloud. |
+| File Home | A2 gallery #68 đã đo, còn Recent/Favorites/search: hàng click đầy đủ, pin, tên/path dài, lọc; Shared with Me disabled. |
+| File New | A2/R gallery 8/4/3 cols #68, sample list; local browse; không online templates. |
+| File Open / Recent | A2/R Word gộp hai vào Open/Recent, PHO giữ route riêng; local pinned/recent/path, rõ điểm vào; B1 native picker. |
+| File Info / History | A2/R #64–65 đã đo rail/props; snapshot/restore-copy; kiểm empty/populated/history; B3 metadata/inspect/protect. |
+| File Save | A2 Word Save về editor, không persistent page; kiểm save có đường dẫn, untitled→Save As, failure giữ dirty. |
+| File Save As | A2/R hierarchy/path, B1 native OS chooser + cancellation và overwrite; omit OneDrive. |
+| File Print | A3/R preview PDF thực; B2 máy in/cài đặt/preview fidelity, chỉ hiển thị số trang khi biết. |
+| File Export PDF | A2/R label/action và actual export/failure; B1 picker. |
+| File Options / General | A1 đầu tiên: Word Options là dialog; PHO 820-point body cố định/380 min height có thể tràn 640. Rail/body cuộn độc lập, footer luôn thấy, giữ draft OK/Cancel. |
+| Options Display, Save, Language | A1 local ruler/autosave/language; B2 page gaps, B4 proofing language; không cloud AutoSave. |
+| Options QAT, Customize Ribbon | A1 add/remove QAT/hide tabs, focus + scroll + draft commit/cancel; B5 shortcut/group editor. |
+| Options Proofing, Trust Center, Accessibility, Advanced, Add-ins | A1/R lý do không khả dụng; B4 offline dictionary, B5 advanced/AT. No active content/network. |
+| Home ribbon | A4 icon role đã đo, refine Paste choices, font/size/color/highlight/line spacing, Styles/Editing menus; B3 Format Painter, No Spacing/advanced fields. |
+| Insert ribbon | A4 #62 Pages/Tables/Illustrations and 10×8 grid; actual Page Break/Table/Picture; B1 picture picker, B3 blank/cover page, link, fields, symbols, header/footer. |
+| Draw ribbon | B5 ink model/selection/undo/export; R chưa có fixed reference; không bank giả. |
+| Design ribbon | B3 styles/theme/page background backend; R chưa có fixed ref. |
+| Layout ribbon | A4 #58 orientation/paper size/break actual, menu role; B2 margin/page/paragraph geometry, columns/breaks/Arrange. |
+| References ribbon | Word ref có, TOC/Footnote đăng ký nhưng không khả dụng; B3 field/footnote roundtrip trước UI. |
+| Mailings ribbon | B5 local merge data/preview/export; R không có ref, không gửi/network. |
+| Review ribbon | A3 #63 Word Count; B4 proofing/comments/revisions + accurate counts. |
+| View ribbon | A3 #60 real Read/Focus/Outline/Draft/rulers/panes/presets; B2 Web/split/page movement/window/per-page geometry. |
+| Help ribbon | A5 local About/shortcut có thật nếu có; B5 network help riêng; R không có fixed ref. |
+| Table Design/Layout, Picture Format contextual | B3 registry extension, object selection state/geometry/actual action + undo/roundtrip trước UI; R không có ref riêng. |
+| Title/QAT/search/ribbon display | A4 #56–67 compact tab pager and search; long names/dirty/QAT/overflow; search/popup/tooltip exact alignment. |
+| Paper/editor/rulers/status | A3 #57–67 native paper/status, re-capture real selection/multipage, ruler ticks and caret mapping; B2 authoritative page geometry and margin drag. |
+| Navigation/Styles/Find | A3 width/header/search/tabs/close/scroll + actual style and Find route; bounded read-only outline; B2 heading jump/page thumbnails/match list if accurate. |
+| Read, Focus, Outline, Draft | A3 separate native states, Word Focus borderless 1920×1080, keyboard exit/restoration; B2 layout capability. |
+| Text fallback PHO | A3 readable recovery/diagnostics; no Word equivalent. |
+| Command Search, selection mini toolbar, context menu | A4 real selected text and both themes, menu/focus/clip/one dispatch; B3 unsupported actions. |
+| Font dialog (Ctrl+D) | A1/R Word supplied Font not Paragraph, measure title/preview/list/footer, staged supported actions; B3 effects/callback ranges. |
+| Paragraph dialog | A1 compact/footer + real supported formatting; R dedicated ref missing; B2 exact indents/spacing. |
+| Replace/Find dialog | A1/R Word Ctrl+F Navigation, Replace modal; verify real search/dismiss/undo, no cancel side effects. |
+| Insert Picture/Table dialogs | A1 actual table form validation, picture Word ref is native Windows picker; B1 validated chooser. |
+| Word Count dialog | A3 #63 measured 256 width, known/missing rows; B4 accurate missing stats. |
+| Unsaved, alert, recovery | A1/R Word recovery banner not identical PHO local draft; compare title/footer/order, cancel/discard/restore/overwrite/error with fixture. B4 recovery reliability separate. |
+| Overwrite/export progress/open errors/start dialogs/theme menus | A1/R PHO extras, closest Word pattern explicitly; keep local safety and error handling. |
+
+## Button style toàn hệ thống (yêu cầu parity)
+
+Đối chiếu từng role: title/QAT, ribbon large/small, split primary + arrow, dropdown/list, tabs, backstage full rows, template cards/recent, pane tabs/close, status toggles/slider/menu, modal primary/default/secondary/close, icon-only and disabled. Đo radius, border thickness/color, fill, baseline, gap, padding, text/Fluent ink size, hit rectangle; kiểm normal/hover/pressed/disabled/selected/keyboard-focus, không dùng selected như focus. Small16, large24–32 theo ảnh thực; custom chỉ khi Fluent thiếu đúng chức năng, cùng nét. Đảm bảo theme White/Black và theme theo từng ảnh dialog (Options Black thực sự tối; Font/Word Count có đối chiếu riêng), Colorful/System cũng check. Không áp generic radius/toàn bộ button một lúc: token/role riêng và actual state screenshot/geometry, tooltip/AT accessible name, no double dispatch. Button OK/Cancel dùng thứ bậc Word theo đúng semantics; không thêm OK khi thao tác thực tế áp dụng ngay.
+
+## Nghiệm thu chung
+
+- Mỗi vùng cùng fixture/locale/theme/scale; đích sai lệch ≤2 điểm logic biên/cao hàng, ≤4 anchor chính nếu hình học tương đương; khác biệt có chủ ý ghi rõ. Native 1920×1032 White/Black EN + 1100×800 và 640×480; rendered regression 640/900/1100/1366/1920 EN/VI White/Black 100/125%, thêm Colorful/System. 150/200%, native Windows/macOS là checkpoint sau, không tuyên bố đã test.
+- Actual hit rect non-overlap, label/full path tooltip, scroll focus, Tab/Shift+Tab, Enter/Space, Esc precedence, AccessKit role/name/selected/disabled, IME/caret/selection/undo, no raw input leak. Không giảm font để ép vừa, không ẩn lỗi để khớp ảnh.
+- Mỗi PR scoped stacked có native before/after, actual interaction regressions, full scripts/ui-check.sh + security gate theo phạm vi, review; không merge tự động, không sửa checkout gốc.
+
+## Thứ tự
+
+1. **A1 modal/dialog + button baseline, Options trước**: sửa fixed geometry thực, rail/body/OK Cancel thật; tiếp Font, Paragraph, Replace, Insert, Unsaved/Error/Recovery từng lát. Footer luôn truy cập được, draft cancel/commit thật.
+2. **A2 Start/File**: Recent/pin row, headers/path/Save/Save As/export, Info history; fixtures, no new trust boundary.
+3. **A3 workspace/pane/view**: Navigation/Styles/Find, status/ruler, Read/Focus/Draft/Outline, print preview, actual selection.
+4. **A4 all supported ribbon/popups/buttons/chrome**: Home/Insert/Layout/Review/View as above, QAT/search/mini/context, verify icon role/states.
+5. **A5 integrated sweep**: toàn 45 mapped states + contextual/empty/disabled/overlay states, end-to-end Start→type/select→format→save→open/restore/export, native OS and AT; coverage manifest/gap list, không score giả.
+6. **B1 native picker**: [R3 design](R3-NATIVE-PICKER.vi.md), actual OS path/cancel/overwrite/security. **B2 layout/print**: page style/per-page geometry/roundtrip, rồi margins/columns/rulers/print. **B3 common editing**: Format Painter, formatting/objects/fields/metadata, actual selection/undo/roundtrip. **B4 review**: dictionary/comments/revisions/stats/recovery correctness. **B5 advanced**: accessibility, shortcuts, Draw/Design/Mailings/Help capability. Tách từng milestone; không thêm giả lập cloud/account.
+
+## Tiến độ A1
+- Options: [responsive modal and measured button roles](OPTIONS-RESPONSIVE-AUDIT.md), PR #69.
+- Font: [compact modal, list and button role polish](FONT-DIALOG-AUDIT.md), milestone tiếp #69. Giữ immediate apply/Close, không giả OK/Cancel; Paragraph/Replace độc lập tiếp theo.
+- Paragraph: [compact dialog and common button roles](PARAGRAPH-DIALOG-AUDIT.md). Không có ảnh Word Paragraph riêng; chỉ đối chiếu shared legacy role và PHO before/after. Close và nội dung compact đã sửa; Find/Replace là lát A1 tiếp.
+- Find and Replace: [native-reference geometry and keyboard behavior](REPLACE-DIALOG-AUDIT.md). Sửa Cancel clipped + actual Enter không gửi tìm/thay thế vì TextEdit mất focus; giữ empty query disabled và local validator. Dark reference cần user bổ sung. Dependency-security patch tách riêng trước milestone mới.
+
+- Insert Table: [compact number controls and actual insertion route](INSERT-TABLE-DIALOG-AUDIT.md). Word reference có thật; sửa thứ tự cột/hàng, spinner, OK/Cancel; không giả AutoFit/Remember. Tiếp theo Unsaved/Error/Recovery và Windows capture R.
+
+- Unsaved, Recovery, Notice: [modern confirmation roles and safe real flows](CONFIRMATION-DIALOGS-AUDIT.md). Word Unsaved có ref đúng; Recovery banner không tương đương pre-restore; Alert giữ role thật, button bo góc 3 và ở phải, còn heading/icon/backdrop cần upstream. A1 checkpoint; tiếp A2 Start/File, gồm inline overwrite và Save As.
+
+## Tiến độ A2
+- Save As/Export: [bounded path and guarded overwrite](BACKSTAGE-DESTINATION-AUDIT.md). Sửa nút bị cắt ở 640; field/outline button thật, Enter, từ chối ghi đè/đi đường dẫn khác; lỗi lặp lại Notice đã sửa bằng binding trạng thái thật, không đổi core. Tiếp Start/File Recent/pinned/search.
+
+- Start/File Recent, Pin, Search, Open: [shared responsive local history and actual open path](RECENT-WORKFLOW-AUDIT.md). Row thật, icon Fluent, đầy đủ path accessible, pin persistence chung qua Workspace, compact Open/sample và search không bị cắt. Tiếp File Info/version metadata và các gap có backend thật.
+
+- File Info / Version History: [local metadata, path copy and actual snapshot identity](INFO-HISTORY-A2-AUDIT.md). Giữ layout #64; properties thật, không lộ seed untitled, action outline Fluent, restore copy theo snapshot ID thật, modal/same-pass guard. A2 checkpoint; tiếp A3 Navigation/Find/Styles panes và các view có backend thật.
+
+- A3 Workspace Navigation/Find/Styles: [native pane and actual input-route audit](WORKSPACE-PANES-A3-AUDIT.md). Compact center editor ≥244pt, desktop 270/200pt pane widths, real Close/Refresh, actual five style rows and real Find forward/backward focus, no raw canvas leak. No fake headings/pages/style options. Next A3 supported views/ruler/selection or actual print preview.
