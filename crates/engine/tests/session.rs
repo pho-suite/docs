@@ -164,6 +164,155 @@ fn source_changed_blocks_overwrite_and_recovery_draft_survives() {
 }
 
 #[test]
+fn save_as_blocks_distinct_destination_recovery_and_preserves_both_drafts() {
+    use pho_docs_engine::RecoveryStore;
+
+    let dir = TestDir::new("save-as-recovery-conflict");
+    let source = dir.user_doc("source.odt", source_bytes());
+    let target = dir.user_doc("target.odt", b"PK\x03\x04target-original");
+    let absent = dir.path().join("absent.odt");
+    let mut session = Session::open(dir.config(), "sess-save-as-conflict", &source).unwrap_or_else(|error| panic!("open: {error}"));
+    session.mark_dirty();
+    assert!(session.autosave().unwrap_or_else(|error| panic!("autosave: {error}")));
+    let old_key = session.recovery_key().to_owned();
+    let old_draft = session.recovery().draft_path(&old_key).unwrap_or_else(|| panic!("old draft path"));
+    let old_bytes = fs::read(&old_draft).unwrap_or_else(|error| panic!("old draft: {error}"));
+    let target_key = RecoveryStore::key_for_path(&target);
+    let absent_key = RecoveryStore::key_for_path(&absent);
+    let draft_bytes = b"PK\x03\x04unrelated-target-recovery";
+
+    // A draft may appear after the overwrite prompt. Its presence invalidates that confirmation.
+    let Err(EngineError::OverwriteRequired(confirmed)) = session.save_as(&target) else { panic!("must confirm initial overwrite") };
+    for (path, key) in [(&target, &target_key), (&absent, &absent_key)] {
+        let target_draft = session.recovery().write_draft(key, draft_bytes, true).unwrap_or_else(|error| panic!("write unrelated draft: {error}"));
+        assert!(matches!(session.save_as(path), Err(EngineError::DestinationRecoveryExists)));
+        assert_eq!(fs::read(&target_draft).unwrap_or_default(), draft_bytes);
+        if path == &target {
+            assert!(matches!(session.save_as_checked(path, Some(&confirmed)), Err(EngineError::DestinationRecoveryExists)));
+            assert_eq!(fs::read(&target_draft).unwrap_or_default(), draft_bytes);
+        }
+    }
+    assert_eq!(session.destination(), source.as_path());
+    assert_eq!(session.recovery_key(), old_key);
+    assert!(session.is_dirty());
+    assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+    assert_eq!(fs::read(&target).unwrap_or_default(), b"PK\x03\x04target-original");
+    assert!(!absent.exists());
+    assert_eq!(fs::read(&old_draft).unwrap_or_default(), old_bytes);
+
+    // Explicitly remove only the synthetic target draft, then test nonregular recovery entries.
+    session.recovery().clear_draft(&target_key).unwrap_or_else(|error| panic!("clear test draft: {error}"));
+    let target_draft = session.recovery().draft_path(&target_key).unwrap_or_else(|| panic!("target draft path"));
+    fs::create_dir_all(&target_draft).unwrap_or_else(|error| panic!("directory at draft path: {error}"));
+    assert!(matches!(session.save_as(&target), Err(EngineError::DestinationRecoveryExists)));
+    assert!(target_draft.is_dir());
+    fs::remove_dir(&target_draft).unwrap_or_else(|error| panic!("remove synthetic directory: {error}"));
+    symlink(dir.path().join("nonexistent-draft-target"), &target_draft).unwrap_or_else(|error| panic!("synthetic dangling link: {error}"));
+    assert!(matches!(session.save_as(&target), Err(EngineError::DestinationRecoveryExists)));
+    assert!(fs::symlink_metadata(&target_draft).is_ok_and(|meta| meta.file_type().is_symlink()));
+    fs::remove_file(&target_draft).unwrap_or_else(|error| panic!("remove synthetic link: {error}"));
+    // A failed metadata query (ENOTDIR here) is not evidence of an absent draft.
+    let parent = target_draft.parent().unwrap_or_else(|| panic!("draft parent"));
+    fs::remove_dir(parent).unwrap_or_else(|error| panic!("remove synthetic empty directory: {error}"));
+    fs::write(parent, b"unrelated entry").unwrap_or_else(|error| panic!("write synthetic non-directory: {error}"));
+    assert!(matches!(session.save_as(&target), Err(EngineError::Io(_))));
+    assert_eq!(fs::read(parent).unwrap_or_default(), b"unrelated entry");
+    fs::remove_file(parent).unwrap_or_else(|error| panic!("remove synthetic entry: {error}"));
+
+    // Ordinary overwrite with a clear destination still works; only the old draft is discarded.
+    let Err(EngineError::OverwriteRequired(confirmed)) = session.save_as(&target) else { panic!("must confirm clear destination") };
+    assert_eq!(session.save_as_checked(&target, Some(&confirmed)).unwrap_or_else(|error| panic!("save as: {error}")), target);
+    assert_eq!(session.destination(), target.as_path());
+    assert_eq!(session.recovery_key(), target_key);
+    assert!(!session.is_dirty());
+    assert!(!old_draft.exists());
+    assert_eq!(fs::read(&target).unwrap_or_default(), source_bytes());
+    let unrelated = session.recovery().draft_path(&absent_key).unwrap_or_else(|| panic!("unrelated draft path"));
+    assert_eq!(fs::read(unrelated).unwrap_or_default(), draft_bytes);
+}
+
+#[test]
+fn save_as_blocks_recovery_created_during_export_before_publication() {
+    use pho_docs_engine::RecoveryStore;
+
+    let dir = TestDir::new("save-as-late-recovery");
+    let config = dir.config();
+    let source = dir.user_doc("source.odt", source_bytes());
+    let target = dir.user_doc("target.odt", b"PK\x03\x04target-original");
+    let destination_key = RecoveryStore::key_for_path(&target);
+    let fixture = dir.path().join("fake_bridge.py");
+    let script = fs::read_to_string(&fixture).unwrap_or_else(|error| panic!("read fixture: {error}"));
+    let before_receipt = "        send({\"type\": \"saved\", \"name\": name, \"format\": fmt, \"bytes\": (session_dir / name).stat().st_size})";
+    assert_eq!(script.matches(before_receipt).count(), 1);
+    // Only this synthetic fixture writes a separately owned draft just before the save reply.
+    let injected = format!(
+        "        if (Path(__file__).parent / 'create-late-draft').is_file():\n            late = Path(__file__).parent / 'state' / 'pho-docs' / 'recovery' / '{destination_key}' / 'draft'\n            late.parent.mkdir(parents=True, exist_ok=True)\n            late.write_bytes(b'late independent recovery')\n{before_receipt}"
+    );
+    fs::write(&fixture, script.replace(before_receipt, &injected)).unwrap_or_else(|error| panic!("inject synthetic late draft: {error}"));
+    let mut session = Session::open(config, "sess-save-as-late", &source).unwrap_or_else(|error| panic!("open: {error}"));
+    session.mark_dirty();
+    assert!(session.autosave().unwrap_or_else(|error| panic!("autosave: {error}")));
+    let old_key = session.recovery_key().to_owned();
+    let old_draft = session.recovery().draft_path(&old_key).unwrap_or_else(|| panic!("old draft path"));
+    let previous = fs::read(&old_draft).unwrap_or_else(|error| panic!("read old draft: {error}"));
+    let Err(EngineError::OverwriteRequired(confirmed)) = session.save_as(&target) else { panic!("must confirm overwrite") };
+    fs::write(dir.path().join("create-late-draft"), b"").unwrap_or_else(|error| panic!("arm late draft fixture: {error}"));
+    assert!(matches!(session.save_as_checked(&target, Some(&confirmed)), Err(EngineError::DestinationRecoveryExists)));
+    assert_eq!(session.destination(), source.as_path());
+    assert_eq!(session.recovery_key(), old_key);
+    assert!(session.is_dirty());
+    assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+    assert_eq!(fs::read(&target).unwrap_or_default(), b"PK\x03\x04target-original");
+    assert_eq!(fs::read(old_draft).unwrap_or_default(), previous);
+    let late_draft = session.recovery().draft_path(&destination_key).unwrap_or_else(|| panic!("late draft path"));
+    assert_eq!(fs::read(late_draft).unwrap_or_default(), b"late independent recovery");
+    assert!(
+        fs::read_dir(dir.path())
+            .unwrap_or_else(|error| panic!("read synthetic dir: {error}"))
+            .flatten()
+            .all(|entry| !entry.file_name().to_string_lossy().starts_with(".pho-docs-"))
+    );
+}
+
+#[test]
+fn save_as_confirmed_overwrite_does_not_discard_unrelated_recovery() {
+    use pho_docs_engine::RecoveryStore;
+
+    let dir = TestDir::new("save-as-confirmed-recovery");
+    let source = dir.user_doc("report.odt", source_bytes());
+    let target = dir.user_doc("target.odt", b"PK\x03\x04target-original");
+    let mut session = Session::open(dir.config(), "sess-save-as-confirmed", &source).unwrap_or_else(|error| panic!("open: {error}"));
+    session.mark_dirty();
+    assert!(session.autosave().unwrap_or_else(|error| panic!("autosave: {error}")));
+    let old_draft = session.recovery().draft_path(session.recovery_key()).unwrap_or_else(|| panic!("old draft"));
+    let old_bytes = fs::read(&old_draft).unwrap_or_else(|error| panic!("read old draft: {error}"));
+    let key = RecoveryStore::key_for_path(&target);
+    let draft_bytes = b"PK\x03\x04unrelated-target-recovery";
+    let target_draft = session.recovery().write_draft(&key, draft_bytes, true).unwrap_or_else(|error| panic!("write unrelated draft: {error}"));
+    // Keep the same assertion on both revisions: either the request is refused before
+    // confirmation, or an older implementation asks for confirmation and must refuse it.
+    let result = match session.save_as(&target) {
+        Err(EngineError::OverwriteRequired(confirmed)) => session.save_as_checked(&target, Some(&confirmed)),
+        result => result,
+    };
+    let actual_target = fs::read(&target).unwrap_or_default();
+    let actual_target_draft = fs::read(&target_draft).ok();
+    let actual_old_draft = fs::read(&old_draft).ok();
+    assert!(
+        result.is_err()
+            && actual_target == b"PK\x03\x04target-original"
+            && actual_target_draft.as_deref() == Some(draft_bytes.as_slice())
+            && actual_old_draft.as_deref() == Some(old_bytes.as_slice()),
+        "must refuse target recovery conflict; result={result:?}, target unchanged={}, target draft present={}, old draft present={}",
+        actual_target == b"PK\x03\x04target-original",
+        actual_target_draft.is_some(),
+        actual_old_draft.is_some()
+    );
+    assert_eq!(session.destination(), source.as_path());
+    assert!(session.is_dirty());
+}
+
+#[test]
 fn recovery_success_clears_draft_and_crash_breaker_stops_after_two() {
     let dir = TestDir::new("recovery");
     let config = dir.config();

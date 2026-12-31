@@ -174,6 +174,7 @@ pub enum EngineError {
     InvalidDocument(String),
     TooLarge(u64),
     SourceChanged,
+    DestinationRecoveryExists,
     OverwriteRequired(Box<Overwrite>),
     InvalidReply(String),
     Recovery(RecoveryError),
@@ -192,6 +193,7 @@ impl std::fmt::Display for EngineError {
             Self::TooLarge(size) => write!(f, "document exceeds size cap ({size} bytes)"),
             Self::OverwriteRequired(_) => write!(f, "destination exists; confirm replacement"),
             Self::SourceChanged => write!(f, "source file changed; overwrite refused"),
+            Self::DestinationRecoveryExists => write!(f, "save as destination has a recovery draft; choose another file"),
             Self::InvalidReply(message) => write!(f, "invalid bridge reply: {message}"),
             Self::Recovery(error) => write!(f, "recovery error: {error}"),
         }
@@ -703,7 +705,7 @@ impl Session {
         if !verify_baseline(&destination, &self.baseline, self.config.max_document_bytes)? {
             return Err(EngineError::SourceChanged);
         }
-        self.write_destination(&destination, &bytes, Some(&self.baseline))?;
+        self.write_destination(&destination, &bytes, Some(&self.baseline), None)?;
         if let Err(error) = self.store_session_source(format, &bytes) {
             eprintln!("pho-docs: destination saved, session copy refresh failed: {error}");
         }
@@ -733,6 +735,17 @@ impl Session {
         }
     }
 
+    /// Only an absent recovery path is clear. A nonregular entry or an unreadable
+    /// recovery location must not be mistaken for permission to replace a draft.
+    fn check_destination_recovery(&self, key: &str) -> Result<(), EngineError> {
+        let path = self.recovery.draft_path(key).ok_or(RecoveryError::InvalidKey)?;
+        match fs::symlink_metadata(path) {
+            Ok(_) => Err(EngineError::DestinationRecoveryExists),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(EngineError::Io(error)),
+        }
+    }
+
     pub fn save_as_checked(&mut self, path: &Path, confirmed: Option<&Overwrite>) -> Result<PathBuf, EngineError> {
         let destination = validate_user_path(path, &self.config.state_root)?;
         if destination == self.destination {
@@ -743,19 +756,22 @@ impl Session {
         }
         let ext = allowed_open_extension(&destination)?;
         let format = ext.as_str();
+        let destination_key = RecoveryStore::key_for_path(&destination);
+        self.check_destination_recovery(&destination_key)?;
         self.check_overwrite(&destination, confirmed)?;
         let bytes = self.bridge_export(format)?;
         Self::validate_export_bytes(format, &bytes)?;
-        self.write_destination(&destination, &bytes, confirmed.map(|c| &c.baseline))?;
+        self.write_destination(&destination, &bytes, confirmed.map(|c| &c.baseline), Some(&destination_key))?;
         if let Err(error) = self.store_session_source(format, &bytes) {
             eprintln!("pho-docs: destination saved, session copy refresh failed: {error}");
         }
         let old_key = self.recovery_key.clone();
         self.destination = destination.clone();
-        self.recovery_key = RecoveryStore::key_for_path(&destination);
+        self.recovery_key = destination_key;
         self.baseline = baseline_for_path(&destination, self.config.max_document_bytes)?;
         let _ = self.recovery.clear_draft(&old_key);
-        self.recovery.clear_draft(&self.recovery_key)?;
+        // A draft belonging to a distinct destination is not ours to discard.
+        // Do not unlink it even if it appeared after the final existence check.
         self.dirty = false;
         self.crash_breaker.reset();
         Ok(destination)
@@ -772,11 +788,17 @@ impl Session {
         }
         self.check_overwrite(&destination, confirmed)?;
         let bytes = self.bridge_export("pdf")?;
-        self.write_destination(&destination, &bytes, confirmed.map(|c| &c.baseline))?;
+        self.write_destination(&destination, &bytes, confirmed.map(|c| &c.baseline), None)?;
         Ok(destination)
     }
 
-    fn write_destination(&self, destination: &Path, bytes: &[u8], baseline: Option<&Baseline>) -> Result<(), EngineError> {
+    fn write_destination(
+        &self,
+        destination: &Path,
+        bytes: &[u8],
+        baseline: Option<&Baseline>,
+        destination_recovery_key: Option<&str>,
+    ) -> Result<(), EngineError> {
         let parent = destination.parent().ok_or_else(|| EngineError::UnsafePath("destination has no parent".into()))?;
         if !fs::symlink_metadata(parent).is_ok_and(|metadata| metadata.is_dir() && !metadata.file_type().is_symlink()) {
             return Err(EngineError::UnsafePath("destination parent is not a regular directory".into()));
@@ -810,6 +832,12 @@ impl Session {
         if !matches!(current_temp, Ok(identity) if identity == temp_identity) {
             let _ = fs::remove_file(&temp_path);
             return Err(EngineError::SourceChanged);
+        }
+        if let Some(key) = destination_recovery_key
+            && let Err(error) = self.check_destination_recovery(key)
+        {
+            let _ = fs::remove_file(&temp_path);
+            return Err(error);
         }
         let publish_result = publish_file(&temp_path, destination, baseline.is_some(), None);
         if let Err(error) = publish_result {

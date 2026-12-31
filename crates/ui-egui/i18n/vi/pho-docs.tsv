@@ -562,3 +562,5 @@
 	Replace file	Ghi đè tệp
 	Previous ribbon groups	Nhóm công cụ trước
 	More ribbon groups	Các nhóm công cụ tiếp theo
+	Destination has a recovery draft	Tệp đích có bản nháp khôi phục
+	Save As is blocked to protect the destination's recovery draft. Choose another filename, or open the destination and recover its draft first. Your current document and recovery draft are unchanged.	Lưu thành bị chặn để bảo vệ bản nháp khôi phục của tệp đích. Hãy chọn tên tệp khác, hoặc mở tệp đích và khôi phục bản nháp trước. Tài liệu hiện tại và bản nháp khôi phục của bạn không thay đổi.

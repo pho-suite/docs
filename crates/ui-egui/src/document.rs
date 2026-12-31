@@ -1850,6 +1850,13 @@ impl DocumentWindow {
                     }
                 }
             }
+            EngineError::DestinationRecoveryExists => Notice {
+                title: i18n::t("Destination has a recovery draft").to_owned(),
+                body: i18n::t(
+                    "Save As is blocked to protect the destination's recovery draft. Choose another filename, or open the destination and recover its draft first. Your current document and recovery draft are unchanged.",
+                )
+                .to_owned(),
+            },
             EngineError::Recovery(_) => Notice {
                 title: i18n::t("Recovery draft warning").to_owned(),
                 body: i18n::tf("The recovery draft could not be written: {detail}", &[("detail", &error.to_string())]),

@@ -9074,6 +9074,35 @@ mod tests {
     }
 
     #[test]
+    fn save_as_destination_recovery_notice_preserves_current_document() {
+        use pho_docs_engine::RecoveryStore;
+
+        let dir = TestDir::new("save-as-recovery-notice");
+        let config = dir.config();
+        let recovery = RecoveryStore::new(&config.state_root, config.recovery_limits);
+        let mut workspace = Workspace::new(None, Some(config));
+        let source = dir.user_doc("report.odt", source_bytes());
+        let target = dir.user_doc("target.odt", b"PK\x03\x04target-original");
+        let key = RecoveryStore::key_for_path(&target);
+        let draft = recovery.write_draft(&key, b"PK\x03\x04unrelated-recovery", true).unwrap_or_else(|error| panic!("draft: {error}"));
+        let id = workspace.open_path(&source).unwrap_or_else(|error| panic!("open: {error}"));
+        let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        document.mark_edited();
+        let error = document.save_as(&target, None).err().unwrap_or_else(|| panic!("save as must refuse destination recovery conflict"));
+        assert!(matches!(error, EngineError::DestinationRecoveryExists));
+        let notice = document.handle_error(error);
+        assert_eq!(notice.title, "Destination has a recovery draft");
+        assert!(notice.body.contains("Choose another filename"));
+        assert_eq!(document.dialog.as_ref().map(|notice| notice.title.as_str()), Some("Destination has a recovery draft"));
+        assert_eq!(document.window_title(), "report.odt * — PHO Docs");
+        assert!(document.is_dirty());
+        assert!(!document.recovery_draft_exists());
+        assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+        assert_eq!(fs::read(&target).unwrap_or_default(), b"PK\x03\x04target-original");
+        assert_eq!(fs::read(draft).unwrap_or_default(), b"PK\x03\x04unrelated-recovery");
+    }
+
+    #[test]
     fn clipboard_selection_command_and_paste_caps() {
         let dir = TestDir::new("clipboard");
         let mut workspace = Workspace::new(None, Some(dir.config()));
