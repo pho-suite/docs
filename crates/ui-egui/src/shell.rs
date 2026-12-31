@@ -2946,6 +2946,13 @@ fn show_document_with_root_paste(
         .show(ui, |ui| {
             let rect = ui.max_rect();
             ui.style_mut().interaction.selectable_labels = false;
+            #[cfg(test)]
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(
+                    egui::Id::unique(("pho-docs-test-doc-qat-geometry", &document.session_id)),
+                    (ui.make_persistent_id(("pho-docs-titlebar", "doc-qat")), rect),
+                );
+            });
             let title_action = office::titlebar_action(ui, rect, "doc-qat");
             let captions = office::app_captions(ui.ctx());
             let (left_inset, right_inset) = office::titlebar_insets(ui.ctx());
@@ -5829,7 +5836,11 @@ fn show_overlays(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction
                     document.status = Some(i18n::t("Choose a destination for the new document (Save As).").to_owned());
                 } else {
                     match document.save() {
-                        Ok(_) => return Some(DocAction::Close),
+                        Ok(_) if !document.save_authority_warning() => return Some(DocAction::Close),
+                        Ok(_) => {
+                            // A confirmed publication with an authority warning
+                            // must remain visible before an explicit close.
+                        }
                         Err(error) => {
                             document.handle_error(error);
                         }
@@ -5837,7 +5848,7 @@ fn show_overlays(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction
                 }
             }
             CloseReply::Picked(UnsavedChoice::Discard) => {
-                if document.publication_durability_unconfirmed() {
+                if document.save_authority_warning() {
                     // Explicitly discard only live edits; previous recovery
                     // histories must survive uncertain namespace publication.
                     document.close_dialog = false;
@@ -9047,7 +9058,7 @@ mod tests {
     fn typing_input_dirty_title_save_and_source_changed_notice() {
         let dir = TestDir::new("edits");
         let mut workspace = Workspace::new(None, Some(dir.config()));
-        let path = dir.user_doc("report.odt", source_bytes());
+        let path = dir.user_doc("report.odt", include_bytes!("../../../sample/p0/hello.odt"));
         let id = workspace.open_path(&path).unwrap_or_else(|error| panic!("open: {error}"));
         {
             let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
@@ -9064,7 +9075,7 @@ mod tests {
             let saved = document.save().unwrap_or_else(|error| panic!("save: {error}"));
             assert_eq!(saved, path);
             assert!(!document.is_dirty());
-            assert_eq!(fs::read(&path).unwrap_or_default(), source_bytes());
+            assert_eq!(fs::read(&path).unwrap_or_default(), include_bytes!("../../../sample/p0/hello.odt"));
 
             // An external edit makes overwrite refuse and raises a clear warning while keeping a draft.
             fs::write(&path, b"changed-externally").unwrap_or_else(|error| panic!("external edit: {error}"));
@@ -9103,17 +9114,29 @@ mod tests {
         let (output, initial) = frame(Vec::new());
         assert_eq!(initial, None);
         let tree = dux1a_tree(output);
-        let ids: Vec<_> = tree
+        // AccessKit TreeUpdate nodes are an unordered IdMap, not painting order.
+        // The same Save label also exists in the QAT; require the actual modal
+        // ancestor and an exact unique enabled button in that subtree.
+        let dialogs: Vec<_> = tree
             .nodes
             .iter()
-            .filter_map(|(id, node)| {
-                (node.role() == egui::accesskit::Role::Button && node.label() == Some(name) && node.bounds().is_some()).then_some(*id)
-            })
+            .filter(|(_, node)| node.role() == egui::accesskit::Role::Dialog && node.label() == Some(i18n::t("Unsaved changes")))
             .collect();
-        // Ribbon/quick-access Save may also be present: the dialog is rendered
-        // after the underlying document; select its uniquely labelled last button.
-        let id = *ids.last().unwrap_or_else(|| panic!("missing {name} close-dialog button"));
-        let (_, action) = frame(vec![dux1a_at(id, egui::accesskit::Action::Click)]);
+        assert_eq!(dialogs.len(), 1, "exact Unsaved changes dialog");
+        let mut frontier = dialogs[0].1.children().to_vec();
+        let mut visited = Vec::new();
+        let mut buttons = Vec::new();
+        while let Some(id) = frontier.pop() {
+            assert!(!visited.contains(&id), "modal tree contains a duplicate/cycle");
+            visited.push(id);
+            let (_, node) = tree.nodes.iter().find(|(node_id, _)| *node_id == id).unwrap_or_else(|| panic!("missing modal child {id:?}"));
+            if node.role() == egui::accesskit::Role::Button && node.label() == Some(name) && node.bounds().is_some() && !node.is_disabled() {
+                buttons.push(id);
+            }
+            frontier.extend_from_slice(node.children());
+        }
+        assert_eq!(buttons.len(), 1, "exact enabled {name} close-dialog button");
+        let (_, action) = frame(vec![dux1a_at(buttons[0], egui::accesskit::Action::Click)]);
         action
     }
 
@@ -9200,12 +9223,37 @@ mod tests {
     }
 
     #[test]
-    fn durable_save_as_warns_when_published_destination_cannot_be_verified() {
-        use std::sync::{Arc, Barrier};
-        use std::thread;
-        use std::time::Duration;
+    fn save_as_destination_recovery_notice_preserves_current_document() {
+        use pho_docs_engine::RecoveryStore;
 
-        let dir = TestDir::new("destination-verification-warning");
+        let dir = TestDir::new("save-as-recovery-notice");
+        let config = dir.config();
+        let recovery = RecoveryStore::new(&config.state_root, config.recovery_limits);
+        let mut workspace = Workspace::new(None, Some(config));
+        let source = dir.user_doc("report.odt", source_bytes());
+        let target = dir.user_doc("target.odt", b"PK\x03\x04target-original");
+        let key = RecoveryStore::key_for_path(&target);
+        let draft = recovery.write_draft(&key, b"PK\x03\x04unrelated-recovery", true).unwrap_or_else(|error| panic!("draft: {error}"));
+        let id = workspace.open_path(&source).unwrap_or_else(|error| panic!("open: {error}"));
+        let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        document.mark_edited();
+        let error = document.save_as(&target, None).err().unwrap_or_else(|| panic!("save as must refuse destination recovery conflict"));
+        assert!(matches!(error, EngineError::DestinationRecoveryExists));
+        let notice = document.handle_error(error);
+        assert_eq!(notice.title, "Destination has a recovery draft");
+        assert!(notice.body.contains("Choose another filename"));
+        assert_eq!(document.dialog.as_ref().map(|notice| notice.title.as_str()), Some("Destination has a recovery draft"));
+        assert_eq!(document.window_title(), "report.odt * — PHO Docs");
+        assert!(document.is_dirty());
+        assert!(!document.recovery_draft_exists());
+        assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+        assert_eq!(fs::read(&target).unwrap_or_default(), b"PK\x03\x04target-original");
+        assert_eq!(fs::read(draft).unwrap_or_default(), b"PK\x03\x04unrelated-recovery");
+    }
+
+    #[test]
+    fn durable_save_as_reports_stale_recovery_cache_without_losing_saved_path() {
+        let dir = TestDir::new("save-as-cache-warning");
         let config = dir.config();
         let state = config.state_root.clone();
         let source = dir.user_doc("original.txt", b"Original text\n");
@@ -9215,61 +9263,236 @@ mod tests {
         let receipt = "        send({\"type\": \"saved\", \"name\": name, \"format\": fmt, \"bytes\": (session_dir / name).stat().st_size})";
         assert_eq!(script.matches(receipt).count(), 1);
         let injected = format!(
-            "        if fmt == 'txt':\n            (session_dir / name).write_bytes(b'New saved text\\n' + b'x' * (32*1024*1024))\n{receipt}"
+            "        if fmt == 'txt':\n            (session_dir / name).write_bytes(b'New saved text\\n')\n            session_dir.chmod(0o500)\n{receipt}"
         );
-        fs::write(&fixture, script.replace(receipt, &injected)).unwrap_or_else(|error| panic!("inject synthetic export: {error}"));
+        fs::write(&fixture, script.replace(receipt, &injected)).unwrap_or_else(|error| panic!("inject synthetic refresh failure: {error}"));
         let mut workspace = Workspace::new(None, Some(config));
         let id = workspace.open_path(&source).unwrap_or_else(|error| panic!("open: {error}"));
         let menu = workspace.window_menu();
         let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        let session_dir = state.join("pho-docs").join("session").join(&document.session_id);
         document.mark_edited();
-        let barrier = Arc::new(Barrier::new(2));
-        let watch_barrier = barrier.clone();
-        let watched = target.clone();
-        let watcher = thread::spawn(move || {
-            watch_barrier.wait();
-            let start = Instant::now();
-            while start.elapsed() < Duration::from_secs(15) {
-                if let Ok(metadata) = fs::metadata(&watched)
-                    && metadata.len() > 32 * 1024 * 1024
-                {
-                    let mode = metadata.permissions().mode();
-                    fs::set_permissions(&watched, fs::Permissions::from_mode(0o000)).unwrap_or_else(|error| panic!("synthetic permission: {error}"));
-                    return Some(mode);
-                }
-                thread::yield_now();
-            }
-            None
-        });
-        barrier.wait();
         let saved = document.save_as(&target, None);
-        let mode = watcher.join().unwrap_or_else(|_| panic!("observer panicked")).unwrap_or_else(|| panic!("observer did not trigger"));
-        fs::set_permissions(&target, fs::Permissions::from_mode(mode & 0o777))
-            .unwrap_or_else(|error| panic!("restore synthetic permission: {error}"));
+        fs::set_permissions(&session_dir, fs::Permissions::from_mode(0o700)).unwrap_or_else(|error| panic!("restore synthetic permissions: {error}"));
         assert_eq!(saved.unwrap_or_else(|error| panic!("durable save as: {error}")), target);
         assert_eq!(document.destination_path(), target.as_path());
         assert_eq!(document.window_title(), "saved.txt — PHO Docs");
         assert!(!document.is_dirty());
         assert_eq!(fs::read(&source).unwrap_or_default(), b"Original text\n");
-        let saved_bytes = fs::read(&target).unwrap_or_else(|error| panic!("read saved: {error}"));
-        assert!(saved_bytes.starts_with(b"New saved text\n"));
-        assert!(versions::list_snapshots(&state, &target).is_empty(), "unverified destination must not become a saved version snapshot");
-        assert_eq!(document.status.as_deref(), Some("Saved with destination verification warning"));
+        assert_eq!(fs::read(&target).unwrap_or_default(), b"New saved text\n");
+        assert_eq!(document.status.as_deref(), Some("Saved with recovery cache warning"));
+        let notice = document.dialog.as_ref().unwrap_or_else(|| panic!("missing durable save warning"));
+        assert_eq!(notice.title, "Saved with recovery cache warning");
+        assert!(notice.body.contains("saved to disk") && notice.body.contains("Reopen the saved document"));
         let ctx = dux1a_context();
         let mut time = 0.0;
         let _ = dux1a_frame(&ctx, document, &menu, 1200.0, &mut time, Vec::new());
         let tree = dux1a_tree(dux1a_frame(&ctx, document, &menu, 1200.0, &mut time, Vec::new()));
         assert!(
-            tree.nodes
-                .iter()
-                .any(|(_, node)| node.label().or(node.value()).is_some_and(|text| text.contains("Saved with destination verification warning")))
+            tree.nodes.iter().any(|(_, node)| node.label().or(node.value()).is_some_and(|text| text.contains("Saved with recovery cache warning")))
         );
         assert!(tree.nodes.iter().any(|(_, node)| node.label().or(node.value()).is_some_and(|text| text.contains("Reopen the saved document"))));
-        let error = document.save().err().unwrap_or_else(|| panic!("unverified save must fail"));
-        assert!(matches!(error, EngineError::DestinationBaselineUnverified));
+        document.mark_edited();
+        document.last_edit = Some(Instant::now() - AUTOSAVE_DELAY);
+        let error = document.autosave_if_due(Instant::now()).err().unwrap_or_else(|| panic!("stale autosave must fail"));
+        assert!(matches!(error, EngineError::RecoverySourceStale));
         let notice = document.handle_error(error);
-        assert_eq!(notice.title, "Destination verification unavailable");
-        assert_eq!(fs::read(&target).unwrap_or_default(), saved_bytes);
+        assert_eq!(notice.title, "Recovery cache unavailable");
+        let error = document.send_command(".uno:TestCrash", None).err().unwrap_or_else(|| panic!("fake core crash must fail"));
+        let notice = document.handle_error(error);
+        assert!(document.core_crashed);
+        assert_eq!(notice.title, "Document core stopped");
+        assert!(notice.body.contains("reopen the document"));
+        assert_eq!(fs::read(&target).unwrap_or_default(), b"New saved text\n");
+    }
+
+    #[test]
+    fn invalid_autosave_warns_and_keeps_existing_recovery() {
+        use pho_docs_engine::RecoveryStore;
+
+        let dir = TestDir::new("invalid-autosave-notice");
+        let config = dir.config();
+        let recovery = RecoveryStore::new(&config.state_root, config.recovery_limits);
+        let path = dir.user_doc("report.odt", source_bytes());
+        let mut workspace = Workspace::new(None, Some(config));
+        let id = workspace.open_path(&path).unwrap_or_else(|error| panic!("open: {error}"));
+        let key = RecoveryStore::key_for_path(&path);
+        let valid = include_bytes!("../../../sample/p0/hello.odt");
+        let draft = recovery.write_draft(&key, valid, true).unwrap_or_else(|error| panic!("prior recovery: {error}"));
+        let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        document.mark_edited();
+        document.last_edit = Some(Instant::now() - AUTOSAVE_DELAY);
+        let error = document.autosave_if_due(Instant::now()).err().unwrap_or_else(|| panic!("invalid export must fail"));
+        assert!(matches!(error, EngineError::InvalidRecoveryPackage(_)));
+        let notice = document.handle_error(error);
+        assert_eq!(notice.title, "Recovery draft not updated");
+        assert!(notice.body.contains("previous recovery draft was kept"));
+        assert!(document.is_dirty());
+        assert_eq!(fs::read(&draft).unwrap_or_default(), valid);
+        assert_eq!(fs::read(&path).unwrap_or_default(), source_bytes());
+        fs::write(&path, b"changed externally").unwrap_or_else(|error| panic!("external change: {error}"));
+        let notice = document.handle_error(EngineError::SourceChanged);
+        assert_eq!(notice.title, "Source file changed");
+        assert!(notice.body.contains("AutoSave could not update the recovery draft"));
+        assert_eq!(fs::read(&draft).unwrap_or_default(), valid);
+        assert_eq!(fs::read(&path).unwrap_or_default(), b"changed externally");
+    }
+
+    #[test]
+    fn close_dialog_save_honors_authority_warning_and_verified_close() {
+        for stale in [false, true] {
+            let dir = TestDir::new(if stale { "close-save-cache-warning" } else { "close-save-verified" });
+            let config = dir.config();
+            let state = config.state_root.clone();
+            let source = dir.user_doc("doc.txt", b"Original text\n");
+            let fixture = dir.path().join("fake_bridge.py");
+            let script = fs::read_to_string(&fixture).unwrap_or_else(|error| panic!("fixture: {error}"));
+            let receipt = "        send({\"type\": \"saved\", \"name\": name, \"format\": fmt, \"bytes\": (session_dir / name).stat().st_size})";
+            assert_eq!(script.matches(receipt).count(), 1);
+            let failure = if stale { "            session_dir.chmod(0o500)\n" } else { "" };
+            let injected =
+                format!("        if fmt == 'txt':\n            (session_dir / name).write_bytes(b'New saved text\\n')\n{failure}{receipt}");
+            fs::write(&fixture, script.replace(receipt, &injected)).unwrap_or_else(|error| panic!("inject close-save: {error}"));
+            let store = pho_docs_engine::RecoveryStore::new(&state, config.recovery_limits);
+            let mut workspace = Workspace::new(None, Some(config));
+            let id = workspace.open_path(&source).unwrap_or_else(|error| panic!("open: {error}"));
+            let menu = workspace.window_menu();
+            let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+            let prior = include_bytes!("../../../sample/p0/hello.odt");
+            let draft = store
+                .write_draft(&pho_docs_engine::RecoveryStore::key_for_path(&source), prior, true)
+                .unwrap_or_else(|error| panic!("prior draft: {error}"));
+            document.mark_edited();
+            document.close_dialog = true;
+            let action = click_unsaved_dialog(document, &menu, "Save");
+            if stale {
+                let session_dir = state.join("pho-docs").join("session").join(&document.session_id);
+                fs::set_permissions(session_dir, fs::Permissions::from_mode(0o700)).unwrap_or_else(|error| panic!("restore cache: {error}"));
+                assert_eq!(action, None, "must retain window for the authority warning");
+                assert_eq!(document.status.as_deref(), Some("Saved with recovery cache warning"));
+                assert_eq!(fs::read(&draft).unwrap_or_default(), prior);
+            } else {
+                assert_eq!(action, Some(DocAction::Close));
+                assert!(!draft.exists());
+            }
+            assert!(!document.is_dirty());
+            assert_eq!(fs::read(&source).unwrap_or_default(), b"New saved text\n");
+        }
+    }
+
+    #[test]
+    fn durable_save_as_warns_when_published_destination_cannot_be_verified() {
+        use std::sync::{Arc, Barrier};
+        use std::thread;
+        use std::time::Duration;
+
+        for combined in [false, true] {
+            let dir = TestDir::new(if combined { "combined-verification-warning" } else { "destination-verification-warning" });
+            let config = dir.config();
+            let state = config.state_root.clone();
+            let source = dir.user_doc("original.txt", b"Original text\n");
+            let target = dir.path().join("saved.txt");
+            let fixture = dir.path().join("fake_bridge.py");
+            let script = fs::read_to_string(&fixture).unwrap_or_else(|error| panic!("read fixture: {error}"));
+            let receipt = "        send({\"type\": \"saved\", \"name\": name, \"format\": fmt, \"bytes\": (session_dir / name).stat().st_size})";
+            assert_eq!(script.matches(receipt).count(), 1);
+            let injected = format!(
+                "        if fmt == 'txt':\n            (session_dir / name).write_bytes(b'New saved text\\n' + b'x' * (32*1024*1024))\n{receipt}"
+            );
+            let injected = if combined { injected.replace(receipt, &format!("        session_dir.chmod(0o500)\n{receipt}")) } else { injected };
+            fs::write(&fixture, script.replace(receipt, &injected)).unwrap_or_else(|error| panic!("inject synthetic export: {error}"));
+            let store = pho_docs_engine::RecoveryStore::new(&state, config.recovery_limits);
+            let prior = include_bytes!("../../../sample/p0/hello.odt");
+            let target_draft =
+                store.draft_path(&pho_docs_engine::RecoveryStore::key_for_path(&target)).unwrap_or_else(|| panic!("target draft path"));
+            let late_draft = target_draft.clone();
+            let mut workspace = Workspace::new(None, Some(config));
+            let id = workspace.open_path(&source).unwrap_or_else(|error| panic!("open: {error}"));
+            let menu = workspace.window_menu();
+            let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+            let old_draft = store
+                .write_draft(&pho_docs_engine::RecoveryStore::key_for_path(&source), prior, true)
+                .unwrap_or_else(|error| panic!("prior draft: {error}"));
+            document.mark_edited();
+            let barrier = Arc::new(Barrier::new(2));
+            let watch_barrier = barrier.clone();
+            let watched = target.clone();
+            let watcher = thread::spawn(move || {
+                watch_barrier.wait();
+                let start = Instant::now();
+                while start.elapsed() < Duration::from_secs(15) {
+                    if let Ok(metadata) = fs::metadata(&watched)
+                        && metadata.len() > 32 * 1024 * 1024
+                    {
+                        let mode = metadata.permissions().mode();
+                        if combined {
+                            fs::create_dir_all(late_draft.parent().unwrap_or_else(|| panic!("late draft parent")))
+                                .unwrap_or_else(|error| panic!("late draft dir: {error}"));
+                            fs::write(&late_draft, prior).unwrap_or_else(|error| panic!("late independent draft: {error}"));
+                        }
+                        fs::set_permissions(&watched, fs::Permissions::from_mode(0o000))
+                            .unwrap_or_else(|error| panic!("synthetic permission: {error}"));
+                        return Some(mode);
+                    }
+                    thread::yield_now();
+                }
+                None
+            });
+            barrier.wait();
+            let saved = document.save_as(&target, None);
+            let mode = watcher.join().unwrap_or_else(|_| panic!("observer panicked")).unwrap_or_else(|| panic!("observer did not trigger"));
+            if combined {
+                let session_dir = state.join("pho-docs").join("session").join(&document.session_id);
+                fs::set_permissions(session_dir, fs::Permissions::from_mode(0o700))
+                    .unwrap_or_else(|error| panic!("restore cache permissions: {error}"));
+            }
+            fs::set_permissions(&target, fs::Permissions::from_mode(mode & 0o777))
+                .unwrap_or_else(|error| panic!("restore synthetic permission: {error}"));
+            assert_eq!(saved.unwrap_or_else(|error| panic!("durable save as: {error}")), target);
+            assert_eq!(document.destination_path(), target.as_path());
+            assert_eq!(document.window_title(), "saved.txt — PHO Docs");
+            assert!(!document.is_dirty());
+            assert_eq!(fs::read(&source).unwrap_or_default(), b"Original text\n");
+            let saved_bytes = fs::read(&target).unwrap_or_else(|error| panic!("read saved: {error}"));
+            assert!(saved_bytes.starts_with(b"New saved text\n"));
+            assert!(versions::list_snapshots(&state, &target).is_empty(), "unverified destination must not become a saved version snapshot");
+            assert_eq!(document.status.as_deref(), Some("Saved with destination verification warning"));
+            assert_eq!(fs::read(&old_draft).unwrap_or_default(), prior);
+            let body = &document.dialog.as_ref().unwrap_or_else(|| panic!("authority warning")).body;
+            assert_eq!(body.contains("recovery ownership also could not be verified"), combined);
+            assert_eq!(body.contains("private recovery cache also could not be refreshed"), combined);
+            if combined {
+                assert_eq!(fs::read(&target_draft).unwrap_or_default(), prior);
+            }
+            let ctx = dux1a_context();
+            let mut time = 0.0;
+            let _ = dux1a_frame(&ctx, document, &menu, 1200.0, &mut time, Vec::new());
+            let tree = dux1a_tree(dux1a_frame(&ctx, document, &menu, 1200.0, &mut time, Vec::new()));
+            assert!(
+                tree.nodes
+                    .iter()
+                    .any(|(_, node)| node.label().or(node.value()).is_some_and(|text| text.contains("Saved with destination verification warning")))
+            );
+            assert!(tree.nodes.iter().any(|(_, node)| node.label().or(node.value()).is_some_and(|text| text.contains("Reopen the saved document"))));
+            let error = document.save().err().unwrap_or_else(|| panic!("unverified save must fail"));
+            assert!(matches!(error, EngineError::DestinationBaselineUnverified));
+            let notice = document.handle_error(error);
+            assert_eq!(notice.title, "Destination verification unavailable");
+            assert_eq!(fs::read(&target).unwrap_or_default(), saved_bytes);
+            if combined {
+                assert!(
+                    matches!(document.discard_draft(), Err(EngineError::RecoveryOwnershipUnverified)),
+                    "toolbar discard must refuse foreign draft"
+                );
+                document.dialog = None;
+                document.mark_edited();
+                document.close_dialog = true;
+                assert_eq!(click_unsaved_dialog(document, &menu, "Discard"), Some(DocAction::Close));
+                assert_eq!(fs::read(&target_draft).unwrap_or_default(), prior);
+                assert_eq!(fs::read(&old_draft).unwrap_or_default(), prior);
+                assert_eq!(fs::read(&target).unwrap_or_default(), saved_bytes);
+            }
+        }
     }
 
     #[test]
@@ -9300,7 +9523,7 @@ mod tests {
         let dir = TestDir::new("recovery");
         let config = dir.config();
         let mut workspace = Workspace::new(None, Some(config.clone()));
-        let path = dir.user_doc("recover.odt", source_bytes());
+        let path = dir.user_doc("recover.odt", include_bytes!("../../../sample/p0/hello.odt"));
         let id = workspace.open_path(&path).unwrap_or_else(|error| panic!("open: {error}"));
         {
             let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
@@ -10101,7 +10324,7 @@ mod tests {
         let dir = TestDir::new("p4c1-local");
         let state_root = dir.path().join("state");
         let mut workspace = Workspace::new(None, Some(dir.config()));
-        let doc = dir.user_doc("p4c1.odt", source_bytes());
+        let doc = dir.user_doc("p4c1.odt", include_bytes!("../../../sample/p0/hello.odt"));
         let id = workspace.open_path(&doc).unwrap_or_else(|error| panic!("open: {error}"));
         let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
         assert_eq!(visible_ribbon_tabs(&[]).len(), 10);
@@ -10953,14 +11176,18 @@ mod tests {
                             let actual = dux1a_search_node(&tree);
                             if width >= 1616.0 {
                                 let (id, hit) = actual.unwrap_or_else(|| panic!("missing wide Search {width}/{language}/{theme_name}/{scale}"));
-                                // The panel's separator consumes part of its nominal 40pt height.
-                                // Compare against the actual registered titlebar, not the nominal band.
-                                let bar = ctx
-                                    .interactive_rects_last_pass()
-                                    .into_iter()
-                                    .find(|r| r.width() >= width - 16.5 && r.height() >= 37.0 && r.top() <= 0.5 && r.bottom() <= 40.5)
-                                    .unwrap_or_else(|| panic!("actual titlebar region"));
-                                let expected = titlebar_regions(bar, true, 0.0, theme_name == "colorful").search;
+                                // Require the actual named titlebar widget, not the first of
+                                // potentially overlapping broad interactive rectangles.
+                                let (bar_id, layout_rect) = ctx
+                                    .data(|data| {
+                                        data.get_temp::<(egui::Id, egui::Rect)>(egui::Id::unique(("pho-docs-test-doc-qat-geometry", &doc.session_id)))
+                                    })
+                                    .unwrap_or_else(|| panic!("rendered titlebar identity"));
+                                let bar = ctx.widget_rect_last_pass(bar_id).unwrap_or_else(|| panic!("actual registered titlebar widget"));
+                                assert_eq!(bar.rect, layout_rect, "titlebar uses the actual layout rectangle");
+                                assert_eq!(bar.interact_rect, layout_rect, "titlebar's named hit region is exact");
+                                assert!(ctx.interactive_rects_last_pass().contains(&layout_rect), "actual titlebar interactive region");
+                                let expected = titlebar_regions(layout_rect, true, 0.0, theme_name == "colorful").search;
                                 assert_eq!(hit, expected, "actual named hit {width}/{language}/{theme_name}/{scale}");
                                 assert_eq!(painted, vec![hit], "one painted field and identical hit");
                                 assert!(ctx.interactive_rects_last_pass().contains(&hit), "actual interactive rect");

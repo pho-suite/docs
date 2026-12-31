@@ -1746,18 +1746,57 @@ impl DocumentWindow {
         self.status = Some(i18n::t("Saved").to_owned());
     }
 
+    pub(crate) fn save_authority_warning(&self) -> bool {
+        self.publication_durability_unconfirmed()
+            || !self.session.destination_baseline_verified()
+            || !self.session.recovery_ownership_verified()
+            || !self.session.source_cache_current()
+    }
+
     fn record_verified_save(&mut self, path: &Path) {
-        if self.session.destination_baseline_verified() {
-            self.record_version_snapshot(path);
-        } else {
-            self.recovery_draft_present = self.session.recovery_draft_exists();
-            let notice = Notice {
-                title: i18n::t("Saved with destination verification warning").to_owned(),
-                body: i18n::t("The write to disk completed, but the current destination could not be verified against the saved content. Reopen the saved document before further saving or recovery. Any previous recovery drafts were kept.").to_owned(),
-            };
-            self.status = Some(notice.title.clone());
-            self.dialog = Some(notice);
+        if self.publication_durability_unconfirmed() {
+            self.publication_uncertainty_notice(path);
+            return;
         }
+        let baseline = self.session.destination_baseline_verified();
+        let ownership = self.session.recovery_ownership_verified();
+        let source = self.session.source_cache_current();
+        if baseline && ownership && source {
+            self.record_version_snapshot(path);
+            if self.dialog.as_ref().is_some_and(|notice| notice.title == i18n::t("Saved with recovery cache warning")) {
+                self.dialog = None;
+            }
+            return;
+        }
+
+        self.recovery_draft_present = self.session.recovery_draft_exists();
+        let (title, mut body) = if !baseline {
+            (
+                i18n::t("Saved with destination verification warning"),
+                i18n::t("The write to disk completed, but the current destination could not be verified against the saved content. Reopen the saved document before further saving or recovery. Any previous recovery drafts were kept.").to_owned(),
+            )
+        } else if !ownership {
+            (
+                i18n::t("Saved with recovery ownership warning"),
+                i18n::t("The write to disk completed, but the distinct destination's recovery draft may belong to another session. Reopen the destination and resolve its recovery draft explicitly before further saving or recovery. Any previous recovery drafts were kept.").to_owned(),
+            )
+        } else {
+            (
+                i18n::t("Saved with recovery cache warning"),
+                i18n::t("The document was saved to disk, but its private recovery cache could not be refreshed. Reopen the saved document before continuing. AutoSave and automatic restart are paused; any previous recovery drafts were kept.").to_owned(),
+            )
+        };
+        if !baseline && !ownership {
+            body.push(' ');
+            body.push_str(i18n::t("The destination's recovery ownership also could not be verified; resolve its draft explicitly."));
+        }
+        if (!baseline || !ownership) && !source {
+            body.push(' ');
+            body.push_str(i18n::t("The private recovery cache also could not be refreshed."));
+        }
+        let notice = Notice { title: title.to_owned(), body };
+        self.status = Some(notice.title.clone());
+        self.dialog = Some(notice);
     }
 
     fn record_version_snapshot(&mut self, path: &Path) {
@@ -1830,6 +1869,8 @@ impl DocumentWindow {
             EngineError::SourceChanged => {
                 let autosave = self.autosave_enabled();
                 self.session.set_autosave(autosave);
+                let mut recovery_validation_failed = false;
+                let mut recovery_authority_failed = false;
                 if autosave {
                     match self.session.autosave() {
                         Ok(true) => self.recovery_draft_present = true,
@@ -1837,10 +1878,17 @@ impl DocumentWindow {
                             self.core_crashed = true;
                             let _ = self.session.record_core_crash();
                         }
+                        Err(EngineError::PublicationDurabilityUnconfirmed { path, .. }) => return self.publication_uncertainty_notice(&path),
+                        Err(EngineError::InvalidRecoveryPackage(_) | EngineError::RecoveryValidationLimit(_)) => recovery_validation_failed = true,
+                        Err(EngineError::DestinationBaselineUnverified | EngineError::RecoveryOwnershipUnverified | EngineError::RecoverySourceStale) => recovery_authority_failed = true,
                         Ok(false) | Err(_) => {}
                     }
                 }
-                let body = if autosave {
+                let body = if recovery_validation_failed {
+                    i18n::t("The file changed on disk. Overwriting is blocked. AutoSave could not update the recovery draft because the new package is invalid or exceeds validation limits. Any previous draft was kept. Use Save As to keep your work in a new file.")
+                } else if recovery_authority_failed {
+                    i18n::t("The file changed on disk. Overwriting is blocked. AutoSave is paused because recovery authority could not be verified. Any previous draft was kept. Close and reopen the saved document after checking recovery.")
+                } else if autosave {
                     i18n::t(
                         "The file on disk changed after it was opened, or the destination changed before writing. Overwriting is blocked to protect external changes. Use Save As to keep your work in a new file; your recovery draft is kept.",
                     )
@@ -1912,6 +1960,25 @@ impl DocumentWindow {
             EngineError::DestinationBaselineUnverified => Notice {
                 title: i18n::t("Destination verification unavailable").to_owned(),
                 body: i18n::t("Further saving and automatic recovery are paused because the last published destination could not be verified. Close and reopen the saved document. Any previous recovery drafts were kept.").to_owned(),
+            },
+            EngineError::DestinationRecoveryExists => Notice {
+                title: i18n::t("Destination has a recovery draft").to_owned(),
+                body: i18n::t(
+                    "Save As is blocked to protect the destination's recovery draft. Choose another filename, or open the destination and recover its draft first. Your current document and recovery draft are unchanged.",
+                )
+                .to_owned(),
+            },
+            EngineError::RecoverySourceStale => Notice {
+                title: i18n::t("Recovery cache unavailable").to_owned(),
+                body: i18n::t("AutoSave and recovery restart are paused because the private source cache is stale. Save again if the document is still open, or close and reopen the saved document. Any previous recovery drafts were kept.").to_owned(),
+            },
+            EngineError::InvalidRecoveryPackage(_) | EngineError::RecoveryValidationLimit(_) => Notice {
+                title: i18n::t("Recovery draft not updated").to_owned(),
+                body: i18n::t("The new recovery package is invalid or exceeds validation limits. Any previous recovery draft was kept. Your original document is unchanged by AutoSave.").to_owned(),
+            },
+            EngineError::RecoveryOwnershipUnverified => Notice {
+                title: i18n::t("Destination recovery ownership unavailable").to_owned(),
+                body: i18n::t("Saving and recovery are paused because a distinct destination's recovery draft may belong to another session. Close and reopen the destination, then resolve its recovery draft explicitly. Any previous recovery drafts were kept.").to_owned(),
             },
             EngineError::Recovery(_) => Notice {
                 title: i18n::t("Recovery draft warning").to_owned(),
