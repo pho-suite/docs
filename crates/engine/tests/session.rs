@@ -58,6 +58,10 @@ fn source_bytes() -> &'static [u8] {
     b"PK\x03\x04fake-odt-payload"
 }
 
+fn recovery_source_bytes() -> &'static [u8] {
+    include_bytes!("../../../sample/p0/hello.odt")
+}
+
 #[test]
 fn open_save_save_as_export_pdf_and_tile_relay() {
     let dir = TestDir::new("lifecycle");
@@ -126,8 +130,8 @@ fn open_save_save_as_export_pdf_and_tile_relay() {
 fn source_changed_blocks_overwrite_and_recovery_draft_survives() {
     let dir = TestDir::new("source-changed");
     let mut config = dir.config();
-    config.recovery_limits = RecoveryLimits { per_draft: 1024, total: 4096 };
-    let destination = dir.user_doc("doc.odt", source_bytes());
+    config.recovery_limits = RecoveryLimits { per_draft: 2048, total: 4096 };
+    let destination = dir.user_doc("doc.odt", recovery_source_bytes());
     let mut session = Session::open(config, "sess-2", &destination).unwrap_or_else(|error| panic!("open: {error}"));
     session.mark_dirty();
     assert!(session.autosave().unwrap_or_else(|error| panic!("autosave: {error}")));
@@ -164,119 +168,260 @@ fn source_changed_blocks_overwrite_and_recovery_draft_survives() {
 }
 
 #[test]
-fn published_destination_requires_verified_identity_and_expected_bytes_before_reuse() {
+fn save_as_blocks_distinct_destination_recovery_and_preserves_both_drafts() {
     use pho_docs_engine::RecoveryStore;
-    use std::io::Write;
-    use std::os::unix::fs::MetadataExt;
-    use std::sync::{Arc, Barrier};
-    use std::thread;
-    use std::time::{Duration, Instant};
 
-    const PREFIX: &[u8] = b"NEW durable synthetic bytes\n";
-    const ALTERED: &[u8] = b"BAD durable synthetic bytes\n";
-    const PAYLOAD: usize = 32 * 1024 * 1024;
-    let mut expected = PREFIX.to_vec();
-    expected.resize(PREFIX.len() + PAYLOAD, b'x');
-    for (save_as, fault) in [(false, "permission"), (true, "permission"), (false, "altered"), (true, "replaced")] {
-        let dir = TestDir::new(fault);
+    let dir = TestDir::new("save-as-recovery-conflict");
+    let source = dir.user_doc("source.odt", recovery_source_bytes());
+    let target = dir.user_doc("target.odt", b"PK\x03\x04target-original");
+    let absent = dir.path().join("absent.odt");
+    let mut session = Session::open(dir.config(), "sess-save-as-conflict", &source).unwrap_or_else(|error| panic!("open: {error}"));
+    session.mark_dirty();
+    assert!(session.autosave().unwrap_or_else(|error| panic!("autosave: {error}")));
+    let old_key = session.recovery_key().to_owned();
+    let old_draft = session.recovery().draft_path(&old_key).unwrap_or_else(|| panic!("old draft path"));
+    let old_bytes = fs::read(&old_draft).unwrap_or_else(|error| panic!("old draft: {error}"));
+    let target_key = RecoveryStore::key_for_path(&target);
+    let absent_key = RecoveryStore::key_for_path(&absent);
+    let draft_bytes = b"PK\x03\x04unrelated-target-recovery";
+
+    // A draft may appear after the overwrite prompt. Its presence invalidates that confirmation.
+    let Err(EngineError::OverwriteRequired(confirmed)) = session.save_as(&target) else { panic!("must confirm initial overwrite") };
+    for (path, key) in [(&target, &target_key), (&absent, &absent_key)] {
+        let target_draft = session.recovery().write_draft(key, draft_bytes, true).unwrap_or_else(|error| panic!("write unrelated draft: {error}"));
+        assert!(matches!(session.save_as(path), Err(EngineError::DestinationRecoveryExists)));
+        assert_eq!(fs::read(&target_draft).unwrap_or_default(), draft_bytes);
+        if path == &target {
+            assert!(matches!(session.save_as_checked(path, Some(&confirmed)), Err(EngineError::DestinationRecoveryExists)));
+            assert_eq!(fs::read(&target_draft).unwrap_or_default(), draft_bytes);
+        }
+    }
+    assert_eq!(session.destination(), source.as_path());
+    assert_eq!(session.recovery_key(), old_key);
+    assert!(session.is_dirty());
+    assert_eq!(fs::read(&source).unwrap_or_default(), recovery_source_bytes());
+    assert_eq!(fs::read(&target).unwrap_or_default(), b"PK\x03\x04target-original");
+    assert!(!absent.exists());
+    assert_eq!(fs::read(&old_draft).unwrap_or_default(), old_bytes);
+
+    // Explicitly remove only the synthetic target draft, then test nonregular recovery entries.
+    session.recovery().clear_draft(&target_key).unwrap_or_else(|error| panic!("clear test draft: {error}"));
+    let target_draft = session.recovery().draft_path(&target_key).unwrap_or_else(|| panic!("target draft path"));
+    fs::create_dir_all(&target_draft).unwrap_or_else(|error| panic!("directory at draft path: {error}"));
+    assert!(matches!(session.save_as(&target), Err(EngineError::DestinationRecoveryExists)));
+    assert!(target_draft.is_dir());
+    fs::remove_dir(&target_draft).unwrap_or_else(|error| panic!("remove synthetic directory: {error}"));
+    symlink(dir.path().join("nonexistent-draft-target"), &target_draft).unwrap_or_else(|error| panic!("synthetic dangling link: {error}"));
+    assert!(matches!(session.save_as(&target), Err(EngineError::DestinationRecoveryExists)));
+    assert!(fs::symlink_metadata(&target_draft).is_ok_and(|meta| meta.file_type().is_symlink()));
+    fs::remove_file(&target_draft).unwrap_or_else(|error| panic!("remove synthetic link: {error}"));
+    // A failed metadata query (ENOTDIR here) is not evidence of an absent draft.
+    let parent = target_draft.parent().unwrap_or_else(|| panic!("draft parent"));
+    fs::remove_dir(parent).unwrap_or_else(|error| panic!("remove synthetic empty directory: {error}"));
+    fs::write(parent, b"unrelated entry").unwrap_or_else(|error| panic!("write synthetic non-directory: {error}"));
+    assert!(matches!(session.save_as(&target), Err(EngineError::Io(_))));
+    assert_eq!(fs::read(parent).unwrap_or_default(), b"unrelated entry");
+    fs::remove_file(parent).unwrap_or_else(|error| panic!("remove synthetic entry: {error}"));
+
+    // Ordinary overwrite with a clear destination still works; only the old draft is discarded.
+    let Err(EngineError::OverwriteRequired(confirmed)) = session.save_as(&target) else { panic!("must confirm clear destination") };
+    assert_eq!(session.save_as_checked(&target, Some(&confirmed)).unwrap_or_else(|error| panic!("save as: {error}")), target);
+    assert_eq!(session.destination(), target.as_path());
+    assert_eq!(session.recovery_key(), target_key);
+    assert!(!session.is_dirty());
+    assert!(!old_draft.exists());
+    assert_eq!(fs::read(&target).unwrap_or_default(), recovery_source_bytes());
+    let unrelated = session.recovery().draft_path(&absent_key).unwrap_or_else(|| panic!("unrelated draft path"));
+    assert_eq!(fs::read(unrelated).unwrap_or_default(), draft_bytes);
+}
+
+#[test]
+fn save_as_blocks_recovery_created_during_export_before_publication() {
+    use pho_docs_engine::RecoveryStore;
+
+    let dir = TestDir::new("save-as-late-recovery");
+    let config = dir.config();
+    let source = dir.user_doc("source.odt", recovery_source_bytes());
+    let target = dir.user_doc("target.odt", b"PK\x03\x04target-original");
+    let destination_key = RecoveryStore::key_for_path(&target);
+    let fixture = dir.path().join("fake_bridge.py");
+    let script = fs::read_to_string(&fixture).unwrap_or_else(|error| panic!("read fixture: {error}"));
+    let before_receipt = "        send({\"type\": \"saved\", \"name\": name, \"format\": fmt, \"bytes\": (session_dir / name).stat().st_size})";
+    assert_eq!(script.matches(before_receipt).count(), 1);
+    // Only this synthetic fixture writes a separately owned draft just before the save reply.
+    let injected = format!(
+        "        if (Path(__file__).parent / 'create-late-draft').is_file():\n            late = Path(__file__).parent / 'state' / 'pho-docs' / 'recovery' / '{destination_key}' / 'draft'\n            late.parent.mkdir(parents=True, exist_ok=True)\n            late.write_bytes(b'late independent recovery')\n{before_receipt}"
+    );
+    fs::write(&fixture, script.replace(before_receipt, &injected)).unwrap_or_else(|error| panic!("inject synthetic late draft: {error}"));
+    let mut session = Session::open(config, "sess-save-as-late", &source).unwrap_or_else(|error| panic!("open: {error}"));
+    session.mark_dirty();
+    assert!(session.autosave().unwrap_or_else(|error| panic!("autosave: {error}")));
+    let old_key = session.recovery_key().to_owned();
+    let old_draft = session.recovery().draft_path(&old_key).unwrap_or_else(|| panic!("old draft path"));
+    let previous = fs::read(&old_draft).unwrap_or_else(|error| panic!("read old draft: {error}"));
+    let Err(EngineError::OverwriteRequired(confirmed)) = session.save_as(&target) else { panic!("must confirm overwrite") };
+    fs::write(dir.path().join("create-late-draft"), b"").unwrap_or_else(|error| panic!("arm late draft fixture: {error}"));
+    assert!(matches!(session.save_as_checked(&target, Some(&confirmed)), Err(EngineError::DestinationRecoveryExists)));
+    assert_eq!(session.destination(), source.as_path());
+    assert_eq!(session.recovery_key(), old_key);
+    assert!(session.is_dirty());
+    assert_eq!(fs::read(&source).unwrap_or_default(), recovery_source_bytes());
+    assert_eq!(fs::read(&target).unwrap_or_default(), b"PK\x03\x04target-original");
+    assert_eq!(fs::read(old_draft).unwrap_or_default(), previous);
+    let late_draft = session.recovery().draft_path(&destination_key).unwrap_or_else(|| panic!("late draft path"));
+    assert_eq!(fs::read(late_draft).unwrap_or_default(), b"late independent recovery");
+    assert!(
+        fs::read_dir(dir.path())
+            .unwrap_or_else(|error| panic!("read synthetic dir: {error}"))
+            .flatten()
+            .all(|entry| !entry.file_name().to_string_lossy().starts_with(".pho-docs-"))
+    );
+}
+
+#[test]
+fn save_as_confirmed_overwrite_does_not_discard_unrelated_recovery() {
+    use pho_docs_engine::RecoveryStore;
+
+    let dir = TestDir::new("save-as-confirmed-recovery");
+    let source = dir.user_doc("report.odt", recovery_source_bytes());
+    let target = dir.user_doc("target.odt", b"PK\x03\x04target-original");
+    let mut session = Session::open(dir.config(), "sess-save-as-confirmed", &source).unwrap_or_else(|error| panic!("open: {error}"));
+    session.mark_dirty();
+    assert!(session.autosave().unwrap_or_else(|error| panic!("autosave: {error}")));
+    let old_draft = session.recovery().draft_path(session.recovery_key()).unwrap_or_else(|| panic!("old draft"));
+    let old_bytes = fs::read(&old_draft).unwrap_or_else(|error| panic!("read old draft: {error}"));
+    let key = RecoveryStore::key_for_path(&target);
+    let draft_bytes = b"PK\x03\x04unrelated-target-recovery";
+    let target_draft = session.recovery().write_draft(&key, draft_bytes, true).unwrap_or_else(|error| panic!("write unrelated draft: {error}"));
+    // Keep the same assertion on both revisions: either the request is refused before
+    // confirmation, or an older implementation asks for confirmation and must refuse it.
+    let result = match session.save_as(&target) {
+        Err(EngineError::OverwriteRequired(confirmed)) => session.save_as_checked(&target, Some(&confirmed)),
+        result => result,
+    };
+    let actual_target = fs::read(&target).unwrap_or_default();
+    let actual_target_draft = fs::read(&target_draft).ok();
+    let actual_old_draft = fs::read(&old_draft).ok();
+    assert!(
+        result.is_err()
+            && actual_target == b"PK\x03\x04target-original"
+            && actual_target_draft.as_deref() == Some(draft_bytes.as_slice())
+            && actual_old_draft.as_deref() == Some(old_bytes.as_slice()),
+        "must refuse target recovery conflict; result={result:?}, target unchanged={}, target draft present={}, old draft present={}",
+        actual_target == b"PK\x03\x04target-original",
+        actual_target_draft.is_some(),
+        actual_old_draft.is_some()
+    );
+    assert_eq!(session.destination(), source.as_path());
+    assert!(session.is_dirty());
+}
+
+#[test]
+fn autosave_invalid_package_preserves_previous_valid_recovery() {
+    let dir = TestDir::new("invalid-autosave");
+    let mut config = dir.config();
+    config.recovery_limits = RecoveryLimits { per_draft: 2048, total: 4096 };
+    let source = dir.user_doc("doc.odt", recovery_source_bytes());
+    let fixture = dir.path().join("fake_bridge.py");
+    let script = fs::read_to_string(&fixture).unwrap_or_else(|error| panic!("read fixture: {error}"));
+    let receipt = "        send({\"type\": \"saved\", \"name\": name, \"format\": fmt, \"bytes\": (session_dir / name).stat().st_size})";
+    assert_eq!(script.matches(receipt).count(), 1);
+    let injected = format!(
+        "        if (Path(__file__).parent / 'invalid-next-export').is_file() and fmt == 'odt':\n            (session_dir / name).write_bytes(b'PK\\x03\\x04invalid ODT package')\n        if (Path(__file__).parent / 'limit-next-export').is_file() and fmt == 'odt':\n            (session_dir / name).write_bytes(b'0' * 3000)\n{receipt}"
+    );
+    fs::write(&fixture, script.replace(receipt, &injected)).unwrap_or_else(|error| panic!("inject invalid export: {error}"));
+    let mut session = Session::open(config, "invalid-autosave", &source).unwrap_or_else(|error| panic!("open: {error}"));
+    session.mark_dirty();
+    assert!(session.autosave().unwrap_or_else(|error| panic!("first autosave: {error}")));
+    let key = session.recovery_key().to_owned();
+    let draft = session.recovery().draft_path(&key).unwrap_or_else(|| panic!("draft path"));
+    let previous = fs::read(&draft).unwrap_or_else(|error| panic!("read draft: {error}"));
+    assert_eq!(previous, recovery_source_bytes());
+    fs::write(dir.path().join("invalid-next-export"), b"").unwrap_or_else(|error| panic!("arm invalid fixture: {error}"));
+    assert!(matches!(session.autosave(), Err(EngineError::InvalidRecoveryPackage(_))));
+    assert_eq!(fs::read(&draft).unwrap_or_default(), previous);
+    fs::remove_file(dir.path().join("invalid-next-export")).unwrap_or_else(|error| panic!("disarm invalid fixture: {error}"));
+    fs::write(dir.path().join("limit-next-export"), b"").unwrap_or_else(|error| panic!("arm limit fixture: {error}"));
+    assert!(matches!(session.autosave(), Err(EngineError::RecoveryValidationLimit(_))));
+    assert_eq!(fs::read(&draft).unwrap_or_default(), previous);
+    assert_eq!(fs::read(source).unwrap_or_default(), recovery_source_bytes());
+    assert_eq!(session.recovery_key(), key);
+    assert!(session.is_dirty());
+}
+
+#[test]
+fn stale_private_source_never_restarts_or_replaces_recovery_after_durable_save() {
+    use pho_docs_engine::RecoveryStore;
+    const OLD: &[u8] = b"OLD original text\n";
+    const NEW: &[u8] = b"NEW saved text\n";
+    for save_as in [false, true] {
+        let dir = TestDir::new(if save_as { "source-refresh-save-as" } else { "source-refresh-save" });
         let config = dir.config();
-        let source = dir.user_doc("original.txt", b"old source\n");
-        let target = if save_as { dir.path().join("destination.txt") } else { source.clone() };
-        let old_inode = fs::metadata(&target).ok().map(|m| m.ino());
+        let source = dir.user_doc("original.txt", OLD);
+        let target = if save_as { dir.path().join("saved.txt") } else { source.clone() };
         let fixture = dir.path().join("fake_bridge.py");
-        let script = fs::read_to_string(&fixture).unwrap_or_else(|error| panic!("read fixture: {error}"));
+        let mut script = fs::read_to_string(&fixture).unwrap_or_else(|error| panic!("read fixture: {error}"));
+        // Model the active fake core text independently of the private restart cache.
+        let open_reply = "            send({\"type\": \"document_opened\", \"width_twips\": 12808, \"height_twips\": 16408, \"tile_mode\": 1})";
+        assert_eq!(script.matches(open_reply).count(), 1);
+        script = script.replace(open_reply, &format!("            live_text = (session_dir / name).read_bytes()\n{open_reply}"));
         let receipt = "        send({\"type\": \"saved\", \"name\": name, \"format\": fmt, \"bytes\": (session_dir / name).stat().st_size})";
         assert_eq!(script.matches(receipt).count(), 1);
         let injected = format!(
-            "        if fmt == 'txt':\n            (session_dir / name).write_bytes(b'NEW durable synthetic bytes\\n' + b'x' * (32*1024*1024))\n{receipt}"
+            "        if fmt == 'txt':\n            if (Path(__file__).parent / 'fail-refresh').is_file():\n                live_text = b'NEW saved text\\n'\n            (session_dir / name).write_bytes(live_text)\n            if (Path(__file__).parent / 'fail-refresh').is_file():\n                session_dir.chmod(0o500)\n{receipt}"
         );
-        fs::write(&fixture, script.replace(receipt, &injected)).unwrap_or_else(|error| panic!("inject synthetic export: {error}"));
-        let mut session = Session::open(config, "published-baseline", &source).unwrap_or_else(|error| panic!("open: {error}"));
-        let old_key = session.recovery_key().to_owned();
+        fs::write(&fixture, script.replace(receipt, &injected)).unwrap_or_else(|error| panic!("inject synthetic failure: {error}"));
+        let mut session = Session::open(config, "stale-cache", &source).unwrap_or_else(|error| panic!("open: {error}"));
+        let key = session.recovery_key().to_owned();
         let target_key = RecoveryStore::key_for_path(&target);
         let draft_bytes = include_bytes!("../../../sample/p0/hello.odt");
-        let old_draft = session.recovery().write_draft(&old_key, draft_bytes, true).unwrap_or_else(|error| panic!("old draft: {error}"));
-        let target_draft =
-            save_as.then(|| session.recovery().write_draft(&target_key, draft_bytes, true).unwrap_or_else(|error| panic!("target draft: {error}")));
-        let replacement = dir.path().join("replacement.txt");
-        if fault == "replaced" {
-            // Same expected bytes but a distinct, already-existing inode.
-            fs::write(&replacement, &expected).unwrap_or_else(|error| panic!("replacement fixture: {error}"));
-        }
+        let old_draft = session.recovery().write_draft(&key, draft_bytes, true).unwrap_or_else(|error| panic!("source draft: {error}"));
+
+        let private_source = session.session_dir().join("source.txt");
         session.mark_dirty();
-        let barrier = Arc::new(Barrier::new(2));
-        let watch_barrier = barrier.clone();
-        let watched = target.clone();
-        let watcher = thread::spawn(move || {
-            watch_barrier.wait();
-            let start = Instant::now();
-            while start.elapsed() < Duration::from_secs(15) {
-                if let Ok(metadata) = fs::metadata(&watched)
-                    && Some(metadata.ino()) != old_inode
-                    && metadata.len() > PAYLOAD as u64
-                {
-                    let mode = metadata.permissions().mode();
-                    match fault {
-                        "permission" => fs::set_permissions(&watched, fs::Permissions::from_mode(0o000))
-                            .unwrap_or_else(|error| panic!("synthetic permission: {error}")),
-                        "altered" => {
-                            let mut file =
-                                fs::OpenOptions::new().write(true).open(&watched).unwrap_or_else(|error| panic!("synthetic external edit: {error}"));
-                            file.write_all(ALTERED).unwrap_or_else(|error| panic!("synthetic write: {error}"));
-                            file.sync_all().unwrap_or_else(|error| panic!("synthetic sync: {error}"));
-                        }
-                        "replaced" => fs::rename(&replacement, &watched).unwrap_or_else(|error| panic!("synthetic replacement: {error}")),
-                        _ => panic!("unknown fixture fault"),
-                    }
-                    return Some((mode, metadata.ino()));
-                }
-                thread::yield_now();
-            }
-            None
-        });
-        barrier.wait();
+        fs::write(dir.path().join("fail-refresh"), b"").unwrap_or_else(|error| panic!("arm fixture: {error}"));
         let saved = if save_as { session.save_as(&target) } else { session.save() };
-        let (mode, published_inode) =
-            watcher.join().unwrap_or_else(|_| panic!("observer thread panicked")).unwrap_or_else(|| panic!("synthetic observer did not trigger"));
-        if fault == "permission" {
-            fs::set_permissions(&target, fs::Permissions::from_mode(mode & 0o777))
-                .unwrap_or_else(|error| panic!("restore synthetic permission: {error}"));
-        }
-        assert_eq!(saved.unwrap_or_else(|error| panic!("publication should succeed: {error}")), target);
+        // Undo only the deliberate synthetic permission fault before assertions or cleanup.
+        fs::set_permissions(session.session_dir(), fs::Permissions::from_mode(0o700)).unwrap_or_else(|error| panic!("restore permissions: {error}"));
+        fs::remove_file(dir.path().join("fail-refresh")).unwrap_or_else(|error| panic!("disarm fixture: {error}"));
+        assert_eq!(saved.unwrap_or_else(|error| panic!("durable save: {error}")), target);
         assert_eq!(session.destination(), target.as_path());
         assert_eq!(session.recovery_key(), target_key);
-        assert!(!session.destination_baseline_verified(), "{fault}: verification must not adopt uncertain bytes or identity");
-        assert!(!session.is_dirty(), "publication completed");
-        let actual = fs::read(&target).unwrap_or_else(|error| panic!("target: {error}"));
-        let mut expected_current = expected.clone();
-        if fault == "altered" {
-            expected_current[..ALTERED.len()].copy_from_slice(ALTERED);
-        }
-        assert_eq!(actual, expected_current);
-        let observed_inode = fs::metadata(&target).unwrap_or_else(|error| panic!("metadata: {error}")).ino();
-        assert_eq!(observed_inode != published_inode, fault == "replaced");
+        assert!(!session.is_dirty());
+        assert!(!session.source_cache_current());
+        assert_eq!(fs::read(&target).unwrap_or_default(), NEW);
+        assert_eq!(fs::read(&private_source).unwrap_or_default(), OLD);
         assert_eq!(fs::read(&old_draft).unwrap_or_default(), draft_bytes);
-        assert_eq!(fs::read(session.session_dir().join("source.txt")).unwrap_or_default(), expected);
-        if save_as {
-            assert_eq!(fs::read(&source).unwrap_or_default(), b"old source\n");
-        }
-        assert!(matches!(session.save(), Err(EngineError::DestinationBaselineUnverified)));
-        let other = dir.path().join("other.txt");
-        assert!(matches!(session.save_as(&other), Err(EngineError::DestinationBaselineUnverified)));
-        assert!(!other.exists());
-        assert!(matches!(session.restart_core(), Err(EngineError::DestinationBaselineUnverified)));
-        assert!(matches!(session.restore_draft(), Err(EngineError::DestinationBaselineUnverified)));
+        assert!(matches!(session.restart_core(), Err(EngineError::RecoverySourceStale)));
+        assert!(matches!(session.restore_draft(), Err(EngineError::RecoverySourceStale)));
         session.mark_dirty();
-        assert!(matches!(session.autosave(), Err(EngineError::DestinationBaselineUnverified)));
-        assert_eq!(fs::read(&target).unwrap_or_default(), actual);
+        assert!(matches!(session.autosave(), Err(EngineError::RecoverySourceStale)));
+        assert!(matches!(session.restart_core(), Err(EngineError::RecoverySourceStale)));
+        assert_eq!(fs::read(&target).unwrap_or_default(), NEW);
+        assert_eq!(fs::read(&private_source).unwrap_or_default(), OLD);
         assert_eq!(fs::read(&old_draft).unwrap_or_default(), draft_bytes);
-        if let Some(target_draft) = target_draft {
-            assert_eq!(fs::read(&target_draft).unwrap_or_default(), draft_bytes);
+        assert!(session.destination_baseline_verified() && session.recovery_ownership_verified());
+        if save_as {
+            // Distinct destination is clear; old-path recovery survives failed refresh.
+            assert!(!session.recovery_draft_exists());
+            assert_eq!(fs::read(&source).unwrap_or_default(), OLD);
+            fs::write(&target, b"externally changed\n").unwrap_or_else(|error| panic!("external change: {error}"));
+            assert!(matches!(session.save(), Err(EngineError::SourceChanged)));
+            assert!(!session.source_cache_current());
+            assert_eq!(fs::read(&target).unwrap_or_default(), b"externally changed\n");
+            assert_eq!(fs::read(&old_draft).unwrap_or_default(), draft_bytes);
+        } else {
+            // A deliberate new successful Save refreshes the live document cache;
+            // restart and subsequent Save must keep the newly committed bytes.
+            session.save().unwrap_or_else(|error| panic!("save after refresh restored: {error}"));
+            assert!(session.source_cache_current());
+            assert!(!session.is_dirty());
+            assert!(!old_draft.exists());
+            assert_eq!(fs::read(&private_source).unwrap_or_default(), NEW);
+            assert!(!session.restart_core().unwrap_or_else(|error| panic!("restart current cache: {error}")));
+            session.save().unwrap_or_else(|error| panic!("save after restart: {error}"));
+            assert_eq!(fs::read(&target).unwrap_or_default(), NEW);
         }
-        session.close().unwrap_or_else(|error| panic!("close: {error}"));
-        let reopened = Session::open(dir.config(), "verified-reopen", &target).unwrap_or_else(|error| panic!("explicit reopen: {error}"));
-        assert!(reopened.destination_baseline_verified());
-        assert_eq!(fs::read(reopened.session_dir().join("source.txt")).unwrap_or_default(), actual);
     }
 }
 
@@ -284,7 +429,7 @@ fn published_destination_requires_verified_identity_and_expected_bytes_before_re
 fn recovery_success_clears_draft_and_crash_breaker_stops_after_two() {
     let dir = TestDir::new("recovery");
     let config = dir.config();
-    let destination = dir.user_doc("doc.odt", source_bytes());
+    let destination = dir.user_doc("doc.odt", recovery_source_bytes());
     let mut session = Session::open(config, "sess-3", &destination).unwrap_or_else(|error| panic!("open: {error}"));
     session.mark_dirty();
     assert!(session.autosave().unwrap_or_else(|error| panic!("autosave: {error}")));
@@ -465,7 +610,7 @@ fn import_image_copies_regular_bounded_files_and_rejects_unsafe_inputs() {
 #[test]
 fn restore_draft_loads_draft_and_keeps_it_until_save_or_discard() {
     let dir = TestDir::new("restore");
-    let destination = dir.user_doc("doc.odt", source_bytes());
+    let destination = dir.user_doc("doc.odt", recovery_source_bytes());
     let mut session = Session::open(dir.config(), "sess-restore", &destination).unwrap_or_else(|error| panic!("open: {error}"));
     session.mark_dirty();
     assert!(session.autosave().unwrap_or_else(|error| panic!("autosave: {error}")));
@@ -482,7 +627,7 @@ fn restore_draft_loads_draft_and_keeps_it_until_save_or_discard() {
     assert!(!session.recovery_draft_exists());
 
     // Invalid draft bytes are refused and left untouched.
-    let second = dir.user_doc("second.odt", source_bytes());
+    let second = dir.user_doc("second.odt", recovery_source_bytes());
     let mut session = Session::open(dir.config(), "sess-restore-bad", &second).unwrap_or_else(|error| panic!("open second: {error}"));
     session.mark_dirty();
     assert!(session.autosave().unwrap_or_else(|error| panic!("autosave second: {error}")));
@@ -496,7 +641,7 @@ fn restore_draft_loads_draft_and_keeps_it_until_save_or_discard() {
 #[test]
 fn restart_core_recovers_dirty_draft_and_discard_clears_it() {
     let dir = TestDir::new("restart");
-    let destination = dir.user_doc("doc.odt", source_bytes());
+    let destination = dir.user_doc("doc.odt", recovery_source_bytes());
     let mut session = Session::open(dir.config(), "sess-restart", &destination).unwrap_or_else(|error| panic!("open: {error}"));
     session.mark_dirty();
     assert!(session.autosave().unwrap_or_else(|error| panic!("autosave: {error}")));
@@ -533,7 +678,7 @@ fn ordered_command_completion_uncertain_blocks_further_writes_and_preserves_reco
             };
             fs::write(&bridge, script.replace(marker, &format!("{marker}        if command == \"{command}\":\n{fault}")))
                 .unwrap_or_else(|e| panic!("fault fixture: {e}"));
-            let source = dir.user_doc("source.odt", source_bytes());
+            let source = dir.user_doc("source.odt", recovery_source_bytes());
             let destination = dir.path().join("new.odt");
             let pdf = dir.path().join("new.pdf");
             let mut session = Session::open(config.clone(), "search-uncertain", &source).unwrap_or_else(|e| panic!("open: {e}"));
@@ -558,7 +703,7 @@ fn ordered_command_completion_uncertain_blocks_further_writes_and_preserves_reco
             assert!(matches!(session.discard_draft(), Err(EngineError::OrderedCommandCompletionUncertain)));
             assert!(matches!(session.forward(BridgeRequest::State), Err(EngineError::OrderedCommandCompletionUncertain)));
             assert!(!destination.exists() && !pdf.exists());
-            assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+            assert_eq!(fs::read(&source).unwrap_or_default(), recovery_source_bytes());
             assert_eq!(fs::read(&private).unwrap_or_default(), original_private);
             assert_eq!(fs::read(&draft).unwrap_or_default(), prior);
             session.close().unwrap_or_else(|e| panic!("close: {e}"));

@@ -603,6 +603,60 @@ pub(crate) struct PathPanel {
     pub(crate) text: String,
 }
 
+/// A confirmed directory publication can still have independent cache/baseline
+/// and recovery ownership warnings. The production projection reads the actual
+/// Session flags; these typed values avoid depending on concurrent fault timing
+/// in the rendered UI tests.
+#[derive(Clone, Copy)]
+pub(crate) struct ConfirmedSaveAuthority {
+    pub(crate) baseline_verified: bool,
+    pub(crate) recovery_ownership_verified: bool,
+    pub(crate) source_cache_current: bool,
+}
+
+/// Immutable view of the current session's save/recovery authorities. Never
+/// infer these from the transient status message or the dirty flag.
+#[derive(Clone, Copy)]
+pub(crate) struct SaveAuthorityStatus {
+    pub(crate) publication_unconfirmed: bool,
+    pub(crate) ordered_command_uncertain: bool,
+    pub(crate) confirmed: ConfirmedSaveAuthority,
+}
+
+impl SaveAuthorityStatus {
+    fn warnings(self) -> [Option<&'static str>; 5] {
+        [
+            self.publication_unconfirmed.then(|| i18n::t("Save publication uncertain")),
+            self.ordered_command_uncertain.then(|| i18n::t("Command completion uncertain")),
+            (!self.confirmed.baseline_verified).then(|| i18n::t("Destination verification unavailable")),
+            (!self.confirmed.recovery_ownership_verified).then(|| i18n::t("Destination recovery ownership unavailable")),
+            (!self.confirmed.source_cache_current).then(|| i18n::t("Recovery cache unavailable")),
+        ]
+    }
+
+    pub(crate) fn has_warning(self) -> bool {
+        self.publication_unconfirmed
+            || self.ordered_command_uncertain
+            || !self.confirmed.baseline_verified
+            || !self.confirmed.recovery_ownership_verified
+            || !self.confirmed.source_cache_current
+    }
+
+    pub(crate) fn warning_detail(self) -> Option<String> {
+        if !self.has_warning() {
+            return None;
+        }
+        let mut detail = self.warnings().into_iter().flatten().collect::<Vec<_>>().join(" • ");
+        detail.push_str(". ");
+        detail.push_str(i18n::t("Check any previous recovery drafts before closing or reopening the document."));
+        Some(detail)
+    }
+
+    pub(crate) fn can_snapshot(self, untitled: bool, dirty: bool) -> bool {
+        !self.has_warning() && !untitled && !dirty
+    }
+}
+
 /// A document window owns one engine session (one core process, A4) and its tile grid.
 pub(crate) struct DocumentWindow {
     pub(crate) session_id: String,
@@ -867,7 +921,7 @@ impl DocumentWindow {
     }
 
     pub(crate) fn can_create_snapshot(&self) -> bool {
-        !self.is_untitled() && !self.is_dirty()
+        self.save_authority_status().can_snapshot(self.is_untitled(), self.is_dirty())
     }
 
     pub(crate) fn is_dirty(&self) -> bool {
@@ -1750,18 +1804,75 @@ impl DocumentWindow {
         self.status = Some(i18n::t("Saved").to_owned());
     }
 
-    fn record_verified_save(&mut self, path: &Path) {
-        if self.session.destination_baseline_verified() {
-            self.record_version_snapshot(path);
-        } else {
-            self.recovery_draft_present = self.session.recovery_draft_exists();
-            let notice = Notice {
-                title: i18n::t("Saved with destination verification warning").to_owned(),
-                body: i18n::t("The write to disk completed, but the current destination could not be verified against the saved content. Reopen the saved document before further saving or recovery. Any previous recovery drafts were kept.").to_owned(),
-            };
-            self.status = Some(notice.title.clone());
-            self.dialog = Some(notice);
+    pub(crate) fn save_authority_status(&self) -> SaveAuthorityStatus {
+        SaveAuthorityStatus {
+            publication_unconfirmed: self.publication_durability_unconfirmed(),
+            ordered_command_uncertain: self.ordered_command_completion_uncertain(),
+            confirmed: ConfirmedSaveAuthority {
+                baseline_verified: self.session.destination_baseline_verified(),
+                recovery_ownership_verified: self.session.recovery_ownership_verified(),
+                source_cache_current: self.session.source_cache_current(),
+            },
         }
+    }
+
+    pub(crate) fn save_authority_warning(&self) -> bool {
+        self.save_authority_status().has_warning()
+    }
+
+    fn record_verified_save(&mut self, path: &Path) {
+        if self.publication_durability_unconfirmed() {
+            self.publication_uncertainty_notice(path);
+            return;
+        }
+        self.record_confirmed_save_authority(
+            path,
+            ConfirmedSaveAuthority {
+                baseline_verified: self.session.destination_baseline_verified(),
+                recovery_ownership_verified: self.session.recovery_ownership_verified(),
+                source_cache_current: self.session.source_cache_current(),
+            },
+        );
+    }
+
+    pub(crate) fn record_confirmed_save_authority(&mut self, path: &Path, authority: ConfirmedSaveAuthority) {
+        let ConfirmedSaveAuthority { baseline_verified: baseline, recovery_ownership_verified: ownership, source_cache_current: source } = authority;
+        if baseline && ownership && source {
+            self.record_version_snapshot(path);
+            if self.dialog.as_ref().is_some_and(|notice| notice.title == i18n::t("Saved with recovery cache warning")) {
+                self.dialog = None;
+            }
+            return;
+        }
+
+        self.recovery_draft_present = self.session.recovery_draft_exists();
+        let (title, mut body) = if !baseline {
+            (
+                i18n::t("Saved with destination verification warning"),
+                i18n::t("The write to disk completed, but the current destination could not be verified against the saved content. Reopen the saved document before further saving or recovery. Any previous recovery drafts were kept.").to_owned(),
+            )
+        } else if !ownership {
+            (
+                i18n::t("Saved with recovery ownership warning"),
+                i18n::t("The write to disk completed, but the distinct destination's recovery draft may belong to another session. Reopen the destination and resolve its recovery draft explicitly before further saving or recovery. Any previous recovery drafts were kept.").to_owned(),
+            )
+        } else {
+            (
+                i18n::t("Saved with recovery cache warning"),
+                i18n::t("The document was saved to disk, but its private recovery cache could not be refreshed. Reopen the saved document before continuing. AutoSave and automatic restart are paused; any previous recovery drafts were kept.").to_owned(),
+            )
+        };
+        if !baseline && !ownership {
+            body.push(' ');
+            body.push_str(i18n::t("The destination's recovery ownership also could not be verified; resolve its draft explicitly."));
+        }
+        if (!baseline || !ownership) && !source {
+            body.push(' ');
+            body.push_str(i18n::t("The private recovery cache also could not be refreshed."));
+        }
+        let notice = Notice { title: title.to_owned(), body };
+        self.status = Some(notice.title.clone());
+        self.dialog = Some(notice);
     }
 
     fn record_version_snapshot(&mut self, path: &Path) {
@@ -1834,6 +1945,8 @@ impl DocumentWindow {
             EngineError::SourceChanged => {
                 let autosave = self.autosave_enabled();
                 self.session.set_autosave(autosave);
+                let mut recovery_validation_failed = false;
+                let mut recovery_authority_failed = false;
                 if autosave {
                     match self.session.autosave() {
                         Ok(true) => self.recovery_draft_present = true,
@@ -1841,10 +1954,17 @@ impl DocumentWindow {
                             self.core_crashed = true;
                             let _ = self.session.record_core_crash();
                         }
+                        Err(EngineError::PublicationDurabilityUnconfirmed { path, .. }) => return self.publication_uncertainty_notice(&path),
+                        Err(EngineError::InvalidRecoveryPackage(_) | EngineError::RecoveryValidationLimit(_)) => recovery_validation_failed = true,
+                        Err(EngineError::DestinationBaselineUnverified | EngineError::RecoveryOwnershipUnverified | EngineError::RecoverySourceStale) => recovery_authority_failed = true,
                         Ok(false) | Err(_) => {}
                     }
                 }
-                let body = if autosave {
+                let body = if recovery_validation_failed {
+                    i18n::t("The file changed on disk. Overwriting is blocked. AutoSave could not update the recovery draft because the new package is invalid or exceeds validation limits. Any previous draft was kept. Use Save As to keep your work in a new file.")
+                } else if recovery_authority_failed {
+                    i18n::t("The file changed on disk. Overwriting is blocked. AutoSave is paused because recovery authority could not be verified. Any previous draft was kept. Close and reopen the saved document after checking recovery.")
+                } else if autosave {
                     i18n::t(
                         "The file on disk changed after it was opened, or the destination changed before writing. Overwriting is blocked to protect external changes. Use Save As to keep your work in a new file; your recovery draft is kept.",
                     )
@@ -1916,15 +2036,40 @@ impl DocumentWindow {
                 self.core_crashed = true;
                 self.last_edit = None;
                 self.recovery_draft_present |= self.session.recovery_draft_exists();
-                Notice {
-                    title: i18n::t("Command completion uncertain").to_owned(),
-                    body: i18n::t("The last Find/Replace, Select All, Undo or Redo command may not have completed. The document core has been stopped. Unsaved edits may not be recoverable. Saving and automatic recovery are paused; previous recovery drafts were kept. Close and reopen the document after checking recovery.").to_owned(),
+                let command_body = i18n::t("The last Find/Replace, Select All, Undo or Redo command may not have completed. The document core has been stopped. Unsaved edits may not be recoverable. Saving and automatic recovery are paused; previous recovery drafts were kept. Close and reopen the document after checking recovery.");
+                if self.publication_durability_unconfirmed() {
+                    let path = self.path.clone();
+                    let mut notice = self.publication_uncertainty_notice(&path);
+                    notice.body.push(' ');
+                    notice.body.push_str(command_body);
+                    notice
+                } else {
+                    Notice { title: i18n::t("Command completion uncertain").to_owned(), body: command_body.to_owned() }
                 }
             }
             EngineError::PublicationDurabilityUnconfirmed { path, .. } => self.publication_uncertainty_notice(path),
             EngineError::DestinationBaselineUnverified => Notice {
                 title: i18n::t("Destination verification unavailable").to_owned(),
                 body: i18n::t("Further saving and automatic recovery are paused because the last published destination could not be verified. Close and reopen the saved document. Any previous recovery drafts were kept.").to_owned(),
+            },
+            EngineError::DestinationRecoveryExists => Notice {
+                title: i18n::t("Destination has a recovery draft").to_owned(),
+                body: i18n::t(
+                    "Save As is blocked to protect the destination's recovery draft. Choose another filename, or open the destination and recover its draft first. Your current document and recovery draft are unchanged.",
+                )
+                .to_owned(),
+            },
+            EngineError::RecoverySourceStale => Notice {
+                title: i18n::t("Recovery cache unavailable").to_owned(),
+                body: i18n::t("AutoSave and recovery restart are paused because the private source cache is stale. Save again if the document is still open, or close and reopen the saved document. Any previous recovery drafts were kept.").to_owned(),
+            },
+            EngineError::InvalidRecoveryPackage(_) | EngineError::RecoveryValidationLimit(_) => Notice {
+                title: i18n::t("Recovery draft not updated").to_owned(),
+                body: i18n::t("The new recovery package is invalid or exceeds validation limits. Any previous recovery draft was kept. Your original document is unchanged by AutoSave.").to_owned(),
+            },
+            EngineError::RecoveryOwnershipUnverified => Notice {
+                title: i18n::t("Destination recovery ownership unavailable").to_owned(),
+                body: i18n::t("Saving and recovery are paused because a distinct destination's recovery draft may belong to another session. Close and reopen the destination, then resolve its recovery draft explicitly. Any previous recovery drafts were kept.").to_owned(),
             },
             EngineError::Recovery(_) => Notice {
                 title: i18n::t("Recovery draft warning").to_owned(),
@@ -2189,6 +2334,38 @@ mod tests {
 
     fn sample_tile(mode: i32, pixels: Vec<u8>) -> TileData {
         TileData { width: 1, height: 2, tile_mode: mode, pixels }
+    }
+
+    #[test]
+    fn save_authority_warning_projection_priority_and_snapshot_guard() {
+        for bits in 0_u8..32 {
+            let status = SaveAuthorityStatus {
+                publication_unconfirmed: bits & 1 != 0,
+                ordered_command_uncertain: bits & 2 != 0,
+                confirmed: ConfirmedSaveAuthority {
+                    baseline_verified: bits & 4 == 0,
+                    recovery_ownership_verified: bits & 8 == 0,
+                    source_cache_current: bits & 16 == 0,
+                },
+            };
+            assert_eq!(status.has_warning(), bits != 0);
+            assert_eq!(status.can_snapshot(false, false), bits == 0);
+            assert!(!status.can_snapshot(true, false));
+            assert!(!status.can_snapshot(false, true));
+            let names = [
+                "Save publication uncertain",
+                "Command completion uncertain",
+                "Destination verification unavailable",
+                "Destination recovery ownership unavailable",
+                "Recovery cache unavailable",
+            ];
+            let expected: Vec<_> =
+                names.into_iter().enumerate().filter(|(index, _)| bits & (1 << index) != 0).map(|(_, name)| i18n::t(name)).collect();
+            let expected_detail = (!expected.is_empty()).then(|| {
+                format!("{}. {}", expected.join(" • "), i18n::t("Check any previous recovery drafts before closing or reopening the document."))
+            });
+            assert_eq!(status.warning_detail(), expected_detail);
+        }
     }
 
     #[test]
