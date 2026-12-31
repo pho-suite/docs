@@ -5079,7 +5079,7 @@ fn render_backstage_path(document: &mut DocumentWindow, page: BackstagePage, ui:
 }
 
 fn run_autosave_if_due(document: &mut DocumentWindow, ui: &mut Ui) {
-    if !document.autosave_enabled() {
+    if !document.autosave_enabled() || document.publication_durability_unconfirmed() {
         return;
     }
     if let Some(now) = document.last_edit {
@@ -5837,6 +5837,12 @@ fn show_overlays(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction
                 }
             }
             CloseReply::Picked(UnsavedChoice::Discard) => {
+                if document.publication_durability_unconfirmed() {
+                    // Explicitly discard only live edits; previous recovery
+                    // histories must survive uncertain namespace publication.
+                    document.close_dialog = false;
+                    return Some(DocAction::Close);
+                }
                 if let Err(error) = document.discard_draft() {
                     document.handle_error(error);
                 } else {
@@ -9070,6 +9076,126 @@ mod tests {
             assert_eq!(document.dialog.as_ref().map(|notice| notice.title.as_str()), Some("Source file changed"));
             assert_eq!(fs::read(&path).unwrap_or_default(), b"changed-externally");
             assert!(document.recovery_draft_exists());
+        }
+    }
+
+    /// Exercise the actual native-egui close dialog through its accessible button,
+    /// retaining the resulting action rather than dropping it in the geometry harness.
+    fn click_unsaved_dialog(document: &mut DocumentWindow, menu: &WindowMenu, name: &str) -> Option<DocAction> {
+        let ctx = dux1a_context();
+        let mut now = 0.0;
+        let mut frame = |events| {
+            now += 0.045;
+            let mut action = None;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 640.0))),
+                    time: Some(now),
+                    events,
+                    ..Default::default()
+                },
+                |ui| action = show_document(document, ui, menu),
+            );
+            output.textures_delta.clear();
+            (output, action)
+        };
+        let _ = frame(Vec::new());
+        let (output, initial) = frame(Vec::new());
+        assert_eq!(initial, None);
+        let tree = dux1a_tree(output);
+        let ids: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter_map(|(id, node)| {
+                (node.role() == egui::accesskit::Role::Button && node.label() == Some(name) && node.bounds().is_some()).then_some(*id)
+            })
+            .collect();
+        // Ribbon/quick-access Save may also be present: the dialog is rendered
+        // after the underlying document; select its uniquely labelled last button.
+        let id = *ids.last().unwrap_or_else(|| panic!("missing {name} close-dialog button"));
+        let (_, action) = frame(vec![dux1a_at(id, egui::accesskit::Action::Click)]);
+        action
+    }
+
+    #[test]
+    fn publication_uncertainty_receipt_updates_ui_and_preserves_drafts_on_explicit_close() {
+        use pho_docs_engine::RecoveryStore;
+
+        // The engine has its own actual-namespace fault regressions. This test
+        // exercises the UI boundary with the typed uncertain receipt and
+        // real synthetic target bytes, including actual rendered close actions.
+        for untitled in [false, true] {
+            let dir = TestDir::new(if untitled { "uncertain-seed" } else { "uncertain-open" });
+            let config = dir.config();
+            let state = config.state_root.clone();
+            let recovery = RecoveryStore::new(&state, config.recovery_limits);
+            let target = dir.user_doc("published-copy.txt", b"visible but unconfirmed synthetic bytes");
+            let untouched = dir.user_doc("untouched.txt", b"unrelated");
+            let mut workspace = Workspace::new(None, Some(config));
+            let id = if untitled {
+                workspace.open_blank().unwrap_or_else(|error| panic!("open blank: {error}"))
+            } else {
+                let source = dir.user_doc("original.txt", b"original bytes");
+                workspace.open_path(&source).unwrap_or_else(|error| panic!("open: {error}"))
+            };
+            let menu = workspace.window_menu();
+            let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+            let source = document.destination_path().to_owned();
+            let original = fs::read(&source).unwrap_or_else(|error| panic!("source: {error}"));
+            let seed = document.untitled_seed.clone();
+            assert_eq!(seed.is_some(), untitled);
+            let prior = recovery
+                .write_draft(&RecoveryStore::key_for_path(&source), b"prior recovery", true)
+                .unwrap_or_else(|error| panic!("prior draft: {error}"));
+            let distinct = recovery
+                .write_draft(&RecoveryStore::key_for_path(&target), b"foreign recovery", true)
+                .unwrap_or_else(|error| panic!("foreign draft: {error}"));
+            document.mark_edited();
+            let notice = document.handle_error(EngineError::PublicationDurabilityUnconfirmed {
+                path: target.clone(),
+                cause: Some(std::io::Error::from_raw_os_error(5)),
+            });
+            assert_eq!(notice.title, "Save publication uncertain");
+            assert!(notice.body.contains("directory durability could not be confirmed") && notice.body.contains("not confirmed saved"));
+            assert_eq!(document.destination_path(), target);
+            assert_eq!(document.window_title(), "published-copy.txt * — PHO Docs");
+            assert!(document.is_dirty() && !document.can_create_snapshot());
+            assert!(document.publication_durability_unconfirmed());
+            assert!(!document.is_untitled());
+            assert!(versions::list_snapshots(&state, &target).is_empty());
+            if let Some(seed) = &seed {
+                assert!(seed.is_file(), "uncertain Save As must not delete seed");
+            }
+
+            let ctx = dux1a_context();
+            let mut now = 0.0;
+            let _ = dux1a_frame(&ctx, document, &menu, 1200.0, &mut now, Vec::new());
+            let tree = dux1a_tree(dux1a_frame(&ctx, document, &menu, 1200.0, &mut now, Vec::new()));
+            assert!(tree.nodes.iter().any(|(_, node)| node.label().or(node.value()).is_some_and(|text| text.contains("Save publication uncertain"))));
+            assert!(tree.nodes.iter().any(|(_, node)| node.label().or(node.value()).is_some_and(|text| text.contains("not confirmed saved"))));
+            assert!(matches!(document.save(), Err(EngineError::PublicationDurabilityUnconfirmed { path, .. }) if path == target));
+            assert!(matches!(document.save_as(&untouched, None), Err(EngineError::PublicationDurabilityUnconfirmed { path, .. }) if path == target));
+            assert!(matches!(document.restore_recovery_draft(), Err(EngineError::PublicationDurabilityUnconfirmed { .. })));
+            assert!(matches!(document.discard_draft(), Err(EngineError::PublicationDurabilityUnconfirmed { .. })));
+            document.last_edit = Some(Instant::now() - AUTOSAVE_DELAY);
+            assert!(matches!(document.autosave_if_due(Instant::now()), Err(EngineError::PublicationDurabilityUnconfirmed { .. })));
+
+            document.dialog = None;
+            document.close_dialog = true;
+            assert_eq!(click_unsaved_dialog(document, &menu, "Save"), None);
+            assert_eq!(document.status.as_deref(), Some("Save publication uncertain"));
+            assert!(document.is_dirty(), "close-save must not lie about publication");
+            document.dialog = None;
+            document.close_dialog = true;
+            assert_eq!(click_unsaved_dialog(document, &menu, "Discard"), Some(DocAction::Close));
+            assert_eq!(fs::read(&prior).unwrap_or_default(), b"prior recovery");
+            assert_eq!(fs::read(&distinct).unwrap_or_default(), b"foreign recovery");
+            assert_eq!(fs::read(&source).unwrap_or_default(), original);
+            assert_eq!(fs::read(&target).unwrap_or_default(), b"visible but unconfirmed synthetic bytes");
+            assert_eq!(fs::read(&untouched).unwrap_or_default(), b"unrelated");
+            if let Some(seed) = &seed {
+                assert!(seed.is_file());
+            }
         }
     }
 

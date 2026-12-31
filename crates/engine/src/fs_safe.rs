@@ -199,10 +199,28 @@ pub(crate) fn sync_file(file: &File) -> io::Result<()> {
     file.sync_all()
 }
 
+/// Outcome after a successful namespace operation.
+pub(crate) enum DirectorySync {
+    Confirmed,
+    Unconfirmed(io::Error),
+}
+
 /// Publishes `temp` to `dest`: hard-link no-replace for new destinations; atomic rename replace
 /// only after the caller's baseline check for overwrites. Copies mode bits from `mode_from` on
 /// overwrite where possible (owner/ACL are OS-dependent; documented limitation).
-pub(crate) fn publish_file(temp: &Path, dest: &Path, overwrite: bool, mode_from: Option<&Metadata>) -> io::Result<()> {
+/// An Err means namespace publication did not return success. Once rename/link
+/// succeeds, preserve that distinct outcome even if directory durability fails.
+pub(crate) fn publish_file(temp: &Path, dest: &Path, overwrite: bool, mode_from: Option<&Metadata>) -> io::Result<DirectorySync> {
+    publish_file_with_sync(temp, dest, overwrite, mode_from, sync_parent_dir)
+}
+
+fn publish_file_with_sync(
+    temp: &Path,
+    dest: &Path,
+    overwrite: bool,
+    mode_from: Option<&Metadata>,
+    sync: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<DirectorySync> {
     let parent = dest.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "destination has no parent"))?;
     if overwrite {
         if let Some(metadata) = mode_from {
@@ -213,8 +231,20 @@ pub(crate) fn publish_file(temp: &Path, dest: &Path, overwrite: bool, mode_from:
         fs::hard_link(temp, dest)?;
         let _ = fs::remove_file(temp);
     }
-    sync_parent_dir(parent)?;
-    Ok(())
+    Ok(match sync(parent) {
+        Ok(()) => DirectorySync::Confirmed,
+        Err(error) => DirectorySync::Unconfirmed(error),
+    })
+}
+
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn publish_file_with_failed_dir_sync(
+    temp: &Path,
+    dest: &Path,
+    overwrite: bool,
+    mode_from: Option<&Metadata>,
+) -> io::Result<DirectorySync> {
+    publish_file_with_sync(temp, dest, overwrite, mode_from, |_| Err(io::Error::from_raw_os_error(5)))
 }
 
 pub(crate) fn read_small_regular(path: &Path, max_bytes: u64) -> io::Result<Vec<u8>> {
