@@ -44,8 +44,10 @@ pub(crate) mod size {
     pub const BACKSTAGE_NAV: f32 = 160.0;
     pub const BACKSTAGE_ROW: f32 = 40.0;
     pub const BACKSTAGE_BACK: f32 = 48.0;
-    pub const START_NAV: f32 = 112.0;
+    pub const START_NAV: f32 = 66.0;
     pub const TEMPLATE_CARD_WIDTH: f32 = 126.0;
+    pub const TEMPLATE_CARD_WIDE: f32 = 180.0;
+    pub const DASHBOARD_CONTENT_MAX: f32 = 1604.0;
     pub const TEMPLATE_CARD_HEIGHT: f32 = 150.0;
     pub const TEMPLATE_SLOT_MAX: f32 = 204.0;
     pub const CONTROL: f32 = 28.0;

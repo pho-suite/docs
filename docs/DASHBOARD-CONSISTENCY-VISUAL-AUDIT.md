@@ -1,0 +1,20 @@
+# Dashboard Start/Home, Open and Recent consistency
+
+Owner-observed inconsistency after #126, exact head 35de7faadabbd506b062473b6054f857e39ab9cb. Actual private supplied Word Start and File Home/Open references compared at 1920×1032; no user reference/personal account image copied. Word intentionally uses a narrow stacked Start nav (66px), but a wider 160px horizontal File nav with Back. Preserve that distinction while sharing content roles.
+
+| Surface | Actual previous PHO | Measured Word / actual new PHO |
+|---|---|---|
+| Start nav | 112px, oversized selected blue pill, no centered full-row alignment | 66px, neutral 56pt stacked rows, thin leading accent, actual accessible selected/focus states; File remains 160px horizontal |
+| Home content | Start x144, File x192, right edge x1888, mixed 4px vertical offsets | Actual Start x114..1718, File x208..1812, same 1604pt region, 48pt inset, shared heading and spacing at desktop; compact 16pt inset |
+| Templates | 126×150pt selected blue line, first File card x231 | Desktop 180×150pt neutral selected border/soft fill, first File x208/center298, last x1812/center1722; Word selected 180×152. Eight original PHO previews only, adaptive compact card width126 |
+| Recent/filter | 28pt chips, narrow file name and tiny generic glyph | 32pt actual chips/search roles with shared layout, larger audited Fluent file glyph slot28 and 14pt filename, original 54/64pt open row and separate 32pt real pin retained. Native Start search x1249..1718 (Word x1250..1718), File x1343..1812 (Word x1344..1812); document names x168/x262 match. |
+| Open/Recent | Root and File path widths differed due Start sample button; File Recent had blue window-focus pill | Actual same 32pt path field and neutral action buttons; root keeps real local sample action, File no fake Browse. Shared search/list width and spacing. Real local active open-document focus uses a neutral checked row. |
+| Titlebar | nonfunctional PHO pill, redundant page/File prefix | same actual local PD circle and direct General Options route in both; truthful no account/cloud and disabled Account remains. File uses real document title; Start app title and its actual language switch. No editable author or invented account. |
+
+Word Home chip y312 / PHO y305 and card y116 / PHO y114 remain small residual differences; titlebar is the existing 40pt versus Word 48px. **Chưa đối chiếu Word thật** for direct local path form, separate File Recent local window-focus section and local-only profile action because Word uses native/cloud destinations and its own account services. No fake chooser, folders, shared files, or More templates/documents.
+
+Actual rendered regression verifies EN White and VI Black 1920: Start/File Home+Open search/row horizontal offset 94, exact x114/x208 content left and equal vertical geometry/32pt existing path/chip roles; actual General Options avatar routes (not claimed identity editing), source unchanged and no dirty state. Existing width/locale/theme/DPI recent/pin/open/Enter and gallery stable identity/compact paint tests retained; old gallery x294 center assertion deliberately updated to measured x298 for the new 180pt card, preserving exact spacing, order, clip and hit checks. First full run 293/294 failed solely that prior metric; fresh corrected full UI339 Rust tests incl294 GUI, fmt/Clippy/fonts/icons/i18n and native app build passed.
+
+Actual isolated native X11/Xvfb 1920×1032, 96dpi, synthetic same tracked sample and state. Matching White before/after Start Home, Start Open, File Home, File Open, and File Recent; actual Black after Start Home, File Open, File Recent. All source SHA checks unchanged. Files under images/visual-polish/live/live-dashboard-*.png.
+
+Held visual candidate only. No core edit or native full gate claim. #125 actual hosted new RTF explicit-replacement state mismatch (persisted replacement correct) and #126 existing style fixture resource-limit failure remain held; prior persisted TXT/IME Undo integrity and numbering risk still unresolved. No retries merely to get green, no weakened tests. Core diagnostic branch retained separately.
