@@ -2697,13 +2697,52 @@ fn status_zoom_step(ui: &mut Ui, tokens: theme::Tokens, plus: bool) -> egui::Res
 }
 
 fn status_button_chrome(ui: &Ui, tokens: theme::Tokens, response: &egui::Response, selected: bool) {
+    if !ui.is_enabled() {
+        return;
+    }
     if selected || response.hovered() || response.is_pointer_button_down_on() {
-        let fill = if response.is_pointer_button_down_on() { tokens.pressed } else { tokens.hover };
-        ui.painter().rect_filled(response.rect, 0.0, fill);
+        let fill = if response.is_pointer_button_down_on() {
+            tokens.pressed
+        } else if response.hovered() {
+            tokens.hover
+        } else {
+            tokens.ribbon_inline_selected
+        };
+        ui.painter().rect_filled(response.rect, 2.0, fill);
     }
-    if response.has_focus() {
-        ui.painter().rect_stroke(response.rect, 0.0, egui::Stroke::new(1.0, tokens.focus_ring), egui::StrokeKind::Inside);
+    if response.has_focus() || selected {
+        let edge = if response.has_focus() { tokens.focus_ring } else { tokens.ribbon_inline_edge };
+        ui.painter().rect_stroke(response.rect, 2.0, egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
     }
+}
+
+/// Existing local zoom presets use the same inferred neutral menu role
+/// as QAT and Ribbon Display, without inventing Word status checkboxes.
+fn status_preset_row(ui: &mut Ui, tokens: theme::Tokens, label: &str, active: bool) -> egui::Response {
+    let width = ui.available_width();
+    let enabled = ui.is_enabled();
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 26.0), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, enabled, active, label));
+    if enabled && (response.hovered() || response.has_focus() || response.is_pointer_button_down_on()) {
+        ui.painter().rect_filled(rect, 2.0, if response.is_pointer_button_down_on() { tokens.pressed } else { tokens.hover });
+    }
+    if enabled && response.has_focus() {
+        ui.painter().rect_stroke(rect.shrink(1.0), 2.0, egui::Stroke::new(1.0, tokens.focus_ring), egui::StrokeKind::Inside);
+    }
+    let ink = if enabled { tokens.text_primary } else { tokens.text_secondary };
+    if active {
+        let check = egui::Rect::from_center_size(egui::pos2(rect.left() + 18.0, rect.center().y), egui::Vec2::splat(16.0));
+        paint_ribbon_picker_glyph(ui, check, UiIcon::Check, ink);
+    }
+    let text = egui::Rect::from_min_max(egui::pos2(rect.left() + 34.0, rect.top()), rect.right_bottom());
+    ui.painter_at(text).text(
+        egui::pos2(text.left(), rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(theme::font::LABEL),
+        ink,
+    );
+    response
 }
 
 fn status_view_button(ui: &mut Ui, tokens: theme::Tokens, label: &'static str, icon: UiIcon, selected: bool, show_text: bool) -> egui::Response {
@@ -5054,9 +5093,9 @@ fn show_document_with_root_paste(
                         )
                         .ui(ui, |ui| {
                             status_popup_scope = Some(ui.unique_id());
-                            if plan.compact {
-                                ui.set_width(260.0_f32.min((status_clip.width() - 16.0).max(0.0)));
-                            }
+                            // Keep the real compact and desktop popup within its
+                            // viewport and give each preset the same text lane.
+                            ui.set_width(260.0_f32.min((status_clip.width() - 16.0).max(1.0)));
                             let state_response = ui.label(RichText::new(state_label).size(theme::font::CAPTION).color(if document.is_dirty() {
                                 tokens.accent_text
                             } else {
@@ -5072,7 +5111,7 @@ fn show_document_with_root_paste(
                                 (i18n::t("Fit Page"), Some(ZoomPreset::WholePage), document.zoom_preset == Some(ZoomPreset::WholePage)),
                                 (i18n::t("Page Width"), Some(ZoomPreset::PageWidth), document.zoom_preset == Some(ZoomPreset::PageWidth)),
                             ] {
-                                if ui.selectable_label(active, label).clicked() && !dismiss_status_popup {
+                                if status_preset_row(ui, tokens, label, active).clicked() && !dismiss_status_popup {
                                     match preset {
                                         Some(preset) => document.set_zoom_preset(preset),
                                         None => document.reset_zoom(),
@@ -5120,6 +5159,7 @@ fn show_document_with_root_paste(
                             }
                         }
                         status_popup = Some((popup_id, popup.map(|inner| inner.response.rect.intersect(status_clip))));
+                        status_button_chrome(ui, tokens, &more, egui::Popup::is_id_open(ui.ctx(), popup_id));
                         let mut icon_ui = ui.new_child(egui::UiBuilder::new().max_rect(more.rect));
                         icon_ui.set_clip_rect(more.rect.intersect(ui.clip_rect()));
                         let _ = Icon::new(icons::spec(UiIcon::More)).show(&mut icon_ui);
@@ -22577,9 +22617,19 @@ mod tests {
             let area = status_input_surface(&ctx, doc).popup_rect.unwrap_or_else(|| panic!("actual popup rect"));
             assert!(egui::Rect::from_min_size(egui::Pos2::ZERO, dimensions).expand(1.).contains_rect(area));
             assert!(tree.nodes.iter().any(|(_, n)| n.value() == Some(i18n::t("Zoom presets"))));
+            let mut previous: Option<egui::Rect> = None;
             for label in ["100%", i18n::t("Fit Page"), i18n::t("Page Width")] {
                 let (id, pos) = status_menu_preset_node(&tree, label, area);
                 let node = &tree.nodes.iter().find(|(n, _)| *n == id).unwrap_or_else(|| panic!("preset node")).1;
+                assert_eq!(node.role(), Role::RadioButton);
+                let bounds = node.bounds().unwrap_or_else(|| panic!("preset bounds"));
+                let rect = egui::Rect::from_min_max(egui::pos2(bounds.x0 as f32, bounds.y0 as f32), egui::pos2(bounds.x1 as f32, bounds.y1 as f32));
+                assert_eq!(rect.height(), 26.);
+                assert!(rect.width() >= 200.);
+                if let Some(previous) = previous {
+                    assert!(previous.bottom() <= rect.top() && previous.width() == rect.width());
+                }
+                previous = Some(rect);
                 assert!(!node.is_disabled() && node.supports_action(Action::Click));
                 assert_eq!(node.toggled() == Some(egui::accesskit::Toggled::True), label == "100%");
                 assert!(area.contains(pos));
@@ -22614,6 +22664,54 @@ mod tests {
         assert_eq!(status_input_trace(&trace), before, "menu origin input must not enter canvas");
         assert!(!doc.is_dirty());
         assert_eq!(fs::read(source).unwrap_or_default(), source_bytes());
+    }
+
+    #[test]
+    fn status_view_and_zoom_neutral_chrome_distinguishes_real_states() {
+        use egui::accesskit::Action;
+        let dir = TestDir::new("status-visual-role");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("status-visual.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        let before = status_input_trace(&trace);
+        for (language, theme_name, dims, scale) in [("en", "white", egui::vec2(1920., 1032.), 1.), ("vi", "black", egui::vec2(640., 480.), 1.25)] {
+            assert!(i18n::set_language(language));
+            let ctx = dux1a_context();
+            theme::apply_preference(&ctx, Some(theme_name), true);
+            let tokens = theme::Tokens::from_theme(theme::ThemeChoice::from_preference(Some(theme_name)), true, theme_name == "black");
+            let mut time = 0.;
+            let frame = |doc: &mut DocumentWindow, time: &mut f64, events| status_geometry_frame(&ctx, doc, &menu, dims, scale, time, events);
+            let _ = frame(doc, &mut time, vec![]);
+            let tree = dux1a_tree(frame(doc, &mut time, vec![]));
+            let surface = status_input_surface(&ctx, doc);
+            let leaves = status_geometry_named_rects(&tree, &surface);
+            let print = leaves[0].1;
+            let plus = leaves[4].1;
+            let plus_id = leaves[4].0;
+            let painted = |output: &egui::FullOutput, rect: egui::Rect, fill: Option<egui::Color32>, edge: Option<egui::Color32>| {
+                output.shapes.iter().any(|shape|matches!(&shape.shape,egui::Shape::Rect(r) if (r.rect.min-rect.min).length()<0.6 && (r.rect.max-rect.max).length()<0.6 && fill.is_none_or(|f|f==r.fill) && edge.is_none_or(|e|e==r.stroke.color)))
+            };
+            let normal = frame(doc, &mut time, vec![]);
+            assert!(painted(&normal, print, Some(tokens.ribbon_inline_selected), None));
+            assert!(painted(&normal, print, None, Some(tokens.ribbon_inline_edge)));
+            let hover = frame(doc, &mut time, vec![egui::Event::PointerMoved(plus.center())]);
+            assert!(painted(&hover, plus, Some(tokens.hover), None));
+            let press = frame(doc, &mut time, vec![status_input_button(plus.center(), true)]);
+            assert!(painted(&press, plus, Some(tokens.pressed), None));
+            let outside = egui::pos2(1., dims.y - 10.);
+            let _ = frame(doc, &mut time, vec![egui::Event::PointerMoved(outside), status_input_button(outside, false)]);
+            assert_eq!(doc.zoom, 1., "canceled press must not change zoom");
+            let _ = frame(doc, &mut time, vec![dux1a_at(plus_id, Action::Focus)]);
+            let focus = frame(doc, &mut time, vec![]);
+            assert!(painted(&focus, plus, None, Some(tokens.focus_ring)));
+        }
+        assert_eq!(status_input_trace(&trace), before);
+        assert!(!doc.is_dirty());
+        assert_eq!(fs::read(source).unwrap_or_default(), source_bytes());
+        assert!(i18n::set_language("en"));
     }
 
     #[test]
