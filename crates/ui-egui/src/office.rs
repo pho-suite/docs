@@ -6,13 +6,11 @@
 
 use egui::{Align, Layout, RichText, Ui};
 use pho_theme::ControlSize;
-use pho_ui::buttons::{Arrangement, Button};
 use pho_ui::contract::{Bind, Pad, Props as _, Show as _, ShowContainer as _};
 use pho_ui::dialog::{Alert, Dialog};
 use pho_ui::display::Icon;
 use pho_ui::runtime::env::ThemeScope;
 use pho_ui::shell::{Caption, CaptionButton, CaptionEnd, CaptionPlan, Captions};
-use pho_ui::style::Variant;
 use pho_window::policy::Frame;
 
 use crate::icons::UiIcon;
@@ -1049,11 +1047,11 @@ pub(crate) fn recent_file_row(
     if open.has_focus() {
         painter.rect_stroke(open_rect.shrink(0.5), 1.0, egui::Stroke::new(2.0, tokens.focus_ring), egui::StrokeKind::Inside);
     }
-    let icon_rect = egui::Rect::from_center_size(egui::pos2(rect.left() + 20.0, rect.center().y), egui::vec2(26.0, 26.0));
-    let mut icon_ui = ui.new_child(egui::UiBuilder::new().max_rect(icon_rect).layout(Layout::centered_and_justified(egui::Direction::LeftToRight)));
-    icon_ui.set_clip_rect(icon_rect.intersect(ui.clip_rect()));
-    let _ = Icon::new(crate::icons::spec(UiIcon::File)).size(ControlSize::Md).show(&mut icon_ui);
-    let text_left = rect.left() + 42.0;
+    let icon_rect = egui::Rect::from_center_size(egui::pos2(rect.left() + 25.0, rect.center().y), egui::vec2(28.0, 28.0));
+    let env = pho_ui::runtime::env::Env::of(ui);
+    let spec = crate::icons::spec(UiIcon::File).color(pho_ui::style::StyleColor(tokens.text_primary));
+    pho_ui::primitives::paint_icon(&ui.painter_at(icon_rect), &env.tokens, env.direction, icon_rect, &spec);
+    let text_left = rect.left() + 54.0;
     let date_left = if wide { open_rect.right() - 128.0 } else { text_left };
     let text_right = if wide { date_left - 12.0 } else { open_rect.right() - 8.0 };
     let line = |text: &str, x: f32, y: f32, right: f32, size: f32, ink: egui::Color32| {
@@ -1065,7 +1063,7 @@ pub(crate) fn recent_file_row(
         let clip = egui::Rect::from_min_max(egui::pos2(x, y), egui::pos2(right.max(x + 1.0), y + size + 5.0));
         painter.with_clip_rect(clip.intersect(ui.clip_rect())).galley(egui::pos2(x, y), galley, ink);
     };
-    line(name, text_left, rect.top() + if wide { 9.0 } else { 6.0 }, text_right, theme::font::LABEL, tokens.text_primary);
+    line(name, text_left, rect.top() + if wide { 8.0 } else { 5.0 }, text_right, theme::font::TITLE, tokens.text_primary);
     line(folder, text_left, rect.top() + if wide { 27.0 } else { 24.0 }, text_right, theme::font::CAPTION, tokens.text_secondary);
     line(
         date,
@@ -1142,31 +1140,46 @@ pub(crate) fn template_card_preview(
     tokens: theme::Tokens,
     title: &str,
     tooltip: &str,
-    preview: TemplatePreview,
+    card: (TemplatePreview, f32),
     id: egui::Id,
     selected: bool,
 ) -> egui::Response {
-    let size = egui::vec2(theme::size::TEMPLATE_CARD_WIDTH, theme::size::TEMPLATE_CARD_HEIGHT);
+    let (preview, width) = card;
+    let size = egui::vec2(width, theme::size::TEMPLATE_CARD_HEIGHT);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     // Stable card identity follows the template, not its adaptive row.
     let response = ui.interact(rect, id, egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, title.to_owned()));
     let hovered = response.hovered();
     let focused = response.has_focus();
-    let card_fill = if selected || hovered { tokens.raised } else { tokens.frame };
+    let card_fill = if response.is_pointer_button_down_on() {
+        tokens.pressed
+    } else if selected {
+        tokens.dashboard_selected
+    } else if hovered {
+        tokens.hover
+    } else {
+        tokens.frame
+    };
     ui.painter().rect_filled(rect, theme::radius::SM, card_fill);
     ui.painter().rect_stroke(
         rect,
         theme::radius::SM,
         egui::Stroke::new(
-            if focused {
+            if focused || selected {
                 2.0
-            } else if selected || hovered {
+            } else if hovered {
                 1.0
             } else {
                 0.0
             },
-            if focused { tokens.focus_ring } else { tokens.accent },
+            if focused {
+                tokens.focus_ring
+            } else if selected {
+                tokens.text_primary
+            } else {
+                tokens.dashboard_edge
+            },
         ),
         egui::StrokeKind::Inside,
     );
@@ -1304,9 +1317,9 @@ pub(crate) fn template_card_preview(
 pub(crate) fn chip(ui: &mut Ui, tokens: theme::Tokens, label: &str, active: bool, enabled: bool, tooltip: &str) -> bool {
     let response = ui
         .add_enabled_ui(enabled, |ui| {
-            let font = egui::FontId::proportional(theme::font::LABEL);
-            let needed = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), tokens.text_primary).size().x + 18.0;
-            let (rect, response) = ui.allocate_exact_size(egui::vec2(64.0_f32.max(needed), 28.0), egui::Sense::click());
+            let font = egui::FontId::proportional(theme::font::TITLE);
+            let needed = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), tokens.text_primary).size().x + 24.0;
+            let (rect, response) = ui.allocate_exact_size(egui::vec2((if active { 82.0_f32 } else { 74.0 }).max(needed), 32.0), egui::Sense::click());
             response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, active, label));
             let fill = if !enabled {
                 tokens.frame
@@ -1332,7 +1345,7 @@ pub(crate) fn chip(ui: &mut Ui, tokens: theme::Tokens, label: &str, active: bool
             };
             ui.painter().rect(
                 rect.shrink(0.5),
-                14.0,
+                16.0,
                 fill,
                 egui::Stroke::new(if enabled && response.has_focus() { 2.0 } else { 1.0 }, edge),
                 egui::StrokeKind::Inside,
@@ -1361,6 +1374,15 @@ pub(crate) fn chip(ui: &mut Ui, tokens: theme::Tokens, label: &str, active: bool
 /// Exact-width file search with actual stable TextEdit identity and visible
 /// focus/hover border; the icon is only a visual affordance, not a fake action.
 pub(crate) fn search_field(ui: &mut Ui, tokens: theme::Tokens, query: &mut String, hint: &str, width: f32, id: egui::Id) -> egui::Response {
+    search_field_role(ui, tokens, query, hint, width, id, false)
+}
+
+/// Dashboard-only centered text in the existing 32pt file-search role.
+pub(crate) fn dashboard_search_field(ui: &mut Ui, tokens: theme::Tokens, query: &mut String, hint: &str, width: f32, id: egui::Id) -> egui::Response {
+    search_field_role(ui, tokens, query, hint, width, id, true)
+}
+
+fn search_field_role(ui: &mut Ui, tokens: theme::Tokens, query: &mut String, hint: &str, width: f32, id: egui::Id, centered: bool) -> egui::Response {
     let (rect, outer) = ui.allocate_exact_size(egui::vec2(width, 32.0), egui::Sense::click());
     ui.painter().rect_filled(rect, 4.0, tokens.raised);
     let icon_rect = egui::Rect::from_center_size(egui::pos2(rect.left() + 16.0, rect.center().y), egui::vec2(18.0, 18.0));
@@ -1370,8 +1392,8 @@ pub(crate) fn search_field(ui: &mut Ui, tokens: theme::Tokens, query: &mut Strin
     let field = egui::Rect::from_min_max(egui::pos2(rect.left() + 30.0, rect.top() + 2.0), egui::pos2(rect.right() - 5.0, rect.bottom() - 2.0));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(field).layout(Layout::top_down(Align::Min)));
     child.set_clip_rect(field.intersect(ui.clip_rect()));
-    let response =
-        child.add_sized(field.size(), egui::TextEdit::singleline(query).id(id).frame(egui::Frame::NONE).desired_width(field.width()).hint_text(hint));
+    let edit = egui::TextEdit::singleline(query).id(id).frame(egui::Frame::NONE).desired_width(field.width()).hint_text(hint);
+    let response = child.add_sized(field.size(), if centered { edit.align(egui::Align2::LEFT_CENTER) } else { edit });
     if outer.clicked() {
         response.request_focus();
     }
@@ -1397,13 +1419,64 @@ pub(crate) fn rail_item_stacked(
     enabled: bool,
     tooltip: &str,
 ) -> bool {
-    let variant = if selected { Variant::PRIMARY } else { Variant::GHOST };
-    let shown = ui.add_enabled_ui(enabled, |ui| {
-        Button::new(label).icon(crate::icons::spec(icon)).variant(variant).size(ControlSize::Sm).arrangement(Arrangement::Stacked).show(ui)
-    });
-    let clicked = shown.inner.clicked();
-    let _ = tip(shown.response, enabled, tooltip);
-    let _ = tokens;
+    let response = ui
+        .add_enabled_ui(enabled, |ui| {
+            let (rect, r) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 56.0), egui::Sense::click());
+            r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, r.enabled(), selected, label));
+            let painter = ui.painter_at(rect);
+            if r.enabled() && (r.hovered() || r.is_pointer_button_down_on()) {
+                painter.rect_filled(rect, 0.0, if r.is_pointer_button_down_on() { tokens.pressed } else { tokens.hover });
+            }
+            if selected {
+                painter.rect_filled(
+                    egui::Rect::from_min_max(egui::pos2(rect.left(), rect.top() + 2.0), egui::pos2(rect.left() + 2.0, rect.bottom() - 2.0)),
+                    0.0,
+                    tokens.accent,
+                );
+            }
+            if r.enabled() && r.has_focus() {
+                painter.rect_stroke(rect.shrink(1.0), 0.0, egui::Stroke::new(2.0, tokens.focus_ring), egui::StrokeKind::Inside);
+            }
+            let ink = if !r.enabled() {
+                tokens.text_secondary.gamma_multiply(0.6)
+            } else if selected {
+                tokens.accent_text
+            } else {
+                tokens.text_primary
+            };
+            // Keep the actual 56pt row and action identity. A localized
+            // label wider than the narrow rail uses two centered words rather
+            // than an ellipsis, without changing typography anywhere else.
+            let label_width = (rect.width() - 6.0).max(1.0);
+            let single = ui.painter().layout_no_wrap(label.to_owned(), egui::FontId::proportional(theme::font::LABEL), ink);
+            let wrapped = single.size().x > label_width;
+            let glyph_y = if wrapped { 16.0 } else { 19.0 };
+            let glyph = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + glyph_y), egui::Vec2::splat(24.0));
+            let env = pho_ui::runtime::env::Env::of(ui);
+            let spec = crate::icons::spec(icon).color(pho_ui::style::StyleColor(ink));
+            pho_ui::primitives::paint_icon(&ui.painter_at(glyph), &env.tokens, env.direction, glyph, &spec);
+            let caption = egui::Rect::from_min_max(
+                egui::pos2(rect.left() + 3.0, rect.top() + if wrapped { 29.0 } else { 34.0 }),
+                egui::pos2(rect.right() - 3.0, rect.bottom()),
+            );
+            let galley = if wrapped {
+                let wrap = |size| {
+                    let mut job = egui::text::LayoutJob::simple(label.to_owned(), egui::FontId::proportional(size), ink, label_width);
+                    job.halign = Align::Center;
+                    job.wrap.max_rows = 2;
+                    ui.fonts_mut(|f| f.layout_job(job))
+                };
+                let two_lines = wrap(theme::font::CAPTION);
+                if two_lines.size().y > caption.height() { wrap(theme::font::CAPTION - 0.5) } else { two_lines }
+            } else {
+                single
+            };
+            painter.with_clip_rect(caption.intersect(ui.clip_rect())).galley(caption.center() - galley.rect.center().to_vec2(), galley, ink);
+            r
+        })
+        .inner;
+    let clicked = response.clicked();
+    let _ = tip(response, enabled, tooltip);
     clicked
 }
 
