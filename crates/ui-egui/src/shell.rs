@@ -11710,9 +11710,23 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
             let mini_state = if blocked { None } else { mini_toolbar_state(document, page_rect, visible_selection) };
 
             let paper_painter = ui.painter_at(outer_rect);
-            // The Word desktop page is a flat square-edged sheet. The border
-            // lives outside the tile rectangle, so it cannot cover document pixels.
-            paper_painter.rect_filled(page_rect, 0.0, tokens.page);
+            // Actual Writer sheets underneath the unchanged LOK atlas. The
+            // surrounding transparent pixels expose the workspace naturally.
+            // Never invent paper from atlas bounds or cover edge content with
+            // an overlaid stroke; unavailable/stale geometry paints no chrome.
+            if let Some(geometry) = &document.page_geometry {
+                let scale = document.zoom / TWIPS_PER_PIXEL as f32;
+                for page in &geometry.pages {
+                    let sheet = egui::Rect::from_min_size(
+                        page_rect.min + egui::vec2(page.x as f32, page.y as f32) * scale,
+                        egui::vec2(page.width as f32, page.height as f32) * scale,
+                    );
+                    if sheet.expand(1.0).intersects(visible_page) {
+                        paper_painter.rect_filled(sheet, 0.0, tokens.page);
+                        paper_painter.rect_stroke(sheet, 0.0, egui::Stroke::new(1.0, tokens.page_border), egui::StrokeKind::Outside);
+                    }
+                }
+            }
             let painter = ui.painter_at(page_rect);
             let page_color = tokens.page_recolor.then_some(tokens.page);
             for (index, tile) in document.tiles.iter_mut().enumerate() {
@@ -11740,7 +11754,6 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
                     }
                 }
             }
-            paper_painter.rect_stroke(page_rect, 0.0, egui::Stroke::new(1.0, tokens.page_border), egui::StrokeKind::Outside);
             if response.clicked() && !search_owned {
                 response.request_focus();
             }
@@ -18565,6 +18578,7 @@ mod tests {
     include!("font_dialog_layout_tests.rs");
     include!("editing_qat_diagnostic_tests.rs");
     include!("page_geometry_tests.rs");
+    include!("page_sheet_tests.rs");
 
     fn status_input_trace_config(dir: &TestDir) -> (EngineConfig, PathBuf) {
         let config = dir.config();
@@ -18748,20 +18762,9 @@ mod tests {
                 _ => None,
             })
             .unwrap_or_else(|| panic!("actual central workspace ends at corrected status edge"));
-        let (width, height) = document.rendered_extent_px();
-        let physical = egui::vec2(width as f32 * document.zoom, height as f32 * document.zoom);
-        let page = output
-            .shapes
-            .iter()
-            .find_map(|shape| match &shape.shape {
-                egui::Shape::Rect(r) if r.fill == tokens.page && (r.rect.size() - physical).length() < 0.05 && r.rect.top() > 0.0 => {
-                    assert!(shape.clip_rect.bottom() <= top + 0.01, "page render clip crosses status");
-                    Some(r.rect)
-                }
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("actual fixed document physical page rect {physical:?}"));
-        (central, page)
+        let (atlas, clip) = status_actual_atlas_shape(output, document);
+        assert!(clip.bottom() <= top + 0.01, "tile render clip crosses status");
+        (central, atlas)
     }
 
     fn status_geometry_named_rects(tree: &egui::accesskit::TreeUpdate, surface: &StatusSurface) -> Vec<(egui::accesskit::NodeId, egui::Rect, bool)> {
@@ -18994,18 +18997,21 @@ mod tests {
     }
 
     fn status_actual_page_shape(output: &egui::FullOutput, document: &DocumentWindow, tokens: theme::Tokens) -> (egui::Rect, egui::Rect) {
-        let (width, height) = document.rendered_extent_px();
-        let size = egui::vec2(width as f32 * document.zoom, height as f32 * document.zoom);
+        let (atlas, _) = status_actual_atlas_shape(output, document);
+        let page = document.page_geometry.as_ref().unwrap_or_else(|| panic!("validated physical page geometry")).pages[0];
+        let scale = document.zoom / TWIPS_PER_PIXEL as f32;
+        let actual = egui::Rect::from_min_size(
+            atlas.min + egui::vec2(page.x as f32, page.y as f32) * scale,
+            egui::vec2(page.width as f32, page.height as f32) * scale,
+        );
         output
             .shapes
             .iter()
             .find_map(|shape| match &shape.shape {
-                egui::Shape::Rect(rect) if rect.fill == tokens.page && (rect.rect.size() - size).length() < 0.05 && rect.rect.top() > 0.0 => {
-                    Some((rect.rect, shape.clip_rect))
-                }
+                egui::Shape::Rect(rect) if rect.fill == tokens.page && sheet_rect_close(rect.rect, actual) => Some((rect.rect, shape.clip_rect)),
                 _ => None,
             })
-            .unwrap_or_else(|| panic!("actual document page shape and clip"))
+            .unwrap_or_else(|| panic!("actual physical sheet paint"))
     }
 
     #[test]
@@ -19157,7 +19163,7 @@ mod tests {
             set(doc);
             let out = status_geometry_frame(&ctx, doc, &menu, dimensions, 1.25, &mut time, vec![]);
             let _ = status_geometry_measure(&ctx, doc, &out, dimensions, tokens, false);
-            let page_before = status_actual_page_shape(&out, doc, tokens);
+            let page_before = status_actual_atlas_shape(&out, doc);
             let tree = dux1a_tree(out);
             let surface = status_input_surface(&ctx, doc);
             status_assert_horizontal(&tree, &surface, dimensions.x);
@@ -19251,7 +19257,7 @@ mod tests {
             }
             set(doc);
             let scroll_output = status_geometry_frame(&ctx, doc, &menu, dimensions, 1.25, &mut time, vec![]);
-            assert_eq!(status_actual_page_shape(&scroll_output, doc, tokens), page_before, "popup wheel changed real document page rect or clip");
+            assert_eq!(status_actual_atlas_shape(&scroll_output, doc), page_before, "popup wheel changed real document page rect or clip");
             let scrolled = dux1a_tree(scroll_output);
             assert!(node_rect(&scrolled, &notice).top() < old_notice.top() - 1.0, "details scroll must actually move the long label");
             assert_eq!(node_rect(&scrolled, i18n::t("Document canvas")), page, "popup wheel moved the underlying document canvas");
@@ -24148,20 +24154,7 @@ mod tests {
                 },
             );
             output.textures_delta.clear();
-            let tokens = theme::Tokens::from_theme(theme::ThemeChoice::White, true, false);
-            let extent = doc.rendered_extent_px();
-            output
-                .shapes
-                .iter()
-                .find_map(|shape| match &shape.shape {
-                    egui::Shape::Rect(r)
-                        if r.fill == tokens.page && (r.rect.size() - egui::vec2(extent.0 as f32, extent.1 as f32) * doc.zoom).length() < 0.1 =>
-                    {
-                        Some((r.rect, shape.clip_rect))
-                    }
-                    _ => None,
-                })
-                .unwrap_or_else(|| panic!("actual page shape missing"))
+            status_actual_atlas_shape(&output, doc)
         };
         theme::apply_preference(&ctx, Some("white"), true);
         let (start, initial_clip) = frame(doc, vec![]);
