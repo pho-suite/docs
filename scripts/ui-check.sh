@@ -32,4 +32,10 @@ python3 -I scripts/check-icons.py --self-test
 
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+# Preserve ordinary Cargo tests for every other workspace package and the
+# UI crate's doctests. The UI libtest inventory runs exactly once in bounded
+# separate processes so allocator-retained UI memory cannot accumulate across
+# the entire suite. The supervisor's real resource limits remain untouched.
+cargo test --workspace --exclude pho-docs-ui-egui
+cargo test -p pho-docs-ui-egui --doc
+python3 -I scripts/test-ui-shards.py
