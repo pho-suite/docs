@@ -520,7 +520,7 @@ impl Session {
 
     fn bridge_request(&mut self, request: BridgeRequest) -> Result<BridgeReply, EngineError> {
         self.require_known_command_completion()?;
-        let ordered = matches!(&request, BridgeRequest::Command { command, .. } if matches!(command.as_str(), ".uno:ExecuteSearch" | ".uno:SelectAll" | ".uno:Undo" | ".uno:Redo"));
+        let ordered = matches!(&request, BridgeRequest::Command { command, .. } if matches!(command.as_str(), ".uno:ExecuteSearch" | ".uno:SelectAll" | ".uno:Undo" | ".uno:Redo" | ".uno:CharBackColor" | ".uno:AttributePageSize" | ".uno:Orientation"));
         let result = self.bridge_request_inner(request);
         let transport_failure = matches!(&result, Err(EngineError::Core(_)) | Err(EngineError::Protocol(_)) | Err(EngineError::InvalidReply(_)));
         let receipt_failure = matches!(&result, Err(EngineError::Bridge { code, .. }) if code == "ordered_completion_timeout" || code == "ordered_completion_unavailable");
