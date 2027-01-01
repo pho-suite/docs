@@ -1,4 +1,5 @@
 #include "../src/ordered_command_completion.hpp"
+#include "../src/selection_collapse_guard.hpp"
 
 #include <chrono>
 #include <cstdlib>
@@ -101,5 +102,111 @@ int main() {
     require(!completion.wait_for(1ms));
     require(!completion.observe(receipt(now_micros())));
     require(!completion.begin(OrderedCommand::ExecuteSearch)); // A timed-out stream cannot be reused.
+    using Guard = pho::SelectionCollapseGuard;
+    using Text = Guard::TextEvent;
+    Guard guard;
+    int key_posts = 0;
+    int text_posts = 0;
+    bool none = false;
+    bool text = true;
+    const auto current_none = [&none] { return none; };
+    const auto current_text = [&text] { return text; };
+    const auto key_post = [&key_posts] { ++key_posts; };
+    const auto text_post = [&text_posts] { ++text_posts; };
+    const auto key = [&](bool down, bool right) { guard.forward_key(down, right, current_none, current_text, key_post); };
+    const auto input = [&](Text event) { return guard.forward_text(event, current_none, text_post); };
+
+    require(Guard::plain_right(0x0403, 0, 0));
+    require(!Guard::plain_right(0x0403, 0, 1));
+    require(!Guard::plain_right(0x0403, 0, 2));
+    require(!Guard::plain_right(0x0403, 0, 4));
+    require(!Guard::plain_right(0x0403, 65, 0));
+    require(!Guard::plain_right(0x0402, 0, 0));
+    guard.observe_empty(); // A pre-arm callback is not a receipt.
+    key(true, false);      // Modified Right or another raw key is unchanged.
+    key(false, false);
+    require(!guard.pending() && key_posts == 2);
+    key(true, true);
+    key(false, true);
+    require(guard.pending() && key_posts == 4); // Missing receipt must never suppress raw up.
+    require(!input(Text::Input) && !input(Text::End) && text_posts == 0);
+    guard.observe_empty();
+    require(!input(Text::Input)); // Empty callback while authoritative TEXT is stale.
+    none = true;
+    text = false;
+    require(!input(Text::Input)); // Old consumed receipt cannot authorize later NONE.
+    guard.observe_empty();
+    require(!guard.confirm([&guard] {
+        guard.observe_empty(); // Synchronous callback during LOK query must not deadlock or vanish.
+        return false;
+    }));
+    require(guard.confirm(current_none) && !guard.pending());
+    require(!input(Text::End) && text_posts == 0); // Refused Input still owns no native End.
+    require(input(Text::Input) && input(Text::End) && text_posts == 2);
+
+    // A composition that really started always gets its original End; Right
+    // during that composition cannot arm an unrelated refusal.
+    none = false;
+    text = true;
+    require(input(Text::Input));
+    key(true, true);
+    key(false, true);
+    require(!guard.pending() && input(Text::End) && text_posts == 4 && key_posts == 6);
+
+    // Repeated Right on actual TEXT owns a fresh generation, while a repeat
+    // from NONE without a receipt must not clear an unconfirmed generation.
+    key(true, true);
+    guard.observe_empty();
+    key(true, true);
+    none = true;
+    text = false;
+    key(true, true);
+    key(false, true);
+    require(guard.pending() && !input(Text::Input) && key_posts == 10);
+    guard.observe_empty();
+    key(false, true);
+    require(!guard.pending() && key_posts == 11);
+    require(!input(Text::End));
+    require(input(Text::Input) && input(Text::End) && text_posts == 6);
+
+    // Deliberate selection is not globally suppressed. Only an exact
+    // completed SelectAll is permitted to supersede an unconfirmed Right.
+    none = false;
+    text = true;
+    key(true, true);
+    key(false, true);
+    key(true, false); // A fresh Shift/navigation gesture alone is not completion.
+    key(false, false);
+    require(guard.pending() && !input(Text::Input));
+    guard.select_all_completed();
+    require(!guard.pending() && !input(Text::End));
+    require(input(Text::Input) && input(Text::End) && text_posts == 8);
+
+    // A fresh caret gesture cannot supersede on receipt alone or merely
+    // an empty query. Once a genuine empty callback and NONE arrive, retry.
+    key(true, true);
+    key(false, true);
+    none = true;
+    text = false;
+    require(guard.pending() && !input(Text::Input));
+    guard.observe_empty();
+    require(input(Text::Input) && input(Text::End) && text_posts == 10);
+
+    // A new generation created while querying cannot be cleared by an older
+    // receipt (the production bridge request thread is serialized).
+    none = false;
+    text = true;
+    key(true, true);
+    guard.observe_empty();
+    require(!guard.confirm([&] {
+        key(true, true);
+        return true;
+    }));
+    require(guard.pending());
+    none = true;
+    text = false;
+    require(!guard.confirm(current_none));
+    guard.observe_empty();
+    require(guard.confirm(current_none) && !guard.pending());
     return 0;
 }

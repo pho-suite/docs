@@ -2081,6 +2081,10 @@ impl DocumentWindow {
                 title: i18n::t("Destination recovery ownership unavailable").to_owned(),
                 body: i18n::t("Saving and recovery are paused because a distinct destination's recovery draft may belong to another session. Close and reopen the destination, then resolve its recovery draft explicitly. Any previous recovery drafts were kept.").to_owned(),
             },
+            EngineError::Bridge { code, .. } if code == "selection_collapse_unconfirmed" => Notice {
+                title: i18n::t("Text insertion paused").to_owned(),
+                body: i18n::t("The document did not confirm the cursor movement. No text was inserted by this request. Click where you want to type and retry.").to_owned(),
+            },
             EngineError::Recovery(_) => Notice {
                 title: i18n::t("Recovery draft warning").to_owned(),
                 body: i18n::tf("The recovery draft could not be written: {detail}", &[("detail", &error.to_string())]),

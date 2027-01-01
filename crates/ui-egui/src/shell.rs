@@ -11170,6 +11170,50 @@ mod tests {
     }
 
     #[test]
+    fn selection_collapse_refusal_is_localized_and_does_not_post_orphan_end() {
+        let dir = TestDir::new("right-collapse-refusal");
+        let config = dir.config();
+        let fixture = dir.path().join("fake_bridge.py");
+        let script = fs::read_to_string(&fixture).unwrap_or_else(|e| panic!("fixture: {e}"));
+        let marker = "    elif mtype == \"ext_text_input\":\n";
+        let replacement = format!(
+            r#"{marker}        with (session_dir / "collapse-events.txt").open("a") as log:
+            log.write(message.get("event", "") + "\n")
+        if message.get("text") == "guarded":
+            send({{"type":"error","code":"selection_collapse_unconfirmed","message":"unconfirmed"}})
+            continue
+"#
+        );
+        assert_eq!(script.matches(marker).count(), 1);
+        fs::write(fixture, script.replace(marker, &replacement)).unwrap_or_else(|e| panic!("fixture: {e}"));
+        let mut workspace = Workspace::new(None, Some(config));
+        let source = dir.user_doc("selection.odt", source_bytes());
+        let id = workspace.open_path(&source).unwrap_or_else(|e| panic!("open: {e}"));
+        let doc = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        let events = dir.path().join("state/pho-docs/session").join(&doc.session_id).join("collapse-events.txt");
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            let error = doc.insert_text("guarded").expect_err("unconfirmed collapse must reject native input");
+            let notice = doc.handle_error(error);
+            assert_eq!(notice.title, i18n::t("Text insertion paused"));
+            assert_eq!(
+                notice.body,
+                i18n::t(
+                    "The document did not confirm the cursor movement. No text was inserted by this request. Click where you want to type and retry."
+                )
+            );
+            assert!(!doc.core_crashed && !doc.is_dirty() && !doc.recovery_draft_present);
+            doc.dialog = None;
+        }
+        assert_eq!(fs::read_to_string(&events).unwrap_or_else(|e| panic!("{e}")), "input\ninput\n");
+        doc.insert_text("fresh").unwrap_or_else(|e| panic!("retry: {e}"));
+        assert_eq!(fs::read_to_string(events).unwrap_or_else(|e| panic!("{e}")), "input\ninput\ninput\nend\n");
+        assert!(doc.is_dirty() && !doc.core_crashed);
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+        assert!(i18n::set_language("en"));
+    }
+
+    #[test]
     fn ordered_command_completion_uncertain_warns_and_requires_explicit_reopen() {
         let dir = TestDir::new("search-uncertain");
         let config = dir.config();
