@@ -7667,10 +7667,10 @@ fn is_combo_command(id: CommandId) -> bool {
 
 fn combo_width(id: CommandId) -> f32 {
     match id {
-        CommandId::FontFamily => 100.0,
+        CommandId::FontFamily => 120.0,
         CommandId::ParagraphStyle => 96.0,
-        CommandId::FontColor | CommandId::Highlight => 70.0,
-        CommandId::LineSpacing => 86.0,
+        CommandId::FontColor | CommandId::Highlight => 42.0,
+        CommandId::LineSpacing => 38.0,
         _ => 96.0,
     }
 }
@@ -7683,6 +7683,12 @@ struct LineSpacingReceipt {
 
 fn render_combo_control(document: &DocumentWindow, ui: &mut Ui, id: CommandId, action: &mut Option<ToolbarAction>) {
     let _ = render_combo_control_observed(document, ui, id, action);
+}
+
+fn paint_ribbon_picker_glyph(ui: &Ui, rect: egui::Rect, icon: UiIcon, color: egui::Color32) {
+    let env = pho_ui::runtime::env::Env::of(ui);
+    let spec = icons::spec(icon).color(pho_ui::style::StyleColor(color));
+    pho_ui::primitives::paint_icon(&ui.painter_at(rect), &env.tokens, env.direction, rect, &spec);
 }
 
 fn render_combo_control_observed(
@@ -7718,135 +7724,275 @@ fn render_combo_control_observed(
             let _ = office::tip(response.response, enabled, &tooltip);
         }
         CommandId::LineSpacing => {
+            // Word's Home line-spacing control is an icon dropdown, not a
+            // wide value field. Keep the exact ComboBox/popup identity and
+            // existing paragraph ownership receipts; only its paint/roles change.
             let mut popup_scope = None;
             let mut popup_leaves = Vec::new();
-            let response = ui.add_enabled_ui(enabled, |ui| {
-                let combo = egui::ComboBox::from_id_salt(("pho-docs-line-spacing", &document.session_id))
-                    .width(width)
-                    .selected_text(selected(document.format.line_spacing.label()))
-                    .show_ui(ui, |ui| {
-                        popup_scope = Some(ui.unique_id());
-                        for spacing in LineSpacing::ALL {
-                            let option = ui.selectable_label(document.format.line_spacing == spacing, spacing.label());
-                            popup_leaves.push(option.id);
-                            if option.clicked() {
-                                *action = Some(ToolbarAction::LineSpacing(spacing));
-                            }
-                        }
+            let tokens = theme::tokens(ui);
+            let current = document.format.line_spacing;
+            let shown = ui
+                .add_enabled_ui(enabled, |ui| {
+                    let previous = Arc::clone(ui.style());
+                    ui.spacing_mut().icon_width = 8.0;
+                    ui.spacing_mut().button_padding = egui::vec2(3.0, 2.0);
+                    let visuals = &mut ui.style_mut().visuals.widgets;
+                    visuals.inactive.bg_fill = egui::Color32::TRANSPARENT;
+                    visuals.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+                    visuals.inactive.bg_stroke = egui::Stroke::NONE;
+                    visuals.hovered.bg_fill = tokens.hover;
+                    visuals.hovered.weak_bg_fill = tokens.hover;
+                    visuals.active.bg_fill = tokens.pressed;
+                    visuals.active.weak_bg_fill = tokens.pressed;
+                    let glyph = egui::Atom::paint(egui::Vec2::splat(f32::from(RIBBON_SMALL_GLYPH)), move |ui, args| {
+                        paint_ribbon_picker_glyph(
+                            ui,
+                            args.rect,
+                            UiIcon::LineSpacing,
+                            if enabled { tokens.text_primary } else { tokens.text_secondary },
+                        );
                     });
-                remember_ribbon_combo(document, ui.ctx(), combo.response.id);
-                combo.response.id
+                    let popup_base = Arc::clone(&previous);
+                    let combo = egui::ComboBox::from_id_salt(("pho-docs-line-spacing", &document.session_id))
+                        .width(width)
+                        .selected_text(glyph)
+                        .icon(move |ui, rect, _, _| {
+                            let rect = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(f32::from(RIBBON_MENU_ARROW)));
+                            paint_ribbon_picker_glyph(
+                                ui,
+                                rect,
+                                UiIcon::ChevronDown,
+                                if enabled { tokens.text_primary } else { tokens.text_secondary },
+                            );
+                        })
+                        .popup_style(egui::style::StyleModifier::new(move |style| {
+                            *style = (*popup_base).clone();
+                            style.visuals.menu_corner_radius = egui::CornerRadius::same(3);
+                        }))
+                        .show_ui(ui, |ui| {
+                            popup_scope = Some(ui.unique_id());
+                            ui.set_min_width(124.0);
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            ui.style_mut().visuals.selection.bg_fill = tokens.hover;
+                            for spacing in LineSpacing::ALL {
+                                let checked = current == spacing;
+                                let check = egui::Atom::paint(egui::Vec2::splat(16.0), move |ui, args| {
+                                    if checked {
+                                        paint_ribbon_picker_glyph(ui, args.rect, UiIcon::Check, tokens.accent_text);
+                                    }
+                                });
+                                let numeric = match spacing {
+                                    LineSpacing::Single => "1.0",
+                                    LineSpacing::OneAndFifteen => "1.15",
+                                    LineSpacing::OneAndHalf => "1.5",
+                                    LineSpacing::Double => "2.0",
+                                };
+                                let option = ui.add_sized(
+                                    [124.0, 26.0],
+                                    egui::Button::selectable(checked, (check, RichText::new(numeric).size(theme::font::LABEL), egui::Atom::grow())),
+                                );
+                                // Preserve the actual semantic names used by keyboard/AT,
+                                // even where the visual menu uses Word-style numeric labels.
+                                option.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, option.enabled(), checked, spacing.label()));
+                                ui.ctx().accesskit_node_builder(option.id, |node| node.set_selected(checked));
+                                popup_leaves.push(option.id);
+                                if option.clicked() {
+                                    *action = Some(ToolbarAction::LineSpacing(spacing));
+                                }
+                            }
+                        });
+                    ui.set_style(previous);
+                    if combo.response.has_focus() {
+                        ui.painter().rect_stroke(
+                            combo.response.rect.shrink(0.5),
+                            2.0,
+                            egui::Stroke::new(1.0, tokens.focus_ring),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    remember_ribbon_combo(document, ui.ctx(), combo.response.id);
+                    combo.response
+                })
+                .inner;
+            shown.widget_info(|| {
+                let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, i18n::t("Line spacing"));
+                info.current_text_value = Some(current.label().to_owned());
+                info
             });
-            let _ = office::tip(response.response, enabled, &tooltip);
-            return Some(LineSpacingReceipt { combo: response.inner, popup_scope, popup_leaves });
+            let combo = shown.id;
+            let detail = if enabled { format!("{}: {}", i18n::t("Line spacing"), current.label()) } else { tooltip };
+            let _ = office::tip(shown, enabled, &detail);
+            return Some(LineSpacingReceipt { combo, popup_scope, popup_leaves });
         }
         _ => {}
     }
     None
 }
 
-// The existing Font controls retain their drawing and action order. These
-// receipts name the actual picker and option widgets, never derived guesses.
+// Scope the classic field/menu/button roles to the real Font pickers.
+// Their underlying ComboBox/popup IDs and typed ownership receipts remain.
+fn font_picker_style(ui: &mut Ui, tokens: theme::Tokens, icon_only: bool) -> Arc<egui::Style> {
+    let previous = Arc::clone(ui.style());
+    ui.spacing_mut().icon_width = 8.0;
+    ui.spacing_mut().button_padding = egui::vec2(3.0, 2.0);
+    ui.spacing_mut().interact_size.y = 24.0;
+    let visuals = &mut ui.style_mut().visuals.widgets;
+    for widget in [&mut visuals.inactive, &mut visuals.hovered, &mut visuals.active] {
+        widget.corner_radius = egui::CornerRadius::same(2);
+    }
+    if icon_only {
+        visuals.inactive.bg_fill = egui::Color32::TRANSPARENT;
+        visuals.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+        visuals.inactive.bg_stroke = egui::Stroke::NONE;
+    }
+    visuals.hovered.bg_fill = tokens.hover;
+    visuals.hovered.weak_bg_fill = tokens.hover;
+    visuals.active.bg_fill = tokens.pressed;
+    visuals.active.weak_bg_fill = tokens.pressed;
+    previous
+}
+
+fn font_picker_popup_style(base: Arc<egui::Style>) -> egui::style::StyleModifier {
+    egui::style::StyleModifier::new(move |style| {
+        *style = (*base).clone();
+        style.visuals.menu_corner_radius = egui::CornerRadius::same(3);
+    })
+}
+
+fn font_picker_focus(ui: &Ui, response: &egui::Response, tokens: theme::Tokens) {
+    if response.has_focus() {
+        ui.painter().rect_stroke(response.rect.shrink(0.5), 2.0, egui::Stroke::new(1.0, tokens.focus_ring), egui::StrokeKind::Inside);
+    }
+}
+
 fn render_font_picker(document: &DocumentWindow, ui: &mut Ui, id: CommandId, action: &mut Option<ToolbarAction>) -> FontPickerReceipt {
     let state = CommandState::for_document(document);
     let enabled = matches!(command_availability(id, state), Availability::Enabled);
     let tooltip = command_tooltip(id, state);
-    let selected = |text: &str| RichText::new(text.to_owned()).size(theme::font::LABEL);
+    let tokens = theme::tokens(ui);
+    let glyph_color = if enabled { tokens.text_primary } else { tokens.text_secondary };
     let mut popup_scope = None;
     let mut popup_leaves = Vec::new();
     let mut choice = None;
-    #[cfg(test)]
-    let mut composite_icon_rect = None;
     let kind = match id {
         CommandId::FontFamily => FontPickerKind::Family,
         CommandId::FontColor => FontPickerKind::Color,
         CommandId::Highlight => FontPickerKind::Highlight,
         _ => unreachable!("registered Font picker"),
     };
-    let combo = if kind == FontPickerKind::Family {
-        let response = ui.add_enabled_ui(enabled, |ui| {
-            let combo = egui::ComboBox::from_id_salt(("pho-docs-font-family", &document.session_id))
-                .width(combo_width(id))
-                .selected_text(selected(document.format.font_name))
-                .show_ui(ui, |ui| {
-                    popup_scope = Some(ui.unique_id());
-                    for font in FONT_FAMILIES {
-                        let option = ui.selectable_label(document.format.font_name == font, font);
-                        popup_leaves.push(option.id);
-                        if option.clicked() {
-                            let selected = ToolbarAction::FontName(font);
-                            *action = Some(selected);
-                            choice = Some(selected);
-                        }
-                    }
-                });
-            remember_ribbon_combo(document, ui.ctx(), combo.response.id);
-            combo.response.id
-        });
-        let _ = office::tip(response.response, enabled, &tooltip);
-        response.inner
-    } else {
-        let is_color = id == CommandId::FontColor;
-        let (current, values, icon) = if is_color {
-            (document.format.text_color, &TEXT_COLORS[..], UiIcon::FontColor)
-        } else {
-            (document.format.highlight, &HIGHLIGHTS[..], UiIcon::Highlight)
-        };
-        let current_value = values.iter().find(|(label, _)| *label == current).map(|(_, value)| *value).unwrap_or(-1);
-        let tokens = theme::tokens(ui);
-        let response = ui.add_enabled_ui(enabled, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                let icon_response = Icon::new(icons::spec(icon)).show(ui);
-                let rect = icon_response.rect;
-                #[cfg(test)]
-                {
-                    composite_icon_rect = Some(rect);
-                }
+    let (field, current, salt) = match kind {
+        FontPickerKind::Family => (i18n::t("Font"), document.format.font_name, "pho-docs-font-family"),
+        FontPickerKind::Color => (i18n::t("Font color"), document.format.text_color, "pho-docs-text-color"),
+        FontPickerKind::Highlight => (i18n::t("Highlight color"), document.format.highlight, "pho-docs-highlight"),
+    };
+    let icon_only = kind != FontPickerKind::Family;
+    let shown = ui.add_enabled_ui(enabled, |ui| {
+        let previous = font_picker_style(ui, tokens, icon_only);
+        let popup_base = Arc::clone(&previous);
+        let combo = egui::ComboBox::from_id_salt((salt, &document.session_id))
+            .width(combo_width(id))
+            .icon(move |ui, rect, _, _| {
+                paint_ribbon_picker_glyph(
+                    ui,
+                    egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(f32::from(RIBBON_MENU_ARROW))),
+                    UiIcon::ChevronDown,
+                    glyph_color,
+                );
+            })
+            .popup_style(font_picker_popup_style(popup_base));
+        let combo = if icon_only {
+            let (values, icon) =
+                if kind == FontPickerKind::Color { (&TEXT_COLORS[..], UiIcon::FontColor) } else { (&HIGHLIGHTS[..], UiIcon::Highlight) };
+            let current_value = values.iter().find(|(label, _)| *label == current).map(|(_, value)| *value).unwrap_or(-1);
+            combo.selected_text(egui::Atom::paint(egui::Vec2::splat(f32::from(RIBBON_SMALL_GLYPH)), move |ui, args| {
+                paint_ribbon_picker_glyph(ui, args.rect, icon, glyph_color);
                 let swatch = if current_value < 0 { tokens.sunken } else { theme::palette_color(current_value) };
-                ui.painter().rect_filled(
-                    egui::Rect::from_min_size(egui::pos2(rect.left() + 2.0, rect.bottom() - 3.5), egui::vec2((rect.width() - 4.0).max(2.0), 2.5)),
+                ui.painter_at(args.rect).rect_filled(
+                    egui::Rect::from_min_size(egui::pos2(args.rect.left() + 2.0, args.rect.bottom() - 3.5), egui::vec2(args.rect.width() - 4.0, 2.5)),
                     1.0,
                     swatch,
                 );
-                let salt = if is_color { "pho-docs-text-color" } else { "pho-docs-highlight" };
-                let combo = egui::ComboBox::from_id_salt((salt, &document.session_id)).width(18.0).selected_text("").show_ui(ui, |ui| {
-                    popup_scope = Some(ui.unique_id());
-                    for &(label, value) in values {
-                        let option = ui.selectable_label(current == label, i18n::t(label));
-                        popup_leaves.push(option.id);
-                        if option.clicked() {
-                            let selected = if is_color { ToolbarAction::FontColor(label, value) } else { ToolbarAction::Highlight(label, value) };
-                            *action = Some(selected);
-                            choice = Some(selected);
-                        }
+            }))
+        } else {
+            combo.selected_text(RichText::new(current).size(theme::font::LABEL))
+        };
+        let combo = combo.show_ui(ui, |ui| {
+            popup_scope = Some(ui.unique_id());
+            let menu_width = if icon_only { 130.0 } else { 174.0 };
+            ui.set_min_width(menu_width);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.style_mut().visuals.selection.bg_fill = tokens.hover;
+            let mut draw_row = |ui: &mut Ui, label: &'static str, value: Option<i64>| {
+                let checked = current == label;
+                let check = egui::Atom::paint(egui::Vec2::splat(16.0), move |ui, args| {
+                    if checked {
+                        paint_ribbon_picker_glyph(ui, args.rect, UiIcon::Check, tokens.accent_text);
                     }
                 });
-                remember_ribbon_combo(document, ui.ctx(), combo.response.id);
-                combo.response
-            })
-            .inner
+                let display = if icon_only { i18n::t(label) } else { label };
+                let text = RichText::new(display).size(theme::font::LABEL);
+                let option = if let Some(value) = value {
+                    let swatch = egui::Atom::paint(egui::Vec2::splat(16.0), move |ui, args| {
+                        let rect = args.rect.shrink(1.0);
+                        let painter = ui.painter_at(rect);
+                        if value >= 0 {
+                            painter.rect_filled(rect, 1.0, theme::palette_color(value));
+                        } else {
+                            painter.line_segment([rect.left_bottom(), rect.right_top()], egui::Stroke::new(1.0, tokens.text_secondary));
+                        }
+                        painter.rect_stroke(rect, 1.0, egui::Stroke::new(1.0, tokens.divider), egui::StrokeKind::Inside);
+                    });
+                    ui.add_sized([menu_width, 26.0], egui::Button::selectable(checked, (check, swatch, text, egui::Atom::grow())))
+                } else {
+                    ui.add_sized([menu_width, 26.0], egui::Button::selectable(checked, (check, text, egui::Atom::grow())))
+                };
+                option.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, option.enabled(), checked, display));
+                ui.ctx().accesskit_node_builder(option.id, |node| node.set_selected(checked));
+                popup_leaves.push(option.id);
+                if option.clicked() {
+                    let selected = match (kind, value) {
+                        (FontPickerKind::Family, None) => ToolbarAction::FontName(label),
+                        (FontPickerKind::Color, Some(value)) => ToolbarAction::FontColor(label, value),
+                        (FontPickerKind::Highlight, Some(value)) => ToolbarAction::Highlight(label, value),
+                        _ => unreachable!("actual Font picker choice"),
+                    };
+                    *action = Some(selected);
+                    choice = Some(selected);
+                }
+            };
+            match kind {
+                FontPickerKind::Family => {
+                    for font in FONT_FAMILIES {
+                        draw_row(ui, font, None);
+                    }
+                }
+                FontPickerKind::Color => {
+                    for (label, value) in TEXT_COLORS {
+                        draw_row(ui, label, Some(value));
+                    }
+                }
+                FontPickerKind::Highlight => {
+                    for (label, value) in HIGHLIGHTS {
+                        draw_row(ui, label, Some(value));
+                    }
+                }
+            }
         });
-        let field = if is_color { i18n::t("Font color") } else { i18n::t("Highlight color") };
-        response.inner.widget_info(|| {
-            let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, field);
-            info.current_text_value = Some(i18n::t(current).to_owned());
-            info
-        });
-        let combo = response.inner.id;
-        let _ = office::tip(response.response, enabled, &tooltip);
-        combo
-    };
+        ui.set_style(previous);
+        font_picker_focus(ui, &combo.response, tokens);
+        remember_ribbon_combo(document, ui.ctx(), combo.response.id);
+        combo.response
+    });
+    shown.inner.widget_info(|| {
+        let mut info = egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, field);
+        info.current_text_value = Some(if icon_only { i18n::t(current) } else { current }.to_owned());
+        info
+    });
+    let combo = shown.inner.id;
+    let detail = if enabled { format!("{field}: {}", if icon_only { i18n::t(current) } else { current }) } else { tooltip };
+    let _ = office::tip(shown.inner, enabled, &detail);
     let popup_rect = popup_scope.and_then(|_| ui.memory(|m| m.area_rect(combo.with("popup"))));
-    FontPickerReceipt {
-        identity: FontPickerIdentity { kind, combo },
-        popup_scope,
-        popup_leaves,
-        popup_rect,
-        choice,
-        #[cfg(test)]
-        composite_icon_rect,
-    }
+    FontPickerReceipt { identity: FontPickerIdentity { kind, combo }, popup_scope, popup_leaves, popup_rect, choice }
 }
 
 #[derive(Clone, Copy)]
@@ -7979,6 +8125,10 @@ fn render_horizontal_command(document: &DocumentWindow, ui: &mut Ui, id: Command
 }
 
 fn render_style_gallery(document: &DocumentWindow, ui: &mut Ui, action: &mut Option<ToolbarAction>) {
+    render_style_gallery_variant(document, ui, action, false);
+}
+
+fn render_style_gallery_variant(document: &DocumentWindow, ui: &mut Ui, action: &mut Option<ToolbarAction>, wide: bool) {
     let tokens = theme::tokens(ui);
     // In the Word Black reference the style samples preview white paper,
     // even though the chrome and the More Styles button are dark. Honor the
@@ -7988,120 +8138,151 @@ fn render_style_gallery(document: &DocumentWindow, ui: &mut Ui, action: &mut Opt
     let state = CommandState::for_document(document);
     let style_enabled = matches!(command_availability(CommandId::ParagraphStyle, state), Availability::Enabled);
     let no_spacing_reason = i18n::t("The No Spacing paragraph style is not available in the pinned LibreOfficeKit style set.");
-    let entries: [(&'static str, Option<ParagraphStyle>, f32, f32); 6] = [
-        ("Normal", Some(ParagraphStyle::Normal), theme::font::TITLE, 88.0),
-        ("No Spacing", None, theme::font::TITLE, 78.0),
-        ("Heading 1", Some(ParagraphStyle::Heading1), 18.0, 86.0),
-        ("Heading 2", Some(ParagraphStyle::Heading2), 16.0, 86.0),
-        ("Title", Some(ParagraphStyle::Title), 26.0, 72.0),
-        ("Subtitle", Some(ParagraphStyle::Subtitle), theme::font::TITLE, 78.0),
+    let entries: [(&'static str, Option<ParagraphStyle>, f32); 6] = [
+        ("Normal", Some(ParagraphStyle::Normal), theme::font::TITLE),
+        ("No Spacing", None, theme::font::TITLE),
+        ("Heading 1", Some(ParagraphStyle::Heading1), 18.0),
+        ("Heading 2", Some(ParagraphStyle::Heading2), 16.0),
+        ("Title", Some(ParagraphStyle::Title), 26.0),
+        ("Subtitle", Some(ParagraphStyle::Subtitle), theme::font::TITLE),
     ];
+    // The shared frame has no gutters. Compact retains the same actual
+    // 534pt footprint as before; all-fit desktop can use the independently
+    // measured 674pt Word-reference width, not a clipped partial gallery.
+    let widths = if wide { [108.0, 110.0, 110.0, 110.0, 110.0, 104.0] } else { [92.0, 82.0, 90.0, 90.0, 76.0, 82.0] };
     const CARD_HEIGHT: f32 = 58.0;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
-        for (label, style, font_size, card_width) in entries {
-            let enabled = style.is_some() && style_enabled;
-            let active = style.is_some_and(|style| document.format.style == style);
-            let (rect, response) =
-                ui.allocate_exact_size(egui::vec2(card_width, CARD_HEIGHT), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
-            let display = style.map_or_else(|| i18n::t(label), ParagraphStyle::label);
-            response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, active, display));
-            if response.clicked()
-                && enabled
-                && let Some(style) = style
-            {
-                *action = Some(ToolbarAction::Style(style));
+    let row = ui
+        .horizontal(|ui| {
+            ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+            for ((label, style, font_size), card_width) in entries.into_iter().zip(widths) {
+                let enabled = style.is_some() && style_enabled;
+                let active = style.is_some_and(|style| document.format.style == style);
+                let (rect, response) =
+                    ui.allocate_exact_size(egui::vec2(card_width, CARD_HEIGHT), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
+                let display = style.map_or_else(|| i18n::t(label), ParagraphStyle::label);
+                response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, active, display));
+                ui.ctx().accesskit_node_builder(response.id, |node| node.set_selected(active));
+                if response.clicked()
+                    && enabled
+                    && let Some(style) = style
+                {
+                    *action = Some(ToolbarAction::Style(style));
+                }
+                // A neutral Word-style sample, not a filled action button. Keep
+                // distinct heading/title typography and show an outline on the
+                // actually enabled selected card, hover, press and keyboard focus.
+                let fill = if !enabled {
+                    preview.frame
+                } else if response.is_pointer_button_down_on() {
+                    preview.pressed
+                } else if response.hovered() {
+                    preview.hover
+                } else {
+                    preview.raised
+                };
+                ui.painter().rect_filled(rect, 0.0, fill);
+                // Only a real active card, hover/press or keyboard focus has its
+                // own inner outline. Idle samples share the gallery's outer frame.
+                if enabled && (active || response.hovered() || response.has_focus()) {
+                    let stroke = if response.has_focus() { preview.focus_ring } else { preview.text_secondary };
+                    ui.painter().rect_stroke(
+                        rect.shrink(1.0),
+                        1.0,
+                        egui::Stroke::new(if active || response.has_focus() { 1.5 } else { 1.0 }, stroke),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                let text_color = if !enabled || style == Some(ParagraphStyle::Subtitle) {
+                    preview.text_secondary
+                } else if matches!(style, Some(ParagraphStyle::Heading1 | ParagraphStyle::Heading2)) {
+                    preview.accent_text
+                } else {
+                    preview.text_primary
+                };
+                // A translated sample must never bleed into the neighbouring
+                // hit target. The full style name is retained in the tooltip and
+                // its accessible name, even when the preview is ellipsized.
+                let available = (card_width - 8.0).max(1.0);
+                let natural = ui.painter().layout_no_wrap(display.to_owned(), egui::FontId::proportional(font_size), text_color);
+                // Keep a readable 12pt floor and preferentially fit the full
+                // sample into the existing compact-safe card width. Ellipsize
+                // only after reaching that floor, e.g. unusually long labels.
+                let fitted_size = (font_size * (available - 1.0) / natural.size().x.max(1.0)).clamp(theme::font::LABEL, font_size);
+                let mut job = egui::text::LayoutJob::simple_singleline(display.to_owned(), egui::FontId::proportional(fitted_size), text_color);
+                job.wrap.max_width = available;
+                job.wrap.max_rows = 1;
+                job.wrap.break_anywhere = true;
+                let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+                let origin = rect.center() - galley.size() * 0.5;
+                ui.painter().with_clip_rect(rect.shrink(3.0)).galley(origin, galley, text_color);
+                let reason = if style.is_some() { command_tooltip(CommandId::ParagraphStyle, state) } else { no_spacing_reason.to_owned() };
+                // A disabled style uses a hover-only response rather than a disabled
+                // egui UI. Select the tooltip path using the actual response state
+                // so its unavailability reason remains visible on pointer hover.
+                let hover_enabled = response.enabled();
+                let _ = office::tip(response, hover_enabled, &format!("{display}\n{reason}"));
             }
-            // A neutral Word-style sample, not a filled action button. Keep
-            // distinct heading/title typography and show an outline on the
-            // actually enabled selected card, hover, press and keyboard focus.
-            let fill = if !enabled {
-                preview.frame
+            let more_enabled = matches!(command_availability(CommandId::ToggleStylesPane, state), Availability::Enabled);
+            let (rect, response) =
+                ui.allocate_exact_size(egui::vec2(22.0, CARD_HEIGHT), if more_enabled { egui::Sense::click() } else { egui::Sense::hover() });
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, more_enabled, i18n::t("More styles")));
+            let clicked = response.clicked() && more_enabled;
+            let fill = if !more_enabled {
+                tokens.frame
             } else if response.is_pointer_button_down_on() {
-                preview.pressed
+                tokens.pressed
             } else if response.hovered() {
-                preview.hover
+                tokens.hover
             } else {
-                preview.raised
+                tokens.raised
             };
-            let stroke = if !enabled {
-                preview.divider
-            } else if response.has_focus() {
-                preview.focus_ring
-            } else if active || response.hovered() {
-                preview.text_secondary
+            ui.painter().rect_filled(rect, 0.0, fill);
+            ui.painter().line_segment([rect.left_top(), rect.left_bottom()], egui::Stroke::new(1.0, tokens.border));
+            if more_enabled && response.has_focus() {
+                ui.painter().rect_stroke(rect.shrink(1.0), 1.0, egui::Stroke::new(1.0, tokens.focus_ring), egui::StrokeKind::Inside);
+            }
+            let reason = if more_enabled {
+                i18n::t("More styles (opens the Styles pane)").to_owned()
             } else {
-                preview.border
+                command_tooltip(CommandId::ToggleStylesPane, state)
             };
-            ui.painter().rect_filled(rect, theme::radius::SM, fill);
-            ui.painter().rect_stroke(
-                rect,
-                theme::radius::SM,
-                egui::Stroke::new(if enabled && (active || response.has_focus()) { 1.5 } else { 1.0 }, stroke),
-                egui::StrokeKind::Inside,
-            );
-            let text_color = if !enabled || style == Some(ParagraphStyle::Subtitle) {
-                preview.text_secondary
-            } else if matches!(style, Some(ParagraphStyle::Heading1 | ParagraphStyle::Heading2)) {
-                preview.accent_text
-            } else {
-                preview.text_primary
-            };
-            // A translated sample must never bleed into the neighbouring
-            // hit target. The full style name is retained in the tooltip and
-            // its accessible name, even when the preview is ellipsized.
-            let available = (card_width - 8.0).max(1.0);
-            let natural = ui.painter().layout_no_wrap(display.to_owned(), egui::FontId::proportional(font_size), text_color);
-            // Keep a readable 12pt floor and preferentially fit the full
-            // sample into the existing compact-safe card width. Ellipsize
-            // only after reaching that floor, e.g. unusually long labels.
-            let fitted_size = (font_size * (available - 1.0) / natural.size().x.max(1.0)).clamp(theme::font::LABEL, font_size);
-            let mut job = egui::text::LayoutJob::simple_singleline(display.to_owned(), egui::FontId::proportional(fitted_size), text_color);
-            job.wrap.max_width = available;
-            job.wrap.max_rows = 1;
-            job.wrap.break_anywhere = true;
-            let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
-            let origin = rect.center() - galley.size() * 0.5;
-            ui.painter().with_clip_rect(rect.shrink(3.0)).galley(origin, galley, text_color);
-            let reason = if style.is_some() { command_tooltip(CommandId::ParagraphStyle, state) } else { no_spacing_reason.to_owned() };
-            // A disabled style uses a hover-only response rather than a disabled
-            // egui UI. Select the tooltip path using the actual response state
-            // so its unavailability reason remains visible on pointer hover.
             let hover_enabled = response.enabled();
-            let _ = office::tip(response, hover_enabled, &format!("{display}\n{reason}"));
-        }
-        let more_enabled = matches!(command_availability(CommandId::ToggleStylesPane, state), Availability::Enabled);
-        let (rect, response) =
-            ui.allocate_exact_size(egui::vec2(22.0, CARD_HEIGHT), if more_enabled { egui::Sense::click() } else { egui::Sense::hover() });
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, more_enabled, i18n::t("More styles")));
-        let clicked = response.clicked() && more_enabled;
-        let fill = if !more_enabled {
-            tokens.frame
-        } else if response.is_pointer_button_down_on() {
-            tokens.pressed
-        } else if response.hovered() {
-            tokens.hover
-        } else {
-            tokens.raised
-        };
-        let border = if more_enabled && response.has_focus() { tokens.focus_ring } else { tokens.border };
-        ui.painter().rect_filled(rect, theme::radius::SM, fill);
-        ui.painter().rect_stroke(rect, theme::radius::SM, egui::Stroke::new(1.0, border), egui::StrokeKind::Inside);
-        let reason = if more_enabled {
-            i18n::t("More styles (opens the Styles pane)").to_owned()
-        } else {
-            command_tooltip(CommandId::ToggleStylesPane, state)
-        };
-        let hover_enabled = response.enabled();
-        let _ = office::tip(response, hover_enabled, &reason);
-        let c = rect.center();
-        let stroke = egui::Stroke::new(1.5, tokens.text_secondary);
-        ui.painter().line_segment([egui::pos2(c.x - 4.0, c.y - 2.0), egui::pos2(c.x, c.y + 2.0)], stroke);
-        ui.painter().line_segment([egui::pos2(c.x, c.y + 2.0), egui::pos2(c.x + 4.0, c.y - 2.0)], stroke);
-        if clicked {
-            *action = Some(ToolbarAction::ToggleStylesPane);
-        }
-    });
+            let _ = office::tip(response, hover_enabled, &reason);
+            // Paint the audited Fluent icon in the existing hit target without
+            // allocating an additional interactive widget or changing ownership.
+            let glyph = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(f32::from(RIBBON_MENU_ARROW)));
+            let env = pho_ui::runtime::env::Env::of(ui);
+            let spec = icons::spec(UiIcon::ChevronDown).color(pho_ui::style::StyleColor(tokens.text_secondary));
+            pho_ui::primitives::paint_icon(&ui.painter_at(glyph), &env.tokens, env.direction, glyph, &spec);
+            if clicked {
+                *action = Some(ToolbarAction::ToggleStylesPane);
+            }
+        })
+        .response
+        .rect;
+    ui.painter().rect_stroke(row, 2.0, egui::Stroke::new(1.0, preview.border), egui::StrokeKind::Inside);
+}
+
+fn render_styles_group(
+    document: &DocumentWindow,
+    ui: &mut Ui,
+    group: &crate::commands::RibbonGroup,
+    action: &mut Option<ToolbarAction>,
+    wide: bool,
+) -> office::RibbonGroupReceipt {
+    office::ribbon_group_with_launcher(
+        ui,
+        theme::tokens(ui),
+        i18n::t(group.label),
+        |ui| {
+            if wide {
+                render_style_gallery_variant(document, ui, action, true);
+            } else {
+                render_style_gallery(document, ui, action);
+            }
+        },
+        None,
+    )
 }
 
 fn render_clipboard_group(document: &DocumentWindow, ui: &mut Ui, group: &crate::commands::RibbonGroup, action: &mut Option<ToolbarAction>) {
@@ -8194,11 +8375,22 @@ fn render_font_size_combo(document: &DocumentWindow, ui: &mut Ui) -> egui::Id {
     let enabled = matches!(command_availability(CommandId::FontSize, state), Availability::Enabled);
     let tooltip = command_tooltip(CommandId::FontSize, state);
     let font_size = document.format.font_size;
+    let tokens = theme::tokens(ui);
     let shown = ui.add_enabled_ui(enabled, |ui| {
+        let previous = font_picker_style(ui, tokens, false);
         let combo = egui::ComboBox::from_id_salt(("pho-docs-font-size", &document.session_id))
-            .width(58.0)
+            .width(44.0)
             .selected_text(RichText::new(font_size_text(font_size)).size(theme::font::LABEL))
+            .icon(move |ui, rect, _, _| {
+                paint_ribbon_picker_glyph(
+                    ui,
+                    egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(f32::from(RIBBON_MENU_ARROW))),
+                    UiIcon::ChevronDown,
+                    tokens.text_secondary,
+                );
+            })
             .show_ui(ui, |_ui| {});
+        ui.set_style(previous);
         remember_ribbon_combo(document, ui.ctx(), combo.response.id);
         combo.response
     });
@@ -8270,8 +8462,8 @@ fn render_font_group(
         }
     });
     ui.horizontal(|ui| {
-        // Only the eight outer gaps of the existing lower Font row change.
-        // The actual color/highlight composite still owns its original inner gap.
+        // The eight lower-row gaps may tighten on the all-fit measured
+        // alternate; the color/highlight controls are each one real target.
         ui.spacing_mut().item_spacing = egui::vec2(if dense { 2.0 } else { theme::spacing::XS }, 2.0);
         for id in row2 {
             if matches!(id, CommandId::FontColor | CommandId::Highlight) {
@@ -8831,8 +9023,7 @@ fn render_ribbon_group(
         return;
     }
     if group.tab == RibbonTab::Home && group.label == "Styles" {
-        let tokens = theme::tokens(ui);
-        office::ribbon_group(ui, tokens, i18n::t(group.label), |ui| render_style_gallery(document, ui, action));
+        let _ = render_styles_group(document, ui, group, action, false);
         return;
     }
     if group.tab == RibbonTab::Home && group.label == "Editing" {
@@ -8866,7 +9057,38 @@ fn render_ribbon_group(
         i18n::t(group.label),
         |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
-            if combos.is_empty() && commands.len() <= 4 {
+            if is_paragraph {
+                // Identical actual command order on desktop and pager pages.
+                // No speculative split arrows: unsupported list variants,
+                // sorting, shading and borders remain their existing honest
+                // disabled buttons, and the one real dialog uses the launcher.
+                for (row, commands) in commands.chunks(7).enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
+                        for (column, command) in commands.iter().copied().enumerate() {
+                            if (row == 0 && matches!(column, 3 | 5)) || (row == 1 && matches!(column, 4 | 5)) {
+                                ui.add_space(6.0);
+                            }
+                            if command == CommandId::LineSpacing {
+                                if observe_paragraph.is_some() {
+                                    line_spacing = render_combo_control_observed(document, ui, command, action);
+                                } else {
+                                    render_combo_control(document, ui, command, action);
+                                }
+                            } else if observe_paragraph.is_some() {
+                                if let Some(leaf) = render_compact_command_observed(document, ui, command, action) {
+                                    paragraph_leaves.push(leaf.id);
+                                    if leaf.accepted.is_some() {
+                                        activated_leaf = Some(leaf);
+                                    }
+                                }
+                            } else {
+                                render_compact_command(document, ui, command, action);
+                            }
+                        }
+                    });
+                }
+            } else if combos.is_empty() && commands.len() <= 4 {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
                     for command in commands {
@@ -8877,43 +9099,18 @@ fn render_ribbon_group(
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
                     for command in &combos {
-                        if is_paragraph && observe_paragraph.is_some() && *command == CommandId::LineSpacing {
-                            line_spacing = render_combo_control_observed(document, ui, *command, action);
-                        } else {
-                            render_combo_control(document, ui, *command, action);
-                        }
+                        render_combo_control(document, ui, *command, action);
                     }
-                    // Keep the existing flattened keyboard/command order;
-                    // only the all-fit balanced Paragraph wraps five icons
-                    // after LineSpacing instead of leaving twelve below.
-                    let take = icons.len().min(if is_paragraph && balanced_scope.is_some() { 5 } else { 2 });
+                    let take = icons.len().min(2);
                     for command in icons.drain(..take) {
-                        if observe_paragraph.is_some() {
-                            if let Some(leaf) = render_compact_command_observed(document, ui, command, action) {
-                                paragraph_leaves.push(leaf.id);
-                                if leaf.accepted.is_some() {
-                                    activated_leaf = Some(leaf);
-                                }
-                            }
-                        } else {
-                            render_compact_command(document, ui, command, action);
-                        }
+                        render_compact_command(document, ui, command, action);
                     }
                 });
                 if !icons.is_empty() {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, theme::spacing::XS);
                         for command in icons.drain(..) {
-                            if observe_paragraph.is_some() {
-                                if let Some(leaf) = render_compact_command_observed(document, ui, command, action) {
-                                    paragraph_leaves.push(leaf.id);
-                                    if leaf.accepted.is_some() {
-                                        activated_leaf = Some(leaf);
-                                    }
-                                }
-                            } else {
-                                render_compact_command(document, ui, command, action);
-                            }
+                            render_compact_command(document, ui, command, action);
                         }
                     });
                 }
@@ -9036,6 +9233,7 @@ struct RibbonWidths {
     separator: f32,
     balanced_paragraph: Option<(usize, f32)>,
     dense_font: Option<(usize, f32)>,
+    wide_styles: Option<(usize, f32)>,
 }
 
 fn measure_ribbon(document: &DocumentWindow, live: &Ui, tab: RibbonTab, entries: &[RibbonEntry]) -> RibbonWidths {
@@ -9070,6 +9268,7 @@ fn measure_ribbon(document: &DocumentWindow, live: &Ui, tab: RibbonTab, entries:
     let mut separator = 0.0;
     let mut balanced_paragraph = None;
     let mut dense_font = None;
+    let mut wide_styles = None;
     for _ in 0..2 {
         groups.clear();
         let input =
@@ -9093,9 +9292,9 @@ fn measure_ribbon(document: &DocumentWindow, live: &Ui, tab: RibbonTab, entries:
                     }
                 });
             });
-            // Measure the actual alternate group separately in this input-free
-            // context; never add a duplicate group to the live tree or change
-            // the baseline page packing measurements.
+            // Measure the independently scoped full-width Paragraph in this
+            // input-free context; its content and centered caption now match
+            // the actual pager group. Do not add a duplicate live group.
             if tab == RibbonTab::Home
                 && let Some((index, RibbonEntry::Registered(group))) = entries.iter().copied().enumerate().find(|(_, e)| e.label() == "Paragraph")
             {
@@ -9140,10 +9339,25 @@ fn measure_ribbon(document: &DocumentWindow, live: &Ui, tab: RibbonTab, entries:
                     });
                 });
             }
+            if tab == RibbonTab::Home
+                && let Some((index, RibbonEntry::Registered(group))) = entries.iter().copied().enumerate().find(|(_, e)| e.label() == "Styles")
+            {
+                ui.allocate_ui_with_layout(egui::vec2(8192.0, theme::size::RIBBON - 8.0), Layout::left_to_right(Align::Min), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+                        let x = ui.cursor().left();
+                        let mut never_dispatch = None;
+                        let _ = render_styles_group(document, ui, group, &mut never_dispatch, true);
+                        debug_assert!(never_dispatch.is_none(), "input-free wide Styles measure produced an action");
+                        let width = ui.cursor().left() - x;
+                        wide_styles = (width.is_finite() && width > 0.0).then_some((index, width));
+                    });
+                });
+            }
         });
         output.textures_delta.clear();
     }
-    let measured = RibbonWidths { key, groups, separator, balanced_paragraph, dense_font };
+    let measured = RibbonWidths { key, groups, separator, balanced_paragraph, dense_font, wide_styles };
     live.ctx().data_mut(|data| data.insert_temp(cache, measured.clone()));
     measured
 }
@@ -9166,6 +9380,28 @@ fn selected_dense_font(measured: &RibbonWidths, row: f32, adaptive: bool, balanc
     let total = measured.groups.iter().sum::<f32>() + measured.separator * measured.groups.len().saturating_sub(1) as f32;
     let combined = total - original_paragraph + balanced - original_font + width;
     (total <= row && combined <= row).then_some(width)
+}
+
+// The desktop Styles alternative never changes compact page packing or
+// sacrifices the already-selected real Paragraph/Font layout. Use the
+// independently measured full variant only if every complete group fits.
+fn selected_wide_styles(measured: &RibbonWidths, row: f32, adaptive: bool, paragraph: Option<f32>, font: Option<f32>) -> Option<f32> {
+    if adaptive {
+        return None;
+    }
+    let (index, width) = measured.wide_styles?;
+    let original = *measured.groups.get(index)?;
+    let total = measured.groups.iter().sum::<f32>() + measured.separator * measured.groups.len().saturating_sub(1) as f32;
+    let mut combined = total - original + width;
+    for (selected, alternate) in [(paragraph, measured.balanced_paragraph), (font, measured.dense_font)] {
+        if let (Some(selected), Some((i, _))) = (selected, alternate) {
+            if i == index {
+                return None;
+            }
+            combined += selected - *measured.groups.get(i)?;
+        }
+    }
+    (width.is_finite() && width > original && total <= row && combined <= row).then_some(width)
 }
 
 // If everything fits, retain the original wide ribbon. Otherwise pack contiguous whole groups
@@ -9197,10 +9433,11 @@ struct RibbonPage {
     range: std::ops::Range<usize>,
     visible: bool,
     adaptive: bool,
-    // Only the independently measured all-fit alternate is selected. Original
-    // widths/ranges remain the source of the compact threshold and pager.
+    // Only the independently measured all-fit epoch scope is selected.
+    // Actual common group widths/ranges remain the source of the pager.
     balanced_paragraph: Option<f32>,
     dense_font: Option<f32>,
+    expanded_styles: Option<f32>,
     row: f32,
     scale: f32,
     widths: Vec<f32>,
@@ -9308,6 +9545,7 @@ fn render_ribbon(
                 (total - measured.groups[index] + width <= row).then_some(width)
             });
             let dense_font = selected_dense_font(&measured, row, adaptive, balanced_paragraph);
+            let expanded_styles = selected_wide_styles(&measured, row, adaptive, balanced_paragraph, dense_font);
             let previous = ui.ctx().data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document)));
             let anchor = previous.as_ref().filter(|p| p.tab == tab && p.visible).map_or(0, |p| p.anchor);
             let page_index = pages.iter().position(|r| r.contains(&anchor)).unwrap_or(0);
@@ -9318,6 +9556,7 @@ fn render_ribbon(
                     || p.adaptive != adaptive
                     || p.balanced_paragraph != balanced_paragraph
                     || p.dense_font != dense_font
+                    || p.expanded_styles != expanded_styles
                     || (balanced_paragraph.is_some() && (p.scale != measured.key.pixels_per_point || wide_paragraph.route.surface.is_none()))
                     || (dense_font.is_some() && (p.scale != measured.key.pixels_per_point || wide_font.route.surface.is_none()))
                     || p.range != range
@@ -9362,6 +9601,7 @@ fn render_ribbon(
             let mut local_paste_origin = None;
             let mut nav = [None; 2];
             let mut group_focus = None;
+            let mut styles_action = false;
             let mut next_anchor = range.start;
             if !adaptive {
                 // Exact original layout/IDs for full-width, all-fit ribbons.
@@ -9443,6 +9683,28 @@ fn render_ribbon(
                                             local_paste_origin = None;
                                             ribbon_action = paragraph_action;
                                         }
+                                    } else if let RibbonEntry::Registered(group) = entry
+                                        && group.tab == RibbonTab::Home
+                                        && group.label == "Styles"
+                                    {
+                                        let mut entry_action = None;
+                                        let receipt = ui
+                                            .push_id(("home-styles", &document.session_id, epoch), |ui| {
+                                                render_styles_group(document, ui, group, &mut entry_action, expanded_styles.is_some())
+                                            })
+                                            .inner;
+                                        group_focus = ui.memory(|memory| memory.focused()).filter(|id| {
+                                            ui.ctx().read_response(*id).is_some_and(|response| {
+                                                response.layer_id == ui.layer_id()
+                                                    && receipt.rect.contains(response.rect.center())
+                                                    && response.sense.interactive()
+                                            })
+                                        });
+                                        if entry_action.is_some() {
+                                            styles_action = true;
+                                            local_paste_origin = None;
+                                            ribbon_action = entry_action;
+                                        }
                                     } else {
                                         // Preserve the original last-action-wins order,
                                         // including any identical-valued later action.
@@ -9473,6 +9735,12 @@ fn render_ribbon(
                             [egui::Key::Enter, egui::Key::Space, egui::Key::Tab, egui::Key::Escape].into_iter().any(|key| input.key_down(key))
                         });
                     }
+                }
+                if tab == RibbonTab::Home && (group_focus.is_some() || styles_action) {
+                    document.ribbon_navigation_input = true;
+                    document.ribbon_keyboard_capture |= ui.input(|input| {
+                        [egui::Key::Enter, egui::Key::Space, egui::Key::Tab, egui::Key::Escape].into_iter().any(|key| input.key_down(key))
+                    });
                 }
             } else {
                 let content_width = (row - pager_width).max(1.0);
@@ -9630,6 +9898,7 @@ fn render_ribbon(
                         adaptive,
                         balanced_paragraph,
                         dense_font,
+                        expanded_styles,
                         row,
                         scale: measured.key.pixels_per_point,
                         widths: measured.groups.clone(),
@@ -13607,6 +13876,160 @@ mod tests {
     }
 
     #[test]
+    fn word_style_gallery_actual_shared_frame_wide_compact_and_keyboard_ownership() {
+        use egui::accesskit::{Action, Role};
+        let dir = TestDir::new("word-style-gallery-a5");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        // Fake source_bytes() is intentionally not a valid recovery package.
+        // This long geometry matrix must not depend on the wall-clock AutoSave timer.
+        ws.prefs.lock().unwrap_or_else(|poison| poison.into_inner()).autosave = false;
+        let source = dir.user_doc("style-gallery.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("actual doc"));
+        assert!(!doc.autosave_enabled());
+        let styles_index = ribbon_entries(RibbonTab::Home).iter().position(|e| e.label() == "Styles").unwrap_or_else(|| panic!("Styles group"));
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for theme_name in ["white", "black"] {
+                for scale in [1.0, 1.25] {
+                    let ctx = dux1a_context();
+                    theme::apply_preference(&ctx, Some(theme_name), true);
+                    ctx.set_pixels_per_point(scale);
+                    let mut time = 0.0;
+                    for width in [640., 900., 1100., 1920.] {
+                        let mut tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                        for _ in 0..8 {
+                            let page = ctx.data(|d| d.get_temp::<RibbonPage>(ribbon_page_id(doc))).unwrap_or_else(|| panic!("actual page"));
+                            if page.range.contains(&styles_index) {
+                                break;
+                            }
+                            let (next, _) = dux1b_named_node(&tree, "More ribbon groups").unwrap_or_else(|| panic!("actual pager"));
+                            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(next, Action::Click)]);
+                            tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                        }
+                        let page = ctx.data(|d| d.get_temp::<RibbonPage>(ribbon_page_id(doc))).unwrap_or_else(|| panic!("actual page"));
+                        assert!(page.range.contains(&styles_index));
+                        assert_eq!(
+                            page.expanded_styles.is_some(),
+                            width == 1920.,
+                            "actual whole-fit reference variant {lang}/{theme_name}/{scale}/{width}"
+                        );
+                        let measured = ctx
+                            .data(|d| d.get_temp::<RibbonWidths>(egui::Id::unique(("ribbon-widths", &doc.session_id, RibbonTab::Home as u8))))
+                            .unwrap_or_else(|| panic!("actual measure"));
+                        assert!((measured.groups[styles_index] - 534.).abs() <= 1.);
+                        assert!((measured.wide_styles.unwrap_or_else(|| panic!("actual wide measure")).1 - 674.).abs() <= 1.);
+                        let labels = [
+                            ParagraphStyle::Normal.label(),
+                            i18n::t("No Spacing"),
+                            ParagraphStyle::Heading1.label(),
+                            ParagraphStyle::Heading2.label(),
+                            ParagraphStyle::Title.label(),
+                            ParagraphStyle::Subtitle.label(),
+                            i18n::t("More styles"),
+                        ];
+                        let styles = [
+                            Some(ParagraphStyle::Normal),
+                            None,
+                            Some(ParagraphStyle::Heading1),
+                            Some(ParagraphStyle::Heading2),
+                            Some(ParagraphStyle::Title),
+                            Some(ParagraphStyle::Subtitle),
+                            None,
+                        ];
+                        let mut cards = Vec::new();
+                        for (i, label) in labels.into_iter().enumerate() {
+                            let (node_id, node) = tree
+                                .nodes
+                                .iter()
+                                .find(|(_, n)| n.role() == Role::Button && n.label() == Some(label))
+                                .unwrap_or_else(|| panic!("actual card {label}"));
+                            assert_eq!(node.is_disabled(), i == 1, "truthful No Spacing disabled");
+                            if i < 6 {
+                                assert_eq!(node.is_selected(), Some(styles[i].is_some_and(|style| style == doc.format.style)));
+                            }
+                            let b = node.bounds().unwrap_or_else(|| panic!("actual card bounds"));
+                            let rect = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+                            assert!(
+                                (rect.height() - 58.).abs() <= 0.1 && rect.left() >= 0. && rect.right() <= width,
+                                "actual unclipped card {rect:?}"
+                            );
+                            cards.push((*node_id, rect));
+                        }
+                        assert!(cards.windows(2).all(|pair| (pair[0].1.right() - pair[1].1.left()).abs() <= 0.05));
+                        let shared = cards[0].1.union(cards[6].1);
+                        assert!((shared.width() - if width == 1920. { 674. } else { 534. }).abs() <= 1.);
+                        let caption = tree
+                            .nodes
+                            .iter()
+                            .find(|(_, n)| n.role() == Role::Label && n.value() == Some(i18n::t("Styles")))
+                            .unwrap_or_else(|| panic!("actual caption"));
+                        let b = caption.1.bounds().unwrap_or_else(|| panic!("actual caption bounds"));
+                        assert!(((b.x0 + b.x1) / 2. - shared.center().x as f64).abs() <= 1.5);
+                        let out = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![]);
+                        let frames=out.shapes.iter().filter(|cs|matches!(&cs.shape,egui::Shape::Rect(rect) if rect.stroke.width==1. && (rect.rect.size()-shared.size()).length()<=0.1 && (rect.rect.center()-shared.center()).length()<=0.1)).count();
+                        assert_eq!(frames, 1, "one actual shared gallery outline");
+                        if lang == "en" && theme_name == "white" && scale == 1. {
+                            let choice = if doc.format.style == ParagraphStyle::Heading1 { 3 } else { 2 };
+                            let before = status_input_trace(&trace);
+                            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(cards[choice].0, Action::Focus)]);
+                            let _ = dux1b_frame(
+                                &ctx,
+                                doc,
+                                &menu,
+                                width,
+                                &mut time,
+                                vec![status_input_key(egui::Key::Space, true, egui::Modifiers::NONE), egui::Event::Text(" ".into())],
+                            );
+                            let _ = dux1b_frame(
+                                &ctx,
+                                doc,
+                                &menu,
+                                width,
+                                &mut time,
+                                vec![status_input_key(egui::Key::Space, false, egui::Modifiers::NONE)],
+                            );
+                            assert_eq!(doc.format.style, styles[choice].unwrap_or_else(|| panic!("real choice")));
+                            let rows = wide_para_trace_observe(&trace, before.len(), "actual-style-gallery-keyboard");
+                            assert_eq!(wide_para_command_count(&rows, ".uno:StyleApply"), 1);
+                            assert_eq!(rows.len(), 1, "actual style keyboard must not leak raw input");
+                            if width == 1920. {
+                                let stale = cards[choice].0;
+                                let before = status_input_trace(&trace);
+                                let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(stale, Action::Click)]);
+                                let _ = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+                                let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![dux1a_at(stale, Action::Click)]);
+                                let fresh = dux1b_settled_tree(&ctx, doc, &menu, 1920., &mut time);
+                                assert_eq!(
+                                    status_input_trace(&trace),
+                                    before,
+                                    "stale old desktop style ID cannot dispatch at layout transition/reopen"
+                                );
+                                let fresh_id = fresh
+                                    .nodes
+                                    .iter()
+                                    .find(|(_, n)| n.role() == Role::Button && n.label() == Some(labels[choice]))
+                                    .unwrap_or_else(|| panic!("fresh style"))
+                                    .0;
+                                assert_ne!(fresh_id, stale, "new actual layout epoch");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(doc.dialog.is_none() && !doc.recovery_draft_exists());
+        assert!(
+            !fs::read_to_string(&trace).unwrap_or_else(|e| panic!("{e}")).lines().any(|line| line.starts_with("save|")),
+            "geometry fixture must not request persistence"
+        );
+        let _ = i18n::set_language("en");
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+    }
+
+    #[test]
     fn word_styles_preview_uses_paper_preference_in_dark_chrome() {
         let dir = TestDir::new("word-dark-style-gallery");
         let mut workspace = Workspace::new(None, Some(dir.config()));
@@ -13623,7 +14046,7 @@ mod tests {
             );
             let palette =
                 if never_change_page_color { theme::dialog_tokens() } else { theme::Tokens::from_theme(theme::ThemeChoice::Black, false, true) };
-            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(rect) if (rect.rect.size() - egui::vec2(88.0,58.0)).length() < 0.1 && rect.fill == palette.raised)), "wrong paper preview at preference {never_change_page_color}");
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(rect) if (rect.rect.size() - egui::vec2(92.0,58.0)).length() < 0.1 && rect.fill == palette.raised)), "wrong paper preview at preference {never_change_page_color}");
             output.textures_delta.clear();
             assert_eq!(action, None);
         }

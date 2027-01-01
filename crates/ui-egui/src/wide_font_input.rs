@@ -33,8 +33,6 @@ struct FontPickerReceipt {
     popup_leaves: Vec<egui::Id>,
     popup_rect: Option<egui::Rect>,
     choice: Option<ToolbarAction>,
-    #[cfg(test)]
-    composite_icon_rect: Option<egui::Rect>,
 }
 
 #[derive(Clone)]
