@@ -1332,6 +1332,14 @@ fn apply_capture_state(document: &mut DocumentWindow, state: &str) {
         "paragraph" => document.paragraph_dialog = true,
         "layout" => document.active_tab = RibbonTab::Layout,
         "view" => document.active_tab = RibbonTab::View,
+        "rulers" | "rulers-fit" => {
+            document.active_tab = RibbonTab::View;
+            document.ruler_open = true;
+            document.vertical_ruler_open = true;
+            if state == "rulers-fit" {
+                document.set_zoom_preset(ZoomPreset::PageWidth);
+            }
+        }
         "insert" | "insert-table-grid" => document.active_tab = RibbonTab::Insert,
         "insert-table-dialog" => {
             document.active_tab = RibbonTab::Insert;
@@ -10259,35 +10267,156 @@ fn ruler_visible_rect(strip: egui::Rect, page: egui::Rect, viewport: egui::Rect)
     )
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RulerTickLevel {
+    Whole,
+    Half,
+    Quarter,
+    Minor,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct RulerTick {
+    position: f32,
+    level: RulerTickLevel,
+    inches: Option<u32>,
+}
+
+/// Read-only extent scale, in actual document twips. Preserve absolute tick
+/// indices through scrolling; never use an unverified paper or margin origin.
+fn ruler_ticks(origin: f32, clip_start: f32, clip_end: f32, zoom: f32) -> Vec<RulerTick> {
+    const TWIPS_PER_INCH: f32 = 1440.0;
+    let inch = TWIPS_PER_INCH / TWIPS_PER_PIXEL as f32 * zoom;
+    if !origin.is_finite() || !clip_start.is_finite() || !clip_end.is_finite() || !inch.is_finite() || inch < 6.0 || clip_end < clip_start {
+        return Vec::new();
+    }
+    // Keep the smallest marks at least six logical points apart. The normal
+    // desktop zoom uses Word's eighth-inch cadence; coarsen only if needed.
+    let divisions = [8_u32, 4, 2, 1].into_iter().find(|count| inch / *count as f32 >= 6.0).unwrap_or(1);
+    let spacing = inch / divisions as f32;
+    let first = ((clip_start - origin) / spacing).ceil().max(0.0) as u32;
+    let last = ((clip_end - origin) / spacing).floor().max(0.0) as u32;
+    (first..=last.min(first.saturating_add(4096)))
+        .filter_map(|index| {
+            let position = origin + index as f32 * spacing;
+            if position < clip_start - 0.01 || position > clip_end + 0.01 {
+                return None;
+            }
+            let part = index % divisions;
+            let level = if part == 0 {
+                RulerTickLevel::Whole
+            } else if divisions >= 2 && part == divisions / 2 {
+                RulerTickLevel::Half
+            } else if divisions >= 4 && part.is_multiple_of(divisions / 4) {
+                RulerTickLevel::Quarter
+            } else {
+                RulerTickLevel::Minor
+            };
+            Some(RulerTick { position, level, inches: (part == 0).then_some(index / divisions) })
+        })
+        .collect()
+}
+
+/// Keep numbered labels on stable whole-inch multiples while the ruler moves.
+/// Tick subdivision and document scale stay unchanged; only thin the labels
+/// if their measured digit width would consume the available inch spacing.
+fn ruler_label_stride(inch: f32, max_label_width: f32) -> u32 {
+    if !inch.is_finite() || inch <= 0.0 || !max_label_width.is_finite() || max_label_width < 0.0 {
+        return 1;
+    }
+    let needed = ((max_label_width + 2.0) / inch).ceil().max(1.0) as u32;
+    [1, 2, 5, 10, 20, 50, 100].into_iter().find(|step| *step >= needed).unwrap_or(needed)
+}
+
+fn ruler_label_stride_for_extent(painter: &egui::Painter, extent: f32, zoom: f32, ink: egui::Color32) -> u32 {
+    let inch = 1440.0 / TWIPS_PER_PIXEL as f32 * zoom;
+    if !inch.is_finite() || inch <= 0.0 || !extent.is_finite() || extent <= 0.0 {
+        return 1;
+    }
+    // Estimate every rendered label conservatively from the largest digit
+    // advance in the actual UI font and the full extent's maximum digit count.
+    // Choosing from the whole extent (not the visible clip) prevents labels
+    // flickering or restarting as the user scrolls horizontally/vertically.
+    let digits = ((extent / inch).floor().max(0.0) as u32).to_string().len();
+    let widest_digit =
+        ('0'..='9').map(|digit| painter.layout_no_wrap(digit.to_string(), egui::FontId::proportional(10.0), ink).size().x).fold(0.0_f32, f32::max);
+    ruler_label_stride(inch, widest_digit * digits as f32)
+}
+
+/// Ordinary labels are centered on the physical tick. Zero is shifted into
+/// the extent to stay fully visible, so it requires its own overlap check.
+fn ruler_label_axis_start(
+    painter: &egui::Painter,
+    tick: RulerTick,
+    width: f32,
+    extent: f32,
+    zoom: f32,
+    stride: u32,
+    ink: egui::Color32,
+) -> Option<f32> {
+    let position = tick.position;
+    if tick.inches? != 0 {
+        return Some(position - width * 0.5);
+    }
+    let start = position + 2.0;
+    let next_distance = 1440.0 / TWIPS_PER_PIXEL as f32 * zoom * stride as f32;
+    if next_distance <= extent + 0.01 {
+        let next_width = painter.layout_no_wrap(stride.to_string(), egui::FontId::proportional(10.0), ink).size().x;
+        // Keep a stable origin decision based on the extent, not the clip.
+        // This handles a 10% future zoom even for one-digit, stride-1 labels.
+        if start + width + 2.0 > position + next_distance - next_width * 0.5 {
+            return None;
+        }
+    }
+    Some(start)
+}
+
+fn ruler_tick_length(level: RulerTickLevel) -> f32 {
+    match level {
+        RulerTickLevel::Whole => 6.0,
+        RulerTickLevel::Half => 5.0,
+        RulerTickLevel::Quarter => 3.5,
+        RulerTickLevel::Minor => 2.5,
+    }
+}
+
+fn ruler_vertical_visible_rect(strip: egui::Rect, page: egui::Rect, viewport: egui::Rect) -> egui::Rect {
+    egui::Rect::from_min_max(
+        egui::pos2(strip.left(), strip.top().max(page.top()).max(viewport.top())),
+        egui::pos2(strip.right(), strip.bottom().min(page.bottom()).min(viewport.bottom())),
+    )
+}
+
 fn render_ruler(document: &DocumentWindow, ui: &mut Ui, strip: egui::Rect, page: egui::Rect, viewport: egui::Rect) {
+    let tokens = theme::tokens(ui);
+    ui.painter_at(strip).rect_filled(strip, 0.0, tokens.chrome);
     let rect = ruler_visible_rect(strip, page, viewport);
     if !rect.is_positive() {
         return;
     }
-    let tokens = theme::tokens(ui);
     let response = ui.interact(rect, egui::Id::unique(("pho-docs-horizontal-ruler-label", &document.session_id)), egui::Sense::hover());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), i18n::t("Ruler")));
-    let _ = response.on_hover_text(i18n::t("Ruler (page size geometry from LibreOfficeKit; margin editing is unavailable)"));
+    let _ = response.on_hover_text(i18n::t("Read-only inch ruler of the rendered document extent. Margin editing is unavailable."));
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, tokens.raised);
     let baseline = rect.bottom() - 1.0;
     painter.line_segment([egui::pos2(rect.left(), baseline), egui::pos2(rect.right(), baseline)], egui::Stroke::new(1.0, tokens.divider));
-    let inch = 96.0 * document.zoom;
-    if inch >= 8.0 {
-        // Start at the first visible tick. Never iterate over the whole
-        // offscreen page when scrolling a long/wide document.
-        let first = ((rect.left() - page.left()) / inch).ceil().max(0.0) as usize;
-        let mut inches = first;
-        let mut x = page.left() + inches as f32 * inch;
-        while x <= rect.right() + 0.5 {
-            let major = inches.is_multiple_of(4);
-            let height = if major { theme::size::RULER * 0.6 } else { theme::size::RULER * 0.32 };
-            painter.line_segment(
-                [egui::pos2(x, baseline), egui::pos2(x, baseline - height)],
-                egui::Stroke::new(1.0, if major { tokens.border } else { tokens.divider }),
-            );
-            x += inch;
-            inches += 1;
+    let label_stride = ruler_label_stride_for_extent(&painter, page.width(), document.zoom, tokens.text_secondary);
+    for tick in ruler_ticks(page.left(), rect.left(), rect.right(), document.zoom) {
+        let color = if tick.level == RulerTickLevel::Minor { tokens.text_secondary.gamma_multiply(0.65) } else { tokens.text_secondary };
+        painter.line_segment(
+            [egui::pos2(tick.position, baseline), egui::pos2(tick.position, baseline - ruler_tick_length(tick.level))],
+            egui::Stroke::new(1.0, color),
+        );
+        if let Some(inches) = tick.inches.filter(|inches| inches.is_multiple_of(label_stride)) {
+            let galley = painter.layout_no_wrap(inches.to_string(), egui::FontId::proportional(10.0), tokens.text_secondary);
+            if let Some(start) =
+                ruler_label_axis_start(&painter, tick, galley.size().x, page.width(), document.zoom, label_stride, tokens.text_secondary)
+                && start >= rect.left()
+                && start + galley.size().x <= rect.right()
+            {
+                painter.galley(egui::pos2(start, rect.top() + 0.5), galley, tokens.text_secondary);
+            }
         }
     }
     if let Some(metrics) = document.ruler_metrics
@@ -10331,30 +10460,42 @@ fn canvas_fit_size(available: egui::Vec2, horizontal_ruler: bool, vertical_ruler
     egui::vec2((available.x - vertical - bars).max(1.0), (available.y - horizontal - bars).max(1.0))
 }
 
-fn render_vertical_ruler(document: &DocumentWindow, ui: &mut Ui, ruler_rect: egui::Rect, canvas_rect: egui::Rect) {
+fn render_vertical_ruler(document: &DocumentWindow, ui: &mut Ui, ruler_rect: egui::Rect, canvas_rect: egui::Rect, viewport: egui::Rect) {
     let tokens = theme::tokens(ui);
-    let response = ui.interact(ruler_rect, egui::Id::unique(("pho-docs-vertical-ruler-label", &document.session_id)), egui::Sense::hover());
+    ui.painter_at(ruler_rect).rect_filled(ruler_rect, 0.0, tokens.chrome);
+    let rect = ruler_vertical_visible_rect(ruler_rect, canvas_rect, viewport);
+    if !rect.is_positive() {
+        return;
+    }
+    let response = ui.interact(rect, egui::Id::unique(("pho-docs-vertical-ruler-label", &document.session_id)), egui::Sense::hover());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), i18n::t("Vertical Ruler")));
-    response.on_hover_text(i18n::t("Vertical ruler (page height geometry from LibreOfficeKit; margin handles are unavailable)"));
-    let painter = ui.painter_at(ruler_rect);
-    painter.rect_filled(ruler_rect, 0.0, tokens.raised);
-    let baseline = ruler_rect.right() - 1.0;
-    painter.line_segment([egui::pos2(baseline, ruler_rect.top()), egui::pos2(baseline, ruler_rect.bottom())], egui::Stroke::new(1.0, tokens.divider));
-    let inch = 96.0 * document.zoom;
-    if inch >= 8.0 {
-        let mut y = canvas_rect.top();
-        let mut inches: usize = 0;
-        while y <= ruler_rect.bottom() + 0.5 && inches < 10_000 {
-            if y >= ruler_rect.top() - 0.5 {
-                let major = inches.is_multiple_of(4);
-                let reach = if major { theme::size::RULER * 0.6 } else { theme::size::RULER * 0.32 };
-                painter.line_segment(
-                    [egui::pos2(baseline, y), egui::pos2(baseline - reach, y)],
-                    egui::Stroke::new(1.0, if major { tokens.border } else { tokens.divider }),
-                );
+    response
+        .on_hover_text(i18n::t("Read-only vertical inch ruler of the rendered document extent. Page boundaries and margin handles are unavailable."));
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 0.0, tokens.raised);
+    let baseline = rect.right() - 1.0;
+    painter.line_segment([egui::pos2(baseline, rect.top()), egui::pos2(baseline, rect.bottom())], egui::Stroke::new(1.0, tokens.divider));
+    let label_stride = ruler_label_stride_for_extent(&painter, canvas_rect.height(), document.zoom, tokens.text_secondary);
+    for tick in ruler_ticks(canvas_rect.top(), rect.top(), rect.bottom(), document.zoom) {
+        let color = if tick.level == RulerTickLevel::Minor { tokens.text_secondary.gamma_multiply(0.65) } else { tokens.text_secondary };
+        painter.line_segment(
+            [egui::pos2(baseline, tick.position), egui::pos2(baseline - ruler_tick_length(tick.level), tick.position)],
+            egui::Stroke::new(1.0, color),
+        );
+        if let Some(inches) = tick.inches.filter(|inches| inches.is_multiple_of(label_stride)) {
+            let galley = painter.layout_no_wrap(inches.to_string(), egui::FontId::proportional(10.0), tokens.text_secondary);
+            if let Some(start) =
+                ruler_label_axis_start(&painter, tick, galley.size().x, canvas_rect.height(), document.zoom, label_stride, tokens.text_secondary)
+                && start >= rect.top()
+                && start + galley.size().x <= rect.bottom()
+            {
+                let center = egui::pos2(rect.left() + 6.5, start + galley.size().x * 0.5);
+                let pos = center - galley.size() / 2.0;
+                painter.add(egui::Shape::Text(
+                    egui::epaint::TextShape::new(pos, galley, tokens.text_secondary)
+                        .with_angle_and_anchor(-std::f32::consts::FRAC_PI_2, egui::Align2::CENTER_CENTER),
+                ));
             }
-            y += inch;
-            inches += 1;
         }
     }
 }
@@ -10677,7 +10818,7 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
         render_ruler(document, ui, strip, page, scroll_output.inner_rect);
     }
     if let (Some(ruler_rect), Some(canvas_rect)) = (vertical_ruler_rect, canvas_rect_for_ruler) {
-        render_vertical_ruler(document, ui, ruler_rect, canvas_rect);
+        render_vertical_ruler(document, ui, ruler_rect, canvas_rect, scroll_output.inner_rect);
     }
     doc_action
 }
@@ -13306,7 +13447,7 @@ mod tests {
         let mut output = ctx.run_ui(input.clone(), |ui| {
             let ruler = egui::Rect::from_min_size(egui::pos2(0.0, 22.0), egui::vec2(24.0, 620.0));
             let canvas = egui::Rect::from_min_size(egui::pos2(24.0, -30.0), egui::vec2(800.0, 900.0));
-            render_vertical_ruler(document, ui, ruler, canvas);
+            render_vertical_ruler(document, ui, ruler, canvas, ruler);
         });
         output.textures_delta.clear();
         document.ruler_open = true;
@@ -13613,6 +13754,200 @@ mod tests {
             assert!(inner + 2.0 * theme::spacing::XL <= width + 0.01, "inner width over card at {available}");
             assert!((pad - ((available - width) / 2.0)).abs() < 0.01);
         }
+    }
+
+    #[test]
+    fn ruler_scale_ticks_are_actual_inches_and_keep_scroll_origin() {
+        let ticks = ruler_ticks(100.0, 100.0, 484.0, 1.0);
+        assert_eq!(ticks.len(), 33);
+        let labels = ticks.iter().filter_map(|tick| tick.inches.map(|number| (number, tick.position))).collect::<Vec<_>>();
+        assert_eq!(labels, [(0, 100.0), (1, 196.0), (2, 292.0), (3, 388.0), (4, 484.0)]);
+        assert_eq!(ticks[1].level, RulerTickLevel::Minor);
+        assert_eq!(ticks[2].level, RulerTickLevel::Quarter);
+        assert_eq!(ticks[4].level, RulerTickLevel::Half);
+        assert_eq!(ticks[8].level, RulerTickLevel::Whole);
+        for zoom in [0.5, 0.75, 1.0, 1.25, 2.0, 3.0] {
+            let inch = 1440.0 / TWIPS_PER_PIXEL as f32 * zoom;
+            let ticks = ruler_ticks(-2.5 * inch, 0.0, 400.0, zoom);
+            assert!(ticks.iter().all(|tick| (0.0..=400.0).contains(&tick.position)));
+            assert!(ticks.windows(2).all(|pair| pair[1].position - pair[0].position >= 5.99));
+            let majors = ticks.iter().filter_map(|tick| tick.inches.map(|number| (number, tick.position))).collect::<Vec<_>>();
+            assert!(majors.iter().all(|(number, position)| (*position - (-2.5 * inch + *number as f32 * inch)).abs() < 0.01));
+            assert!(majors.first().is_some_and(|(number, _)| *number == 3), "scroll must not reset to zero at {zoom}");
+            assert!(majors.windows(2).all(|pair| (pair[1].1 - pair[0].1 - inch).abs() < 0.01));
+        }
+        assert!(ruler_ticks(0.0, 0.0, 500.0, f32::NAN).is_empty());
+        assert!(ruler_ticks(0.0, 500.0, 100.0, 1.0).is_empty());
+        assert!(ruler_ticks(800.0, 100.0, 700.0, 1.0).is_empty());
+        let far = ruler_ticks(-20_000.0 * 96.0, 0.0, 192.0, 1.0);
+        assert_eq!(far.first().and_then(|tick| tick.inches), Some(20_000));
+        assert_eq!(far.last().and_then(|tick| tick.inches), Some(20_002));
+        assert!(ruler_ticks(0.0, 0.0, 1_000_000.0, 0.5).len() <= 4097);
+        // Supported 50% zoom retains every whole label even at seven-digit
+        // native tile coordinates. An extremely wide label and synthetic 10%
+        // future zoom thin numbers on stable multiples, not tick positions.
+        assert_eq!(ruler_label_stride(48.0, 45.22), 1);
+        assert_eq!(ruler_label_stride(48.0, 51.68), 2);
+        assert_eq!(ruler_label_stride(9.6, 13.0), 2);
+        assert_eq!(ruler_label_stride(9.6, 45.22), 5);
+        let tiny = ruler_ticks(-30.0, 0.0, 100.0, 0.1);
+        let step = ruler_label_stride(9.6, 13.0);
+        let labels = tiny.iter().filter_map(|tick| tick.inches.filter(|n| n.is_multiple_of(step))).collect::<Vec<_>>();
+        assert!(labels.len() > 2 && labels.windows(2).all(|pair| pair[1] - pair[0] == step));
+        let strip = egui::Rect::from_min_max(egui::pos2(0.0, 177.0), egui::pos2(20.0, 760.0));
+        let canvas = egui::Rect::from_min_max(egui::pos2(40.0, -50.0), egui::pos2(900.0, 850.0));
+        let viewport = egui::Rect::from_min_max(egui::pos2(20.0, 197.0), egui::pos2(1000.0, 730.0));
+        let rect = ruler_vertical_visible_rect(strip, canvas, viewport);
+        assert_eq!((rect.top(), rect.bottom()), (197.0, 730.0));
+        assert_eq!((rect.left(), rect.right()), (0.0, 20.0));
+        let short = egui::Rect::from_min_max(egui::pos2(40.0, 220.0), egui::pos2(900.0, 400.0));
+        let short_rect = ruler_vertical_visible_rect(strip, short, viewport);
+        assert_eq!((short_rect.top(), short_rect.bottom()), (220.0, 400.0));
+    }
+
+    #[test]
+    fn ruler_rendered_labels_do_not_overlap_at_supported_and_hypothetical_minimum_zoom() {
+        let dir = TestDir::new("ruler-label-width");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("ruler.odt", source_bytes());
+        let id = ws.open_path(&source).unwrap_or_else(|e| panic!("{e}"));
+        let document = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        let ctx = dux1a_context();
+        // Test real painter label bounds. 10% is hypothetical for #99; this
+        // does not change the actual product zoom controls/range.
+        for (zoom, inches) in [(0.5, 5.0), (0.1, 5.0), (0.1, 16.0)] {
+            document.zoom = zoom;
+            let extent = 1440.0 / TWIPS_PER_PIXEL as f32 * zoom * inches;
+            let page = egui::Rect::from_min_size(egui::pos2(40.0, 60.0), egui::vec2(extent, extent));
+            let horizontal = egui::Rect::from_min_max(egui::pos2(page.left(), 20.0), egui::pos2(page.right(), 40.0));
+            let vertical = egui::Rect::from_min_max(egui::pos2(10.0, page.top()), egui::pos2(30.0, page.bottom()));
+            let mut output = ctx.run_ui(
+                egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))), ..Default::default() },
+                |ui| {
+                    render_ruler(document, ui, horizontal, page, page);
+                    render_vertical_ruler(document, ui, vertical, page, page);
+                },
+            );
+            output.textures_delta.clear();
+            for (strip, is_horizontal) in [(horizontal, true), (vertical, false)] {
+                let mut labels = output
+                    .shapes
+                    .iter()
+                    .filter_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) => {
+                            let number = text.galley.text().parse::<u32>().ok()?;
+                            let bounds = text.visual_bounding_rect();
+                            if !strip.contains(bounds.center()) || !shape.clip_rect.contains(bounds.center()) {
+                                return None;
+                            }
+                            let span = if is_horizontal { (bounds.left(), bounds.right()) } else { (bounds.top(), bounds.bottom()) };
+                            Some((number, span))
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                labels.sort_by(|a, b| a.1.0.total_cmp(&b.1.0));
+                assert!(labels.len() >= 3, "labels {labels:?} at {zoom}/{inches}/{is_horizontal}");
+                assert!(labels.windows(2).all(|pair| pair[0].1.1 <= pair[1].1.0 + 0.1), "overlap {labels:?} at {zoom}/{inches}/{is_horizontal}");
+                if zoom == 0.5 {
+                    assert_eq!(labels.first().map(|label| label.0), Some(0), "normal supported origin stays visible");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ruler_scale_actual_surfaces_are_read_only_and_canvas_pointer_still_works() {
+        let dir = TestDir::new("ruler-actual-scale");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("ruler.odt", source_bytes());
+        let id = ws.open_path(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let document = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        document.active_tab = RibbonTab::View;
+        document.ruler_open = true;
+        document.vertical_ruler_open = true;
+        let ctx = dux1a_context();
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("pho-docs-test-root-paste-observe"), true));
+        let mut time = 0.0;
+        for width in [640.0, 1100.0, 1920.0] {
+            let tree = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
+            let ruler = |key: &'static str, name: &str| {
+                let actual_id = egui::Id::unique((key, &document.session_id)).accesskit_id();
+                let (_, node) = tree.nodes.iter().find(|(id, _)| *id == actual_id).unwrap_or_else(|| panic!("actual ruler surface {name}"));
+                assert_eq!(node.role(), egui::accesskit::Role::Label);
+                assert_eq!(node.label().or(node.value()), Some(name));
+                assert!(!node.supports_action(egui::accesskit::Action::Click), "read-only ruler must not claim mutation");
+                let b = node.bounds().unwrap_or_else(|| panic!("actual ruler bounds"));
+                egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))
+            };
+            let horizontal = ruler("pho-docs-horizontal-ruler-label", "Ruler");
+            let vertical = ruler("pho-docs-vertical-ruler-label", "Vertical Ruler");
+            let canvas = ctx
+                .data(|d| d.get_temp::<RootPasteTestCanvas>(root_paste_test_canvas_key(egui::ViewportId::ROOT)))
+                .unwrap_or_else(|| panic!("actual canvas"));
+            assert!(horizontal.is_positive() && vertical.is_positive());
+            assert!(horizontal.bottom() <= canvas.visible.top() + 0.5);
+            assert!(vertical.right() <= canvas.visible.left() + 0.5, "at {width}: real vertical={vertical:?}, canvas={:?}", canvas.visible);
+            assert!(horizontal.width() <= width && vertical.height() <= canvas.visible.height() + 1.0);
+            let before = dux1b_trace_counts(&trace);
+            status_input_click(&ctx, document, &menu, width, &mut time, horizontal.center());
+            status_input_click(&ctx, document, &menu, width, &mut time, vertical.center());
+            assert_eq!(dux1b_trace_counts(&trace), before, "ruler pointer leaked to document at {width}");
+            status_input_click(&ctx, document, &menu, width, &mut time, canvas.visible.center());
+            assert!(dux1b_trace_counts(&trace)[3] >= before[3] + 2, "actual canvas pointer still works at {width}");
+        }
+        // Actual egui two-axis canvas wheel scrolling shifts the rendered
+        // ruler labels, not merely the pure tick helper. No engine mouse/key
+        // request is produced by a ruler or scroll-bar-only interaction.
+        let width = 640.0;
+        let tree = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
+        let rect_for = |key: &'static str| {
+            let id = egui::Id::unique((key, &document.session_id)).accesskit_id();
+            let b =
+                tree.nodes.iter().find(|(node_id, _)| *node_id == id).and_then(|(_, node)| node.bounds()).unwrap_or_else(|| panic!("ruler bounds"));
+            egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))
+        };
+        let horizontal = rect_for("pho-docs-horizontal-ruler-label");
+        let vertical = rect_for("pho-docs-vertical-ruler-label");
+        let canvas = ctx
+            .data(|d| d.get_temp::<RootPasteTestCanvas>(root_paste_test_canvas_key(egui::ViewportId::ROOT)))
+            .unwrap_or_else(|| panic!("actual canvas"));
+        let labels = |output: &egui::FullOutput, rect: egui::Rect| {
+            let mut values = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if rect.contains(text.visual_bounding_rect().center()) => text.galley.text().parse::<u32>().ok(),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            values.sort_unstable();
+            values.dedup();
+            values
+        };
+        let output = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![]);
+        assert_eq!(labels(&output, horizontal).first().copied(), Some(0));
+        assert_eq!(labels(&output, vertical).first().copied(), Some(0));
+        let before = dux1b_trace_counts(&trace);
+        for _ in 0..3 {
+            let wheel = egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(-120.0, -160.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let _ = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![egui::Event::PointerMoved(canvas.visible.center()), wheel]);
+        }
+        let _ = dux1b_settled_tree(&ctx, document, &menu, width, &mut time);
+        let output = dux1b_frame(&ctx, document, &menu, width, &mut time, vec![]);
+        assert!(labels(&output, horizontal).first().is_some_and(|n| *n > 0), "horizontal ruler must retain absolute scroll offset");
+        assert!(labels(&output, vertical).first().is_some_and(|n| *n > 0), "vertical ruler must retain absolute scroll offset");
+        assert_eq!(dux1b_trace_counts(&trace), before, "wheel scrolling must not type or click in the engine");
+        assert_eq!(fs::read(&source).unwrap_or_else(|e| panic!("source: {e}")), source_bytes());
     }
 
     #[test]
