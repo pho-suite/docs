@@ -567,17 +567,8 @@ fn wide_font_input_resize_stale_old_picker_and_focus() {
         assert!(!egui::ComboBox::is_open(ctx, combo));
         println!("FONT_RESIZE compact choice={:?} old_open={}", doc.format.font_name, egui::ComboBox::is_open(ctx, combo));
         let out = dux1b_frame(ctx, doc, menu, 640., time, vec![]);
-        let (w, h) = doc.rendered_extent_px();
-        let size = egui::vec2(w as f32 * doc.zoom, h as f32 * doc.zoom);
-        let tokens = theme::Tokens::from_theme(theme::ThemeChoice::White, true, false);
-        let visible = out
-            .shapes
-            .iter()
-            .find_map(|cs| match &cs.shape {
-                egui::Shape::Rect(r) if r.fill == tokens.page && (r.rect.size() - size).length() < 0.05 => Some(r.rect.intersect(cs.clip_rect)),
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("actual compact visible canvas page"));
+        let (atlas, clip) = status_actual_atlas_shape(&out, doc);
+        let visible = atlas.intersect(clip);
         assert!(visible.is_positive());
         let before = status_input_trace(trace).len();
         status_input_click(ctx, doc, menu, 640., time, visible.center());
@@ -935,16 +926,8 @@ fn wide_font_input_abandoned_pointer_and_competing_fresh_canvas() {
         // case was measured on both baseline and candidate (no widget click until
         // a settled frame, even with no stale Focus); do not invent a native hit.
         let geometry = |out: &egui::FullOutput, doc: &DocumentWindow| {
-            let (w, h) = doc.rendered_extent_px();
-            let size = egui::vec2(w as f32 * doc.zoom, h as f32 * doc.zoom);
-            let tokens = theme::Tokens::from_theme(theme::ThemeChoice::White, true, false);
-            out.shapes
-                .iter()
-                .find_map(|cs| match &cs.shape {
-                    egui::Shape::Rect(r) if r.fill == tokens.page && (r.rect.size() - size).length() < 0.05 => Some(r.rect.intersect(cs.clip_rect)),
-                    _ => None,
-                })
-                .unwrap_or_else(|| panic!("actual visible canvas geometry"))
+            let (atlas, clip) = status_actual_atlas_shape(out, doc);
+            atlas.intersect(clip)
         };
         let compact = dux1b_frame(ctx, doc, menu, 640., time, vec![]);
         let prior_visible = geometry(&compact, doc);
@@ -1050,17 +1033,7 @@ fn wide_font_input_actual_at_off_pointer_and_keyboard() {
     let combo =
         surface.pickers.iter().find(|p| p.identity.kind == FontPickerKind::Family).unwrap_or_else(|| panic!("actual family picker")).identity.combo;
     let hit = ctx.widget_rect_last_pass(combo).unwrap_or_else(|| panic!("actual picker WidgetRect")).interact_rect;
-    let (w, h) = doc.rendered_extent_px();
-    let size = egui::vec2(w as f32 * doc.zoom, h as f32 * doc.zoom);
-    let tokens = theme::Tokens::from_theme(theme::ThemeChoice::White, true, false);
-    let (page, clip) = out
-        .shapes
-        .iter()
-        .find_map(|cs| match &cs.shape {
-            egui::Shape::Rect(r) if r.fill == tokens.page && (r.rect.size() - size).length() < 0.05 => Some((r.rect, cs.clip_rect)),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("actual scrolled page"));
+    let (page, clip) = status_actual_atlas_shape(&out, doc);
     assert!(page.contains(hit.center()) && !clip.contains(hit.center()));
     let before = status_input_trace(&trace);
     status_input_click(&ctx, doc, &menu, 1920., &mut time, hit.center());
@@ -1564,17 +1537,8 @@ fn font_density_focus_visible_canvas(
 ) -> egui::accesskit::NodeId {
     let _ = dux1b_settled_tree(ctx, doc, menu, width, time);
     let out = dux1b_frame(ctx, doc, menu, width, time, vec![]);
-    let (w, h) = doc.rendered_extent_px();
-    let size = egui::vec2(w as f32 * doc.zoom, h as f32 * doc.zoom);
-    let tokens = theme::Tokens::from_theme(theme::ThemeChoice::White, true, false);
-    let rect = out
-        .shapes
-        .iter()
-        .find_map(|s| match &s.shape {
-            egui::Shape::Rect(r) if r.fill == tokens.page && (r.rect.size() - size).length() < 0.05 => Some(r.rect.intersect(s.clip_rect)),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("actual visible canvas"));
+    let (atlas, clip) = status_actual_atlas_shape(&out, doc);
+    let rect = atlas.intersect(clip);
     assert!(rect.is_positive());
     status_input_click(ctx, doc, menu, width, time, rect.center());
     let tree = dux1b_settled_tree(ctx, doc, menu, width, time);

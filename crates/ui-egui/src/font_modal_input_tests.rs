@@ -221,21 +221,10 @@ impl FontModalTest<'_> {
                 .iter()
                 .find_map(|(_, n)| (n.label() == Some(i18n::t("Document canvas"))).then(|| font_modal_bounds(n)).flatten())
                 .unwrap_or_else(|| panic!("actual Canvas bounds"));
-            let (w, h) = doc.rendered_extent_px();
-            let size = egui::vec2(w as f32 * doc.zoom, h as f32 * doc.zoom);
-            let pages: Vec<_> = output
-                .shapes
-                .iter()
-                .filter_map(|shape| match &shape.shape {
-                    egui::Shape::Rect(r) if r.fill == egui::Color32::WHITE && (r.rect.size() - size).length() < 0.05 => {
-                        let hit = r.rect.intersect(shape.clip_rect).intersect(canvas);
-                        hit.is_positive().then_some(hit)
-                    }
-                    _ => None,
-                })
-                .collect();
-            assert_eq!(pages.len(), 1, "actual painted page clip");
-            pages[0]
+            let (atlas, clip) = status_actual_atlas_shape(output, doc);
+            let hit = atlas.intersect(clip).intersect(canvas);
+            assert!(hit.is_positive(), "actual painted atlas clip");
+            hit
         };
         let a = page_clip(prior, self.doc);
         let current = self.settle();
