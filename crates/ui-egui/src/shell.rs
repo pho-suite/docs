@@ -10293,6 +10293,18 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
             // the raw engine event router must never treat a scrollbar, ruler
             // or clipped-off page region as a document hit.
             let visible_page = page_rect.intersect(viewport.translate(outer_rect.min.to_vec2()));
+            // A paint failure opens the existing actionable notice. Do not retry the
+            // same failing bridge operation behind it every frame.
+            if !document.core_crashed && document.dialog.is_none() {
+                let region = crate::document::TileRegion::from_viewport(page_rect, visible_page.intersect(ui.clip_rect()), document.zoom);
+                if let Err(error) = document.refresh_viewport_tiles(region) {
+                    document.handle_error(error);
+                }
+                if document.needs_paint {
+                    ctx.request_repaint();
+                }
+            }
+
             canvas_rect_for_ruler = Some(page_rect);
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Document, ui.is_enabled(), i18n::t("Document canvas")));
 
@@ -20523,5 +20535,206 @@ mod tests {
         startup.startup();
         assert_eq!(startup.root_document.map(|id| startup.windows.get(id).map(|doc| doc.viewport_id)), Some(Some(egui::ViewportId::ROOT)));
         assert_eq!(startup.windows.len(), 1);
+    }
+    #[test]
+    fn viewport_cache_reuses_tiles_and_publishes_only_valid_transactions() {
+        use crate::document::TileRegion;
+        let dir = TestDir::new("viewport-cache");
+        let config = dir.config();
+        let fault = dir.path().join("paint-fault");
+        let trace = dir.path().join("paint-trace");
+        let fixture = fs::read_to_string(&config.bridge).unwrap_or_else(|e| panic!("{e}"));
+        let replacement = format!(
+            r#"    elif mtype == "paint_tile":
+        with Path({trace:?}).open('a') as f:
+            f.write(str(message['x_twips']) + ',' + str(message['y_twips']) + '\n')
+        mode = Path({fault:?}).read_text() if Path({fault:?}).exists() else ''
+        if mode == 'fail' and message['y_twips'] >= 30720:
+            send({{"type": "error", "code": "paint_failed", "message": "synthetic paint failure"}})
+            continue
+        if (mode == 'invalidate' and message['y_twips'] >= 30720) or (mode == 'invalidate-first' and message['y_twips'] == 0):
+            send({{"type": "callback", "kind": "LOK_CALLBACK_INVALIDATE_TILES", "payload": "EMPTY"}}, kind=2)
+        if mode == 'geometry' and message['y_twips'] >= 30720:
+            send({{"type": "callback", "kind": "LOK_CALLBACK_DOCUMENT_SIZE_CHANGED", "payload": "12808, 300000"}}, kind=2)
+            send({{"type": "callback", "kind": "LOK_CALLBACK_DOCUMENT_SIZE_CHANGED", "payload": "12808, 387270"}}, kind=2)
+"#
+        );
+        fs::write(&config.bridge, fixture.replace("    elif mtype == \"paint_tile\":\n", &replacement)).unwrap_or_else(|e| panic!("{e}"));
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("long.odt", source_bytes());
+        let id = ws.open_path(&source).unwrap_or_else(|e| panic!("{e}"));
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        doc.document_height_px = 25818;
+        doc.needs_paint = true;
+        let region = |top: f32, bottom: f32| {
+            TileRegion::from_viewport(
+                egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(854.0, 25818.0)),
+                egui::Rect::from_min_max(egui::pos2(0.0, top), egui::pos2(854.0, bottom)),
+                1.0,
+            )
+        };
+        let count = || fs::read_to_string(&trace).unwrap_or_else(|e| panic!("{e}")).lines().count();
+        assert_eq!(doc.rendered_extent_px(), (854, 25818));
+        doc.refresh_viewport_tiles(region(0.0, 2048.0)).unwrap_or_else(|e| panic!("{e}"));
+        let old = doc.tiles[1].pixels.as_ptr();
+        let prior = count();
+        doc.refresh_viewport_tiles(region(1024.0, 3072.0)).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(doc.tiles[0].pixels.as_ptr(), old);
+        assert_eq!(count(), prior + 1, "only the newly visible tile is painted");
+        doc.refresh_viewport_tiles(region(1030.0, 3060.0)).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(count(), prior + 1, "stationary grid does not repaint");
+        assert!(!doc.tile_truncated);
+        fs::write(&fault, "invalidate").unwrap_or_else(|e| panic!("{e}"));
+        doc.refresh_viewport_tiles(region(2048.0, 4096.0)).unwrap_or_else(|e| panic!("{e}"));
+        assert!(doc.tiles.is_empty() && doc.needs_paint, "paint callback must not mix stale cached pixels");
+        fs::remove_file(&fault).unwrap_or_else(|e| panic!("{e}"));
+        doc.refresh_viewport_tiles(region(1024.0, 3072.0)).unwrap_or_else(|e| panic!("{e}"));
+        // A dirty, initially empty cache must also discard the first new tile's callback.
+        // Persistent callbacks cannot trigger unbounded repaint or publish a mixed generation.
+        doc.tiles.clear();
+        doc.needs_paint = true;
+        fs::write(&fault, "invalidate-first").unwrap_or_else(|e| panic!("{e}"));
+        let before = count();
+        for _ in 0..2 {
+            doc.refresh_viewport_tiles(region(0.0, 3072.0)).unwrap_or_else(|e| panic!("{e}"));
+            assert!(doc.tiles.is_empty() && doc.needs_paint);
+        }
+        let err = doc.refresh_viewport_tiles(region(0.0, 3072.0)).err().unwrap_or_else(|| panic!("persistent invalidation must fail"));
+        assert!(matches!(err, EngineError::Bridge { code, .. } if code == "paint_invalidated"));
+        assert_eq!(count(), before + 3, "only first tile attempted each time, then bounded failure");
+        assert!(doc.tiles.is_empty() && doc.needs_paint && !doc.repaint_requested);
+        fs::remove_file(&fault).unwrap_or_else(|e| panic!("{e}"));
+        doc.refresh_viewport_tiles(region(1024.0, 3072.0)).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(&fault, "fail").unwrap_or_else(|e| panic!("{e}"));
+        let before = doc.tiles.iter().map(|t| t.y_px).collect::<Vec<_>>();
+        assert!(doc.refresh_viewport_tiles(region(2048.0, 4096.0)).is_err());
+        assert_eq!(doc.tiles.iter().map(|t| t.y_px).collect::<Vec<_>>(), before, "pure-scroll failure retains valid old cache");
+        doc.needs_paint = true;
+        assert!(doc.refresh_viewport_tiles(region(2048.0, 4096.0)).is_err());
+        assert!(doc.tiles.is_empty() && doc.needs_paint, "dirty failure must not show old pixels");
+        fs::write(&fault, "geometry").unwrap_or_else(|e| panic!("{e}"));
+        doc.refresh_viewport_tiles(region(2048.0, 4096.0)).unwrap_or_else(|e| panic!("{e}"));
+        assert!(doc.tiles.is_empty() && doc.needs_paint, "size-change callback, even if geometry returns, invalidates staging");
+        fs::remove_file(&fault).unwrap_or_else(|e| panic!("{e}"));
+        doc.refresh_viewport_tiles(region(24576.0, 25818.0)).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(doc.tiles.iter().map(|t| (t.y_px, t.height)).collect::<Vec<_>>(), vec![(24576, 1024), (25600, 218)]);
+        assert!(!doc.tile_truncated);
+        doc.refresh_viewport_tiles(region(0.0, 25818.0)).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(doc.tiles.len(), 12);
+        assert!(doc.tile_truncated);
+        doc.refresh_viewport_tiles(region(26000.0, 27000.0)).unwrap_or_else(|e| panic!("{e}"));
+        assert!(doc.tiles.is_empty() && !doc.tile_truncated);
+    }
+
+    #[test]
+    #[ignore = "Requires a pinned native LibreOffice runtime and the synthetic long-document fixture"]
+    fn viewport_native_wheel_and_save_fidelity() {
+        let dir = TestDir::new("viewport-native-wheel");
+        let source = std::env::var("PHO_LEGACY_SYNTHETIC").unwrap_or_else(|e| panic!("{e}"));
+        let bridge = std::env::var("PHO_LEGACY_CORE").unwrap_or_else(|e| panic!("{e}"));
+        let program = std::env::var("PHO_LEGACY_LO").unwrap_or_else(|e| panic!("{e}"));
+        let source = PathBuf::from(source);
+        let format = source.extension().and_then(|x| x.to_str()).unwrap_or_else(|| panic!("synthetic fixture extension"));
+        assert!(matches!(format, "odt" | "docx"));
+        let bytes = fs::read(&source).unwrap_or_else(|e| panic!("{e}"));
+        let path = dir.user_doc(&format!("long.{format}"), &bytes);
+        let config = EngineConfig::new(dir.path().join("state"), bridge, program);
+        let mut workspace = Workspace::new(None, Some(config.clone()));
+        let id = workspace.open_path(&path).unwrap_or_else(|e| panic!("real native open: {e}"));
+        let doc = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        doc.zoom = 1.0;
+        doc.zoom_preset = None;
+        let extent = doc.rendered_extent_px();
+        assert!(extent.1 > 24000);
+        if format == "odt" {
+            assert_eq!(extent, (854, 25818));
+        }
+        let ctx = dux1a_context();
+        let mut time = 0.0;
+        let mut frame = |doc: &mut DocumentWindow, events| {
+            time += 0.05;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0))),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    render_canvas(doc, ui, &mut StatusCanvasInput::default());
+                },
+            );
+            output.textures_delta.clear();
+            let tokens = theme::Tokens::from_theme(theme::ThemeChoice::White, true, false);
+            let extent = doc.rendered_extent_px();
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(r)
+                        if r.fill == tokens.page && (r.rect.size() - egui::vec2(extent.0 as f32, extent.1 as f32) * doc.zoom).length() < 0.1 =>
+                    {
+                        Some((r.rect, shape.clip_rect))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("actual page shape missing"))
+        };
+        theme::apply_preference(&ctx, Some("white"), true);
+        let (start, initial_clip) = frame(doc, vec![]);
+        let pointer = start.intersect(initial_clip).center();
+        let _ = frame(doc, vec![egui::Event::PointerMoved(pointer)]);
+        let mut last = start;
+        let mut clip = initial_clip;
+        for _ in 0..80 {
+            (last, clip) = frame(
+                doc,
+                vec![egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -1600.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+        for _ in 0..20 {
+            (last, clip) = frame(doc, vec![]);
+        }
+        let final_visible_doc_end = last.bottom().min(clip.bottom()) - last.top();
+        println!(
+            "actual start {start:?} final {last:?} clip {clip:?}, extent {final_visible_doc_end} tiles {:?}",
+            doc.tiles.iter().map(|t| (t.y_px, t.height)).collect::<Vec<_>>()
+        );
+        assert!((final_visible_doc_end - extent.1 as f32).abs() < 0.5);
+        if format == "odt" {
+            assert_eq!(doc.tiles.iter().map(|t| (t.y_px, t.height)).collect::<Vec<_>>(), vec![(24576, 1024), (25600, 218)]);
+        }
+        assert!(!doc.tile_truncated);
+        let tile = doc.tiles.last().unwrap_or_else(|| panic!("bottom tile"));
+        assert_eq!(tile.y_px + tile.height, extent.1);
+        let output_path = PathBuf::from(std::env::var("PHO_LEGACY_OUTPUT").unwrap_or_else(|e| panic!("{e}")));
+        fs::write(output_path.join("last-tile.rgba"), &tile.pixels).unwrap_or_else(|e| panic!("{e}"));
+        let pos = last.intersect(clip).center();
+        let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let _ = frame(doc, vec![egui::Event::PointerMoved(pos), button(true)]);
+        let _ = frame(doc, vec![button(false)]);
+        let mut modifiers = egui::Modifiers::NONE;
+        modifiers.ctrl = true;
+        modifiers.command = true;
+        let _ = frame(doc, vec![status_input_key(egui::Key::End, true, modifiers), status_input_key(egui::Key::End, false, modifiers)]);
+        // This is a caret-only append control, not native selection replacement.
+        assert!(doc.selected_text().unwrap_or_else(|e| panic!("live selection: {e}")).is_none());
+        assert_eq!(fs::read(&path).unwrap_or_else(|e| panic!("{e}")), bytes);
+        let _ = frame(doc, vec![egui::Event::Text(" PHO-VIEWPORT-EDIT-UNIQUE".to_owned())]);
+        assert!(doc.is_dirty());
+        let saved = output_path.join(format!("edited.{format}"));
+        doc.save_as(&saved, None).unwrap_or_else(|e| panic!("save as: {e}"));
+        assert_eq!(fs::read(&path).unwrap_or_else(|e| panic!("{e}")), bytes);
+        drop(workspace);
+        let mut reopened = Workspace::new(None, Some(config));
+        let new_id = reopened.open_path(&saved).unwrap_or_else(|e| panic!("reopen: {e}"));
+        let new_doc = reopened.windows.get(new_id).unwrap_or_else(|| panic!("reopened document"));
+        assert!(new_doc.document_height_px > 24000 && !new_doc.is_dirty());
     }
 }

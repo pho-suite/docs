@@ -18,8 +18,52 @@ use crate::state::{OptionsPage, UiPreferences};
 pub(crate) const TWIPS_PER_PIXEL: i64 = 15;
 /// Largest tile requested from the bridge (the protocol also caps each tile at 1024x1024).
 const TILE_PIXELS: u32 = 1024;
-/// Bound the number of tiles painted per document in this prototype slice.
+/// Bound the number of resident tiles per document (48 MiB of RGBA).
 const MAX_TILES: usize = 12;
+const MAX_PAINT_INVALIDATIONS: u8 = 3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TileRegion {
+    x0: u32,
+    y0: u32,
+    x1: u32,
+    y1: u32,
+}
+
+impl TileRegion {
+    fn initial() -> Self {
+        Self { x0: 0, y0: 0, x1: TILE_PIXELS, y1: 2 * TILE_PIXELS }
+    }
+
+    /// Half-open document-pixel interval of the visible page, not the whole scroll content.
+    pub(crate) fn from_viewport(page: egui::Rect, clip: egui::Rect, zoom: f32) -> Self {
+        let visible = page.intersect(clip);
+        if !zoom.is_finite() || zoom <= 0.0 || !visible.is_positive() || !visible.is_finite() || !page.is_finite() {
+            return Self { x0: 0, y0: 0, x1: 0, y1: 0 };
+        }
+        let min = (visible.min - page.min) / zoom;
+        let max = (visible.max - page.min) / zoom;
+        Self { x0: min.x.floor() as u32, y0: min.y.floor() as u32, x1: max.x.ceil() as u32, y1: max.y.ceil() as u32 }
+    }
+
+    fn keys(self, width: u32, height: u32) -> (Vec<(u32, u32, u32, u32)>, bool) {
+        let (x0, y0, x1, y1) = (self.x0.min(width), self.y0.min(height), self.x1.min(width), self.y1.min(height));
+        if x0 >= x1 || y0 >= y1 {
+            return (Vec::new(), false);
+        }
+        let mut keys = Vec::new();
+        for row in y0 / TILE_PIXELS..y1.div_ceil(TILE_PIXELS) {
+            for col in x0 / TILE_PIXELS..x1.div_ceil(TILE_PIXELS) {
+                if keys.len() == MAX_TILES {
+                    return (keys, true);
+                }
+                let (x, y) = (col * TILE_PIXELS, row * TILE_PIXELS);
+                keys.push((x, y, (width - x).min(TILE_PIXELS), (height - y).min(TILE_PIXELS)));
+            }
+        }
+        (keys, false)
+    }
+}
 /// Debounce for recovery-draft autosave after an edit.
 pub(crate) const AUTOSAVE_DELAY: Duration = Duration::from_secs(3);
 /// Cap for plain-text clipboard paste accepted by the UI (bridge chunks are smaller).
@@ -669,6 +713,9 @@ pub(crate) struct DocumentWindow {
     pub(crate) document_width_px: u32,
     pub(crate) document_height_px: u32,
     pub(crate) tiles: Vec<RenderedTile>,
+    tile_region: TileRegion,
+    tile_geometry_epoch: u64,
+    tile_invalidation_streak: u8,
     pub(crate) zoom: f32,
     pub(crate) needs_paint: bool,
     pub(crate) tile_truncated: bool,
@@ -813,6 +860,9 @@ impl DocumentWindow {
             document_width_px: width_px,
             document_height_px: height_px,
             tiles: Vec::new(),
+            tile_region: TileRegion::initial(),
+            tile_geometry_epoch: 0,
+            tile_invalidation_streak: 0,
             zoom: 1.0,
             needs_paint: true,
             tile_truncated: false,
@@ -946,36 +996,57 @@ impl DocumentWindow {
     }
 
     pub(crate) fn rendered_extent_px(&self) -> (u32, u32) {
-        let mut width = 0_u32;
-        let mut height = 0_u32;
-        for tile in &self.tiles {
-            width = width.max(tile.x_px.saturating_add(tile.width));
-            height = height.max(tile.y_px.saturating_add(tile.height));
-        }
-        (width.max(1), height.max(1))
+        (self.document_width_px.max(1), self.document_height_px.max(1))
     }
 
-    /// Paints/refreshes the visible document tile grid from the bridge.
+    pub(crate) fn refresh_viewport_tiles(&mut self, region: TileRegion) -> Result<(), EngineError> {
+        self.tile_region = region;
+        self.refresh_tiles()
+    }
+
+    fn defer_invalidated_tiles(&mut self) -> Result<(), EngineError> {
+        self.tiles.clear();
+        self.tile_truncated = false;
+        self.needs_paint = true;
+        self.tile_invalidation_streak = self.tile_invalidation_streak.saturating_add(1);
+        if self.tile_invalidation_streak >= MAX_PAINT_INVALIDATIONS {
+            // The bridge is still alive; do not turn a volatile paint into session recovery.
+            // The existing actionable error notice pauses automatic retry until dismissed.
+            self.repaint_requested = false;
+            return Err(EngineError::Bridge {
+                code: "paint_invalidated".into(),
+                message: "Document changed repeatedly during viewport painting; dismiss this notice to retry.".into(),
+            });
+        }
+        self.repaint_requested = true;
+        Ok(())
+    }
+
+    /// Paint visible tiles only. Pure scroll preserves overlapping textures; edits invalidate them.
+    /// The old valid cache is retained until every missing tile is validated. Even staging two
+    /// full sets is bounded by 24 tiles of RGBA; only 12 tiles remain resident.
     pub(crate) fn refresh_tiles(&mut self) -> Result<(), EngineError> {
-        let tile_size = TILE_PIXELS;
-        let cols = self.document_width_px.div_ceil(tile_size);
-        let rows = self.document_height_px.div_ceil(tile_size);
-        let mut tiles = Vec::new();
-        let mut truncated = false;
+        let geometry = (self.document_width_px, self.document_height_px);
+        let epoch = self.tile_geometry_epoch;
+        let (keys, truncated) = self.tile_region.keys(geometry.0, geometry.1);
+        let dirty = self.needs_paint;
+        let key_of = |t: &RenderedTile| (t.x_px, t.y_px, t.width, t.height);
+        if !dirty && self.tiles.iter().map(key_of).eq(keys.iter().copied()) {
+            self.tile_invalidation_streak = 0;
+            self.tile_truncated = truncated;
+            return Ok(());
+        }
+        if dirty {
+            // Old content must not be displayed after an edit or recovery if a refresh fails.
+            self.tiles.clear();
+        }
         self.needs_paint = false;
-        'grid: for row in 0..rows {
-            for col in 0..cols {
-                if tiles.len() >= MAX_TILES {
-                    truncated = true;
-                    break 'grid;
-                }
-                let x_px = col.saturating_mul(tile_size);
-                let y_px = row.saturating_mul(tile_size);
-                let width = self.document_width_px.saturating_sub(x_px).min(tile_size);
-                let height = self.document_height_px.saturating_sub(y_px).min(tile_size);
-                if width == 0 || height == 0 {
-                    continue;
-                }
+        let mut missing = Vec::new();
+        for &(x_px, y_px, width, height) in &keys {
+            if self.tiles.iter().any(|t| key_of(t) == (x_px, y_px, width, height)) {
+                continue;
+            }
+            let result = (|| {
                 let x_twips =
                     i32::try_from(i64::from(x_px) * TWIPS_PER_PIXEL).map_err(|_| EngineError::InvalidReply("tile x offset out of range".into()))?;
                 let y_twips =
@@ -987,10 +1058,31 @@ impl DocumentWindow {
                     return Err(EngineError::InvalidReply("tile dimensions do not match request".into()));
                 }
                 let pixels = tile_rgba(&tile, width, height)?;
-                tiles.push(RenderedTile { x_px, y_px, width, height, pixels, texture: None });
+                Ok(RenderedTile { x_px, y_px, width, height, pixels, texture: None })
+            })();
+            match result {
+                Ok(tile) => {
+                    // Any paint callback requesting a fresh paint invalidates the transaction,
+                    // including the first tile of an initially empty cache. Discard all staging
+                    // before requesting any further tile in this generation.
+                    if epoch != self.tile_geometry_epoch || self.needs_paint {
+                        return self.defer_invalidated_tiles();
+                    }
+                    missing.push(tile);
+                }
+                Err(error) => {
+                    self.needs_paint = dirty || self.needs_paint;
+                    if self.needs_paint {
+                        self.tiles.clear();
+                    }
+                    return Err(error);
+                }
             }
         }
-        self.tiles = tiles;
+        self.tile_invalidation_streak = 0;
+        self.tiles.append(&mut missing);
+        self.tiles.retain(|t| keys.contains(&key_of(t)));
+        self.tiles.sort_by_key(|t| (t.y_px, t.x_px));
         self.tile_truncated = truncated;
         Ok(())
     }
@@ -1031,6 +1123,7 @@ impl DocumentWindow {
                     self.document_width_px = width;
                     self.document_height_px = height;
                     self.tiles.clear();
+                    self.tile_geometry_epoch = self.tile_geometry_epoch.wrapping_add(1);
                     self.tile_truncated = false;
                     self.needs_paint = true;
                     self.repaint_requested = true;
@@ -1137,6 +1230,8 @@ impl DocumentWindow {
         self.document_width_px = width;
         self.document_height_px = height;
         self.tiles.clear();
+        self.tile_geometry_epoch = self.tile_geometry_epoch.wrapping_add(1);
+        self.tile_invalidation_streak = 0;
         self.needs_paint = true;
         self.refresh_tiles()
     }
@@ -2613,5 +2708,21 @@ mod tests {
             replace_args("xin chào", "tạm biệt", false, 3),
             "{\"SearchItem.SearchString\":{\"type\":\"string\",\"value\":\"xin chào\"},\"SearchItem.Backward\":{\"type\":\"boolean\",\"value\":\"false\"},\"SearchItem.ReplaceString\":{\"type\":\"string\",\"value\":\"tạm biệt\"},\"SearchItem.Command\":{\"type\":\"long\",\"value\":\"3\"}}"
         );
+    }
+    #[test]
+    fn viewport_region_handles_zoom_edges_and_bounded_wide_grids() {
+        let page = egui::Rect::from_min_size(egui::pos2(-30.0, 10.0), egui::vec2(4000.0, 5000.0));
+        let clip = egui::Rect::from_min_max(egui::pos2(-30.0, 10.0), egui::pos2(226.0, 266.0));
+        for zoom in [0.25, 1.0, 4.0] {
+            assert_eq!(TileRegion::from_viewport(page, clip, zoom).keys(10000, 20000).0, vec![(0, 0, 1024, 1024)]);
+        }
+        let edge = egui::Rect::from_min_max(page.min + egui::vec2(1024.0, 1024.0), page.min + egui::vec2(1025.0, 1027.0));
+        assert_eq!(TileRegion::from_viewport(page, edge, 1.0).keys(1025, 1027), (vec![(1024, 1024, 1, 3)], false));
+        for bad in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            assert!(TileRegion::from_viewport(page, clip, bad).keys(10000, 20000).0.is_empty());
+        }
+        let (keys, limited) = TileRegion::from_viewport(page, page, 0.25).keys(16000, 20000);
+        assert_eq!(keys.len(), MAX_TILES);
+        assert!(limited);
     }
 }
