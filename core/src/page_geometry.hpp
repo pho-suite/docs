@@ -1,4 +1,5 @@
-#pragma once
+#ifndef PHO_DOCS_PAGE_GEOMETRY_HPP
+#define PHO_DOCS_PAGE_GEOMETRY_HPP
 
 #include <charconv>
 #include <cstddef>
@@ -61,3 +62,5 @@ inline std::optional<std::string> parse_page_geometry(std::string_view input, lo
            ",\"page_count\":" + std::to_string(count) + ",\"pages\":[" + pages + "]}}";
 }
 } // namespace pho
+
+#endif
