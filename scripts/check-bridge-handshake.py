@@ -460,6 +460,83 @@ def run_graphic_selection_test(bridge_bin, lo_program, session, tmp):
         raise RuntimeError("pointer-only graphic selection modified a synthetic source")
 
 
+def run_selected_right_test(bridge_bin, lo_program, session, tmp):
+    # Native selected-text Right then immediate committed input. Preserve the
+    # original synthetic package, and verify actual saved content plus a fresh
+    # reopen, not just the asynchronous raw-key acknowledgement.
+    source = session / "source.odt"
+    original_bytes = source.read_bytes()
+    original, shape, tables = decoded_package_paragraphs(source, "odt")
+    marker = "PHO-RIGHT-APPEND-UNIQUE"
+    assert marker not in "".join(original)
+    expected = [*original[:-1], original[-1] + marker]
+
+    def accepted(bridge, request):
+        reply, events, _ = bridge.request(request)
+        if reply.get("type") != "accepted":
+            raise RuntimeError(f"selected Right operation refused: {request.get('type')}, {reply}")
+        return events
+
+    def open_document(bridge, name):
+        reply, _, _ = bridge.request({"type": "hello", "protocol": 1, "client": "pho-docs-right-collapse"})
+        if reply.get("type") != "hello":
+            raise RuntimeError(f"selected Right hello failed: {reply}")
+        reply, _, _ = bridge.request({"type": "open", "name": name})
+        if reply.get("type") != "document_opened":
+            raise RuntimeError(f"selected Right open failed: {reply}")
+
+    def select_all(bridge):
+        accepted(bridge, {"type": "command", "command": ".uno:SelectAll"})
+        reply, _, _ = bridge.request({"type": "state"})
+        if reply.get("type") != "state" or reply.get("truncated") is not False:
+            raise RuntimeError(f"selected Right state was not complete text: {reply.get('type')}")
+        return reply.get("selection")
+
+    def save(bridge, name):
+        reply, _, _ = bridge.request({"type": "save", "name": name, "format": "odt"})
+        if reply.get("type") != "saved" or reply.get("bytes", 0) <= 0:
+            raise RuntimeError(f"selected Right save failed: {reply}")
+
+    bridge = Bridge(bridge_bin, lo_program, session, tmp / "profile-right-collapse")
+    try:
+        open_document(bridge, "source.odt")
+        if select_all(bridge) != "\n".join(original):
+            raise RuntimeError("selected Right fixture text differs")
+        key_events = []
+        for event in ("key_input", "key_up"):
+            key_events.extend(accepted(bridge, {"type": "key", "event": event, "char_code": 0, "key_code": 0x0403, "modifiers": 0}))
+        # No additional state query, pump, sleep or retry before committed text.
+        input_events = accepted(bridge, {"type": "ext_text_input", "event": "input", "text": marker})
+        accepted(bridge, {"type": "ext_text_input", "event": "end", "text": ""})
+        if not any(e.get("kind") == "LOK_CALLBACK_TEXT_SELECTION" and e.get("payload") == "" for e in key_events + input_events):
+            raise RuntimeError("selected Right native empty selection callback missing")
+        save(bridge, "right-appended.odt")
+        bridge.shutdown()
+    finally:
+        bridge.close()
+    appended = session / "right-appended.odt"
+    if decoded_package_paragraphs(appended, "odt") != (expected, shape, tables):
+        raise RuntimeError("selected Right edit did not preserve original paragraphs and structure")
+
+    verify = Bridge(bridge_bin, lo_program, session, tmp / "profile-right-reopen")
+    try:
+        open_document(verify, "right-appended.odt")
+        if select_all(verify) != "\n".join(expected):
+            raise RuntimeError("selected Right persisted edit differs on reopen")
+        # Explicit whole-document selection replacement is deliberate and
+        # must not be globally blocked by a narrow Right guard.
+        deliberate = "PHO-DELIBERATE-SELECTION-REPLACE"
+        accepted(verify, {"type": "ext_text_input", "event": "input", "text": deliberate})
+        accepted(verify, {"type": "ext_text_input", "event": "end", "text": ""})
+        save(verify, "right-deliberate.odt")
+        verify.shutdown()
+    finally:
+        verify.close()
+    deliberate_text, _, _ = decoded_package_paragraphs(session / "right-deliberate.odt", "odt")
+    if deliberate_text != [deliberate] or source.read_bytes() != original_bytes:
+        raise RuntimeError("explicit selection replacement failed or original source changed")
+
+
 def run_document_and_negative_tests(bridge, session):
     reply, _, _ = bridge.request({"type": "hello", "protocol": 1, "client": "pho-docs-smoke/0.1.0"})
     if reply.get("type") != "hello":
@@ -1103,6 +1180,7 @@ def main():
             opened = run_handshake_and_open(bridge_bin, lo_program, session, tmp)
             run_pointer_selection_test(bridge_bin, lo_program, session, tmp)
             run_graphic_selection_test(bridge_bin, lo_program, session, tmp)
+            run_selected_right_test(bridge_bin, lo_program, session, tmp)
             other = Bridge(bridge_bin, lo_program, session, tmp / "profile-edit")
             try:
                 run_document_and_negative_tests(other, session)
@@ -1127,7 +1205,7 @@ def main():
             run_blank_document_test(bridge_bin, lo_program, session, tmp)
             run_p4b1_tests(bridge_bin, lo_program, session, tmp)
             print(
-                f"BRIDGE LOK SMOKE PASS: opened/edited/saved/reopened {opened} formats + actual pointer text/caret/graphic + find/replace + blank seed/page break + P4b1 table/picture/layout/home gaps, tile/command/input/save-negative checks passed"
+                f"BRIDGE LOK SMOKE PASS: opened/edited/saved/reopened {opened} formats + actual pointer text/caret/graphic + selected Right and explicit selection replacement + find/replace + blank seed/page break + P4b1 table/picture/layout/home gaps, tile/command/input/save-negative checks passed"
             )
             return 0
         except Exception as error:

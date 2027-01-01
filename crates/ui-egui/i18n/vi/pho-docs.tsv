@@ -640,3 +640,5 @@
 	Save warning	Cảnh báo lưu
 	Check any previous recovery drafts before closing or reopening the document.	Hãy kiểm tra các bản nháp khôi phục (nếu có) trước khi đóng hoặc mở lại tài liệu.
 	Version snapshots are paused while save or recovery authority is uncertain. Check recovery and reopen the saved document.	Tạm dừng tạo ảnh chụp phiên bản khi chưa xác minh trạng thái lưu hoặc khôi phục. Hãy kiểm tra bản nháp và mở lại tài liệu đã lưu.
+	Text insertion paused	Tạm dừng nhập văn bản
+	The document did not confirm the cursor movement. No text was inserted by this request. Click where you want to type and retry.	Tài liệu chưa xác nhận di chuyển con trỏ. Lần nhập này chưa chèn văn bản. Bấm vào nơi muốn nhập, rồi thử lại.

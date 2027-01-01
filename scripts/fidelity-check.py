@@ -164,10 +164,13 @@ class Bridge:
         return events
 
     def key(self, code, modifiers=0):
+        events = []
         for event in ("key_input", "key_up"):
-            reply, _, _ = self.request({"type": "key", "event": event, "char_code": 0, "key_code": code, "modifiers": modifiers})
+            reply, callbacks, _ = self.request({"type": "key", "event": event, "char_code": 0, "key_code": code, "modifiers": modifiers})
             if reply.get("type") != "accepted":
                 raise RuntimeError(f"key {code}/{modifiers} failed: {reply}")
+            events.extend(callbacks)
+        return events
 
     def save(self, name, fmt):
         reply, _, _ = self.request({"type": "save", "name": name, "format": fmt})
@@ -602,11 +605,17 @@ def run_fixture(entry, data, fixtures_dir, bridge_bin, lo_program, out_dir, tmp,
         # Deterministic edit at end: SelectAll then Right collapses the selection at the document end
         # (same pattern as the bridge smoke page-break check), avoiding focus-dependent shortcuts.
         bridge.command(".uno:SelectAll")
-        bridge.key(0x0403, 0)  # Right collapses selection to end
+        right_callbacks = bridge.key(0x0403, 0)  # Right collapses selection to end
         for kind, text in (("input", EDIT_MARKER), ("end", "")):
-            reply, _, _ = bridge.request({"type": "ext_text_input", "event": kind, "text": text})
+            reply, callbacks, _ = bridge.request({"type": "ext_text_input", "event": kind, "text": text})
             if reply.get("type") != "accepted":
-                raise RuntimeError(f"edit failed: {reply}")
+                raise RuntimeError(f"edit failed: {reply}; phase={kind}, Right callback kinds={[e.get('kind') for e in right_callbacks]}")
+            if kind == "input" and (fid == "basic-text" or (fid == "tables" and fmt == "odt")):
+                # These five fixtures had actual native TEXT->NONE verified.
+                # The raw key-up may carry the empty receipt; do not wait for
+                # it before key-up or replace any persisted integrity check.
+                observed_empty = any(e.get("kind") == "LOK_CALLBACK_TEXT_SELECTION" and e.get("payload") == "" for e in right_callbacks + callbacks)
+                check("right_collapse_empty_callback", observed_empty, {"observed_before_accepted_input": observed_empty})
         bridge.command(".uno:SelectAll")
         state, _, _ = bridge.request({"type": "state"})
         edited_selection = state.get("selection", "") if state.get("type") == "state" else ""

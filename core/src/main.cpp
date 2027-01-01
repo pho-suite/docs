@@ -8,6 +8,7 @@
 #include <LibreOfficeKit/LibreOfficeKitInit.h>
 
 #include "ordered_command_completion.hpp"
+#include "selection_collapse_guard.hpp"
 
 #if defined(__linux__)
 #include "sandbox.hpp"
@@ -203,8 +204,13 @@ struct CallbackEvent {
 std::mutex g_events_mutex;
 std::vector<CallbackEvent> g_events;
 pho::OrderedCommandCompletion g_ordered_completion;
+pho::SelectionCollapseGuard g_selection_collapse;
 
 void bridge_callback(int type, const char *payload, void *) {
+    // Observe the genuine selection callback even when the bounded wire queue
+    // is full; do not evict or change order of existing UNO receipts.
+    if (type == LOK_CALLBACK_TEXT_SELECTION && payload != nullptr && payload[0] == '\0')
+        g_selection_collapse.observe_empty();
     std::lock_guard<std::mutex> lock(g_events_mutex);
     if (type != LOK_CALLBACK_UNO_COMMAND_RESULT && g_events.size() >= kMaxEvents)
         return;
@@ -480,6 +486,10 @@ LokDetails lok_details(const char *raw) {
     if (!value("BuildId").empty())
         details.build_id = value("BuildId");
     return details;
+}
+
+bool selection_is(LibreOfficeKitDocument *doc, int type) {
+    return doc->pClass->getSelectionType != nullptr && doc->pClass->getSelectionType(doc) == type;
 }
 
 struct BridgeState {
@@ -1108,7 +1118,12 @@ int main(int argc, char **argv) {
                 continue;
             }
             const int event = event_name == "key_input" ? LOK_KEYEVENT_KEYINPUT : LOK_KEYEVENT_KEYUP;
-            state.doc->pClass->postKeyEvent(state.doc, event, static_cast<int>(char_code), static_cast<int>(combined_key));
+            g_selection_collapse.forward_key(
+                event == LOK_KEYEVENT_KEYINPUT, pho::SelectionCollapseGuard::plain_right(key_code, char_code, modifiers),
+                [&state] { return selection_is(state.doc, LOK_SELTYPE_NONE); }, [&state] { return selection_is(state.doc, LOK_SELTYPE_TEXT); },
+                [&state, event, char_code, combined_key] {
+                    state.doc->pClass->postKeyEvent(state.doc, event, static_cast<int>(char_code), static_cast<int>(combined_key));
+                });
             if (!flush_events() || !send_json("{\"type\":\"accepted\",\"operation\":\"key\"}"))
                 exit_code = 1;
             if (exit_code != 0)
@@ -1179,7 +1194,15 @@ int main(int argc, char **argv) {
                 (void)send_error("unsupported", "postWindowExtTextInputEvent is unavailable");
                 continue;
             }
-            state.doc->pClass->postWindowExtTextInputEvent(state.doc, 0, event, text.c_str());
+            const auto text_event =
+                event == LOK_EXT_TEXTINPUT ? pho::SelectionCollapseGuard::TextEvent::Input : pho::SelectionCollapseGuard::TextEvent::End;
+            const bool forwarded = g_selection_collapse.forward_text(
+                text_event, [&state] { return selection_is(state.doc, LOK_SELTYPE_NONE); },
+                [&state, event, &text] { state.doc->pClass->postWindowExtTextInputEvent(state.doc, 0, event, text.c_str()); });
+            if (!forwarded) {
+                (void)send_error("selection_collapse_unconfirmed", "The cursor movement was not confirmed. Click where you want to type and retry.");
+                continue;
+            }
             if (!flush_events() || !send_json("{\"type\":\"accepted\",\"operation\":\"ext_text_input\"}"))
                 exit_code = 1;
             if (exit_code != 0)
@@ -1211,8 +1234,9 @@ int main(int argc, char **argv) {
             }
             const auto args_it = request.find("args");
             const char *args = args_it != request.end() && args_it->second.kind == ScalarKind::String ? args_it->second.text.c_str() : nullptr;
-            // Only the four verified existing typed UNO commands are ordered.
-            // Raw Right/IME and all other commands retain their existing contract.
+            // Only the verified existing typed UNO commands are ordered.
+            // Raw keys still acknowledge actual posting; the narrow selected
+            // Right guard does not turn them into UNO completion receipts.
             const auto fence = pho::ordered_command(command);
             if (fence && (state.doc->pClass->registerCallback == nullptr || !g_ordered_completion.begin(*fence))) {
                 (void)send_error("ordered_completion_unavailable", "command completion cannot be monitored");
@@ -1225,6 +1249,8 @@ int main(int argc, char **argv) {
                 exit_code = 1;
                 break;
             }
+            if (fence == pho::OrderedCommand::SelectAll)
+                g_selection_collapse.select_all_completed();
             if (!flush_events() || !send_json("{\"type\":\"accepted\",\"operation\":\"" + escape_json(command) + "\"}"))
                 exit_code = 1;
             if (exit_code != 0)
