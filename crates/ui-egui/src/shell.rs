@@ -22,8 +22,9 @@ use crate::commands::{
     consume_shortcut, contextual_tabs, ribbon_groups, search_commands,
 };
 use crate::document::{
-    AUTOSAVE_DELAY, Alignment, BackstagePage, DocumentWindow, FONT_FAMILIES, FindPaneTab, HIGHLIGHTS, InsertPanel, LineSpacing, Notice,
-    PageOrientation, PageSize, ParagraphStyle, PathPanelKind, RibbonTab, TEXT_COLORS, TWIPS_PER_PIXEL, ZoomPreset, key_edits, lok_key_code,
+    AUTOSAVE_DELAY, Alignment, BackstagePage, ClipboardSelectionVisual, DocumentWindow, FONT_FAMILIES, FindPaneTab, HIGHLIGHTS, InsertPanel,
+    LineSpacing, Notice, PageOrientation, PageSize, ParagraphStyle, PathPanelKind, RibbonTab, TEXT_COLORS, TWIPS_PER_PIXEL, ZoomPreset, key_edits,
+    lok_key_code,
 };
 use crate::i18n;
 use crate::icons::{self, UiIcon};
@@ -444,6 +445,7 @@ impl Workspace {
             core_crashed: false,
             untitled: false,
             has_recovery_draft: false,
+            clipboard_selection: ClipboardSelectionVisual::Unknown,
             selection_context: crate::commands::SelectionContext::default(),
         };
         let language = i18n::language();
@@ -3488,6 +3490,18 @@ fn show_document_with_root_paste(
     menu: &WindowMenu,
     root_paste_out: Option<&mut Option<RootPasteCandidate>>,
 ) -> Option<DocAction> {
+    // When this pass cannot render the canvas, still retire a known native
+    // primary generation once its actual physical hold disappears. Opening a
+    // modal while genuinely held does not adopt or cancel the active drag.
+    if document.backstage.is_some()
+        || document.text_fallback
+        || document.outline_view
+        || document.draft_view
+        || canvas_input_blocked(document)
+        || ui.input(|input| input.viewport().close_requested())
+    {
+        cancel_unheld_canvas_primary(document, ui.ctx());
+    }
     let pane_focused_before = WorkspacePaneRoute::focused_before(document, ui.ctx()) || document.find_open && document.find_text_focused;
     let mut status_input = StatusInputFrame::begin(document, ui);
     let font_modal_pointer = FontModalPointerRoute::begin(document, ui.ctx(), &status_input.events);
@@ -4642,6 +4656,9 @@ fn show_document_with_root_paste(
 
     let mut canvas_action: Option<DocAction> = None;
     let text_view = document.outline_view || document.draft_view || document.text_fallback;
+    if text_view {
+        cancel_unheld_canvas_primary(document, ui.ctx());
+    }
     let central_fill = if text_view { tokens.frame } else { tokens.workspace };
     let central_margin = if text_view { egui::Margin::same(theme::spacing::SM as i8) } else { egui::Margin::same(0) };
     egui::CentralPanel::default().frame(egui::Frame::new().fill(central_fill).inner_margin(central_margin)).show(ui, |ui| {
@@ -10083,9 +10100,20 @@ fn mini_toolbar_estimate_width(entries: usize) -> f32 {
     entries as f32 * 112.0 + 32.0
 }
 
+fn context_clipboard_item(document: &DocumentWindow, ui: &mut Ui, id: CommandId) -> bool {
+    debug_assert!(matches!(id, CommandId::Cut | CommandId::Copy));
+    let state = CommandState::for_document(document);
+    let enabled = matches!(command_availability(id, state), Availability::Enabled);
+    let label = i18n::t(command_spec(id).label);
+    let row = ui.add_enabled_ui(enabled, |ui| icon_text_button(ui, label, icons::for_command_active(id, false), Variant::GHOST));
+    let clicked = enabled && row.inner;
+    let _ = office::tip(row.response, enabled, &command_tooltip(id, state));
+    clicked
+}
+
 fn mini_toolbar_state(document: &DocumentWindow, canvas_rect: egui::Rect, ctx: &egui::Context) -> Option<MiniToolbarState> {
     let (caret_x, caret_y) = document.caret_position?;
-    if !document.has_text_selection {
+    if document.clipboard_selection != ClipboardSelectionVisual::Text {
         return None;
     }
     let read_only = document.read_only_view;
@@ -10324,6 +10352,8 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
             }
             if !blocked {
                 doc_action = process_canvas_input(document, ui, page_rect, visible_page, mini_rect, status);
+            } else {
+                cancel_unheld_canvas_primary(document, &ctx);
             }
             if let Some(action) = mini_action {
                 let result = apply_toolbar_action(document, action, &ctx);
@@ -10336,10 +10366,10 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
             response.context_menu(|ui| {
                 ui.label(RichText::new(i18n::t("Clipboard")).size(theme::font::CAPTION).strong().color(theme::tokens(ui).text_secondary));
                 if !read_only {
-                    if icon_text_button(ui, i18n::t("Cut"), UiIcon::Cut, Variant::GHOST) {
+                    if context_clipboard_item(document, ui, CommandId::Cut) {
                         menu_action = Some(ToolbarAction::Cut);
                     }
-                    if icon_text_button(ui, i18n::t("Copy"), UiIcon::Copy, Variant::GHOST) {
+                    if context_clipboard_item(document, ui, CommandId::Copy) {
                         menu_action = Some(ToolbarAction::Copy);
                     }
                     if icon_text_button(ui, i18n::t("Paste"), UiIcon::Paste, Variant::GHOST) {
@@ -10355,7 +10385,7 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
                             i18n::t("Rich HTML/RTF paste is disabled: it requires a sanitized R3 clipboard backend."),
                         );
                     });
-                } else if button(ui, i18n::t("Copy"), Variant::GHOST) {
+                } else if context_clipboard_item(document, ui, CommandId::Copy) {
                     menu_action = Some(ToolbarAction::Copy);
                 }
                 if icon_text_button(ui, i18n::t("Select All"), UiIcon::SelectAll, Variant::GHOST) {
@@ -10395,6 +10425,27 @@ fn pointer_in_mini_toolbar(pos: egui::Pos2, mini_toolbar: Option<egui::Rect>) ->
     mini_toolbar.is_some_and(|rect| rect.contains(pos))
 }
 
+/// Close a known engine generation only if the actual platform hold is lost.
+/// This also covers a matching release consumed by a local UI surface.
+fn cancel_unheld_canvas_primary(document: &mut DocumentWindow, ctx: &egui::Context) -> bool {
+    if document.canvas_primary_active()
+        && ctx.input(|input| !input.focused || !input.pointer.primary_down())
+        && let Err(error) = document.cancel_canvas_primary()
+    {
+        document.handle_error(error);
+        return false;
+    }
+    true
+}
+
+fn bounded_canvas_point(rect: egui::Rect, pos: egui::Pos2, zoom: f32) -> Option<(i32, i32)> {
+    if !pos.x.is_finite() || !pos.y.is_finite() || !rect.is_positive() {
+        return None;
+    }
+    let point = egui::pos2(pos.x.clamp(rect.left(), rect.right()), pos.y.clamp(rect.top(), rect.bottom()));
+    Some(twips_from_pos(rect.min, point, zoom))
+}
+
 fn process_canvas_input(
     document: &mut DocumentWindow,
     ui: &mut Ui,
@@ -10414,6 +10465,8 @@ fn process_canvas_input(
         document.ribbon_reveal = false;
     }
     let events = ui.input(|input| input.events.clone());
+    #[cfg(test)]
+    tests::canvas_primary_test_observe(ui.ctx(), rect, document.zoom, &events);
     let outside_press_id = egui::Id::unique(("pho-docs-canvas-outside-press", &document.session_id));
     let mut outside_press = ui.ctx().data(|data| data.get_temp::<[bool; 5]>(outside_press_id)).unwrap_or_default();
     let tab_popup_owned = ui.ctx().data(|d| d.get_temp::<bool>(compact_tab_input_id(document))).unwrap_or(false);
@@ -10460,6 +10513,9 @@ fn process_canvas_input(
         })
     };
     if let Some(command) = shortcut {
+        if !cancel_unheld_canvas_primary(document, ui.ctx()) {
+            return None;
+        }
         if matches!(command, CommandId::Copy | CommandId::Cut) {
             // The accepted focused-canvas shortcut owns the operation once,
             // including a simultaneous native event or discarded pass.
@@ -10468,7 +10524,42 @@ fn process_canvas_input(
         return toolbar_action_for_command(command).and_then(|action| apply_toolbar_action(document, action, ui.ctx()));
     }
 
+    let mut primary_moved_in_pass = false;
     for event in events {
+        // Primary receipts use the accepted engine generation, not the
+        // current hit-test. An actual previously accepted down must receive
+        // a matching bounded up even when released over another UI surface.
+        // Conversely a UI-origin press cannot acquire a down by moving here.
+        if let egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers } = &event {
+            if *pressed {
+                // An actual new down retires any abandoned former generation
+                // before ownership of the new one is considered.
+                if let Err(error) = document.cancel_canvas_primary() {
+                    document.handle_error(error);
+                    return None;
+                }
+                primary_moved_in_pass = false;
+            } else {
+                let _ = status.owns(&event);
+                outside_press[egui::PointerButton::Primary as usize] = false;
+                let result = match bounded_canvas_point(rect, *pos, document.zoom) {
+                    Some((x, y)) => document.send_canvas_primary(MouseEventKind::ButtonUp, x, y, mouse_modifiers(*modifiers)),
+                    None => document.cancel_canvas_primary(),
+                };
+                if let Err(error) = result {
+                    document.handle_error(error);
+                    return None;
+                }
+                continue;
+            }
+        } else if matches!(&event, egui::Event::PointerGone | egui::Event::WindowFocused(false)) {
+            let _ = status.owns(&event);
+            if let Err(error) = document.cancel_canvas_primary() {
+                document.handle_error(error);
+                return None;
+            }
+            continue;
+        }
         if let egui::Event::PointerButton { pos, button, pressed, .. } = &event {
             let index = *button as usize;
             if *pressed {
@@ -10499,6 +10590,9 @@ fn process_canvas_input(
             if clipboard_may_claim(command) {
                 consume_native_copy_cut(ui);
                 if shortcut_allowed_in_view(read_only, command) {
+                    if !cancel_unheld_canvas_primary(document, ui.ctx()) {
+                        return None;
+                    }
                     return toolbar_action_for_command(command).and_then(|action| apply_toolbar_action(document, action, ui.ctx()));
                 }
             }
@@ -10508,6 +10602,7 @@ fn process_canvas_input(
         // text/IME/paste/key editing and formatting input.
         if read_only
             && !matches!(&event, egui::Event::PointerButton { pos, pressed, .. } if if *pressed { visible.contains(*pos) } else { rect.contains(*pos) })
+            && !matches!(&event, egui::Event::PointerMoved(_) if document.canvas_primary_active())
         {
             continue;
         }
@@ -10547,10 +10642,26 @@ fn process_canvas_input(
             }
             egui::Event::PointerButton { pos, button, pressed, modifiers } if if pressed { visible.contains(pos) } else { rect.contains(pos) } => {
                 let Some(logical_button) = mouse_button(button) else { continue };
-                let (x, y) = twips_from_pos(rect.min, pos, document.zoom);
+                let Some((x, y)) = bounded_canvas_point(rect, pos, document.zoom) else { continue };
                 let event = if pressed { MouseEventKind::ButtonDown } else { MouseEventKind::ButtonUp };
                 let modifiers = mouse_modifiers(modifiers);
-                document.send_mouse(event, x, y, 1, logical_button, modifiers)
+                if button == egui::PointerButton::Primary {
+                    document.send_canvas_primary(event, x, y, modifiers)
+                } else {
+                    document.send_mouse(event, x, y, 1, logical_button, modifiers)
+                }
+            }
+            egui::Event::PointerMoved(pos)
+                if document.canvas_primary_active()
+                    && !document.ribbon_pointer_input
+                    && rect.contains(pos)
+                    && !pointer_in_mini_toolbar(pos, blocked_pointer_rect) =>
+            {
+                // Preserve ordered raw motion before a same-pass release:
+                // final primary_down is already false for a fast drag.
+                let Some((x, y)) = bounded_canvas_point(rect, pos, document.zoom) else { continue };
+                primary_moved_in_pass = true;
+                document.send_canvas_primary(MouseEventKind::Move, x, y, mouse_modifiers(ui.input(|input| input.modifiers)))
             }
             _ => Ok(()),
         };
@@ -10560,20 +10671,25 @@ fn process_canvas_input(
         }
     }
     ui.ctx().data_mut(|data| data.insert_temp(outside_press_id, outside_press));
-    if !document.ribbon_pointer_input
+    if !primary_moved_in_pass
+        && document.canvas_primary_active()
+        && !document.ribbon_pointer_input
         && !outside_press[egui::PointerButton::Primary as usize]
         && !status.primary_owned
         && ui.input(|input| input.pointer.primary_down())
         && let Some(pos) = ui.input(|input| input.pointer.interact_pos())
         && rect.contains(pos)
         && !pointer_in_mini_toolbar(pos, blocked_pointer_rect)
+        && let Some((x, y)) = bounded_canvas_point(rect, pos, document.zoom)
     {
-        let (x, y) = twips_from_pos(rect.min, pos, document.zoom);
         let modifiers = mouse_modifiers(ui.input(|input| input.modifiers));
-        if let Err(error) = document.send_mouse(MouseEventKind::Move, x, y, 1, 0, modifiers) {
+        if let Err(error) = document.send_canvas_primary(MouseEventKind::Move, x, y, modifiers) {
             document.handle_error(error);
             return None;
         }
+    }
+    if !cancel_unheld_canvas_primary(document, ui.ctx()) {
+        return None;
     }
     paint_if_needed(document);
     None
@@ -11890,8 +12006,11 @@ mod tests {
         {
             let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
             document.insert_text("draft").unwrap_or_else(|error| panic!("text: {error}"));
+            assert!(document.selected_text().unwrap_or_else(|error| panic!("{error}")).is_some());
+            assert_eq!(document.clipboard_selection, ClipboardSelectionVisual::Text);
             let first = document.handle_error(EngineError::Protocol(ProtocolError::ZeroLength));
             assert_eq!(first.title, "Document core restarted");
+            assert_eq!(document.clipboard_selection, ClipboardSelectionVisual::Unknown);
             assert!(!document.core_crashed);
             let second = document.handle_error(EngineError::Protocol(ProtocolError::ZeroLength));
             assert_eq!(second.title, "Document core stopped repeatedly");
@@ -11942,7 +12061,10 @@ mod tests {
         {
             let document = reopened.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
             assert!(document.recovery_dialog);
+            assert!(document.selected_text().unwrap_or_else(|error| panic!("{error}")).is_some());
+            assert_eq!(document.clipboard_selection, ClipboardSelectionVisual::Text);
             document.restore_recovery_draft().unwrap_or_else(|error| panic!("restore dialog: {error}"));
+            assert_eq!(document.clipboard_selection, ClipboardSelectionVisual::Unknown);
             assert!(!document.recovery_dialog);
             assert!(document.is_dirty());
             assert!(document.recovery_draft_exists());
@@ -15894,6 +16016,166 @@ mod tests {
     }
 
     #[test]
+    fn clipboard_actual_selection_callback_availability_ribbon_context_and_qat() {
+        use ClipboardSelectionVisual::{Graphic, None as Empty, Text, Unknown};
+        use egui::accesskit::{Action, Role};
+        let dir = TestDir::new("clipboard-selection-actual");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let bridge = dir.path().join("fake_bridge.py");
+        let script = fs::read_to_string(&bridge).unwrap_or_else(|e| panic!("{e}"));
+        let anchor = r#"        command = message.get("command")"#;
+        assert_eq!(script.matches(anchor).count(), 1);
+        let hook = format!(
+            r#"{anchor}
+        if command.startswith(".uno:TestClipboard"):
+            selected_text = ""
+            if command == ".uno:TestClipboardText":
+                selected_text = "fixture text"
+                send({{"type":"callback","kind":"LOK_CALLBACK_GRAPHIC_SELECTION","payload":"EMPTY"}}, kind=2)
+                send({{"type":"callback","kind":"LOK_CALLBACK_TEXT_SELECTION","payload":"1724, 1724, 1912, 331"}}, kind=2)
+            elif command in (".uno:TestClipboardGraphic",".uno:TestClipboardGraphicWithText"):
+                if command == ".uno:TestClipboardGraphicWithText": selected_text = "fixture text"
+                send({{"type":"callback","kind":"LOK_CALLBACK_GRAPHIC_SELECTION","payload":'4604, 1418, 3599, 1799, 0, {{"isWriterGraphic":true}}'}}, kind=2)
+            elif command == ".uno:TestClipboardStaleText":
+                send({{"type":"callback","kind":"LOK_CALLBACK_TEXT_SELECTION","payload":"1724, 1724, 1912, 331"}}, kind=2)
+            elif command == ".uno:TestClipboardGraphicClearOnly":
+                send({{"type":"callback","kind":"LOK_CALLBACK_GRAPHIC_SELECTION","payload":"EMPTY"}}, kind=2)
+            elif command == ".uno:TestClipboardMalformed":
+                send({{"type":"callback","kind":"LOK_CALLBACK_GRAPHIC_SELECTION","payload":"EMPTY"}}, kind=2)
+                send({{"type":"callback","kind":"LOK_CALLBACK_TEXT_SELECTION","payload":"malformed rectangle"}}, kind=2)
+            elif command == ".uno:TestClipboardUnknown":
+                selected_text = "fixture text"
+            else:
+                send({{"type":"callback","kind":"LOK_CALLBACK_GRAPHIC_SELECTION","payload":"EMPTY"}}, kind=2)
+                send({{"type":"callback","kind":"LOK_CALLBACK_TEXT_SELECTION","payload":""}}, kind=2)
+            send({{"type":"accepted","operation":"command"}}, kind=1)
+            continue"#
+        );
+        fs::write(&bridge, script.replace(anchor, &hook)).unwrap_or_else(|e| panic!("{e}"));
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("selection.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+        doc.prefs.lock().unwrap_or_else(|e| e.into_inner()).qat = vec![CommandId::Save, CommandId::Cut, CommandId::Copy];
+        let action_count = |command| fs::read_to_string(&trace).unwrap_or_default().lines().filter(|line| *line == command).count();
+        for (lang, theme_name, scale) in [("en", "white", 1.), ("vi", "black", 1.25)] {
+            assert!(i18n::set_language(lang));
+            for width in [640., 1100., 1920.] {
+                let ctx = dux1a_context();
+                theme::apply_preference(&ctx, Some(theme_name), true);
+                ctx.set_pixels_per_point(scale);
+                ctx.data_mut(|d| d.insert_temp(egui::Id::unique("pho-docs-test-root-paste-observe"), true));
+                let mut time = 0.;
+                doc.active_tab = RibbonTab::Home;
+                for (command, expected) in [
+                    (".uno:TestClipboardCaret", Empty),
+                    (".uno:TestClipboardText", Text),
+                    (".uno:TestClipboardGraphic", Graphic),
+                    (".uno:TestClipboardStaleText", Graphic),
+                    (".uno:TestClipboardGraphicClearOnly", Unknown),
+                    (".uno:TestClipboardText", Text),
+                    (".uno:TestClipboardMalformed", Unknown),
+                    (".uno:TestClipboardCaret", Empty),
+                ] {
+                    doc.send_command(command, None).unwrap_or_else(|e| panic!("{e}"));
+                    assert_eq!(doc.clipboard_selection, expected, "{lang}/{width}/{command}");
+                    let enabled = expected == Text;
+                    let state = CommandState::for_document(doc);
+                    for id in [CommandId::Cut, CommandId::Copy] {
+                        assert_eq!(matches!(command_availability(id, state), Availability::Enabled), enabled);
+                    }
+                    let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                    for name in ["Cut", "Copy"] {
+                        let nodes: Vec<_> = tree
+                            .nodes
+                            .iter()
+                            .filter(|(_, n)| n.role() == Role::Button && n.label() == Some(i18n::t(name)) && n.bounds().is_some())
+                            .collect();
+                        let ribbon = nodes
+                            .iter()
+                            .find(|(_, n)| n.bounds().is_some_and(|b| b.y0 >= f64::from(theme::size::TOP_BAR + theme::size::TAB_BAR - 2.)))
+                            .unwrap_or_else(|| panic!("actual ribbon {name} {lang}/{width}/{command}"));
+                        assert_eq!(ribbon.1.is_disabled(), !enabled);
+                        assert_eq!(ribbon.1.supports_action(Action::Click), enabled);
+                        if width == 1920. {
+                            let qat = nodes
+                                .iter()
+                                .find(|(_, n)| n.bounds().is_some_and(|b| b.y0 < f64::from(theme::size::TOP_BAR)))
+                                .unwrap_or_else(|| panic!("actual QAT {name}"));
+                            assert_eq!(qat.1.is_disabled(), !enabled);
+                        }
+                        if !enabled {
+                            let trace_name = if name == "Cut" { "command|.uno:Cut" } else { "command|.uno:Copy" };
+                            let before = action_count(trace_name);
+                            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(ribbon.0, Action::Click)]);
+                            assert_eq!(action_count(trace_name), before, "disabled actual button cannot issue UNO");
+                        }
+                    }
+                    // Exercise the existing real right-click menu without
+                    // importing old #79 selection/drag layout infrastructure.
+                    let canvas = ctx
+                        .data(|d| d.get_temp::<RootPasteTestCanvas>(root_paste_test_canvas_key(egui::ViewportId::ROOT)))
+                        .unwrap_or_else(|| panic!("actual canvas"));
+                    let pos = canvas.visible.center();
+                    let secondary = |pressed| egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Secondary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    };
+                    let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(pos), secondary(true)]);
+                    let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![secondary(false)]);
+                    let popup_tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                    assert!(egui::Popup::is_any_open(&ctx), "actual context popup");
+                    for name in ["Cut", "Copy"] {
+                        let context = popup_tree
+                            .nodes
+                            .iter()
+                            .find(|(id, n)| {
+                                n.role() == Role::Button
+                                    && n.label() == Some(i18n::t(name))
+                                    && n.bounds().is_some()
+                                    && !tree.nodes.iter().any(|(prior, _)| prior == id)
+                            })
+                            .unwrap_or_else(|| panic!("actual context {name} {lang}/{width}/{command}"));
+                        assert_eq!(context.1.is_disabled(), !enabled);
+                        assert_eq!(context.1.supports_action(Action::Click), enabled);
+                    }
+                    let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)]);
+                    let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
+                    let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                }
+                // Even actual nonempty text query does not override a graphic.
+                doc.send_command(".uno:TestClipboardGraphicWithText", None).unwrap_or_else(|e| panic!("{e}"));
+                assert_eq!(doc.selected_text().unwrap_or_else(|e| panic!("{e}")), Some("fixture text".into()));
+                assert_eq!(doc.clipboard_selection, Graphic);
+                doc.send_command(".uno:TestClipboardGraphicClearOnly", None).unwrap_or_else(|e| panic!("{e}"));
+                assert_eq!(doc.clipboard_selection, Unknown);
+                // No visual callback yet, but an explicit actual keyboard query
+                // can confirm the real nonempty text and update visual state.
+                doc.send_command(".uno:TestClipboardUnknown", None).unwrap_or_else(|e| panic!("{e}"));
+                assert_eq!(doc.clipboard_selection, Unknown);
+                assert!(!matches!(command_availability(CommandId::Copy, CommandState::for_document(doc)), Availability::Enabled));
+                let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                let canvas_id =
+                    tree.nodes.iter().find(|(_, node)| node.label() == Some(i18n::t("Document canvas"))).unwrap_or_else(|| panic!("actual canvas")).0;
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(canvas_id, Action::Focus)]);
+                let settled = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                assert_eq!(settled.focus, canvas_id);
+                let before = action_count("command|.uno:Copy");
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::Copy]);
+                assert_eq!(action_count("command|.uno:Copy"), before + 1, "actual native event queries authoritative selection");
+                assert_eq!(doc.clipboard_selection, Text, "confirmed nonempty query restores visual availability");
+                assert_eq!(command_availability(CommandId::Copy, CommandState::for_document(doc)), Availability::Enabled);
+                assert!(!doc.is_dirty());
+            }
+        }
+        assert!(i18n::set_language("en"));
+        assert_eq!(fs::read(source).unwrap_or_default(), source_bytes());
+    }
+
+    #[test]
     fn calibrated_ribbon_roles_keep_distinct_actual_hit_areas() {
         let dir = TestDir::new("ribbon-glyph-metrics");
         let mut ws = Workspace::new(None, Some(dir.config()));
@@ -16069,6 +16351,7 @@ mod tests {
     include!("wide_paragraph_input_tests.rs");
     include!("wide_font_input_tests.rs");
     include!("wide_clipboard_input_tests.rs");
+    include!("canvas_primary_input_tests.rs");
     include!("font_modal_input_tests.rs");
     include!("root_ribbon_paste_tests.rs");
     include!("font_modal_escape_tests.rs");
