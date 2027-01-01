@@ -843,6 +843,19 @@ impl PrintPreviewFile {
     }
 }
 
+/// Ownership of the native fullscreen transition. Borrowed fullscreen must
+/// remain untouched when the local Focus view exits.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum FocusViewport {
+    /// This active Focus interval lacks continuous native authority; only an
+    /// explicit exit followed by a new entry may attempt native ownership.
+    LocalOnly,
+    Borrowed,
+    Owned {
+        acknowledged: bool,
+    },
+}
+
 /// A document window owns one engine session (one core process, A4) and its tile grid.
 pub(crate) struct DocumentWindow {
     pub(crate) session_id: String,
@@ -935,6 +948,8 @@ pub(crate) struct DocumentWindow {
     pub(crate) ribbon_reveal: bool,
     pub(crate) read_only_view: bool,
     pub(crate) focus_mode: bool,
+    focus_viewport: Option<FocusViewport>,
+    pub(crate) focus_escape_held: bool,
     pub(crate) outline_view: bool,
     pub(crate) draft_view: bool,
     pub(crate) font_dialog: bool,
@@ -1094,6 +1109,8 @@ impl DocumentWindow {
             ribbon_reveal: false,
             read_only_view: false,
             focus_mode: false,
+            focus_viewport: None,
+            focus_escape_held: false,
             outline_view: false,
             draft_view: false,
             font_dialog: false,
@@ -2198,6 +2215,60 @@ impl DocumentWindow {
         self.text_fallback = false;
         self.needs_paint = true;
         Ok(())
+    }
+
+    /// Only take ownership with a current exact native capability receipt and
+    /// a reported windowed viewport. An unavailable capability/metadata must
+    /// leave native state alone, even if a prior request was ours.
+    pub(crate) fn sync_focus_viewport(&mut self, ctx: &egui::Context, fullscreen: Option<bool>) {
+        // An embedded fallback child renders inside a different viewport. Its
+        // input metadata describes the host; it cannot own that host's window.
+        if ctx.viewport_id() != self.viewport_id {
+            return;
+        }
+        if self.text_fallback || self.backstage.is_some() {
+            self.focus_mode = false;
+        }
+        if crate::focus_fullscreen::current(ctx, self.viewport_id) != crate::focus_fullscreen::Capability::NativeReported || fullscreen.is_none() {
+            // A later receipt cannot prove what happened while authority was
+            // missing. Keep this active Focus interval local-only rather than
+            // silently taking fullscreen when the capability returns.
+            self.focus_viewport = self.focus_mode.then_some(FocusViewport::LocalOnly);
+            return;
+        }
+        if !self.focus_mode {
+            self.release_focus_viewport(ctx, fullscreen);
+            return;
+        }
+        match (self.focus_viewport, fullscreen) {
+            (None, Some(false)) => {
+                self.focus_viewport = Some(FocusViewport::Owned { acknowledged: false });
+                ctx.send_viewport_cmd_to(self.viewport_id, egui::ViewportCommand::Fullscreen(true));
+            }
+            (None, Some(true)) => self.focus_viewport = Some(FocusViewport::Borrowed),
+            (Some(FocusViewport::Owned { acknowledged: false }), Some(true)) => {
+                self.focus_viewport = Some(FocusViewport::Owned { acknowledged: true });
+            }
+            (Some(FocusViewport::Borrowed | FocusViewport::Owned { acknowledged: true }), Some(false)) => {
+                // The host already left fullscreen (e.g. system controls). Do
+                // not fight it by issuing another Fullscreen or restoring twice.
+                self.focus_viewport = None;
+                self.focus_mode = false;
+                ctx.request_repaint();
+            }
+            _ => {}
+        }
+    }
+
+    /// Release a single owned request. A pending request must be cancelled even
+    /// while the host still reports windowed; an acknowledged mode already
+    /// externally restored needs no further command.
+    fn release_focus_viewport(&mut self, ctx: &egui::Context, fullscreen: Option<bool>) {
+        if let Some(FocusViewport::Owned { acknowledged }) = self.focus_viewport.take()
+            && (!acknowledged || fullscreen != Some(false))
+        {
+            ctx.send_viewport_cmd_to(self.viewport_id, egui::ViewportCommand::Fullscreen(false));
+        }
     }
 
     /// Exits any auxiliary view (Read/Focus/Outline/Draft); returns whether one was active.

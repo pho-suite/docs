@@ -3767,6 +3767,7 @@ dependencies = [
  "egui",
  "pho-docs-engine",
  "pho-docs-protocol",
+ "raw-window-handle",
 ]
 
 [[package]]
