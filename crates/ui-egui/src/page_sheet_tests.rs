@@ -191,3 +191,111 @@ fn actual_mixed_page_sheet_chrome_is_under_unchanged_viewport_atlas_and_fails_cl
     assert!(!doc.is_dirty() && !doc.core_crashed);
     assert_eq!(fs::read(source).unwrap_or_default(), source_bytes());
 }
+
+#[test]
+fn actual_mixed_sheet_selection_fragments_stay_above_each_resident_tile_in_both_black_modes() {
+    // Use a fresh document/texture context per theme. An actual callback places
+    // one selection across both 1024px tile axes, wholly inside physical page 2.
+    // Each of its four clipped fragments must paint after its own image mesh
+    // (not after unrelated later meshes) and after every physical paper edge.
+    for keep_white in [true, false] {
+        let dir = TestDir::new("actual-sheet-selection-chrome");
+        let (config, trace) = status_input_trace_config(&dir);
+        let bridge = dir.path().join("fake_bridge.py");
+        let script = fs::read_to_string(&bridge).unwrap_or_else(|e| panic!("{e}"));
+        let marker = r#"        command = message.get("command")"#;
+        assert_eq!(script.matches(marker).count(), 1);
+        let hook = format!(
+            r#"{marker}
+        if command == ".uno:TestSheetSelectionAcrossTile":
+            send({{"type":"callback","kind":"LOK_CALLBACK_TEXT_SELECTION","payload":"15000,15000,720,720"}},kind=2)
+            send({{"type":"accepted","operation":"command"}},kind=1)
+            continue"#
+        );
+        fs::write(&bridge, script.replace(marker, &hook)).unwrap_or_else(|e| panic!("{e}"));
+        let source = dir.user_doc("sheet-selection.odt", source_bytes());
+        let mut ws = Workspace::new(None, Some(config));
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        doc.send_command(".uno:TestMixedGeometrySameExtent", None).unwrap_or_else(|e| panic!("{e}"));
+        paint_if_needed(doc);
+        doc.send_command(".uno:TestSheetSelectionAcrossTile", None).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(doc.selection_rectangles, [[15000, 15000, 720, 720]], "actual bridge selection callback");
+        let before = status_input_trace(&trace);
+        let ctx = dux1a_context();
+        assert!(i18n::set_language("en"));
+        theme::apply_preference(&ctx, Some("black"), keep_white);
+        let tokens = theme::Tokens::from_theme(theme::ThemeChoice::Black, keep_white, true);
+        assert_eq!(tokens.page_recolor, !keep_white, "actual black keep-white/recolored distinction");
+        doc.zoom = 0.2;
+        let dims = egui::vec2(1920., 1032.);
+        let mut time = 0.;
+        for _ in 0..4 {
+            let _ = status_geometry_frame(&ctx, doc, &menu, dims, 1.25, &mut time, vec![]);
+        }
+        let output = status_geometry_frame(&ctx, doc, &menu, dims, 1.25, &mut time, vec![]);
+        let (atlas, clip) = status_actual_atlas_shape(&output, doc);
+        let scale = doc.zoom / TWIPS_PER_PIXEL as f32;
+        let sheets = [(284., 284., 8391., 11906.), (284., 12474., 16838., 11906.), (284., 24664., 16838., 11906.)]
+            .map(|(x, y, w, h)| egui::Rect::from_min_size(atlas.min + egui::vec2(x, y) * scale, egui::vec2(w, h) * scale));
+        let selection = egui::Rect::from_min_size(atlas.min + egui::vec2(15000., 15000.) * scale, egui::vec2(720., 720.) * scale);
+        assert!(sheets[1].contains_rect(selection) && clip.contains_rect(selection));
+        let last_paper_edge = sheets.iter().map(|sheet| {
+            let fill = output.shapes.iter().position(|shape| matches!(&shape.shape, egui::Shape::Rect(r) if r.fill == tokens.page && sheet_rect_close(r.rect,*sheet))).unwrap_or_else(|| panic!("actual sheet fill"));
+            let edge = output.shapes.iter().position(|shape| matches!(&shape.shape, egui::Shape::Rect(r) if r.stroke==egui::Stroke::new(1.,tokens.page_border) && r.stroke_kind==egui::StrokeKind::Outside && sheet_rect_close(r.rect,*sheet))).unwrap_or_else(|| panic!("actual paper edge"));
+            assert!(fill < edge);
+            edge
+        }).max().unwrap_or_else(|| panic!("paper edges"));
+        let mut fragments = Vec::new();
+        let mut previous_mesh = None;
+        let mut previous_fragment = None;
+        let selection_fill = tokens.text_secondary.gamma_multiply(0.26);
+        for tile in &doc.tiles {
+            let tile_rect = egui::Rect::from_min_size(
+                atlas.min + egui::vec2(tile.x_px as f32, tile.y_px as f32) * doc.zoom,
+                egui::vec2(tile.width as f32, tile.height as f32) * doc.zoom,
+            );
+            let mesh_idx = output.shapes.iter().enumerate().find_map(|(idx, shape)| {
+                (previous_mesh.is_none_or(|prev| idx > prev) && shape.clip_rect==clip && matches!(&shape.shape, egui::Shape::Mesh(mesh) if mesh.texture_id!=egui::TextureId::default() && sheet_rect_close(mesh.calc_bounds(),tile_rect))).then_some(idx)
+            }).unwrap_or_else(|| panic!("actual ordered resident tile mesh"));
+            previous_mesh = Some(mesh_idx);
+            if let Some(fragment_idx) = previous_fragment.take() {
+                assert!(fragment_idx < mesh_idx, "the previous matching selection fragment must precede the next tile mesh");
+            }
+            assert!(last_paper_edge < mesh_idx, "all physical paper edges below actual tile mesh");
+            let fragment = selection.intersect(tile_rect).intersect(clip);
+            if fragment.is_positive() {
+                let mut matches =
+                    output.shapes.iter().enumerate().filter(
+                        |(_, shape)| matches!(&shape.shape, egui::Shape::Rect(r) if r.fill==selection_fill && sheet_rect_close(r.rect,fragment)),
+                    );
+                let (selection_idx, shape) = matches.next().unwrap_or_else(|| panic!("actual clipped selection fragment {fragment:?}"));
+                assert!(matches.next().is_none(), "unique fragment, no duplicate tint");
+                assert!(mesh_idx < selection_idx, "fragment stays above its matching tile");
+                previous_fragment = Some(selection_idx);
+                assert_eq!(shape.clip_rect, clip);
+                assert!(sheets[1].contains_rect(fragment));
+                fragments.push(fragment);
+            }
+        }
+        assert_eq!(fragments.len(), 4, "actual selection crosses both resident tile axes");
+        let gap1 = egui::Rect::from_min_max(egui::pos2(atlas.left(), sheets[0].bottom()), egui::pos2(atlas.right(), sheets[1].top()));
+        let gap2 = egui::Rect::from_min_max(egui::pos2(atlas.left(), sheets[1].bottom()), egui::pos2(atlas.right(), sheets[2].top()));
+        let rendered: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Rect(r) if r.fill == selection_fill && shape.clip_rect == clip && r.rect.intersect(atlas).is_positive() => Some(r.rect),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rendered.len(), fragments.len(), "no extra selection paint across atlas or gaps");
+        assert!(rendered.iter().all(|paint| fragments.iter().any(|expected| sheet_rect_close(*paint, *expected))
+            && !paint.intersect(gap1).is_positive()
+            && !paint.intersect(gap2).is_positive()));
+        assert_eq!(status_input_trace(&trace), before, "pure paint emits no document input");
+        assert!(!doc.is_dirty());
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+    }
+}
