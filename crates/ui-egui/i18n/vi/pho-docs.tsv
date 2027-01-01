@@ -30,7 +30,7 @@
 	Modified	Đã sửa
 	No document is open.	Chưa mở tài liệu nào.
 	No document path	Chưa có đường dẫn tài liệu
-	Only part of the document is rendered (tile limit).	Chỉ một phần tài liệu được hiển thị (giới hạn tile).
+	Only part of the visible area is rendered (tile cache limit).	Chỉ một phần vùng nhìn thấy được hiển thị (giới hạn bộ đệm tile).
 	Open documents	Tài liệu đang mở
 	Open sample	Mở mẫu
 	Recovery draft available	Có bản nháp khôi phục
@@ -269,6 +269,7 @@
 	Open a document to see local Inspect Document information.	Mở một tài liệu để xem thông tin Kiểm tra tài liệu cục bộ.
 	PHO Docs prototype: clean-room Office-style shell over LibreOfficeKit, local-first with no network access.	Bản thử nghiệm PHO Docs: giao diện kiểu Office thiết kế sạch trên LibreOfficeKit, ưu tiên cục bộ và không truy cập mạng.
 	Page Width	Rộng trang
+	Page geometry is unavailable; use manual zoom.	Chưa có dữ liệu kích thước trang; hãy thu phóng thủ công.
 	Manage Document	Quản lý tài liệu
 	Canvas size	Cỡ vùng vẽ
 	Document core	Lõi tài liệu

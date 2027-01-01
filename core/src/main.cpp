@@ -8,6 +8,7 @@
 #include <LibreOfficeKit/LibreOfficeKitInit.h>
 
 #include "ordered_command_completion.hpp"
+#include "page_geometry.hpp"
 #include "selection_collapse_guard.hpp"
 
 #if defined(__linux__)
@@ -32,6 +33,7 @@
 #include <unistd.h>
 #endif
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -63,6 +65,48 @@ static_assert(lok_mouse_button(1) == 2);
 static_assert(lok_mouse_button(2) == 4);
 static_assert(lok_mouse_button(-1) == 0 && lok_mouse_button(3) == 0);
 constexpr std::size_t kMaxSelectionBytes = std::size_t{256} * 1024;
+
+// Query only a Writer document with the complete optional ABI members.
+// LOK owns the returned string; free with its general deallocator exactly once.
+std::string page_geometry_json(LibreOfficeKit *office, LibreOfficeKitDocument *doc) {
+    std::string unavailable = "{\"type\":\"page_geometry\",\"geometry\":null}";
+    if (office == nullptr || office->pClass == nullptr || doc == nullptr || doc->pClass == nullptr)
+        return unavailable;
+    const auto doc_size = doc->pClass->nSize;
+    const auto office_size = office->pClass->nSize;
+    // The pinned HAS macros guarantee offset availability; also require the
+    // entire function-pointer member before dereferencing any optional slot.
+#define HAS_DOCUMENT_MEMBER(member)                                                                                                                  \
+    (LIBREOFFICEKIT_DOCUMENT_HAS(doc, member) && doc_size >= offsetof(LibreOfficeKitDocumentClass, member) + sizeof(doc->pClass->member))
+    if (!HAS_DOCUMENT_MEMBER(getDocumentType) || !HAS_DOCUMENT_MEMBER(getDocumentSize) || !HAS_DOCUMENT_MEMBER(getParts) ||
+        !HAS_DOCUMENT_MEMBER(getPartPageRectangles) || !LIBREOFFICEKIT_HAS(office, freeError) ||
+        office_size < offsetof(LibreOfficeKitClass, freeError) + sizeof(office->pClass->freeError))
+        return unavailable;
+#undef HAS_DOCUMENT_MEMBER
+    if (doc->pClass->getDocumentType == nullptr || doc->pClass->getDocumentSize == nullptr || doc->pClass->getParts == nullptr ||
+        doc->pClass->getPartPageRectangles == nullptr || office->pClass->freeError == nullptr ||
+        doc->pClass->getDocumentType(doc) != LOK_DOCTYPE_TEXT)
+        return unavailable;
+    long width = 0, height = 0;
+    doc->pClass->getDocumentSize(doc, &width, &height);
+    const int count = doc->pClass->getParts(doc);
+    if (width <= 0 || height <= 0 || width > pho::kMaxPageGeometryTwips || height > pho::kMaxPageGeometryTwips || count <= 0 ||
+        static_cast<std::size_t>(count) > pho::kMaxPageGeometryPages)
+        return unavailable;
+    std::unique_ptr<char, void (*)(char *)> raw(doc->pClass->getPartPageRectangles(doc), office->pClass->freeError);
+    if (!raw)
+        return unavailable;
+    std::size_t length = 0;
+    while (length <= pho::kMaxPageGeometryBytes && raw.get()[length] != '\0')
+        ++length;
+    if (length > pho::kMaxPageGeometryBytes)
+        return unavailable;
+    long confirmed_width = 0, confirmed_height = 0;
+    doc->pClass->getDocumentSize(doc, &confirmed_width, &confirmed_height);
+    if (width != confirmed_width || height != confirmed_height || count != doc->pClass->getParts(doc))
+        return unavailable;
+    return pho::parse_page_geometry(std::string_view(raw.get(), length), width, height, count).value_or(unavailable);
+}
 
 struct IncomingFrame {
     std::string payload;
@@ -1252,6 +1296,22 @@ int main(int argc, char **argv) {
             if (fence == pho::OrderedCommand::SelectAll)
                 g_selection_collapse.select_all_completed();
             if (!flush_events() || !send_json("{\"type\":\"accepted\",\"operation\":\"" + escape_json(command) + "\"}"))
+                exit_code = 1;
+            if (exit_code != 0)
+                break;
+            continue;
+        }
+        if (type == "page_geometry") {
+            if (state.doc == nullptr) {
+                (void)send_error("no_document", "no document is open");
+                continue;
+            }
+            if (request.size() != 1) {
+                (void)send_error("bad_page_geometry_request", "page geometry accepts no arguments");
+                continue;
+            }
+            const std::string reply = page_geometry_json(office, state.doc);
+            if (!flush_events() || !send_json(reply))
                 exit_code = 1;
             if (exit_code != 0)
                 break;
