@@ -447,12 +447,12 @@ pub(crate) fn command_availability(id: CommandId, state: CommandState) -> Availa
                 "Side-by-Side view is deferred to P5/P6: synchronized independent views of one document are not implemented and no half-baked split is shown.",
             ),
             CommandId::SplitView => i18n::t("Split view is deferred to P5/P6: independent synchronized panes for one document are not implemented."),
-            CommandId::PageGaps => i18n::t(
-                "Page gaps and multi-page indicators are disabled: pinned LibreOfficeKit reports the current page and paper size but not a total page count or per-page layout geometry.",
-            ),
-            CommandId::GoToPage => {
-                i18n::t("Go To Page is disabled: pinned LibreOfficeKit's GoToPage command had no non-interactive document effect (P4c1 probe).")
+            CommandId::PageGaps => {
+                i18n::t("Page Gaps is disabled: the pinned bridge has no verified configurable page-gap or multi-page layout control.")
             }
+            CommandId::GoToPage => i18n::t(
+                "Go To Page is disabled: pinned LibreOfficeKit's GoToPage command had no non-interactive document effect (P4c1 probe). Use Navigation > Pages for scroll-only viewing.",
+            ),
             CommandId::DrawInk => i18n::t("Draw tools are out of scope for this local-first prototype; no drawing backend is wired."),
             CommandId::DesignTheme => i18n::t("Designer themes and templates are not implemented in this local-first prototype."),
             CommandId::MailingsStart => i18n::t("Mail Merge is out of scope for v1: no external data sources or cloud merge are used."),
@@ -817,7 +817,7 @@ mod tests {
             (CommandId::InsertToc, "P4c"),
             (CommandId::ReviewComments, "P4c"),
             (CommandId::TableDesign, "P4c"),
-            (CommandId::PageGaps, "total page count"),
+            (CommandId::PageGaps, "configurable page-gap"),
             (CommandId::GoToPage, "GoToPage"),
             (CommandId::WebLayout, "Web Layout"),
             (CommandId::SideBySideView, "P5/P6"),

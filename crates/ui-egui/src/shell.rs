@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use egui::{Align, Layout, RichText, Ui};
 use pho_docs_engine::{EngineConfig, EngineError};
-use pho_docs_protocol::{KeyEventKind, MouseEventKind};
+use pho_docs_protocol::{KeyEventKind, MouseEventKind, PageRect};
 use pho_theme::ControlSize;
 use pho_ui::buttons::{Arrangement, Button, ControlPlace, IconButton, RibbonLook};
 use pho_ui::contract::{Bind, Pad, PopupKind, Props as _, Show as _, ShowContainer as _};
@@ -991,6 +991,7 @@ enum ToolbarAction {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FindAction {
+    ViewPage(u64, usize, PageRect, Option<egui::Id>),
     Next,
     Previous,
     Replace,
@@ -5155,10 +5156,15 @@ fn show_document_with_root_paste(
             });
         pane_strips.push((pane.response.rect, pane.inner));
     }
-    let find_competing = find_action.is_some();
-    if let Some(action) = find_action {
-        apply_find_action(document, action);
-        ui.ctx().request_repaint();
+    let mut find_competing = find_action.is_some();
+    let mut pending_view_page = None;
+    if let Some(action) = find_action.take() {
+        if matches!(action, FindAction::ViewPage(..)) {
+            pending_view_page = Some(action);
+        } else {
+            apply_find_action(document, action);
+            ui.ctx().request_repaint();
+        }
     }
     if !compact_chrome && document.nav_open && !document.find_open && !find_competing {
         let pane = egui::Panel::left(("pho-docs-nav-pane", &document.session_id))
@@ -5168,10 +5174,19 @@ fn show_document_with_root_paste(
             .frame(egui::Frame::new().fill(tokens.chrome).inner_margin(egui::Margin::symmetric(theme::spacing::SM as i8, theme::spacing::SM as i8)))
             .show(ui, |ui| {
                 let scope = ui.scope_id();
-                ui.add_enabled_ui(pane_enabled, |ui| render_navigation_pane(document, ui, &mut pane_leaves));
+                ui.add_enabled_ui(pane_enabled, |ui| render_navigation_pane(document, ui, &mut find_action, &mut pane_leaves));
                 scope
             });
         pane_strips.push((pane.response.rect, pane.inner));
+        if let Some(action) = find_action.take() {
+            find_competing = true;
+            if matches!(action, FindAction::ViewPage(..)) {
+                pending_view_page = Some(action);
+            } else {
+                apply_find_action(document, action);
+                ui.ctx().request_repaint();
+            }
+        }
     }
     if !compact_chrome && document.styles_open {
         // A preceding Find or Refresh action can open a real Notice in this
@@ -5278,6 +5293,9 @@ fn show_document_with_root_paste(
         toolbar = None;
     }
     status_canvas.include_command_search(document, search_owns_background);
+    // A real strip receipt competes with a page scroll before filtering
+    // either winner; a denied competing action must not fall through.
+    let focus_strip_competing = focus_strip_action.is_some();
     let focus_strip_action = focus_strip_action.filter(|_| {
         toolbar.is_none()
             && !search_owns_background
@@ -5293,6 +5311,59 @@ fn show_document_with_root_paste(
     // mini action. Close is a viewport command, not a ToolbarAction.
     if toolbar.is_some() || focus_strip_action.is_some() || find_competing || selection_competing_popup {
         selection_overlay.suppress_action();
+    }
+    let selection_view_focus = selection_overlay
+        .prior
+        .as_ref()
+        .is_some_and(|surface| selection_overlay.entry_focus.is_some_and(|focus| surface.owns_focus(ui.ctx(), focus)));
+    let selection_view_competing = selection_overlay.popup_before
+        || selection_overlay.accepted_pointer_release
+        || !selection_overlay.accepted_at_clicks.is_empty()
+        || (selection_view_focus
+            && raw
+                .iter()
+                .zip(&selection_overlay.owned)
+                .any(|(event, owned)| *owned && matches!(event, egui::Event::Key { key: egui::Key::Enter | egui::Key::Space, pressed: true, .. })))
+        || ActivationBatch::actual(document, ui.ctx()).is_some_and(|batch| {
+            batch.edges.iter().any(|edge| match edge {
+                ActivationEdge::Key { key: egui::Key::Enter | egui::Key::Space, pressed: true, plain: true } => selection_view_focus,
+                ActivationEdge::AtFocusOrClick { target, click: true } => {
+                    selection_overlay.prior.as_ref().is_some_and(|surface| surface.leaves.iter().any(|id| id.accesskit_id() == *target))
+                }
+                _ => false,
+            })
+        });
+    // Page navigation changes the atlas transform. Only accept a local
+    // scroll intent after all actual owner/winner receipts are joined;
+    // never change coordinates under an accepted native primary gesture.
+    if let Some(FindAction::ViewPage(revision, index, page, pointer_focus)) = pending_view_page
+        && toolbar.is_none()
+        && !focus_strip_competing
+        && !search_owns_background
+        && !selection_competing_popup
+        && !selection_view_competing
+        && !canvas_input_blocked(document)
+        && !document.core_crashed
+        && !document.outline_view
+        && !document.draft_view
+        && !document.text_fallback
+        && !document.canvas_primary_active()
+        && !ui.input(|input| input.pointer.any_down())
+        && !status_canvas.events.iter().any(|(event, owned)| !owned && matches!(event, egui::Event::PointerButton { .. }))
+        && window_focus.is_none()
+        && tab_request.is_none()
+        && ribbon_display_change.is_none()
+        && !top_autosave_toggle
+        && !autosave_toggle
+        && !language_competing
+        && document.page_geometry_revision() == Some(revision)
+        && document.page_geometry.as_ref().and_then(|geometry| geometry.pages.get(index)).copied() == Some(page)
+    {
+        document.request_view_page(revision, index, page);
+        if let Some(id) = pointer_focus {
+            ui.memory_mut(|memory| memory.request_focus(id));
+        }
+        ui.ctx().request_repaint();
     }
     if let Some((action, _)) = focus_strip_action {
         match action {
@@ -5317,6 +5388,9 @@ fn show_document_with_root_paste(
     let text_view = document.outline_view || document.draft_view || document.text_fallback;
     if text_view {
         cancel_unheld_canvas_primary(document, ui.ctx());
+    }
+    if text_view || canvas_input_blocked(document) || document.core_crashed {
+        document.clear_view_page_request();
     }
     let central_fill = if native_focus {
         theme::FOCUS.workspace
@@ -5767,19 +5841,7 @@ fn render_find_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Opt
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = if ui.available_width() >= 250.0 { theme::spacing::MD } else { theme::spacing::XS };
         for tab in FindPaneTab::ALL {
-            let selected = document.find_pane_tab == tab;
-            let color = if selected { tokens.accent_text } else { tokens.text_secondary };
-            let response = ui.add(egui::Button::new(RichText::new(tab.label()).size(theme::font::LABEL).color(color)).frame(false));
-            leaves.push(response.id);
-            response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, response.enabled(), selected, tab.label()));
-            let rect = response.rect;
-            if selected {
-                ui.painter().line_segment(
-                    [egui::pos2(rect.left() + 4.0, rect.bottom() - 1.0), egui::pos2(rect.right() - 4.0, rect.bottom() - 1.0)],
-                    egui::Stroke::new(2.0, tokens.accent),
-                );
-            }
-            if response.clicked() {
+            if navigation_pane_tab(ui, tokens, tab, document.find_pane_tab == tab, leaves) {
                 document.find_pane_tab = tab;
                 if tab == FindPaneTab::Headings && !document.nav_loaded {
                     if let Err(error) = document.refresh_navigation_outline() {
@@ -5832,14 +5894,7 @@ fn render_find_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Opt
                 }
             });
         }
-        FindPaneTab::Pages => {
-            ui.label(
-                RichText::new(i18n::t(
-                    "Page navigation is unavailable: pinned LibreOfficeKit reports the current page and paper size but not per-page layout geometry.",
-                ))
-                .color(tokens.text_secondary),
-            );
-        }
+        FindPaneTab::Pages => render_page_view_list(document, ui, action, leaves),
         FindPaneTab::Results => {
             if let Some(status) = &document.find_status {
                 ui.label(RichText::new(status).strong().size(theme::font::LABEL).color(tokens.text_primary));
@@ -5869,6 +5924,8 @@ fn render_find_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Opt
 
 fn apply_find_action(document: &mut DocumentWindow, action: FindAction) {
     let result = match action {
+        FindAction::ViewPage(..) => return, // Only the final pane-owner receipt above may scroll.
+
         FindAction::Next => document.find_next(false).map(|_| ()),
         FindAction::Previous => document.find_next(true).map(|_| ()),
         FindAction::Replace => document.replace_current().map(|_| ()),
@@ -8653,7 +8710,7 @@ fn show_replace_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<Doc
             let goto = office::dialog_tab(ui, tokens, i18n::t("Go To"), false, false);
             let _ = office::disabled_tip(
                 goto,
-                i18n::t("Go To is unavailable: pinned LibreOfficeKit's GoToPage command had no non-interactive document effect."),
+                i18n::t("Go To is unavailable: pinned LibreOfficeKit's GoToPage command had no non-interactive document effect. Use Navigation > Pages to scroll without moving the text cursor."),
             );
         });
         ui.separator();
@@ -11487,20 +11544,156 @@ fn workspace_pane_header<T: Copy>(
     .inner
 }
 
-fn render_navigation_pane(document: &mut DocumentWindow, ui: &mut Ui, leaves: &mut Vec<egui::Id>) {
+fn navigation_pane_tab(ui: &mut Ui, tokens: theme::Tokens, tab: FindPaneTab, selected: bool, leaves: &mut Vec<egui::Id>) -> bool {
+    let color = if selected { tokens.accent_text } else { tokens.text_secondary };
+    let response = ui.add(egui::Button::new(RichText::new(tab.label()).size(theme::font::LABEL).color(color)).frame(false));
+    leaves.push(response.id);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, response.enabled(), selected, tab.label()));
+    if selected {
+        let rect = response.rect;
+        ui.painter().line_segment(
+            [egui::pos2(rect.left() + 4.0, rect.bottom() - 1.0), egui::pos2(rect.right() - 4.0, rect.bottom() - 1.0)],
+            egui::Stroke::new(2.0, tokens.accent),
+        );
+    }
+    response.clicked()
+}
+
+fn render_page_view_list(document: &DocumentWindow, ui: &mut Ui, action: &mut Option<FindAction>, leaves: &mut Vec<egui::Id>) {
+    let tokens = theme::tokens(ui);
+    let Some((geometry, revision)) = document.page_geometry.as_ref().zip(document.page_geometry_revision()) else {
+        ui.label(RichText::new(i18n::t("Page geometry is unavailable; scroll the document manually.")).color(tokens.text_secondary));
+        return;
+    };
+    if document.outline_view || document.draft_view || document.text_fallback || document.core_crashed {
+        ui.label(RichText::new(i18n::t("Open Print Layout to view physical pages.")).color(tokens.text_secondary));
+        return;
+    }
+    let count = geometry.pages.len().to_string();
+    ui.label(RichText::new(i18n::tf("Physical pages: {count}", &[("count", &count)])).strong().size(theme::font::LABEL).color(tokens.text_primary));
+    ui.label(
+        RichText::new(i18n::t("Select a page to scroll into view. The text cursor stays where it is."))
+            .size(theme::font::CAPTION)
+            .color(tokens.text_secondary),
+    );
+    ui.add_space(theme::spacing::XS);
+    let mut picked: Option<(FindAction, Option<egui::Id>)> = None;
+    let mut competing = false;
+    egui::ScrollArea::vertical().id_salt("physical-page-list").auto_shrink([false, false]).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        for (index, page) in geometry.pages.iter().copied().enumerate() {
+            let in_view = document.viewport_visible_pages.binary_search(&index).is_ok();
+            let ordinal = (index + 1).to_string();
+            let label = i18n::tf("View page {page}", &[("page", &ordinal)]);
+            let accessible = if in_view { i18n::tf("View page {page} (in view)", &[("page", &ordinal)]) } else { label.clone() };
+            ui.push_id(("physical-page", revision, index, page.x, page.y, page.width, page.height), |ui| {
+                let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), egui::Sense::click());
+                leaves.push(response.id);
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), accessible.as_str()));
+                if response.clicked() && action.is_none() {
+                    let candidate = FindAction::ViewPage(revision, index, page, None);
+                    let pointer_focus = response.clicked_by(egui::PointerButton::Primary).then_some(response.id);
+                    if let Some((previous, focus)) = &mut picked {
+                        if *previous != candidate {
+                            competing = true;
+                        } else if pointer_focus.is_some() {
+                            *focus = pointer_focus;
+                        }
+                    } else {
+                        picked = Some((candidate, pointer_focus));
+                    }
+                }
+                let fill = if response.is_pointer_button_down_on() {
+                    tokens.pressed
+                } else if response.hovered() {
+                    tokens.hover
+                } else if in_view {
+                    tokens.selected
+                } else {
+                    tokens.raised
+                };
+                ui.painter().rect_filled(rect, 2.0, fill);
+                let stroke = if response.has_focus() {
+                    egui::Stroke::new(2.0, tokens.accent)
+                } else if in_view {
+                    egui::Stroke::new(1.0, tokens.accent_border)
+                } else {
+                    egui::Stroke::new(1.0, tokens.border)
+                };
+                ui.painter().rect_stroke(rect, 2.0, stroke, egui::StrokeKind::Inside);
+                let color = if response.enabled() { tokens.text_primary } else { tokens.text_secondary };
+                let painter = ui.painter_at(rect.shrink(5.0));
+                let main_width = painter.layout_no_wrap(label.clone(), egui::FontId::proportional(theme::font::LABEL), color).size().x;
+                painter.text(
+                    rect.left_center() + egui::vec2(7.0, 0.0),
+                    egui::Align2::LEFT_CENTER,
+                    label,
+                    egui::FontId::proportional(theme::font::LABEL),
+                    color,
+                );
+                let visible_width = painter
+                    .layout_no_wrap(i18n::t("In view").to_owned(), egui::FontId::proportional(theme::font::CAPTION), tokens.text_secondary)
+                    .size()
+                    .x;
+                if in_view && main_width + visible_width + 20.0 <= rect.width() {
+                    painter.text(
+                        rect.right_center() - egui::vec2(7.0, 0.0),
+                        egui::Align2::RIGHT_CENTER,
+                        i18n::t("In view"),
+                        egui::FontId::proportional(theme::font::CAPTION),
+                        tokens.text_secondary,
+                    );
+                }
+                if response.gained_focus() {
+                    response.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
+                }
+            });
+        }
+    });
+    // Preserve an earlier Find/Close intent. Multiple distinct actual page
+    // receipts cannot choose an arbitrary scroll target or acquire focus.
+    if action.is_none()
+        && !competing
+        && let Some((candidate, pointer_focus)) = picked
+        && let FindAction::ViewPage(revision, index, page, _) = candidate
+    {
+        *action = Some(FindAction::ViewPage(revision, index, page, pointer_focus));
+    }
+}
+
+fn render_navigation_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Option<FindAction>, leaves: &mut Vec<egui::Id>) {
     let tokens = theme::tokens(ui);
     let mut close = None;
     let mut refresh_clicked = false;
     let close_id = workspace_pane_header(ui, i18n::t("Navigation"), i18n::t("Close Navigation pane"), &mut close, (), |ui| {
-        let refresh = IconButton::new(icons::spec(UiIcon::Refresh)).label(i18n::t("Refresh")).size(ControlSize::Md).show(ui);
-        refresh_clicked = refresh.clicked();
-        leaves.push(refresh.response.on_hover_text(i18n::t("Refresh")).id);
+        if !document.nav_show_pages {
+            let refresh = IconButton::new(icons::spec(UiIcon::Refresh)).label(i18n::t("Refresh")).size(ControlSize::Md).show(ui);
+            refresh_clicked = refresh.clicked();
+            leaves.push(refresh.response.on_hover_text(i18n::t("Refresh")).id);
+        }
     });
     leaves.push(close_id);
     if close.is_some() {
         document.nav_open = false;
         ui.ctx().request_repaint();
-    } else if refresh_clicked {
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        for tab in [FindPaneTab::Headings, FindPaneTab::Pages] {
+            if navigation_pane_tab(ui, tokens, tab, document.nav_show_pages == (tab == FindPaneTab::Pages), leaves) {
+                document.nav_show_pages = tab == FindPaneTab::Pages;
+                refresh_clicked |= !document.nav_show_pages && !document.nav_loaded;
+            }
+        }
+    });
+    ui.add_space(theme::spacing::XS);
+    ui.separator();
+    ui.add_space(theme::spacing::XS);
+    if document.nav_show_pages {
+        render_page_view_list(document, ui, action, leaves);
+        return;
+    }
+    if refresh_clicked {
         if let Err(error) = document.refresh_navigation_outline() {
             document.handle_error(error);
         } else {
@@ -12304,6 +12497,15 @@ fn render_canvas_with_overlay(
     let fit = canvas_fit_size(available, document.ruler_open, document.vertical_ruler_open, ui.spacing().scroll);
     let old_zoom = document.zoom;
     let mut preset_scroll = None;
+    if let Some((index, page)) = document.take_view_page_request() {
+        if document.zoom_preset.is_some() {
+            document.zoom_target_page = index;
+            document.zoom_anchor_requested = true;
+        } else {
+            let scale = document.zoom / TWIPS_PER_PIXEL as f32;
+            preset_scroll = Some(egui::vec2(page.x as f32, page.y as f32) * scale);
+        }
+    }
     if let (Some(preset), Some(page)) = (document.zoom_preset, document.target_page()) {
         let twips = TWIPS_PER_PIXEL as f32;
         document.zoom = preset_zoom(preset, page.width as f32 / twips, page.height as f32 / twips, fit.x, fit.y);
@@ -12380,7 +12582,9 @@ fn render_canvas_with_overlay(
             }
 
             canvas_rect_for_ruler = Some(page_rect);
-            document.observe_visible_page(page_rect, visible_page.intersect(ui.clip_rect()));
+            if document.observe_visible_page(page_rect, visible_page.intersect(ui.clip_rect())) {
+                ctx.request_repaint();
+            }
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Document, ui.is_enabled(), i18n::t("Document canvas")));
 
             let blocked = search_owned || canvas_input_blocked(document);
@@ -15256,7 +15460,9 @@ mod tests {
         document.close_find();
 
         let state = CommandState::for_document(document);
-        assert!(matches!(command_availability(CommandId::PageGaps, state), Availability::Disabled(reason) if reason.contains("total page count")));
+        assert!(
+            matches!(command_availability(CommandId::PageGaps, state), Availability::Disabled(reason) if reason.contains("configurable page-gap"))
+        );
         let scroll = egui::style::ScrollStyle::default();
         let plain = canvas_fit_size(egui::vec2(800.0, 600.0), false, false, scroll);
         let ruled = canvas_fit_size(egui::vec2(800.0, 600.0), true, true, scroll);
@@ -19304,6 +19510,7 @@ mod tests {
     include!("page_geometry_tests.rs");
     include!("page_sheet_tests.rs");
     include!("selection_overlay_input_tests.rs");
+    include!("page_navigation_tests.rs");
 
     fn status_input_trace_config(dir: &TestDir) -> (EngineConfig, PathBuf) {
         let config = dir.config();

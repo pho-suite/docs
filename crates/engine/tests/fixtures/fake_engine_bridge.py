@@ -166,6 +166,15 @@ while True:
                 geometry_pages = [{"x": 284, "y": 284, "width": first_width, "height": 11906}, {"x": 284, "y": 12474, "width": 16838, "height": 11906}, {"x": 284, "y": 24664, "width": 16838, "height": 11906}]
             send({"type": "callback", "kind": "LOK_CALLBACK_INVALIDATE_TILES", "payload": f"0, 0, {document_size[0]}, {document_size[1]}"}, kind=2)
             send({"type": "callback", "kind": "LOK_CALLBACK_DOCUMENT_SIZE_CHANGED", "payload": f"{document_size[0]}, {document_size[1]}"}, kind=2)
+        if command == ".uno:TestGeometrySelection":
+            selected_text = "selected heading"
+            send({"type": "callback", "kind": "LOK_CALLBACK_TEXT_SELECTION", "payload": "1000, 1000, 800, 200"}, kind=2)
+        if command == ".uno:TestMixedGeometryReflow":
+            geometry_mode = "valid"
+            document_size = [17406, 58908]
+            geometry_pages = [{"x": 284, "y": 284, "width": 11906, "height": 16838}, {"x": 284, "y": 17406, "width": 11906, "height": 16838}, {"x": 284, "y": 34528, "width": 16838, "height": 11906}, {"x": 284, "y": 46718, "width": 16838, "height": 11906}]
+            send({"type": "callback", "kind": "LOK_CALLBACK_INVALIDATE_TILES", "payload": "0, 0, 17406, 58908"}, kind=2)
+            send({"type": "callback", "kind": "LOK_CALLBACK_DOCUMENT_SIZE_CHANGED", "payload": "17406, 58908"}, kind=2)
         if command == ".uno:TestDocumentSize":
             document_size = [16408, 12808]
             geometry_pages = None
