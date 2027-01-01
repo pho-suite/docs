@@ -28,7 +28,11 @@ int main() {
     require(parsed && parsed->stamp == 12 && parsed->command == pho::OrderedCommand::ExecuteSearch);
     const auto optional_success = ordered_receipt(R"({"commandName":".uno:ExecuteSearch","startUnixTimeMics":12})");
     require(optional_success && optional_success->stamp == 12);
-    require(!ordered_receipt(R"({"commandName":".uno:DefaultBullet","startUnixTimeMics":12})"));
+    const auto bullet = ordered_receipt(R"({"commandName":".uno:DefaultBullet","startUnixTimeMics":12})");
+    require(bullet && bullet->command == pho::OrderedCommand::DefaultBullet && bullet->stamp == 12);
+    require(!ordered_receipt(R"({"commandName":".uno:DefaultNumbering","startUnixTimeMics":12})"));
+    require(!ordered_receipt(R"({"commandName":".uno:DefaultBullet","startUnixTimeMics":12,"success":"false"})"));
+    require(!ordered_receipt(R"({"commandName":".uno:DefaultBullet","startUnixTimeMics":12,"startUnixTimeMics":13})"));
     require(!ordered_receipt(R"({"commandName":".uno:ExecuteSearch","commandName":".uno:ExecuteSearch","startUnixTimeMics":12})"));
     require(!ordered_receipt(R"({"commandName":".uno:ExecuteSearch","startUnixTimeMics":12,"startUnixTimeMics":13})"));
     require(!ordered_receipt(R"({"commandName":".uno:ExecuteSearch","startUnixTimeMics":12,"result":{"x":1,"x":2}})"));
@@ -102,6 +106,23 @@ int main() {
     require(!completion.wait_for(1ms));
     require(!completion.observe(receipt(now_micros())));
     require(!completion.begin(OrderedCommand::ExecuteSearch)); // A timed-out stream cannot be reused.
+    // DefaultBullet extends the same exact-command and fresh timestamp fence.
+    pho::OrderedCommandCompletion bullet_completion;
+    const auto stale_bullet = receipt(now_micros() - 1, ".uno:DefaultBullet");
+    require(bullet_completion.begin(OrderedCommand::DefaultBullet));
+    require(!bullet_completion.begin(OrderedCommand::DefaultBullet));
+    require(!bullet_completion.observe(stale_bullet));
+    require(!bullet_completion.observe(receipt(now_micros(), ".uno:Orientation")));
+    require(!bullet_completion.observe(receipt(now_micros() + 1000000, ".uno:DefaultBullet")));
+    const auto bullet_done = receipt(now_micros(), ".uno:DefaultBullet");
+    require(bullet_completion.observe(bullet_done));
+    require(!bullet_completion.observe(bullet_done));
+    require(bullet_completion.wait_for(1ms));
+    require(bullet_completion.begin(OrderedCommand::DefaultBullet));
+    require(!bullet_completion.observe(bullet_done));
+    require(!bullet_completion.wait_for(1ms));
+    require(!bullet_completion.observe(receipt(now_micros(), ".uno:DefaultBullet")));
+    require(!bullet_completion.begin(OrderedCommand::DefaultBullet));
     using Guard = pho::SelectionCollapseGuard;
     using Text = Guard::TextEvent;
     Guard guard;

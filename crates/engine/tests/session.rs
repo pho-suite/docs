@@ -663,9 +663,16 @@ fn restart_core_recovers_dirty_draft_and_discard_clears_it() {
 
 #[test]
 fn ordered_command_completion_uncertain_blocks_further_writes_and_preserves_recovery() {
-    for command in
-        [".uno:ExecuteSearch", ".uno:SelectAll", ".uno:Undo", ".uno:Redo", ".uno:CharBackColor", ".uno:AttributePageSize", ".uno:Orientation"]
-    {
+    for command in [
+        ".uno:ExecuteSearch",
+        ".uno:SelectAll",
+        ".uno:Undo",
+        ".uno:Redo",
+        ".uno:CharBackColor",
+        ".uno:AttributePageSize",
+        ".uno:Orientation",
+        ".uno:DefaultBullet",
+    ] {
         for code in ["ordered_completion_timeout", "ordered_completion_unavailable", "disconnect"] {
             let dir = TestDir::new(&format!("{code}-{command}"));
             let config = dir.config();

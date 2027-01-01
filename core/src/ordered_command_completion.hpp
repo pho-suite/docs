@@ -55,7 +55,7 @@ inline bool valid_callback_utf8(const std::string &payload) {
     return true;
 }
 
-enum class OrderedCommand : std::uint8_t { ExecuteSearch, SelectAll, Undo, Redo, CharBackColor, AttributePageSize, Orientation };
+enum class OrderedCommand : std::uint8_t { ExecuteSearch, SelectAll, Undo, Redo, CharBackColor, AttributePageSize, Orientation, DefaultBullet };
 
 inline std::optional<OrderedCommand> ordered_command(std::string_view name) {
     if (name == ".uno:ExecuteSearch")
@@ -72,6 +72,8 @@ inline std::optional<OrderedCommand> ordered_command(std::string_view name) {
         return OrderedCommand::AttributePageSize;
     if (name == ".uno:Orientation")
         return OrderedCommand::Orientation;
+    if (name == ".uno:DefaultBullet")
+        return OrderedCommand::DefaultBullet;
     return std::nullopt;
 }
 
