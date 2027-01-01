@@ -10,6 +10,7 @@ use pho_window::restore::Store;
 
 mod commands;
 mod document;
+mod focus_fullscreen;
 mod handoff;
 mod i18n;
 mod icons;
@@ -150,6 +151,7 @@ impl eframe::App for PhoDocsApp {
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         pho_ui::shell::embed::before_ui(ui.ctx(), frame);
+        focus_fullscreen::record_root(ui.ctx(), frame);
         self.workspace.show(ui);
     }
 }

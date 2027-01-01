@@ -879,7 +879,14 @@ impl Workspace {
         let root_hosted = self.root_document == Some(id);
         let Some(closed) = self.windows.close(id) else { return };
         let mut document = closed.data;
-        if !root_hosted {
+        if root_hosted {
+            // The root viewport survives this document and returns to Start.
+            // Release only this document's owned Focus fullscreen before it
+            // disappears; an externally owned mode must remain untouched.
+            document.focus_mode = false;
+            let fullscreen = (ctx.viewport_id() == document.viewport_id).then(|| ctx.input(|input| input.viewport().fullscreen)).flatten();
+            document.sync_focus_viewport(ctx, fullscreen);
+        } else {
             ctx.send_viewport_cmd_to(document.viewport_id, egui::ViewportCommand::Close);
         }
         document.close();
@@ -3545,6 +3552,47 @@ impl WorkspacePaneRoute {
     }
 }
 
+// A locally consumed Escape owns only its matching physical generation.
+// A delayed up or repeat remains owned, but a fresh press supersedes it,
+// including a release + independent press inside the same raw batch.
+fn retain_unowned_focus_escape(events: &mut Vec<egui::Event>, pending: &mut bool) {
+    events.retain(|event| {
+        if !*pending {
+            return true;
+        }
+        match event {
+            egui::Event::Key { key: egui::Key::Escape, pressed: true, repeat: false, .. } => {
+                *pending = false;
+                true
+            }
+            egui::Event::Key { key: egui::Key::Escape, pressed: false, .. } => {
+                *pending = false;
+                false
+            }
+            egui::Event::Key { key: egui::Key::Escape, pressed: true, repeat: true, .. } => false,
+            _ => true,
+        }
+    });
+}
+
+/// Unlike egui consume_key (logical modifiers and all matching presses), this
+/// local Focus exit consumes exactly one fresh, unmodified generation.
+fn consume_focus_escape(events: &mut Vec<egui::Event>, pending: &mut bool) -> bool {
+    let Some(index) = events.iter().position(
+        |event| matches!(event, egui::Event::Key { key: egui::Key::Escape, pressed: true, repeat: false, modifiers, .. } if modifiers.is_none()),
+    ) else {
+        return false;
+    };
+    // Preserve every preceding event; only this press and its matching tail
+    // belong to Focus. The first subsequent fresh press ends ownership.
+    let mut suffix = events.split_off(index);
+    suffix.remove(0);
+    *pending = true;
+    retain_unowned_focus_escape(&mut suffix, pending);
+    events.append(&mut suffix);
+    true
+}
+
 fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) -> Option<DocAction> {
     show_document_with_root_paste(document, ui, menu, None)
 }
@@ -3586,6 +3634,25 @@ fn show_document_with_root_paste(
     {
         cancel_unheld_canvas_primary(document, ui.ctx());
     }
+    let fullscreen = ui.input(|input| input.viewport().fullscreen);
+    document.sync_focus_viewport(ui.ctx(), fullscreen);
+    // Retire exactly the earlier locally consumed generation, including
+    // releases Craft stripped before the editor could see them.
+    let mut focus_escape = FocusEscapeBatch::actual(document, ui.ctx());
+    // Only genuinely uninstalled/test contexts may use the historical raw
+    // route. An installed runtime with a missing/stale or foreign viewport
+    // receipt must not reinterpret its host's raw key as this document's.
+    let focus_escape_uninstalled = ui.ctx().plugin_opt::<CommandActivationPreInput>().is_none();
+    if document.focus_escape_held {
+        ui.input_mut(|input| {
+            if let Some(batch) = &mut focus_escape {
+                *batch = batch.retain_unowned(&mut input.events, &mut document.focus_escape_held);
+            } else if focus_escape_uninstalled {
+                retain_unowned_focus_escape(&mut input.events, &mut document.focus_escape_held);
+            }
+        });
+    }
+    let focus_escape_blocked_before = auxiliary_exit_blocked(document) || egui::Popup::is_any_open(ui.ctx());
     let pane_focused_before = WorkspacePaneRoute::focused_before(document, ui.ctx()) || document.find_open && document.find_text_focused;
     let mut status_input = StatusInputFrame::begin(document, ui);
     CommandActivationInput::begin(document, ui.ctx(), &status_input.events);
@@ -3654,7 +3721,10 @@ fn show_document_with_root_paste(
     document.ribbon_pointer_capture = document.ribbon_pointer_input && ui.input(|input| input.pointer.any_down());
     let tokens = theme::tokens(ui);
     if !search_owned_before {
-        office::resize_zones(ui.ctx(), Some(document.viewport_id), "doc", office::has_integrated_frame(ui.ctx()));
+        let native_reported_fullscreen = crate::focus_fullscreen::current(ui.ctx(), document.viewport_id)
+            == crate::focus_fullscreen::Capability::NativeReported
+            && fullscreen == Some(true);
+        office::resize_zones(ui.ctx(), Some(document.viewport_id), "doc", office::has_integrated_frame(ui.ctx()) && !native_reported_fullscreen);
     }
     ui.painter().rect_filled(ui.max_rect(), 0.0, tokens.workspace);
 
@@ -3727,14 +3797,66 @@ fn show_document_with_root_paste(
         ui.ctx().request_repaint();
     }
 
+    // Clicking the status Focus toggle may leave accessibility/keyboard focus
+    // on that exact real button. Escape exits Focus directly from there too,
+    // but never steals Escape from a status popup or other status control.
+    let status_focus_can_exit = document.focus_mode
+        && !status_input.popup_was_open
+        && ui.ctx().data(|data| data.get_temp::<StatusResponsiveState>(status_responsive_id(status_input.id))).is_some_and(|state| {
+            state
+                .controls
+                .into_iter()
+                .any(|(kind, id)| kind == StatusFocus::Focus && ui.memory(|memory| memory.has_focus(id) || memory.had_focus_last_frame(id)))
+        });
     if !tab_popup_open
         && !insert_popup_open
-        && !status_input.keyboard_before
+        && (!status_input.keyboard_before || status_focus_can_exit)
         && !wide_paragraph.keyboard_before
         && !wide_font.keyboard_before
         && (document.read_only_view || document.focus_mode || document.outline_view || document.draft_view)
         && !auxiliary_exit_blocked(document)
-        && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        && (!document.focus_mode
+            || !focus_escape_blocked_before
+                && !search_owned_before
+                && !pane_focused_before
+                && !selection_overlay.popup_before
+                && !selection_overlay.dismiss
+                && !egui::Popup::is_any_open(ui.ctx()))
+        && if document.focus_mode {
+            let raw = ui.input_mut(|input| {
+                if let Some(batch) = &focus_escape {
+                    batch.consume_raw(&mut input.events, &mut document.focus_escape_held)
+                } else if focus_escape_uninstalled {
+                    consume_focus_escape(&mut input.events, &mut document.focus_escape_held)
+                } else {
+                    false
+                }
+            });
+            if raw {
+                true
+            } else {
+                // A real local fresh plain generation and an untaken Cancel
+                // must agree. Last held state or a handed-in Cancel alone is
+                // not evidence of a new physical Escape in this viewport.
+                let stripped = focus_escape.as_ref().and_then(FocusEscapeBatch::fresh_plain).filter(|_| {
+                    pho_ui::runtime::keys::escape_mods(ui.ctx()).is_some_and(|mods| mods.is_none())
+                        && !ui.input(|input| input.events.iter().any(|event| matches!(event, egui::Event::Key { key: egui::Key::Escape, .. })))
+                        && if status_focus_can_exit {
+                            pho_ui::runtime::keys::with_window_intents(ui.ctx(), false, |intents| intents.take(pho_ui::runtime::keys::Intent::Cancel))
+                        } else {
+                            pho_ui::runtime::keys::with_canvas_window_intents(ui.ctx(), false, |intents| {
+                                intents.take(pho_ui::runtime::keys::Intent::Cancel)
+                            })
+                        }
+                });
+                if let Some(still_down) = stripped {
+                    document.focus_escape_held = still_down;
+                }
+                stripped.is_some()
+            }
+        } else {
+            ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        }
     {
         document.exit_auxiliary_views();
         ui.ctx().request_repaint();
@@ -20088,6 +20210,633 @@ mod tests {
         assert_eq!(status_input_trace(&trace), before, "status controls forwarded raw document input");
         assert!(!doc.is_dirty());
         assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+    }
+
+    #[test]
+    fn focus_viewport_owns_only_its_native_fullscreen_and_escape() {
+        let dir = TestDir::new("focus-native-viewport");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut workspace = Workspace::new(None, Some(config));
+        let source = dir.user_doc("focus.odt", source_bytes());
+        let id = workspace.open_path(&source).unwrap_or_else(|error| panic!("open: {error}"));
+        let menu = workspace.window_menu();
+        let doc = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        doc.viewport_id = egui::ViewportId::ROOT;
+        doc.insert_text("unsaved Focus marker").unwrap_or_else(|error| panic!("edit: {error}"));
+        let before = status_input_trace(&trace);
+        let ctx = egui::Context::default();
+        let frame = |doc: &mut DocumentWindow, fullscreen: Option<bool>, events| {
+            let mut input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 800.0))),
+                events,
+                ..Default::default()
+            };
+            input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap_or_else(|| panic!("root viewport")).fullscreen = fullscreen;
+            let mut out = ctx.run_ui(input, |ui| {
+                crate::focus_fullscreen::test_stamp_root(&ctx, crate::focus_fullscreen::Capability::NativeReported);
+                let _ = show_document(doc, ui, &menu);
+            });
+            out.textures_delta.clear();
+            let commands = out.viewport_output.get(&doc.viewport_id).into_iter().flat_map(|v| &v.commands);
+            commands
+                .filter_map(|cmd| match cmd {
+                    egui::ViewportCommand::Fullscreen(value) => Some(*value),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let _ = apply_toolbar_action(doc, ToolbarAction::ToggleFocusMode, &ctx);
+        assert_eq!(frame(doc, None, vec![]), Vec::<bool>::new());
+        assert!(doc.focus_mode, "unsupported viewport retains local Focus");
+        assert_eq!(frame(doc, Some(false), vec![]), Vec::<bool>::new(), "availability does not promote an existing local interval");
+        assert!(doc.focus_mode);
+        let _ = apply_toolbar_action(doc, ToolbarAction::ToggleFocusMode, &ctx);
+        assert_eq!(frame(doc, Some(false), vec![]), Vec::<bool>::new());
+        let _ = apply_toolbar_action(doc, ToolbarAction::ToggleFocusMode, &ctx);
+        assert_eq!(frame(doc, Some(false), vec![]), vec![true], "fresh explicit entry can acquire supported authority");
+        assert_eq!(frame(doc, Some(false), vec![]), Vec::<bool>::new(), "no repeated request before acknowledgement");
+        assert!(doc.focus_mode);
+        assert_eq!(frame(doc, Some(true), vec![]), Vec::<bool>::new());
+        assert_eq!(frame(doc, Some(true), vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)]), Vec::<bool>::new());
+        assert!(!doc.focus_mode);
+        assert_eq!(frame(doc, Some(true), vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]), vec![false]);
+        assert_eq!(frame(doc, Some(false), vec![]), Vec::<bool>::new());
+
+        let _ = apply_toolbar_action(doc, ToolbarAction::ToggleFocusMode, &ctx);
+        assert_eq!(frame(doc, Some(true), vec![]), Vec::<bool>::new(), "borrow existing native fullscreen");
+        let _ = apply_toolbar_action(doc, ToolbarAction::ToggleFocusMode, &ctx);
+        assert_eq!(frame(doc, Some(true), vec![]), Vec::<bool>::new(), "never leave borrowed fullscreen");
+
+        let _ = apply_toolbar_action(doc, ToolbarAction::ToggleFocusMode, &ctx);
+        assert_eq!(frame(doc, Some(false), vec![]), vec![true]);
+        assert_eq!(frame(doc, Some(true), vec![]), Vec::<bool>::new());
+        assert_eq!(frame(doc, Some(false), vec![]), Vec::<bool>::new(), "external restore is not countermanded");
+        assert!(!doc.focus_mode);
+
+        let _ = apply_toolbar_action(doc, ToolbarAction::ToggleFocusMode, &ctx);
+        assert_eq!(frame(doc, Some(false), vec![]), vec![true]);
+        let _ = apply_toolbar_action(doc, ToolbarAction::ToggleFocusMode, &ctx);
+        assert_eq!(frame(doc, Some(false), vec![]), vec![false], "cancel even a still-pending owned request");
+        let _ = apply_toolbar_action(doc, ToolbarAction::ToggleFocusMode, &ctx);
+        assert_eq!(frame(doc, Some(false), vec![]), vec![true]);
+        assert_eq!(frame(doc, Some(true), vec![]), Vec::<bool>::new());
+        doc.focus_mode = false;
+        assert_eq!(frame(doc, Some(false), vec![]), Vec::<bool>::new(), "already restored owned viewport needs no second restore");
+
+        let _ = apply_toolbar_action(doc, ToolbarAction::ToggleFocusMode, &ctx);
+        doc.viewport_id = egui::ViewportId::from_hash_of("embedded-focus");
+        assert_eq!(frame(doc, Some(false), vec![]), Vec::<bool>::new(), "embedded child may not own root host fullscreen");
+        assert!(doc.focus_mode);
+        doc.focus_mode = false;
+        doc.viewport_id = egui::ViewportId::ROOT;
+        assert_eq!(status_input_trace(&trace), before, "Focus transitions and escaped key pair must not reach core raw input");
+        assert!(doc.is_dirty(), "viewport changes must preserve unsaved edits");
+        assert_eq!(fs::read(source).unwrap_or_else(|error| panic!("source: {error}")), source_bytes());
+    }
+
+    #[test]
+    fn focus_local_only_and_lost_native_receipts_never_change_host_fullscreen() {
+        use crate::focus_fullscreen::Capability;
+        let dir = TestDir::new("focus-capability-loss");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("focus.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        let ctx = egui::Context::default();
+        let frame = |doc: &mut DocumentWindow, capability: Option<Capability>, fullscreen: Option<bool>, events: Vec<egui::Event>| {
+            let mut input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100., 800.))),
+                events,
+                ..Default::default()
+            };
+            input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap_or_else(|| panic!("root viewport")).fullscreen = fullscreen;
+            let mut output = ctx.run_ui(input, |ui| {
+                if let Some(capability) = capability {
+                    crate::focus_fullscreen::test_stamp_root(&ctx, capability);
+                }
+                let _ = show_document(doc, ui, &menu);
+            });
+            output.textures_delta.clear();
+            output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .iter()
+                .filter_map(|command| match command {
+                    egui::ViewportCommand::Fullscreen(value) => Some(*value),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let empty = Vec::<bool>::new();
+        let tap = || {
+            vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE), status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]
+        };
+        // Simulates the exact unsupported X11/Win32 cached bit: false is not
+        // proof of a windowed host, true is not proof this view owns it.
+        for reported in [false, true] {
+            let _ = apply_toolbar_action(doc, ToolbarAction::ToggleFocusMode, &ctx);
+            assert_eq!(frame(doc, Some(Capability::LocalOnly), Some(reported), vec![]), empty);
+            assert!(doc.focus_mode);
+            assert_eq!(frame(doc, Some(Capability::LocalOnly), Some(reported), tap()), empty);
+            assert!(!doc.focus_mode);
+            assert_eq!(frame(doc, Some(Capability::LocalOnly), Some(reported), vec![]), empty);
+        }
+        // Lose the capability during an owned request; no guessed release
+        // can be sent while unavailable or later when the host is full again.
+        let _ = apply_toolbar_action(doc, ToolbarAction::ToggleFocusMode, &ctx);
+        assert_eq!(frame(doc, Some(Capability::NativeReported), Some(false), vec![]), [true]);
+        assert_eq!(frame(doc, Some(Capability::NativeReported), Some(true), vec![]), empty);
+        assert_eq!(frame(doc, None, Some(true), vec![]), empty);
+        assert!(doc.focus_mode);
+        assert_eq!(
+            frame(doc, Some(Capability::NativeReported), Some(false), vec![]),
+            empty,
+            "lost capability cannot auto-enter fullscreen on restoration"
+        );
+        assert!(doc.focus_mode, "the same interval remains explicitly local");
+        let _ = apply_toolbar_action(doc, ToolbarAction::ToggleFocusMode, &ctx);
+        assert_eq!(frame(doc, Some(Capability::NativeReported), Some(true), vec![]), empty);
+        // The supported backend's missing status likewise withdraws ownership
+        // before a later potentially external state is observed.
+        let _ = apply_toolbar_action(doc, ToolbarAction::ToggleFocusMode, &ctx);
+        assert_eq!(frame(doc, Some(Capability::NativeReported), Some(false), vec![]), [true], "fresh explicit entry may acquire again");
+        assert_eq!(frame(doc, Some(Capability::NativeReported), None, vec![]), empty);
+        assert_eq!(frame(doc, Some(Capability::NativeReported), Some(false), vec![]), empty, "missing status latches local-only for this interval");
+        assert!(doc.focus_mode);
+        let _ = apply_toolbar_action(doc, ToolbarAction::ToggleFocusMode, &ctx);
+        assert_eq!(frame(doc, Some(Capability::NativeReported), Some(true), vec![]), empty);
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+        assert!(!doc.is_dirty());
+    }
+
+    #[test]
+    fn focus_escape_raw_generation_preserves_same_batch_fresh_plain_and_modified_keys() {
+        let key = |pressed, modifiers| status_input_key(egui::Key::Escape, pressed, modifiers);
+        let plain_down = key(true, egui::Modifiers::NONE);
+        let plain_up = key(false, egui::Modifiers::NONE);
+        let modified_down = key(true, egui::Modifiers::SHIFT);
+        let modified_up = key(false, egui::Modifiers::SHIFT);
+        let repeated = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: true, modifiers: egui::Modifiers::NONE };
+        let text = egui::Event::Text("x".to_owned());
+        let mut pending = false;
+        let mut events = vec![modified_down.clone(), modified_up.clone()];
+        assert!(!consume_focus_escape(&mut events, &mut pending));
+        assert_eq!(events, [modified_down.clone(), modified_up.clone()]);
+        // First fresh plain generation is local; second fresh plain and
+        // modified generations must survive, even when delivered in one batch.
+        let mut events = vec![
+            modified_down.clone(),
+            modified_up.clone(),
+            plain_down.clone(),
+            repeated.clone(),
+            text.clone(),
+            plain_up.clone(),
+            plain_down.clone(),
+            plain_up.clone(),
+            modified_down.clone(),
+            modified_up.clone(),
+        ];
+        assert!(consume_focus_escape(&mut events, &mut pending));
+        assert!(!pending);
+        assert_eq!(
+            events,
+            [
+                modified_down.clone(),
+                modified_up.clone(),
+                text.clone(),
+                plain_down.clone(),
+                plain_up.clone(),
+                modified_down.clone(),
+                modified_up.clone()
+            ]
+        );
+        // Delayed owned release plus a second press in the next frame.
+        let mut events = vec![plain_down.clone()];
+        assert!(consume_focus_escape(&mut events, &mut pending));
+        assert!(pending && events.is_empty());
+        let mut events = vec![repeated, plain_up.clone(), modified_down.clone(), modified_up.clone(), plain_down.clone(), plain_up.clone()];
+        retain_unowned_focus_escape(&mut events, &mut pending);
+        assert!(!pending);
+        assert_eq!(events, [modified_down, modified_up, plain_down, plain_up]);
+    }
+
+    #[test]
+    fn focus_escape_pre_craft_receipt_distinguishes_tap_repeat_and_new_generation() {
+        let key = |pressed, modifiers| status_input_key(egui::Key::Escape, pressed, modifiers);
+        let down = key(true, egui::Modifiers::NONE);
+        let up = key(false, egui::Modifiers::NONE);
+        let shifted = key(true, egui::Modifiers::SHIFT);
+        let repeat = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: true, modifiers: egui::Modifiers::NONE };
+        let batch = |held, events: &[egui::Event]| FocusEscapeBatch::capture(1, 1, held, events);
+        assert_eq!(batch(false, &[down.clone(), up.clone()]).fresh_plain(), Some(false));
+        assert_eq!(batch(false, std::slice::from_ref(&down)).fresh_plain(), Some(true));
+        assert_eq!(batch(true, std::slice::from_ref(&repeat)).fresh_plain(), None);
+        assert_eq!(batch(true, std::slice::from_ref(&down)).fresh_plain(), None, "a platform repeat bit is not required for a held generation");
+        assert_eq!(batch(true, &[up.clone(), down.clone(), up.clone()]).fresh_plain(), Some(false));
+        assert_eq!(batch(false, &[shifted.clone(), up.clone()]).fresh_plain(), None);
+        assert_eq!(batch(false, &[down.clone(), up.clone(), shifted.clone(), up.clone()]).fresh_plain(), None);
+        assert_eq!(batch(false, &[egui::Event::WindowFocused(false), down.clone()]).fresh_plain(), None);
+
+        // Prior local generation released while Craft stripped that up; a
+        // separate fresh down/up surviving this pass must not be discarded.
+        let complete = batch(true, &[repeat.clone(), up.clone(), down.clone(), up.clone()]);
+        let mut pending = true;
+        let mut surviving = vec![down.clone(), up.clone()];
+        let ambiguous = complete.retain_unowned(&mut surviving, &mut pending);
+        assert!(!pending);
+        assert_eq!(surviving, [down.clone(), up.clone()]);
+        assert!(!ambiguous.consume_raw(&mut surviving, &mut pending), "unknown mixed subset must not authorize a new local exit");
+        assert_eq!(surviving, [down.clone(), up.clone()]);
+        let mut pending = true;
+        let mut surviving = vec![repeat, up.clone(), down.clone(), up.clone()];
+        let projected = complete.retain_unowned(&mut surviving, &mut pending);
+        assert!(!pending);
+        assert_eq!(surviving, [down.clone(), up.clone()]);
+        assert!(projected.consume_raw(&mut surviving, &mut pending), "known old ordinals must no longer shadow the new complete generation");
+        assert!(surviving.is_empty() && !pending, "neither owned generation's raw input leaks");
+        let mut pending = true;
+        let mut surviving = vec![];
+        let _ = batch(true, &[up]).retain_unowned(&mut surviving, &mut pending);
+        assert!(!pending, "a stripped matching release retires the old ownership");
+    }
+
+    #[test]
+    fn focus_escape_installed_raw_host_requires_fresh_physical_receipt() {
+        let dir = TestDir::new("focus-escape-installed-host");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("focus.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        let ctx = dux1a_context();
+        let down = status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE);
+        let up = status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE);
+        let frame = |events: Vec<egui::Event>, host_focus: bool, check: &mut dyn FnMut(FocusEscapeBatch, Vec<egui::Event>)| {
+            let mut output = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+                let batch = FocusEscapeBatch::actual(doc, &ctx).unwrap_or_else(|| panic!("actual installed pre-Craft receipt"));
+                let raw = ui.input(|input| input.events.clone());
+                check(batch, raw);
+                // A real egui-owned widget draws and reports focus to the
+                // installed runtime at end of pass; its Escape stays raw.
+                let response = ui.button("Host input fixture");
+                if host_focus {
+                    response.request_focus();
+                }
+            });
+            output.textures_delta.clear();
+        };
+        frame(vec![], false, &mut |_, _| {});
+        frame(vec![down.clone()], true, &mut |batch, raw| {
+            assert_eq!(batch.fresh_plain(), Some(true));
+            assert!(
+                !raw.iter().any(|event| matches!(event, egui::Event::Key { key: egui::Key::Escape, .. })),
+                "initial down is actually stripped before the foreign widget has focus"
+            );
+        });
+        frame(vec![down.clone()], true, &mut |batch, mut raw| {
+            assert!(
+                raw.iter().any(|event| matches!(event, egui::Event::Key { key: egui::Key::Escape, pressed: true, repeat: false, .. })),
+                "the newly focused actual host receives a raw-looking fresh press while Craft's older key is still held"
+            );
+            assert_eq!(batch.fresh_plain(), None);
+            let before = raw.clone();
+            let mut pending = false;
+            assert!(!batch.consume_raw(&mut raw, &mut pending));
+            assert_eq!(raw, before, "the false-repeat press cannot become a local Focus exit");
+            assert!(!pending);
+        });
+        frame(vec![up.clone(), egui::Event::PointerGone, down.clone(), up.clone()], true, &mut |batch, mut raw| {
+            assert!(batch.boundary, "real pointer boundary is captured before Craft");
+            assert!(
+                raw.iter()
+                    .any(|event| matches!(event, egui::Event::Key { key: egui::Key::Escape, pressed: true, modifiers, .. } if modifiers.is_none())),
+                "actual raw plain press survives the boundary"
+            );
+            let before = raw.clone();
+            let mut pending = false;
+            assert!(!batch.consume_raw(&mut raw, &mut pending));
+            assert_eq!(raw, before, "raw boundary input remains unowned");
+        });
+        frame(vec![down.clone(), up.clone()], true, &mut |batch, mut raw| {
+            assert_eq!(batch.fresh_plain(), Some(false));
+            assert!(
+                raw.iter().any(|event| matches!(event, egui::Event::Key { key: egui::Key::Escape, pressed: true, .. })),
+                "actual fresh raw press survives the host route"
+            );
+            let expected = raw.iter().filter(|event| !matches!(event, egui::Event::Key { key: egui::Key::Escape, .. })).cloned().collect::<Vec<_>>();
+            let mut pending = false;
+            assert!(batch.consume_raw(&mut raw, &mut pending));
+            assert_eq!(raw, expected, "exact fresh raw pair only");
+            assert!(!pending, "the genuine same-batch release leaves no tombstone");
+        });
+        // Simulate re-entering Focus during its *owned* physical hold. The
+        // actual installed host keeps all three raw edges in the next pass.
+        let mut pending = false;
+        frame(vec![down.clone()], true, &mut |batch, mut raw| {
+            assert!(batch.consume_raw(&mut raw, &mut pending));
+            assert!(pending);
+            assert!(!raw.iter().any(|event| matches!(event, egui::Event::Key { key: egui::Key::Escape, .. })));
+        });
+        frame(vec![up.clone(), down, up], true, &mut |batch, mut raw| {
+            assert_eq!(
+                raw.iter().filter(|event| matches!(event, egui::Event::Key { key: egui::Key::Escape, .. })).count(),
+                3,
+                "actual old up + new down + new up all reach the installed raw host"
+            );
+            let expected = raw.iter().filter(|event| !matches!(event, egui::Event::Key { key: egui::Key::Escape, .. })).cloned().collect::<Vec<_>>();
+            let projected = batch.retain_unowned(&mut raw, &mut pending);
+            assert!(!pending);
+            assert_eq!(raw.iter().filter(|event| matches!(event, egui::Event::Key { key: egui::Key::Escape, .. })).count(), 2);
+            assert!(projected.consume_raw(&mut raw, &mut pending));
+            assert_eq!(raw, expected, "zero owned raw edges after old retirement and new local exit");
+            assert!(!pending);
+        });
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+        assert!(!doc.is_dirty());
+    }
+
+    #[test]
+    fn focus_exit_preserves_actual_fresh_canvas_escape_after_owned_release() {
+        let dir = TestDir::new("focus-escape-generation");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("focus.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        let ctx = egui::Context::default();
+        let mut time = 0.;
+        let width = 1100.;
+        let _ = apply_toolbar_action(doc, ToolbarAction::ToggleFocusMode, &ctx);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![]);
+        let before = status_input_trace(&trace);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)]);
+        assert!(!doc.focus_mode && doc.focus_escape_held);
+        assert_eq!(status_input_trace(&trace), before);
+        let _ = dux1b_frame(
+            &ctx,
+            doc,
+            &menu,
+            width,
+            &mut time,
+            vec![
+                status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE),
+                status_input_key(egui::Key::Escape, true, egui::Modifiers::SHIFT),
+                status_input_key(egui::Key::Escape, false, egui::Modifiers::SHIFT),
+                status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE),
+                status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE),
+            ],
+        );
+        assert!(!doc.focus_escape_held);
+        let after = status_input_trace(&trace);
+        assert_eq!(
+            &after[before.len()..],
+            ["key|key_input||||||1281", "key|key_up||||||1281", "key|key_input||||||1281", "key|key_up||||||1281"],
+            "only the first owned release may be filtered"
+        );
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+    }
+
+    #[test]
+    fn focus_root_close_releases_only_owned_fullscreen_before_start() {
+        let dir = TestDir::new("focus-close-root");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let ctx = egui::Context::default();
+        let source = dir.user_doc("focus-close.odt", source_bytes());
+        for initially_fullscreen in [false, true] {
+            let id = ws.open_path_from_root(&source).unwrap_or_else(|error| panic!("{error}"));
+            let mut output = ctx.run_ui(egui::RawInput::default(), |_| {
+                crate::focus_fullscreen::test_stamp_root(&ctx, crate::focus_fullscreen::Capability::NativeReported);
+                let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+                doc.focus_mode = true;
+                doc.sync_focus_viewport(&ctx, Some(initially_fullscreen));
+            });
+            output.textures_delta.clear();
+            let enter =
+                output.viewport_output[&egui::ViewportId::ROOT].commands.iter().any(|cmd| matches!(cmd, egui::ViewportCommand::Fullscreen(true)));
+            assert_eq!(enter, !initially_fullscreen);
+            let mut input = egui::RawInput::default();
+            input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap_or_else(|| panic!("root viewport")).fullscreen = Some(initially_fullscreen);
+            let mut output = ctx.run_ui(input, |_| {
+                crate::focus_fullscreen::test_stamp_root(&ctx, crate::focus_fullscreen::Capability::NativeReported);
+                ws.close_window(&ctx, id);
+            });
+            output.textures_delta.clear();
+            let leave =
+                output.viewport_output[&egui::ViewportId::ROOT].commands.iter().any(|cmd| matches!(cmd, egui::ViewportCommand::Fullscreen(false)));
+            assert_eq!(leave, !initially_fullscreen);
+            assert_eq!(ws.root_document, None, "root survives and returns to Start");
+        }
+    }
+
+    #[test]
+    fn focus_status_button_escape_exits_without_stealing_other_status_input() {
+        use egui::accesskit::{Action, Role};
+        let dir = TestDir::new("focus-status-escape");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("focus-status.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|error| panic!("{error}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.0;
+        let dimensions = egui::vec2(1100.0, 800.0);
+        let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, 1.0, &mut time, vec![]);
+        let tree = dux1a_tree(status_geometry_frame(&ctx, doc, &menu, dimensions, 1.0, &mut time, vec![]));
+        let (focus, _) = status_input_node(&tree, Role::Button, "Focus", &status_input_surface(&ctx, doc));
+        let before = status_input_trace(&trace);
+        let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, 1.0, &mut time, vec![dux1a_at(focus, Action::Focus)]);
+        let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, 1.0, &mut time, vec![dux1a_at(focus, Action::Click)]);
+        assert!(doc.focus_mode);
+        let _ = status_geometry_frame(
+            &ctx,
+            doc,
+            &menu,
+            dimensions,
+            1.0,
+            &mut time,
+            vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE), status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)],
+        );
+        assert!(!doc.focus_mode, "a complete Escape tap from the actual focused status Focus button exits the view");
+        assert!(!doc.focus_escape_held, "the same-batch release must not leave a tombstone");
+        let tree = dux1a_tree(status_geometry_frame(&ctx, doc, &menu, dimensions, 1.0, &mut time, vec![]));
+        let (_, focus_rect) = status_input_node(&tree, Role::Button, "Focus", &status_input_surface(&ctx, doc));
+        status_geometry_click(&ctx, doc, &menu, dimensions, 1.0, &mut time, focus_rect);
+        assert!(doc.focus_mode, "actual pointer activation");
+        let _ = status_geometry_frame(
+            &ctx,
+            doc,
+            &menu,
+            dimensions,
+            1.0,
+            &mut time,
+            vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)],
+        );
+        let _ = status_geometry_frame(
+            &ctx,
+            doc,
+            &menu,
+            dimensions,
+            1.0,
+            &mut time,
+            vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)],
+        );
+        assert!(!doc.focus_mode, "Escape after pointer Focus activation exits and owns its key pair");
+        // Hold Escape before entering the view. Opening a view while an old
+        // generation is held does not grant its repeat a second Cancel.
+        let _ = status_geometry_frame(
+            &ctx,
+            doc,
+            &menu,
+            dimensions,
+            1.0,
+            &mut time,
+            vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)],
+        );
+        let _ = apply_toolbar_action(doc, ToolbarAction::ToggleFocusMode, &ctx);
+        assert!(doc.focus_mode);
+        let repeated = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: true, modifiers: egui::Modifiers::NONE };
+        let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, 1.0, &mut time, vec![repeated]);
+        assert!(doc.focus_mode, "old held Escape repeat cannot exit newly entered Focus");
+        let _ = status_geometry_frame(
+            &ctx,
+            doc,
+            &menu,
+            dimensions,
+            1.0,
+            &mut time,
+            vec![
+                status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE),
+                status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE),
+                status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE),
+            ],
+        );
+        assert!(!doc.focus_mode, "release then new full tap in one installed-runtime batch exits Focus");
+        assert!(!doc.focus_escape_held);
+        // Re-enter the actual document Focus while its locally owned first
+        // Escape is still down. The old up and genuinely fresh complete tap
+        // arrive together; no raw key up may reach the engine.
+        let _ = apply_toolbar_action(doc, ToolbarAction::ToggleFocusMode, &ctx);
+        let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, 1.0, &mut time, vec![]);
+        let _ = status_geometry_frame(
+            &ctx,
+            doc,
+            &menu,
+            dimensions,
+            1.0,
+            &mut time,
+            vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)],
+        );
+        assert!(!doc.focus_mode && doc.focus_escape_held);
+        let _ = apply_toolbar_action(doc, ToolbarAction::ToggleFocusMode, &ctx);
+        let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, 1.0, &mut time, vec![]);
+        assert!(doc.focus_mode && doc.focus_escape_held);
+        let _ = status_geometry_frame(
+            &ctx,
+            doc,
+            &menu,
+            dimensions,
+            1.0,
+            &mut time,
+            vec![
+                status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE),
+                status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE),
+                status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE),
+            ],
+        );
+        assert!(!doc.focus_mode && !doc.focus_escape_held);
+        assert_eq!(status_input_trace(&trace), before);
+        assert!(!doc.is_dirty());
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+    }
+
+    #[test]
+    fn focus_escape_respects_actual_command_search_and_prior_capture() {
+        let dir = TestDir::new("focus-search-owner");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("focus.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        let dimensions = egui::vec2(1100., 800.);
+        let tap = || {
+            vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE), status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]
+        };
+        let _ = apply_toolbar_action(doc, ToolbarAction::ToggleFocusMode, &ctx);
+        doc.open_command_search();
+        let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, 1., &mut time, vec![]);
+        let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, 1., &mut time, vec![]);
+        assert!(doc.command_search_open && doc.focus_mode);
+        let before = status_input_trace(&trace);
+        let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, 1., &mut time, tap());
+        assert!(!doc.command_search_open && doc.focus_mode, "Search's actual foreground dismissal must not also exit Focus");
+        assert!(!doc.focus_escape_held);
+        // A retired Search may still own its physical pointer pass. Exercise
+        // the retained route independently of the now-closed overlay flag.
+        doc.command_search_pointer_capture = true;
+        let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, 1., &mut time, tap());
+        assert!(doc.focus_mode && !doc.focus_escape_held, "the prior Search capture must win this whole pass");
+        assert!(!doc.command_search_pointer_capture);
+        assert_eq!(status_input_trace(&trace), before);
+        assert!(!doc.is_dirty());
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+    }
+
+    #[test]
+    fn focus_escape_yields_to_actual_selection_overlay_dismissal() {
+        use egui::accesskit::Action;
+        for mini in [false, true] {
+            let dir = TestDir::new("focus-selection-overlay-owner");
+            let (config, trace) = if mini { selection_overlay_drag_config(&dir) } else { status_input_trace_config(&dir) };
+            let mut ws = Workspace::new(None, Some(config));
+            let source = dir.user_doc("focus.odt", source_bytes());
+            let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+            let menu = ws.window_menu();
+            let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+            assert!(i18n::set_language("en"));
+            let ctx = dux1a_context();
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("pho-docs-test-root-paste-observe"), true));
+            let mut time = 0.;
+            let width = 1920.;
+            let _ = apply_toolbar_action(doc, ToolbarAction::ToggleFocusMode, &ctx);
+            if mini {
+                let _ = selection_overlay_drag(&ctx, doc, &menu, &mut time, true);
+                let surface = selection_overlay_surface(&ctx, doc).unwrap_or_else(|| panic!("actual mini"));
+                assert!(surface.popup.is_none());
+                let leaf = surface.leaves[0].accesskit_id();
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(leaf, Action::Focus)]);
+                let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            } else {
+                let _ = open_selection_context(&ctx, doc, &menu, width, &mut time);
+                assert!(selection_overlay_surface(&ctx, doc).is_some_and(|surface| surface.popup.is_some()));
+            }
+            assert!(doc.focus_mode);
+            let before = status_input_trace(&trace);
+            let tap = || {
+                vec![
+                    status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE),
+                    status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE),
+                ]
+            };
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, tap());
+            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert!(
+                selection_overlay_surface(&ctx, doc).is_none() && doc.focus_mode,
+                "actual earlier overlay owns this complete Escape tap: mini={mini}"
+            );
+            assert!(!doc.focus_escape_held);
+            assert_eq!(status_input_trace(&trace), before);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, tap());
+            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert!(!doc.focus_mode && !doc.focus_escape_held, "independent later Escape exits local Focus: mini={mini}");
+            assert_eq!(status_input_trace(&trace), before);
+            assert!(!doc.is_dirty());
+            assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+        }
     }
 
     #[test]

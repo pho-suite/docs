@@ -76,6 +76,192 @@ impl ActivationBatch {
     }
 }
 
+// Focus has its own physical Escape receipt. Do not reinterpret Escape as a
+// command activation key or change the Space/Enter edge stream above.
+#[derive(Clone, Copy)]
+struct FocusEscapeEdge {
+    pressed: bool,
+    fresh: bool,
+    plain: bool,
+}
+
+#[derive(Clone, Default)]
+struct FocusEscapeBatch {
+    frame: u64,
+    pass: u64,
+    edges: Vec<FocusEscapeEdge>,
+    down: bool,
+    boundary: bool,
+    overflow: bool,
+}
+
+impl FocusEscapeBatch {
+    fn id(viewport: egui::ViewportId) -> egui::Id {
+        egui::Id::unique(("pho-docs-focus-escape-pre-craft", viewport))
+    }
+
+    fn capture(frame: u64, pass: u64, down: bool, events: &[egui::Event]) -> Self {
+        let mut batch = Self { frame, pass, down, ..Self::default() };
+        for event in events {
+            match event {
+                egui::Event::Key { key: egui::Key::Escape, pressed, repeat, modifiers, .. } => {
+                    let fresh = *pressed && !*repeat && !batch.down;
+                    batch.down = *pressed;
+                    if batch.edges.len() == ActivationBatch::MAX_EDGES {
+                        batch.overflow = true;
+                    } else {
+                        batch.edges.push(FocusEscapeEdge { pressed: *pressed, fresh, plain: modifiers.is_none() });
+                    }
+                }
+                egui::Event::WindowFocused(focused) => {
+                    batch.boundary = true;
+                    if !focused {
+                        batch.down = false;
+                    }
+                }
+                egui::Event::PointerButton { .. } | egui::Event::AccessKitActionRequest(_) | egui::Event::PointerGone | egui::Event::Touch { .. } => {
+                    batch.boundary = true
+                }
+                _ => {}
+            }
+        }
+        batch
+    }
+
+    fn actual(document: &DocumentWindow, ctx: &egui::Context) -> Option<Self> {
+        if ctx.viewport_id() != document.viewport_id {
+            return None;
+        }
+        ctx.data(|data| data.get_temp::<Self>(Self::id(document.viewport_id)))
+            .filter(|batch| batch.frame == ctx.cumulative_frame_nr() && batch.pass == ctx.cumulative_pass_nr())
+    }
+
+    /// Only an unambiguous local fresh press qualifies for the stripped path.
+    /// Return whether that exact generation still awaits its physical release.
+    fn fresh_plain(&self) -> Option<bool> {
+        if self.overflow || self.boundary {
+            return None;
+        }
+        let mut fresh = self.edges.iter().filter(|edge| edge.fresh);
+        let press = fresh.next()?;
+        (press.plain && fresh.next().is_none()).then_some(self.down)
+    }
+
+    /// A raw-looking fresh press is not itself enough: the integration may
+    /// report repeat:false while an older physical generation is still held.
+    /// Match the unique pre-Craft fresh press to its exact surviving ordinal,
+    /// then only remove that generation's mapped press/repeat/release events.
+    fn consume_raw(&self, events: &mut Vec<egui::Event>, pending: &mut bool) -> bool {
+        let Some(still_down) = self.fresh_plain() else { return false };
+        let mut fresh_press = Vec::new();
+        let mut owners = [Vec::<bool>::new(), Vec::new()];
+        let mut owned = false;
+        for edge in &self.edges {
+            if edge.fresh {
+                owned = true;
+            }
+            if edge.pressed {
+                fresh_press.push(edge.fresh);
+            }
+            owners[usize::from(!edge.pressed)].push(owned);
+            if !edge.pressed {
+                owned = false;
+            }
+        }
+        let mut counts = [0; 2];
+        for event in events.iter() {
+            if let egui::Event::Key { key: egui::Key::Escape, pressed, .. } = event {
+                counts[usize::from(!pressed)] += 1;
+            }
+        }
+        // If Craft or another owner removed an unknown subset of mixed
+        // ownership, no later Focus claim may strand an uncertain raw up.
+        // The earlier retirement projects known removals before we get here.
+        for kind in 0..2 {
+            let mixed = owners[kind].iter().any(|owned| *owned) && owners[kind].iter().any(|owned| !*owned);
+            if counts[kind] > owners[kind].len() || (counts[kind] > 0 && counts[kind] != owners[kind].len() && mixed) {
+                return false;
+            }
+        }
+        let mut press_index = 0;
+        let confirmed = events.iter().any(|event| {
+            if let egui::Event::Key { key: egui::Key::Escape, pressed: true, repeat, modifiers, .. } = event {
+                let fresh = CommandActivationInput::mapped(&fresh_press, press_index, counts[0]);
+                press_index += 1;
+                fresh && !*repeat && modifiers.is_none()
+            } else {
+                false
+            }
+        });
+        if !confirmed {
+            return false;
+        }
+        let mut indices = [0; 2];
+        events.retain(|event| {
+            if let egui::Event::Key { key: egui::Key::Escape, pressed, .. } = event {
+                let kind = usize::from(!pressed);
+                let owned = CommandActivationInput::mapped(&owners[kind], indices[kind], counts[kind]);
+                indices[kind] += 1;
+                !owned
+            } else {
+                true
+            }
+        });
+        *pending = still_down;
+        true
+    }
+
+    /// Match surviving raw edges to the original sequence. Project the exact
+    /// prior-owned removals out of the receipt as well as raw input, so a new
+    /// same-pass generation is never remapped onto already removed ordinals.
+    /// An ambiguous mixed subset is preserved in both views.
+    fn retain_unowned(&self, events: &mut Vec<egui::Event>, pending: &mut bool) -> Self {
+        if self.overflow {
+            // Incomplete original order cannot authorize deleting raw input.
+            *pending = false;
+            return self.clone();
+        }
+        let mut owners = [Vec::<bool>::new(), Vec::new()];
+        for edge in &self.edges {
+            if edge.fresh {
+                *pending = false;
+            }
+            owners[usize::from(!edge.pressed)].push(*pending);
+            if !edge.pressed {
+                *pending = false;
+            }
+        }
+        let mut counts = [0; 2];
+        for event in events.iter() {
+            if let egui::Event::Key { key: egui::Key::Escape, pressed, .. } = event {
+                counts[usize::from(!pressed)] += 1;
+            }
+        }
+        let mut indices = [0; 2];
+        events.retain(|event| {
+            if let egui::Event::Key { key: egui::Key::Escape, pressed, .. } = event {
+                let kind = usize::from(!pressed);
+                let owned = CommandActivationInput::mapped(&owners[kind], indices[kind], counts[kind]);
+                indices[kind] += 1;
+                !owned
+            } else {
+                true
+            }
+        });
+        let project =
+            |kind: usize| counts[kind] == owners[kind].len() || (counts[kind] <= owners[kind].len() && owners[kind].iter().all(|owned| *owned));
+        let mut projected = self.clone();
+        let mut indices = [0; 2];
+        projected.edges.retain(|edge| {
+            let kind = usize::from(!edge.pressed);
+            let owned = owners[kind][indices[kind]];
+            indices[kind] += 1;
+            !(project(kind) && owned)
+        });
+        projected
+    }
+}
+
 /// Install before the pinned Craft runtime. This input hook never changes
 /// RawInput, claims no event, and keeps only per-viewport bounded edge markers.
 pub(crate) struct CommandActivationPreInput;
@@ -88,7 +274,19 @@ impl egui::Plugin for CommandActivationPreInput {
     fn input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         let viewport = input.viewport_id;
         let batch = ActivationBatch::capture(ctx.cumulative_frame_nr_for(viewport), ctx.cumulative_pass_nr_for(viewport), &input.events);
-        ctx.data_mut(|data| data.insert_temp(ActivationBatch::id(viewport), batch));
+        let frame = ctx.cumulative_frame_nr_for(viewport);
+        let pass = ctx.cumulative_pass_nr_for(viewport);
+        ctx.data_mut(|data| {
+            data.insert_temp(ActivationBatch::id(viewport), batch);
+            let id = FocusEscapeBatch::id(viewport);
+            let down = data.get_temp::<FocusEscapeBatch>(id).is_some_and(|batch| batch.down);
+            let mut focus = FocusEscapeBatch::capture(frame, pass, down && input.focused, &input.events);
+            if !input.focused {
+                focus.boundary = true;
+                focus.down = false;
+            }
+            data.insert_temp(id, focus);
+        });
     }
 }
 

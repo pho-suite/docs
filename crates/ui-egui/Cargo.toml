@@ -18,6 +18,8 @@ pho-docs-engine.workspace = true
 pho-docs-protocol.workspace = true
 egui.workspace = true
 eframe.workspace = true
+# The existing locked raw handle type identifies the actual rendered backend.
+raw-window-handle = "=0.6.2"
 
 [build-dependencies]
 pho-i18n-build.workspace = true
