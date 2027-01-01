@@ -741,9 +741,12 @@ fn wide_paragraph_input_accesskit_off_actual_pointer_focus() {
     for command in [CommandId::Cut, CommandId::Copy] {
         assert!(matches!(command_availability(command, CommandState::for_document(doc)), Availability::Disabled(_)));
     }
-    let expected = (if office::has_integrated_frame(&ctx) { 64 } else { 38 }) - 3 - 2;
-    println!("WIDE_PARAGRAPH_NO_AT real_Tab_steps={reached:?}, reference_without_direct_presets={expected}");
-    assert_eq!(reached, Some(expected), "actual bounded traversal count matches baseline minus relocated preset stops");
+    // In Word row order, five enabled top-row tools and the four alignment
+    // tools now precede Line Spacing. Disabled Sort and Multilevel do not add
+    // tab stops. The removed redundant dialog icon followed the combo.
+    let expected = (if office::has_integrated_frame(&ctx) { 64 } else { 38 }) - 3 - 2 + 9;
+    println!("WIDE_PARAGRAPH_NO_AT real_Tab_steps={reached:?}, reference_word_row_order={expected}");
+    assert_eq!(reached, Some(expected), "actual bounded traversal matches the nine preceding Word-row controls minus relocated presets and disabled clipboard controls");
     assert_eq!(actual.combo, surface.combo);
     assert!(ctx.memory(|m| m.focused()).is_some_and(|id| actual.contains_focus(&ctx, id)), "actual real Tab-acquired group scope without AT");
     let before = status_input_trace(&trace);
@@ -1159,7 +1162,7 @@ fn balanced_paragraph_actual_geometry(
     }
     let surface = wide_para_route(ctx, doc).surface.unwrap_or_else(|| panic!("actual balanced group"));
     assert_eq!(surface.balanced_scope, Some(surface.scope), "actual explicit balanced epoch group");
-    assert_eq!(surface.leaves.len(), 16, "one existing combo, 14 icons, one launcher");
+    assert_eq!(surface.leaves.len(), 15, "one existing combo, 13 genuine icons, one real dialog launcher");
     let group = ctx.widget_rect_last_pass(surface.scope).unwrap_or_else(|| panic!("actual group scope"));
     assert!(surface.rect.is_positive() && group.rect.contains_rect(surface.rect));
     let measured = page.balanced_paragraph.unwrap_or_else(|| panic!("actual required geometry/focus fixture"));
@@ -1167,20 +1170,20 @@ fn balanced_paragraph_actual_geometry(
         .iter()
         .position(|e| e.label() == "Paragraph")
         .unwrap_or_else(|| panic!("actual required geometry/focus fixture"));
-    assert!(measured < page.widths[para_idx] - 55.0, "real width recovered without shrinking controls: {measured} vs {}", page.widths[para_idx]);
+    assert!((measured - page.widths[para_idx]).abs() <= 1.0, "same actual row content measured for full and adaptive pages: {measured} vs {}", page.widths[para_idx]);
     assert!(
         (surface.rect.width() - measured).abs() <= 1.0,
         "actual balanced group width matches measured cursor delta: {:?} vs {measured}",
         surface.rect
     );
-    assert!(surface.rect.width() >= 245.0 && surface.rect.width() <= 280.0, "target Word ~251pt, actual balanced width {:?}", surface.rect);
+    assert!(surface.rect.width() >= 190.0 && surface.rect.width() <= 250.0, "bounded two rows of intact controls without unavailable split arrows {:?}", surface.rect);
     let (combo, combo_rect) = wide_para_combo(ctx, doc, tree);
     assert_eq!(combo, surface.combo);
     let declaration =
         ribbon_groups(RibbonTab::Home).find(|g| g.label == "Paragraph").unwrap_or_else(|| panic!("actual required geometry/focus fixture"));
     let commands = declaration.commands.iter().copied().filter(|id| !is_combo_command(*id)).collect::<Vec<_>>();
-    assert_eq!(commands.len(), 14);
-    let rects = surface.leaves[..14]
+    assert_eq!(commands.len(), 13);
+    let rects = surface.leaves[..13]
         .iter()
         .zip(commands)
         .map(|(id, command)| {
@@ -1207,18 +1210,20 @@ fn balanced_paragraph_actual_geometry(
         .1
         .clone();
     assert_eq!(launch_node.label(), Some(i18n::t("Paragraph dialog launcher")));
-    for rect in &rects[..5] {
-        assert!((rect.center().y - combo_rect.center().y).abs() <= 2.0, "top combo+5 actual row {rect:?} {combo_rect:?}");
+    for rect in &rects[..7] {
+        assert!((rect.center().y - rects[0].center().y).abs() <= 0.05 && rect.bottom() < combo_rect.top(), "top lists/indent/sort/marks row {rect:?}");
     }
-    assert!((rects[5].center().y - rects[13].center().y).abs() <= 0.05 && rects[5].top() > combo_rect.bottom(), "bottom +9 actual row");
-    assert!(combo_rect.right() <= rects[0].left());
+    for rect in &rects[7..] {
+        assert!((rect.center().y - combo_rect.center().y).abs() <= 2.0, "bottom align/spacing/shading/borders row {rect:?}");
+    }
+    assert!(rects[10].right() <= combo_rect.left() && combo_rect.right() <= rects[11].left(), "spacing between alignment and shading");
     for (index, rect) in rects.iter().enumerate() {
         assert!(!rect.intersects(combo_rect) && !rect.intersects(launch), "no combo/launcher overlap");
         assert!(rects.iter().enumerate().all(|(other, r)| other == index || !rect.intersects(*r)), "actual distinct hit bounds");
     }
     assert!(
-        rects[..5].windows(2).all(|pair| pair[0].right() <= pair[1].left()) && rects[5..].windows(2).all(|pair| pair[0].right() <= pair[1].left()),
-        "actual flattened row order"
+        rects[..7].windows(2).all(|pair| pair[0].right() <= pair[1].left()) && rects[7..].windows(2).all(|pair| pair[0].right() <= pair[1].left()),
+        "actual Word row reading order"
     );
     let caption = i18n::t("Paragraph");
     let caption_visual = out
@@ -1254,7 +1259,7 @@ fn balanced_paragraph_actual_geometry(
     assert!(
         (caption_rect.center().x - surface.rect.center().x).abs() <= 2.0
             && caption_rect.bottom() <= surface.rect.bottom()
-            && caption_rect.top() >= rects[13].bottom(),
+            && caption_rect.top() >= rects[12].bottom(),
         "actual centered caption {caption_rect:?} group {:?}",
         surface.rect
     );
@@ -1501,4 +1506,108 @@ fn balanced_paragraph_screen_reader_caption_retired_focus() {
     assert_eq!(tree.focus, fresh.accesskit_id(), "valid current caption remains screen-reader focusable");
     assert_eq!(status_input_trace(&trace), before, "caption focus never invokes document action");
     assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+}
+
+
+#[test]
+fn line_spacing_actual_icon_dropdown_geometry_semantics_and_all_choices() {
+    let dir=TestDir::new("line-spacing-role");let (config,trace)=status_input_trace_config(&dir);
+    let mut ws=Workspace::new(None,Some(config));
+    // Fake source_bytes() is intentionally not a valid recovery package.
+    // This long geometry matrix must not depend on the wall-clock AutoSave timer.
+    ws.prefs.lock().unwrap_or_else(|poison|poison.into_inner()).autosave=false;
+    let source=dir.user_doc("line-spacing.odt",source_bytes());
+    let id=ws.open_path_from_root(&source).unwrap_or_else(|e|panic!("{e}"));let menu=ws.window_menu();let doc=ws.windows.get_mut(id).unwrap_or_else(||panic!("doc"));
+    assert!(!doc.autosave_enabled());
+    let paragraph_index=ribbon_entries(RibbonTab::Home).iter().position(|entry|entry.label()=="Paragraph").unwrap_or_else(||panic!("paragraph"));
+    for lang in ["en","vi"] {assert!(i18n::set_language(lang));for theme_name in ["white","black"] {for scale in [1.,1.25] {let ctx=dux1a_context();theme::apply_preference(&ctx,Some(theme_name),true);ctx.set_pixels_per_point(scale);let mut time=0.;for width in [640.,900.,1100.,1920.] {
+        let mut tree=dux1b_settled_tree(&ctx,doc,&menu,width,&mut time);
+        for _ in 0..8 {
+            let page=ctx.data(|d|d.get_temp::<RibbonPage>(ribbon_page_id(doc))).unwrap_or_else(||panic!("actual page"));
+            if page.range.contains(&paragraph_index){break;}
+            let (next,_)=dux1b_named_node(&tree,"More ribbon groups").unwrap_or_else(||panic!("actual pager"));
+            let _=dux1b_frame(&ctx,doc,&menu,width,&mut time,vec![dux1a_at(next,egui::accesskit::Action::Click)]);
+            tree=dux1b_settled_tree(&ctx,doc,&menu,width,&mut time);
+        }
+        let page=ctx.data(|d|d.get_temp::<RibbonPage>(ribbon_page_id(doc))).unwrap_or_else(||panic!("actual page"));
+        let combo=page.combos.iter().copied().find(|combo|tree.nodes.iter().any(|(id,node)|*id==combo.accesskit_id()&&node.role()==egui::accesskit::Role::ComboBox&&node.label()==Some(i18n::t("Line spacing"))&&node.value()==Some(doc.format.line_spacing.label()))).unwrap_or_else(||panic!("line spacing {lang}/{theme_name}/{scale}/{width}"));
+        let hit=ctx.widget_rect_last_pass(combo).unwrap_or_else(||panic!("actual combo hit")).interact_rect;
+        assert!((hit.width()-38.).abs()<=2.&&hit.height()>=24.-0.05,"actual small role {hit:?}");
+        // Independently enumerate the Word reference order, not the registry
+        // (which is the implementation). Verify actual AT roles and bounds
+        // even on compact pages where the wide observed route is absent.
+        let reference_rows = [
+            [CommandId::Bullet, CommandId::Numbering, CommandId::MultilevelList, CommandId::IndentDecrease, CommandId::IndentIncrease, CommandId::Sort, CommandId::FormattingMarks],
+            [CommandId::AlignLeft, CommandId::AlignCenter, CommandId::AlignRight, CommandId::AlignJustify, CommandId::LineSpacing, CommandId::Shading, CommandId::Borders],
+        ];
+        let actual_rows = reference_rows.map(|commands| commands.map(|command| {
+            if command == CommandId::LineSpacing { return hit; }
+            let label=i18n::t(command_spec(command).label);
+            let matches=tree.nodes.iter().filter(|(_,node)|node.role()==egui::accesskit::Role::Button&&node.label()==Some(label)).collect::<Vec<_>>();
+            assert_eq!(matches.len(),1,"one actual control {label}: {lang}/{theme_name}/{scale}/{width}");
+            let node=&matches[0].1;
+            assert_eq!(node.is_disabled(),!matches!(command_availability(command,CommandState::for_document(doc)),Availability::Enabled));
+            let b=node.bounds().unwrap_or_else(||panic!("actual {label} bounds"));
+            let rect=egui::Rect::from_min_max(egui::pos2(b.x0 as f32,b.y0 as f32),egui::pos2(b.x1 as f32,b.y1 as f32));
+            assert!(rect.width()>=24.-0.05&&rect.height()>=24.-0.05&&rect.left()>=0.&&rect.right()<=width,"actual unclipped {label} target {rect:?}");
+            rect
+        }));
+        for row in actual_rows {
+            assert!(row.windows(2).all(|pair|pair[0].right()<=pair[1].left()&&(pair[0].center().y-pair[1].center().y).abs()<=2.),"actual reference row {row:?}");
+        }
+        assert!(actual_rows[0].iter().all(|rect|rect.bottom()<actual_rows[1][0].top()),"two distinct actual rows {actual_rows:?}");
+        let launcher=tree.nodes.iter().filter(|(_,node)|node.role()==egui::accesskit::Role::Button&&node.label()==Some(i18n::t("Paragraph dialog launcher"))).collect::<Vec<_>>();
+        assert_eq!(launcher.len(),1,"one real launcher");
+        let launcher_id=launcher[0].0;
+        let launch_bounds=launcher[0].1.bounds().unwrap_or_else(||panic!("actual launcher bounds"));
+        let caption=tree.nodes.iter().filter(|(_,node)|node.role()==egui::accesskit::Role::Label&&node.value()==Some(i18n::t("Paragraph"))).collect::<Vec<_>>();
+        assert_eq!(caption.len(),1,"one actual centered caption");
+        let caption_bounds=caption[0].1.bounds().unwrap_or_else(||panic!("actual caption bounds"));
+        let group_left=actual_rows[0][0].left().min(actual_rows[1][0].left());
+        assert!(((caption_bounds.x0+caption_bounds.x1)/2. - (group_left as f64+launch_bounds.x1)/2.).abs()<=1.5);
+        assert!(caption_bounds.x1<launch_bounds.x0&&caption_bounds.y0>=actual_rows[1][0].bottom() as f64);
+        assert!(!tree.nodes.iter().any(|(_,node)|node.role()==egui::accesskit::Role::Button&&node.label()==Some(i18n::t(command_spec(CommandId::ParagraphDialog).label))),"no duplicate dialog ribbon icon");
+        let before=status_input_trace(&trace);
+        let _=dux1b_frame(&ctx,doc,&menu,width,&mut time,vec![dux1a_at(combo.accesskit_id(),egui::accesskit::Action::Click)]);
+        tree=dux1b_settled_tree(&ctx,doc,&menu,width,&mut time);
+        let mut rows=Vec::new();
+        for spacing in LineSpacing::ALL {
+            let (option,_,popup)=wide_para_popup_node(&ctx,combo,&tree,spacing.label());
+            let node=tree.nodes.iter().find(|(id,_)|*id==option).unwrap_or_else(||panic!("option")).1.clone();
+            let b=node.bounds().unwrap_or_else(||panic!("option bounds"));let rect=egui::Rect::from_min_max(egui::pos2(b.x0 as f32,b.y0 as f32),egui::pos2(b.x1 as f32,b.y1 as f32));
+            assert!(popup.contains_rect(rect)&&rect.width()>=120.&&rect.height()>=25.,"actual row {rect:?} popup {popup:?}");
+            assert_eq!(node.is_selected(),Some(spacing==doc.format.line_spacing));
+            rows.push(rect);
+        }
+        assert!(rows.windows(2).all(|pair|pair[0].bottom()<=pair[1].top()+0.05));
+        // Every one of the four existing options is actually selected in the
+        // EN/White/100% matrix at each width; other cases test open/dismiss.
+        if lang=="en"&&theme_name=="white"&&scale==1.0 {
+            let spacing=match width as i32 {640=>LineSpacing::OneAndFifteen,900=>LineSpacing::OneAndHalf,1100=>LineSpacing::Double,_=>LineSpacing::Single};
+            let (option,_,_)=wide_para_popup_node(&ctx,combo,&tree,spacing.label());
+            let _=dux1b_frame(&ctx,doc,&menu,width,&mut time,vec![dux1a_at(option,egui::accesskit::Action::Click)]);
+            assert_eq!(doc.format.line_spacing,spacing);
+            let rows=wide_para_trace_observe(&trace,before.len(),"actual-small-spacing-choice");
+            assert_eq!(wide_para_command_count(&rows,spacing.command()),1);
+            assert!(rows.iter().all(|row|!row.starts_with("key|")&&!row.starts_with("ext_text_input|")&&!row.starts_with("mouse|")));
+        } else {
+            let _=dux1b_frame(&ctx,doc,&menu,width,&mut time,vec![status_input_key(egui::Key::Escape,true,egui::Modifiers::NONE)]);
+            let _=dux1b_frame(&ctx,doc,&menu,width,&mut time,vec![status_input_key(egui::Key::Escape,false,egui::Modifiers::NONE)]);
+            assert_eq!(status_input_trace(&trace),before);
+        }
+        assert!(!egui::ComboBox::is_open(&ctx,combo));
+        if lang=="en"&&theme_name=="white"&&scale==1.0 {
+            let before=status_input_trace(&trace);
+            let _=dux1b_frame(&ctx,doc,&menu,width,&mut time,vec![dux1a_at(launcher_id,egui::accesskit::Action::Click)]);
+            let _=dux1b_settled_tree(&ctx,doc,&menu,width,&mut time);
+            assert!(doc.paragraph_dialog,"real launcher opens dialog at {width}");
+            let _=dux1b_frame(&ctx,doc,&menu,width,&mut time,vec![status_input_key(egui::Key::Escape,true,egui::Modifiers::NONE)]);
+            let _=dux1b_frame(&ctx,doc,&menu,width,&mut time,vec![status_input_key(egui::Key::Escape,false,egui::Modifiers::NONE)]);
+            assert!(!doc.paragraph_dialog,"real Escape closes dialog at {width}");
+            assert_eq!(status_input_trace(&trace),before,"launcher and Escape do not leak raw editor events");
+        }
+    }}}}
+    assert!(doc.dialog.is_none()&&!doc.recovery_draft_exists());
+    assert!(!fs::read_to_string(&trace).unwrap_or_else(|e|panic!("{e}")).lines().any(|line|line.starts_with("save|")),"geometry fixture must not request persistence");
+    let _=i18n::set_language("en");assert_eq!(fs::read(&source).unwrap_or_else(|e|panic!("source: {e}")),source_bytes());
 }
