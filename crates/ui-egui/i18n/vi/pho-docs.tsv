@@ -142,14 +142,28 @@
 	Create a blank local document; Save As chooses where it is written.	Tạo tài liệu trống cục bộ; Lưu thành chọn nơi ghi tệp.
 	Export PDF…	Xuất PDF…
 	Generate PDF preview	Tạo bản xem trước PDF
+	Regenerate PDF preview	Tạo lại bản xem trước PDF
+	Local PDF workflow	Quy trình PDF cục bộ
+	Generate a temporary PDF from the current document, then open it with your OS PDF viewer to print.	Tạo PDF tạm từ tài liệu hiện tại, rồi mở bằng trình xem PDF của hệ điều hành để in.
+	Choose a permanent PDF destination with Export PDF.	Chọn nơi lưu PDF lâu dài bằng Xuất PDF.
+	PDF preview file	Tệp PDF xem trước
+	No PDF preview generated yet.	Chưa tạo tệp PDF xem trước.
+	Preview file available	Tệp xem trước đã sẵn sàng
+	Preview may be out of date. Regenerate after document interaction.	Bản xem trước có thể không còn cập nhật. Hãy tạo lại sau khi tương tác với tài liệu.
+	The generated PDF is missing or has changed. Generate a new preview.	Tệp PDF đã tạo bị thiếu hoặc đã thay đổi. Hãy tạo bản xem trước mới.
+	PDF file size: {size}	Kích thước tệp PDF: {size}
+	Generated: {age}	Đã tạo: {age}
+	Copy PDF preview path	Sao chép đường dẫn PDF xem trước
+	PDF preview path copied	Đã sao chép đường dẫn PDF xem trước
+	Generate a current PDF preview before copying its path.	Tạo bản xem trước PDF hiện tại trước khi sao chép đường dẫn.
+	Temporary file; removed when regenerated or when this document closes if still unchanged.	Tệp tạm; sẽ bị xóa khi tạo lại hoặc đóng tài liệu nếu tệp chưa thay đổi.
+	In-app page preview and printer settings are unavailable. Use your OS PDF viewer.	Chưa có xem trang trong ứng dụng và cài đặt máy in. Hãy dùng trình xem PDF của hệ điều hành.
 	Navigation	Điều hướng
 	New blank document	Tài liệu trống mới
 	No recovery draft to discard.	Không có bản nháp khôi phục để bỏ.
 	Outline truncated at the 256 KiB text cap.	Dàn ý bị cắt tại giới hạn chữ 256 KiB.
-	PDF preview: {path}	Bản xem trước PDF: {path}
 	Paragraph styles	Kiểu đoạn văn
 	Print preview PDF generated	Đã tạo PDF xem trước khi in
-	Print preview generates a PDF in the per-user state area. The system printer dialog is not wired in this prototype; print that PDF from your OS.	Xem trước khi in tạo PDF trong vùng trạng thái người dùng. Hộp thoại máy in hệ thống chưa được nối trong bản nguyên mẫu này; hãy in PDF đó từ hệ điều hành.
 	Refresh	Làm mới
 	Refresh to read the document outline.	Làm mới để đọc dàn ý tài liệu.
 	Text outline (bounded, read-only; heading jump is not available in this prototype).	Dàn ý chữ (có giới hạn, chỉ đọc; nhảy theo tiêu đề chưa khả dụng trong bản nguyên mẫu này).

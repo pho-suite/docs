@@ -3,7 +3,7 @@
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use pho_docs_core::{BridgeInfo, CoreConfig, CoreError, Supervisor};
 use pho_docs_protocol::{BridgeEvent, BridgeRequest, BridgeResponse, Frame, FrameKind, ProtocolError, validate_tile_size};
@@ -14,6 +14,72 @@ use crate::fs_safe::{
     read_small_regular, sync_file, sync_parent_dir, verify_baseline,
 };
 use crate::recovery::{CrashBreaker, RecoveryError, RecoveryLimits, RecoveryStore};
+
+/// A temporary PDF with a checked header and verified publication identity
+/// in the existing private engine state
+/// directory. Keep the exact publisher's descriptor alive, rather than
+/// adopting metadata from whichever file later occupies the path.
+#[derive(Debug)]
+pub struct OwnedPrintPreview {
+    path: PathBuf,
+    parent_identity: crate::FileIdentity,
+    baseline: Baseline,
+    retained: fs::File,
+}
+
+impl OwnedPrintPreview {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The actual current file size, only while the managed parent and the
+    /// exact still-open, verified regular file are unchanged.
+    pub fn current_bytes(&self) -> Option<u64> {
+        let parent = preview_parent_identity(self.path.parent()?).ok()?;
+        if !same_preview_parent(&parent, &self.parent_identity) {
+            return None;
+        }
+        let metadata = fs::symlink_metadata(&self.path).ok()?;
+        let retained = self.retained.metadata().ok()?;
+        let expected = &self.baseline.identity;
+        (metadata.is_file()
+            && retained.is_file()
+            && crate::fs_safe::file_identity(&metadata) == *expected
+            && crate::fs_safe::file_identity(&retained) == *expected)
+            .then_some(expected.len)
+    }
+
+    /// Recheck exact bytes as well as identity before a copy-path or cleanup.
+    /// Never adopt a changed, missing or replaced name as an owned preview.
+    pub fn is_current(&self) -> bool {
+        self.current_bytes().is_some()
+            && verify_baseline(&self.path, &self.baseline, self.baseline.identity.len).unwrap_or(false)
+            && self.current_bytes().is_some()
+    }
+
+    pub fn cleanup(self) {
+        // The path is engine-generated in a checked 0700 directory; no caller
+        // path or recursive cleanup. Same-user concurrent namespace changes
+        // between the last check and unlink are not an atomic OS guarantee.
+        if self.is_current() {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+fn preview_parent_identity(path: &Path) -> Result<crate::FileIdentity, EngineError> {
+    let metadata = fs::symlink_metadata(path)?;
+    let identity = crate::fs_safe::file_identity(&metadata);
+    if !metadata.is_dir() || identity.mode & 0o777 != 0o700 {
+        return Err(EngineError::UnsafePath("PDF preview parent is not a private directory".into()));
+    }
+    Ok(identity)
+}
+
+fn same_preview_parent(left: &crate::FileIdentity, right: &crate::FileIdentity) -> bool {
+    // Directory timestamps legitimately change when another session publishes.
+    left.dev == right.dev && left.ino == right.ino && left.mode == right.mode
+}
 
 pub const DEFAULT_MAX_DOCUMENT_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
@@ -807,6 +873,9 @@ impl Session {
         if format == "txt" && std::str::from_utf8(bytes).is_err() {
             return Err(EngineError::InvalidDocument("TXT export is not valid UTF-8".into()));
         }
+        if format == "pdf" && !bytes.starts_with(b"%PDF-") {
+            return Err(EngineError::InvalidDocument("PDF export has no valid header".into()));
+        }
         Ok(())
     }
 
@@ -939,6 +1008,7 @@ impl Session {
         }
         self.check_overwrite(&destination, confirmed)?;
         let bytes = self.bridge_export("pdf")?;
+        Self::validate_export_bytes("pdf", &bytes)?;
         let published = self.write_destination(&destination, &bytes, confirmed.map(|c| &c.baseline), None, publish_file)?;
         // Export PDF retains its previous error behavior and does not change
         // the document's destination or publication authority.
@@ -946,6 +1016,62 @@ impl Session {
             return Err(Self::publication_io_error(error));
         }
         Ok(destination)
+    }
+
+    /// Publish a temporary print PDF only at an engine-generated, no-clobber
+    /// path in the private state directory (not a caller-selected destination).
+    pub fn generate_print_preview(&mut self) -> Result<OwnedPrintPreview, EngineError> {
+        self.generate_print_preview_with_publisher(publish_file)
+    }
+
+    fn generate_print_preview_with_publisher(&mut self, publisher: PublishFn) -> Result<OwnedPrintPreview, EngineError> {
+        self.require_known_command_completion()?;
+        let parent = self.config.state_root.join("pho-docs");
+        let parent_identity = preview_parent_identity(&parent)?;
+        let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |time| time.as_nanos());
+        let destination = parent.join(format!("print-preview-{}-{}-{nanos}.pdf", self.session_id, self.export_counter));
+        // A managed preview never has an overwrite-confirmation workflow.
+        // Do not read or fingerprint a conflicting occupant just to offer one.
+        Self::require_preview_destination_absent(&destination)?;
+        let bytes = self.bridge_export("pdf")?;
+        Self::validate_export_bytes("pdf", &bytes)?;
+        if !same_preview_parent(&preview_parent_identity(&parent)?, &parent_identity) {
+            return Err(EngineError::UnsafePath("PDF preview parent changed before publication".into()));
+        }
+        let published = self.write_destination(&destination, &bytes, None, None, publisher).map_err(Self::preview_destination_error)?;
+        if let DirectorySync::Unconfirmed(error) = published.dir_sync {
+            // As for permanent export, never report success or alter document
+            // save authority on an unconfirmed directory sync. Do not adopt or
+            // remove a possibly published name without a verified receipt.
+            return Err(Self::preview_destination_error(Self::publication_io_error(error)));
+        }
+        let baseline = verified_published_baseline(&destination, &published.retained, &bytes, self.config.max_document_bytes)
+            .map_err(|_| EngineError::UnsafePath("generated PDF preview could not be verified".into()))?;
+        let preview = OwnedPrintPreview { path: destination, parent_identity, baseline, retained: published.retained };
+        if preview.current_bytes().is_none() {
+            return Err(EngineError::UnsafePath("generated PDF preview changed before verification".into()));
+        }
+        Ok(preview)
+    }
+
+    fn require_preview_destination_absent(path: &Path) -> Result<(), EngineError> {
+        match fs::symlink_metadata(path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Ok(_) => Err(Self::preview_destination_conflict()),
+            Err(error) => Err(Self::preview_destination_error(EngineError::Io(error))),
+        }
+    }
+
+    fn preview_destination_conflict() -> EngineError {
+        EngineError::UnsafePath("temporary PDF preview destination changed or already exists; generate a new preview".into())
+    }
+
+    fn preview_destination_error(error: EngineError) -> EngineError {
+        match error {
+            EngineError::SourceChanged | EngineError::OverwriteRequired(_) => Self::preview_destination_conflict(),
+            EngineError::Io(error) if error.kind() == io::ErrorKind::AlreadyExists => Self::preview_destination_conflict(),
+            other => other,
+        }
     }
 
     fn publication_io_error(error: io::Error) -> EngineError {
@@ -1537,6 +1663,100 @@ mod publication_uncertainty_tests {
             _ => panic!("unknown synthetic recovery fault"),
         }
         Ok(receipt)
+    }
+
+    fn publish_preview_then_replace(temp: &Path, dest: &Path, overwrite: bool, mode: Option<&fs::Metadata>) -> io::Result<DirectorySync> {
+        let receipt = publish_file(temp, dest, overwrite, mode)?;
+        assert!(matches!(receipt, DirectorySync::Confirmed));
+        let replacement = dest.with_extension("replacement");
+        fs::write(&replacement, b"%PDF-1.4\nfake\n")?;
+        fs::rename(replacement, dest)?;
+        Ok(receipt)
+    }
+
+    fn publish_preview_with_late_collision(temp: &Path, dest: &Path, overwrite: bool, mode: Option<&fs::Metadata>) -> io::Result<DirectorySync> {
+        assert!(!overwrite, "managed preview must never request replacement");
+        fs::write(dest, b"independent occupant")?;
+        publish_file(temp, dest, overwrite, mode)
+    }
+
+    #[test]
+    fn preview_conflict_never_adopts_or_changes_document_recovery_authority() {
+        let fixture = Fixture::new("preview-no-clobber");
+        let config = fixture.config();
+        let parent = config.state_root.join("pho-docs");
+        let source = fixture.0.join("source.txt");
+        fs::write(&source, OLD).unwrap_or_else(|e| panic!("{e}"));
+        let mut session = Session::open(config, "preview-conflict", &source).unwrap_or_else(|e| panic!("{e}"));
+        let previous = session.generate_print_preview().unwrap_or_else(|e| panic!("{e}"));
+        let previous_path = previous.path().to_owned();
+        let key = session.recovery_key().to_owned();
+        let draft = session.recovery().write_draft(&key, PRIOR, true).unwrap_or_else(|e| panic!("{e}"));
+        let draft_bytes = read(&draft);
+        session.mark_dirty();
+        let early = parent.join("early-preview.pdf");
+        fs::write(&early, b"early occupant").unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            matches!(Session::require_preview_destination_absent(&early), Err(EngineError::UnsafePath(message)) if message.contains("temporary PDF preview"))
+        );
+        assert_eq!(read(&early), b"early occupant");
+        assert!(matches!(
+            session.generate_print_preview_with_publisher(publish_preview_with_late_collision),
+            Err(EngineError::UnsafePath(message)) if message.contains("temporary PDF preview")
+        ));
+        let late = fs::read_dir(&parent)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| path != &previous_path && path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("print-preview-")))
+            .unwrap_or_else(|| panic!("independent colliding name"));
+        assert_eq!(read(&late), b"independent occupant");
+        assert!(previous.is_current());
+        assert_eq!(session.destination(), source.as_path());
+        assert_eq!(session.recovery_key(), key);
+        assert!(
+            session.is_dirty() && session.destination_baseline_verified() && session.recovery_ownership_verified() && session.source_cache_current()
+        );
+        assert!(!session.publication_durability_unconfirmed());
+        assert_eq!(read(&source), OLD);
+        assert_eq!(read(&draft), draft_bytes);
+        previous.cleanup();
+        assert!(!previous_path.exists() && late.exists());
+    }
+
+    #[test]
+    fn preview_receipt_refuses_postpublication_replacement_or_uncertain_sync_without_adoption() {
+        for replaced in [true, false] {
+            let fixture = Fixture::new("print-preview-receipt");
+            let config = fixture.config();
+            let parent = config.state_root.join("pho-docs");
+            let source = fixture.0.join("source.txt");
+            fs::write(&source, OLD).unwrap_or_else(|e| panic!("source: {e}"));
+            let mut session = Session::open(config, "preview-receipt", &source).unwrap_or_else(|e| panic!("open: {e}"));
+            let prior = session.generate_print_preview().unwrap_or_else(|e| panic!("prior preview: {e}"));
+            let publisher: PublishFn = if replaced { publish_preview_then_replace } else { publish_file_with_failed_dir_sync };
+            let result = session.generate_print_preview_with_publisher(publisher);
+            if replaced {
+                assert!(matches!(result, Err(EngineError::UnsafePath(_))));
+            } else {
+                assert!(matches!(result, Err(EngineError::Io(error)) if error.raw_os_error() == Some(5)));
+            }
+            assert!(prior.is_current());
+            let prior_path = prior.path().to_owned();
+            let other: Vec<_> = fs::read_dir(&parent)
+                .unwrap_or_else(|e| panic!("parent: {e}"))
+                .filter_map(Result::ok)
+                .map(|entry| entry.path())
+                .filter(|path| path != &prior_path && path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("print-preview-")))
+                .collect();
+            assert_eq!(other.len(), 1, "do not remove or adopt an unverifiable published name");
+            assert_eq!(read(&other[0]), b"%PDF-1.4\nfake\n");
+            prior.cleanup();
+            assert!(!prior_path.exists() && other[0].exists());
+            assert_eq!(session.destination(), source.as_path());
+            assert!(!session.is_dirty() && session.destination_baseline_verified() && !session.publication_durability_unconfirmed());
+            assert_eq!(read(&source), OLD);
+        }
     }
 
     #[test]

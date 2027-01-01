@@ -2,10 +2,10 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use egui::{Color32, ColorImage, TextureHandle, TextureId, TextureOptions};
-use pho_docs_engine::{BridgeReply, Command, CommandResult, EngineConfig, EngineError, Overwrite, Session, TileData};
+use pho_docs_engine::{BridgeReply, Command, CommandResult, EngineConfig, EngineError, Overwrite, OwnedPrintPreview, Session, TileData};
 use pho_docs_protocol::{
     BridgeEvent, BridgeRequest, BridgeResponse, ExtTextInputKind, KeyEventKind, MAX_EXT_TEXT_BYTES, MAX_SELECTION_BYTES, MouseEventKind,
 };
@@ -816,6 +816,32 @@ impl MiniSelectionOrigin {
     }
 }
 
+/// UI state for the exact PDF publication receipt from the engine.
+#[derive(Debug)]
+pub(crate) struct PrintPreviewFile {
+    receipt: OwnedPrintPreview,
+    pub(crate) generated_at: SystemTime,
+    pub(crate) stale: bool,
+}
+
+impl PrintPreviewFile {
+    pub(crate) fn path(&self) -> &Path {
+        self.receipt.path()
+    }
+
+    pub(crate) fn current_bytes(&self) -> Option<u64> {
+        self.receipt.current_bytes()
+    }
+
+    pub(crate) fn is_current(&self) -> bool {
+        !self.stale && self.receipt.is_current()
+    }
+
+    fn cleanup(self) {
+        self.receipt.cleanup();
+    }
+}
+
 /// A document window owns one engine session (one core process, A4) and its tile grid.
 pub(crate) struct DocumentWindow {
     pub(crate) session_id: String,
@@ -873,7 +899,7 @@ pub(crate) struct DocumentWindow {
     pub(crate) nav_lines_truncated: bool,
     pub(crate) nav_chars_truncated: bool,
     pub(crate) draft_truncated: bool,
-    pub(crate) print_preview: Option<PathBuf>,
+    pub(crate) print_preview: Option<PrintPreviewFile>,
     pub(crate) untitled_seed: Option<PathBuf>,
     pub(crate) prefs: Arc<Mutex<UiPreferences>>,
     pub(crate) file_root: Option<PathBuf>,
@@ -1316,6 +1342,7 @@ impl DocumentWindow {
 
     pub(crate) fn mark_edited(&mut self) {
         self.mini_selection.clear();
+        self.invalidate_print_preview();
         if self.text_fallback {
             self.leave_text_fallback();
         }
@@ -1335,6 +1362,9 @@ impl DocumentWindow {
         if text.is_empty() {
             return Ok(());
         }
+        // A partially accepted multi-chunk insert must not leave a preview
+        // marked current just because a subsequent request failed.
+        self.invalidate_print_preview();
         for chunk in utf8_chunks(text, MAX_EXT_TEXT_BYTES.min(4000)) {
             self.retire_selection_geometry();
             let reply = self.session.forward(BridgeRequest::ExtTextInput { event: ExtTextInputKind::Input, text: chunk.to_owned() })?;
@@ -1354,6 +1384,11 @@ impl DocumentWindow {
         if event == KeyEventKind::KeyInput {
             self.retire_selection_geometry();
         }
+        // Raw input can move a selected drawing object (even an arrow),
+        // and the bridge may apply a mutation before reporting an error.
+        // We cannot prove a forwarded key or its release is paint-neutral.
+        // This affects preview freshness only, not the existing dirty policy.
+        self.invalidate_print_preview();
         let reply = self.session.forward(BridgeRequest::Key { event, char_code: 0, key_code, modifiers })?;
         let events = expect_accepted(reply)?;
         self.apply_events(events);
@@ -1375,6 +1410,10 @@ impl DocumentWindow {
             BridgeRequest::Mouse { event: MouseEventKind::Move, x, y, .. } if primary_reply => Some((*x, *y)),
             _ => None,
         };
+        // A graphic drag may commit on release, even if no separate Move
+        // arrived. Treat any forwarded gesture as potentially changing the
+        // PDF; do not infer that a caret click is necessarily an edit.
+        self.invalidate_print_preview();
         let reply = self.session.forward(request)?;
         let events = expect_accepted(reply)?;
         if let Some(point) = moved {
@@ -1449,6 +1488,9 @@ impl DocumentWindow {
         self.mini_selection.clear();
         if command != ".uno:Copy" {
             self.retire_selection_geometry();
+        }
+        if is_mutating_command(command) || command == ".uno:Orientation" {
+            self.invalidate_print_preview();
         }
         let reply = self.session.forward(BridgeRequest::Command { command: command.to_owned(), args })?;
         let events = expect_accepted(reply)?;
@@ -1540,6 +1582,7 @@ impl DocumentWindow {
     /// Explicitly restores the recovery draft into the editor (core reopened from the draft).
     pub(crate) fn restore_recovery_draft(&mut self) -> Result<(), EngineError> {
         self.require_publication_durability()?;
+        self.invalidate_print_preview();
         if !self.session.restore_draft()? {
             return Err(EngineError::InvalidDocument("no recovery draft is available".into()));
         }
@@ -1916,6 +1959,7 @@ impl DocumentWindow {
             return Ok(false);
         }
         let args = replace_args(&query, &replacement, false, 2);
+        self.invalidate_print_preview();
         self.send_command(".uno:ExecuteSearch", Some(args))?;
         self.mark_edited();
         self.find_status = Some(i18n::t("Replaced 1 match").to_owned());
@@ -1926,6 +1970,7 @@ impl DocumentWindow {
         let query = self.query_checked()?;
         let replacement = self.replacement_checked()?;
         let args = replace_args(&query, &replacement, false, 3);
+        self.invalidate_print_preview();
         self.send_command(".uno:ExecuteSearch", Some(args))?;
         self.mark_edited();
         self.find_status = Some(i18n::t("Replaced all matches").to_owned());
@@ -2135,6 +2180,7 @@ impl DocumentWindow {
     }
 
     fn publication_uncertainty_notice(&mut self, path: &Path) -> Notice {
+        self.invalidate_print_preview();
         self.publication_uncertain = true;
         self.path = path.to_owned();
         self.name = path.file_name().and_then(|name| name.to_str()).unwrap_or("Untitled").to_owned();
@@ -2175,6 +2221,7 @@ impl DocumentWindow {
     pub(crate) fn save_as(&mut self, path: &Path, confirmed: Option<&Overwrite>) -> Result<PathBuf, EngineError> {
         self.require_publication_durability()?;
         let saved = self.session.save_as_checked(path, confirmed).map_err(|error| self.observe_save_error(error))?;
+        self.invalidate_print_preview();
         self.path = saved.clone();
         self.name = saved.file_name().and_then(|name| name.to_str()).unwrap_or("Untitled").to_owned();
         if self.untitled_seed.as_deref() != Some(saved.as_path())
@@ -2373,6 +2420,7 @@ impl DocumentWindow {
                 self.set_clipboard_selection(ClipboardSelectionVisual::Unknown);
                 // A stopped/restarted bridge cannot own old key releases.
                 self.command_search_canvas_keys.clear();
+                self.invalidate_print_preview();
                 let allowed = self.session.record_core_crash();
                 if allowed {
                     match self.session.restart_core() {
@@ -2430,6 +2478,7 @@ impl DocumentWindow {
                 }
             }
             EngineError::OrderedCommandCompletionUncertain => {
+                self.invalidate_print_preview();
                 self.core_crashed = true;
                 self.command_search_canvas_keys.clear(); // engine already stopped
                 self.last_edit = None;
@@ -2493,7 +2542,7 @@ impl DocumentWindow {
             let _ = std::fs::remove_file(seed);
         }
         if let Some(preview) = self.print_preview.take() {
-            let _ = std::fs::remove_file(preview);
+            preview.cleanup();
         }
     }
 
@@ -2539,15 +2588,24 @@ impl DocumentWindow {
         self.send_command(".uno:InsertPagebreak", None)
     }
 
-    /// Exports a real PDF print preview into the per-user state area; OS printer dispatch is not
-    /// wired in this prototype.
-    pub(crate) fn generate_print_preview(&mut self, path: &Path) -> Result<PathBuf, EngineError> {
-        let exported = self.export_pdf(path, None)?;
-        if let Some(previous) = self.print_preview.replace(exported.clone()) {
-            let _ = std::fs::remove_file(previous);
+    fn invalidate_print_preview(&mut self) {
+        if let Some(preview) = &mut self.print_preview {
+            preview.stale = true;
+        }
+    }
+
+    /// Generate a local temporary PDF with checked header and published identity;
+    /// never accept an arbitrary
+    /// preview/cleanup destination. A failed export keeps the preceding file.
+    pub(crate) fn generate_print_preview(&mut self) -> Result<PathBuf, EngineError> {
+        let receipt = self.session.generate_print_preview()?;
+        let path = receipt.path().to_owned();
+        let preview = PrintPreviewFile { receipt, generated_at: SystemTime::now(), stale: false };
+        if let Some(previous) = self.print_preview.replace(preview) {
+            previous.cleanup();
         }
         self.status = Some(i18n::t("Print preview PDF generated").to_owned());
-        Ok(exported)
+        Ok(path)
     }
 
     /// Suggests a destination for Save As / Export PDF in the document's folder.
