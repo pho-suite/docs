@@ -37,6 +37,16 @@ impl TestDir {
     fn bridge(&self, fixture: &str) -> PathBuf {
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(fixture);
         let target = self.0.join("bridge.py");
+        // Keep writable fixture descriptors out of the parallel Rust test process:
+        // a sibling child forked during fs::copy can inherit the writer until exec,
+        // briefly causing ETXTBSY when this test launches the completed bridge.
+        #[cfg(target_os = "linux")]
+        {
+            let copied =
+                std::process::Command::new("/bin/cp").arg(&source).arg(&target).status().unwrap_or_else(|error| panic!("copy fake bridge: {error}"));
+            assert!(copied.success(), "copy fake bridge: {copied}");
+        }
+        #[cfg(not(target_os = "linux"))]
         fs::copy(source, &target).unwrap_or_else(|error| panic!("{}: {error}", "copy fake bridge"));
         fs::set_permissions(&target, fs::Permissions::from_mode(0o700)).unwrap_or_else(|error| panic!("{}: {error}", "chmod fake bridge"));
         target
@@ -103,6 +113,20 @@ fn read_pids(path: &Path) -> (u32, u32) {
         thread::sleep(Duration::from_millis(20));
     }
     panic!("pids file not written: {}", path.display());
+}
+
+#[test]
+fn fixture_copy_preserves_exact_bytes_and_private_mode() {
+    let dir = TestDir::new("fixture-copy");
+    let target = dir.bridge("fake_bridge_ok.py");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_bridge_ok.py");
+    assert_eq!(target.parent(), Some(dir.path()));
+    assert_eq!(
+        fs::read(target.as_path()).unwrap_or_else(|error| panic!("read copied fixture: {error}")),
+        fs::read(source).unwrap_or_else(|error| panic!("read original fixture: {error}"))
+    );
+    let mode = fs::metadata(target).unwrap_or_else(|error| panic!("copied fixture metadata: {error}")).permissions().mode() & 0o777;
+    assert_eq!(mode, 0o700);
 }
 
 #[test]
