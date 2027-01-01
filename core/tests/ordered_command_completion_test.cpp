@@ -48,6 +48,11 @@ int main() {
     const std::string nested =
         R"({"commandName":".uno:ExecuteSearch","startUnixTimeMics":12,"result":)" + std::string(20, '[') + "0" + std::string(20, ']') + "}";
     require(!ordered_receipt(nested));
+    const auto pagebreak = ordered_receipt(receipt(12, ".uno:InsertPagebreak"));
+    require(pagebreak && pagebreak->command == pho::OrderedCommand::InsertPagebreak && pagebreak->stamp == 12);
+    require(!pho::ordered_command(".uno:InsertPageBreak"));
+    require(!ordered_receipt(R"({"commandName":".uno:InsertPagebreak","startUnixTimeMics":12,"success":"false"})"));
+    require(!ordered_receipt(R"({"commandName":".uno:InsertPagebreak","startUnixTimeMics":12,"startUnixTimeMics":13})"));
     std::map<std::string, pho::JsonScalar> flat;
     require(!pho::JsonParser(R"({"command":"search","result":{"type":"void"}})").parse_flat_object(flat));
 
@@ -124,6 +129,23 @@ int main() {
     require(!bullet_completion.wait_for(1ms));
     require(!bullet_completion.observe(receipt(now_micros(), ".uno:DefaultBullet")));
     require(!bullet_completion.begin(OrderedCommand::DefaultBullet));
+    // PageBreak shares the exact-command fence, not a generic dispatch wait.
+    pho::OrderedCommandCompletion pagebreak_completion;
+    const auto stale_pagebreak = receipt(now_micros() - 1, ".uno:InsertPagebreak");
+    require(pagebreak_completion.begin(OrderedCommand::InsertPagebreak));
+    require(!pagebreak_completion.begin(OrderedCommand::InsertPagebreak));
+    require(!pagebreak_completion.observe(stale_pagebreak));
+    require(!pagebreak_completion.observe(receipt(now_micros(), ".uno:DefaultBullet")));
+    require(!pagebreak_completion.observe(receipt(now_micros() + 1000000, ".uno:InsertPagebreak")));
+    const auto pagebreak_done = receipt(now_micros(), ".uno:InsertPagebreak");
+    require(pagebreak_completion.observe(pagebreak_done));
+    require(!pagebreak_completion.observe(pagebreak_done));
+    require(pagebreak_completion.wait_for(1ms));
+    require(pagebreak_completion.begin(OrderedCommand::InsertPagebreak));
+    require(!pagebreak_completion.observe(pagebreak_done));
+    require(!pagebreak_completion.wait_for(1ms));
+    require(!pagebreak_completion.observe(receipt(now_micros(), ".uno:InsertPagebreak")));
+    require(!pagebreak_completion.begin(OrderedCommand::InsertPagebreak));
     using Guard = pho::SelectionCollapseGuard;
     using Text = Guard::TextEvent;
     Guard guard;
