@@ -2780,7 +2780,7 @@ fn status_metadata(document: &DocumentWindow, proofing_reason: &str, predictions
     items.push(StatusMeta::new(StatusMetaKind::Predictions, i18n::t("Text Predictions: Off"), Some(predictions_reason.to_owned())));
     items.push(StatusMeta::new(StatusMetaKind::Accessibility, i18n::t("Accessibility: Unavailable"), Some(accessibility_reason.to_owned())));
     if document.tile_truncated {
-        items.push(StatusMeta::new(StatusMetaKind::TileLimit, i18n::t("Only part of the document is rendered (tile limit)."), None));
+        items.push(StatusMeta::new(StatusMetaKind::TileLimit, i18n::t("Only part of the visible area is rendered (tile cache limit)."), None));
     }
     items
 }
@@ -4346,7 +4346,7 @@ fn show_document_with_root_paste(
                     let _ = office::status_label(ui, tokens, i18n::t("Accessibility: Unavailable"), Some(accessibility_reason));
                     if document.tile_truncated {
                         ui.separator();
-                        let _ = office::status_label(ui, tokens, i18n::t("Only part of the document is rendered (tile limit)."), None);
+                        let _ = office::status_label(ui, tokens, i18n::t("Only part of the visible area is rendered (tile cache limit)."), None);
                     }
                 }
                 let authority = document.save_authority_status();
@@ -4371,7 +4371,7 @@ fn show_document_with_root_paste(
                     // composite, the physical order now matches Word's zoom row.
                     let number = pho_ui::text::NumberField::new(i18n::t("Zoom"), Bind::given(Some(f64::from(document.zoom) * 100.0)))
                         .size(ControlSize::Sm)
-                        .range(50.0..=300.0)
+                        .range(MIN_ZOOM_PERCENT..=MAX_ZOOM_PERCENT)
                         .step(1.0)
                         .snap_typed(true)
                         .commit_decimals(0)
@@ -4380,7 +4380,7 @@ fn show_document_with_root_paste(
                         .id_salt(("pho-docs-zoom-number", &document.session_id))
                         .show(ui);
                     if !status_fenced && let Some(Some(next)) = number.value().copied() {
-                        let next = (next / 100.0).clamp(0.5, 3.0) as f32;
+                        let next = (next / 100.0).clamp(MIN_ZOOM_PERCENT / 100.0, MAX_ZOOM_PERCENT / 100.0) as f32;
                         if (next - document.zoom).abs() > 0.0005 {
                             document.zoom = next;
                             document.clear_zoom_preset();
@@ -4392,7 +4392,7 @@ fn show_document_with_root_paste(
                     if !status_fenced && zoom_in.clicked() {
                         toolbar = Some(ToolbarAction::ZoomIn);
                     }
-                    let slider = pho_ui::value_drag::Slider::new(Bind::given(f64::from(document.zoom) * 100.0), 50.0..=300.0)
+                    let slider = pho_ui::value_drag::Slider::new(Bind::given(f64::from(document.zoom) * 100.0), MIN_ZOOM_PERCENT..=MAX_ZOOM_PERCENT)
                         .label(i18n::t("Zoom"))
                         .size(ControlSize::Sm)
                         .step(1.0)
@@ -4401,7 +4401,7 @@ fn show_document_with_root_paste(
                         .id_salt(("pho-docs-zoom-slider", &document.session_id))
                         .show(ui);
                     if !status_fenced && let Some(next) = slider.value().copied() {
-                        let next = (next / 100.0).clamp(0.5, 3.0) as f32;
+                        let next = (next / 100.0).clamp(MIN_ZOOM_PERCENT / 100.0, MAX_ZOOM_PERCENT / 100.0) as f32;
                         if (next - document.zoom).abs() > 0.0005 {
                             document.zoom = next;
                             document.clear_zoom_preset();
@@ -8255,12 +8255,12 @@ fn apply_toolbar_action(document: &mut DocumentWindow, action: ToolbarAction, ct
         ToolbarAction::LineSpacing(spacing) => after_format(document, |d| d.apply_line_spacing(spacing)),
         ToolbarAction::ZoomOut => {
             document.clear_zoom_preset();
-            document.zoom = (document.zoom - 0.1).max(0.5);
+            document.zoom = (document.zoom - 0.1).max(MIN_ZOOM);
             ctx.request_repaint();
         }
         ToolbarAction::ZoomIn => {
             document.clear_zoom_preset();
-            document.zoom = (document.zoom + 0.1).min(3.0);
+            document.zoom = (document.zoom + 0.1).min(MAX_ZOOM);
             ctx.request_repaint();
         }
         ToolbarAction::ZoomReset => {
@@ -11369,6 +11369,11 @@ fn canvas_scroll_style(mut scroll: egui::style::ScrollStyle) -> egui::style::Scr
     scroll
 }
 
+const MIN_ZOOM_PERCENT: f64 = 10.0;
+const MAX_ZOOM_PERCENT: f64 = 300.0;
+const MIN_ZOOM: f32 = (MIN_ZOOM_PERCENT / 100.0) as f32;
+const MAX_ZOOM: f32 = (MAX_ZOOM_PERCENT / 100.0) as f32;
+
 fn preset_zoom(preset: ZoomPreset, page_width: f32, page_height: f32, available_width: f32, available_height: f32) -> f32 {
     let usable_width = (available_width - theme::size::PAGE_MARGIN_X * 2.0).max(1.0);
     let usable_height = (available_height - theme::size::PAGE_MARGIN_Y * 2.0).max(1.0);
@@ -11377,7 +11382,7 @@ fn preset_zoom(preset: ZoomPreset, page_width: f32, page_height: f32, available_
         ZoomPreset::PageWidth => width_zoom,
         ZoomPreset::WholePage => width_zoom.min(usable_height / page_height.max(1.0)),
     };
-    zoom.clamp(0.5, 3.0)
+    zoom.clamp(MIN_ZOOM, MAX_ZOOM)
 }
 
 fn canvas_fit_size(available: egui::Vec2, horizontal_ruler: bool, vertical_ruler: bool, scroll: egui::style::ScrollStyle) -> egui::Vec2 {
@@ -11613,8 +11618,22 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
         visuals.widgets.active.fg_stroke.color = tokens.canvas_scroll_hover;
     }
     let fit = canvas_fit_size(available, document.ruler_open, document.vertical_ruler_open, ui.spacing().scroll);
-    if let Some(preset) = document.zoom_preset {
-        document.zoom = preset_zoom(preset, document.document_width_px.max(1) as f32, document.document_height_px.max(1) as f32, fit.x, fit.y);
+    let old_zoom = document.zoom;
+    let mut preset_scroll = None;
+    if let (Some(preset), Some(page)) = (document.zoom_preset, document.target_page()) {
+        let twips = TWIPS_PER_PIXEL as f32;
+        document.zoom = preset_zoom(preset, page.width as f32 / twips, page.height as f32 / twips, fit.x, fit.y);
+        if document.zoom_anchor_requested {
+            // Explicit Fit targets the observed actual page, preserving full
+            // atlas origin and #54 viewport tile coordinates.
+            let scale = document.zoom / twips;
+            preset_scroll = Some(egui::vec2(page.x as f32, page.y as f32) * scale);
+            document.zoom_anchor_requested = false;
+        } else if (old_zoom - document.zoom).abs() > 0.0001 {
+            // Resize/preset recalculation preserves scroll position rather
+            // than jumping to the latched page on every edit.
+            preset_scroll = Some(document.canvas_scroll_offset * (document.zoom / old_zoom));
+        }
     }
     let mut vertical_ruler_rect: Option<egui::Rect> = None;
     if document.vertical_ruler_open {
@@ -11636,7 +11655,11 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
     // Keep the vertical gutter stable from the first frame. Only show a
     // horizontal scrollbar when a zoomed page actually overflows the fixed
     // gutter, rather than letting an animated bar re-center the page during a click.
-    let scroll_output = egui::ScrollArea::new([horizontal_overflow, true])
+    let mut scroll_area = egui::ScrollArea::new([horizontal_overflow, true]);
+    if let Some(offset) = preset_scroll {
+        scroll_area = scroll_area.scroll_offset(offset);
+    }
+    let scroll_output = scroll_area
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
         .auto_shrink([false, false])
         .horizontal_scroll_bar_label(i18n::t("Horizontal document scroll"))
@@ -11673,6 +11696,7 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
             }
 
             canvas_rect_for_ruler = Some(page_rect);
+            document.observe_visible_page(page_rect, visible_page.intersect(ui.clip_rect()));
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Document, ui.is_enabled(), i18n::t("Document canvas")));
 
             let blocked = search_owned || canvas_input_blocked(document);
@@ -11787,6 +11811,7 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
                 status.root_paste_canvas = RootPasteCanvas::from_response(&ctx, &response, page_rect);
             }
         });
+    document.canvas_scroll_offset = scroll_output.state.clamped_offset();
     // The scrollbar style and paint tokens are scoped to the canvas only.
     *ui.style_mut() = (*saved_style).clone();
     if let (Some(strip), Some(page)) = (horizontal_ruler_strip, canvas_rect_for_ruler) {
@@ -14231,9 +14256,11 @@ mod tests {
         document.zoom = 0.6;
         let _ = apply_toolbar_action(document, ToolbarAction::ZoomOut, &ctx);
         assert!((document.zoom - 0.5).abs() < 0.001, "Zoom Out must adjust from 60%, not reset to 90%");
-        document.zoom = 0.5;
+        document.zoom = 0.2;
         let _ = apply_toolbar_action(document, ToolbarAction::ZoomOut, &ctx);
-        assert!((document.zoom - 0.5).abs() < 0.001, "Zoom Out clamps at 50% without resetting");
+        assert!((document.zoom - 0.1).abs() < 0.001, "Zoom Out reaches 10%");
+        let _ = apply_toolbar_action(document, ToolbarAction::ZoomOut, &ctx);
+        assert!((document.zoom - 0.1).abs() < 0.001, "Zoom Out clamps at 10% without resetting");
         assert!(preset_zoom(ZoomPreset::PageWidth, 800.0, 1000.0, 600.0, 400.0) < 1.0);
         let _ = apply_toolbar_action(document, ToolbarAction::ZoomReset, &ctx);
         assert_eq!(document.zoom, 1.0);
@@ -18537,6 +18564,7 @@ mod tests {
     include!("font_modal_escape_tests.rs");
     include!("font_dialog_layout_tests.rs");
     include!("editing_qat_diagnostic_tests.rs");
+    include!("page_geometry_tests.rs");
 
     fn status_input_trace_config(dir: &TestDir) -> (EngineConfig, PathBuf) {
         let config = dir.config();
@@ -19141,7 +19169,19 @@ mod tests {
                 let _ = status_geometry_frame(&ctx, doc, &menu, dimensions, 1.25, &mut time, vec![]);
             }
             set(doc);
-            let tree = dux1a_tree(status_geometry_frame(&ctx, doc, &menu, dimensions, 1.25, &mut time, vec![]));
+            let details_output = status_geometry_frame(&ctx, doc, &menu, dimensions, 1.25, &mut time, vec![]);
+            // Accessibility exposes the full long label, including clipped-off
+            // content. Use the actual painted label clip, not the whole menu,
+            // so the synthetic wheel starts inside the real scroll viewport.
+            let notice_clip = details_output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == notice => Some(shape.clip_rect),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("actual painted long details label clip"));
+            let tree = dux1a_tree(details_output);
             assert!(egui::Popup::is_id_open(&ctx, surface.popup_id), "actual compact More opened");
             let area = ctx.memory(|memory| memory.area_rect(surface.popup_id)).unwrap_or_else(|| panic!("actual popup area"));
             let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, dimensions);
@@ -19150,7 +19190,7 @@ mod tests {
             let texts = tree.nodes.iter().filter_map(|(_, node)| node.label().or(node.value())).collect::<Vec<_>>();
             for label in [
                 notice.as_str(),
-                i18n::t("Only part of the document is rendered (tile limit)."),
+                i18n::t("Only part of the visible area is rendered (tile cache limit)."),
                 i18n::t("Text Predictions: Off"),
                 i18n::t("Accessibility: Unavailable"),
             ] {
@@ -19183,7 +19223,7 @@ mod tests {
             };
             let page = node_rect(&tree, i18n::t("Document canvas"));
             let old_notice = node_rect(&tree, &notice);
-            let visible_notice = old_notice.intersect(area);
+            let visible_notice = old_notice.intersect(area).intersect(notice_clip);
             assert!(visible_notice.is_positive(), "real visible notice details before wheel");
             let wheel_pos = visible_notice.center();
             set(doc);
@@ -19815,7 +19855,10 @@ mod tests {
                 // 125%), whereas the layout's actual logical viewport is 1920pt.
                 let logical = egui::vec2(dimensions.x, central.height());
                 let available = canvas_fit_size(logical, rulers, rulers, ctx.global_style().spacing.scroll);
-                let expected = preset_zoom(preset, doc.document_width_px as f32, doc.document_height_px as f32, available.x, available.y);
+                let p = doc.target_page().unwrap_or_else(|| panic!("authoritative fake page"));
+                let page_width = p.width as f32 / TWIPS_PER_PIXEL as f32;
+                let page_height = p.height as f32 / TWIPS_PER_PIXEL as f32;
+                let expected = preset_zoom(preset, page_width, page_height, available.x, available.y);
                 assert_eq!(doc.zoom_preset, Some(preset), "actual status preset action {label}");
                 assert!(
                     (doc.zoom - expected).abs() < 0.0001,
@@ -19823,7 +19866,7 @@ mod tests {
                     doc.zoom
                 );
                 let previous = canvas_fit_size(logical + egui::vec2(0.0, 7.0), rulers, rulers, ctx.global_style().spacing.scroll);
-                let prior = preset_zoom(preset, doc.document_width_px as f32, doc.document_height_px as f32, previous.x, previous.y);
+                let prior = preset_zoom(preset, page_width, page_height, previous.x, previous.y);
                 if preset == ZoomPreset::WholePage {
                     assert!(prior > expected + 0.001, "actual reclaimed height must change height-limited Fit Page");
                 } else {

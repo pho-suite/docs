@@ -37,7 +37,7 @@ cmake -S core -B "$build" -DLOK_HEADERS="$headers" -DCMAKE_BUILD_TYPE=Debug -DCM
   -DCMAKE_CXX_FLAGS='-fsanitize=address,undefined -fno-omit-frame-pointer' \
   -DCMAKE_EXE_LINKER_FLAGS='-fsanitize=address,undefined' >/dev/null
 cmake --build "$build" --parallel
-clang-format --dry-run --Werror core/src/main.cpp core/src/sandbox.hpp core/src/json_parser.hpp core/src/ordered_command_completion.hpp core/src/selection_collapse_guard.hpp core/tests/sandbox_test.cpp core/tests/ordered_command_completion_test.cpp
+clang-format --dry-run --Werror core/src/main.cpp core/src/sandbox.hpp core/src/json_parser.hpp core/src/ordered_command_completion.hpp core/src/selection_collapse_guard.hpp core/src/page_geometry.hpp core/tests/sandbox_test.cpp core/tests/ordered_command_completion_test.cpp
 clang-tidy -p "$build" core/src/main.cpp core/tests/sandbox_test.cpp core/tests/ordered_command_completion_test.cpp
 if [ -x "$build/pho-docs-sandbox-test" ]; then
   "$build/pho-docs-sandbox-test"

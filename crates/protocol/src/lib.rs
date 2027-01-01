@@ -303,6 +303,67 @@ pub enum ExtTextInputKind {
     End,
 }
 
+/// Authoritative, unscaled Writer page rectangle in document twips.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PageRect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Current single-column Writer page geometry; unlike document size, excludes gaps.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PageGeometry {
+    pub width_twips: u32,
+    pub height_twips: u32,
+    pub page_count: u32,
+    pub pages: Vec<PageRect>,
+}
+
+impl PageGeometry {
+    /// Reject partial, oversized, overlapping or out-of-bounds snapshots.
+    pub fn is_valid(&self) -> bool {
+        const MAX_TWIPS: u32 = 1_000_000;
+        const MAX_PAGES: usize = 1024;
+        if self.width_twips == 0
+            || self.height_twips == 0
+            || self.width_twips > MAX_TWIPS
+            || self.height_twips > MAX_TWIPS
+            || usize::try_from(self.page_count).ok() != Some(self.pages.len())
+            || self.pages.is_empty()
+            || self.pages.len() > MAX_PAGES
+        {
+            return false;
+        }
+        let mut previous_bottom = 0;
+        for page in &self.pages {
+            if page.width == 0
+                || page.height == 0
+                || page.y < previous_bottom
+                || page.x.checked_add(page.width).is_none_or(|right| right > self.width_twips)
+                || page.y.checked_add(page.height).is_none_or(|bottom| bottom > self.height_twips)
+            {
+                return false;
+            }
+            previous_bottom = page.y + page.height;
+        }
+        true
+    }
+}
+
+// This optional feature distinguishes an explicit unavailable snapshot from a
+// malformed response which omits its required geometry field.
+fn required_option<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer)
+}
+
 /// Request from the Rust supervisor to the C++ bridge.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -345,6 +406,7 @@ pub enum BridgeRequest {
         args: Option<String>,
     },
     State,
+    PageGeometry,
     Save {
         name: String,
         format: String,
@@ -394,6 +456,10 @@ pub enum BridgeResponse {
         selection: String,
         #[serde(default)]
         truncated: bool,
+    },
+    PageGeometry {
+        #[serde(deserialize_with = "required_option")]
+        geometry: Option<PageGeometry>,
     },
     Saved {
         name: String,
@@ -459,6 +525,44 @@ mod tests {
     use std::io::Cursor;
 
     use super::*;
+
+    #[test]
+    fn authoritative_geometry_rejects_partial_overlap_or_invalid_wire() {
+        let p = PageRect { x: 284, y: 284, width: 11906, height: 16838 };
+        let q = PageRect { x: 284, y: 17406, width: 16838, height: 11906 };
+        let r = PageRect { y: 29596, ..q };
+        let valid = PageGeometry { width_twips: 17406, height_twips: 41786, page_count: 3, pages: vec![p, q, r] };
+        assert!(valid.is_valid());
+        let response = BridgeResponse::PageGeometry { geometry: Some(valid.clone()) };
+        let wire = serde_json::to_string(&response).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(serde_json::from_str::<BridgeResponse>(&wire).unwrap_or_else(|e| panic!("{e}")), response);
+        for geometry in [
+            PageGeometry { page_count: 2, ..valid.clone() },
+            PageGeometry { page_count: 0, pages: vec![], ..valid.clone() },
+            PageGeometry { page_count: 2, pages: vec![p, PageRect { y: 100, ..q }], ..valid.clone() },
+            PageGeometry { page_count: 1, pages: vec![PageRect { width: 0, ..p }], ..valid.clone() },
+            PageGeometry { page_count: 1, pages: vec![PageRect { x: u32::MAX, ..p }], ..valid.clone() },
+            PageGeometry { page_count: 1, pages: vec![PageRect { y: 40000, ..p }], ..valid.clone() },
+            PageGeometry { page_count: 1025, pages: vec![p; 1025], ..valid.clone() },
+            PageGeometry { width_twips: 1_000_001, ..valid.clone() },
+        ] {
+            assert!(!geometry.is_valid());
+        }
+        for invalid in [
+            r#"{"type":"page_geometry"}"#,
+            r#"{"type":"page_geometry","geometry":{"width_twips":50,"height_twips":50,"pages":[]}}"#,
+            r#"{"type":"page_geometry","geometry":{"width_twips":-1,"height_twips":50,"page_count":1,"pages":[]}}"#,
+            r#"{"type":"page_geometry","geometry":{"width_twips":50,"height_twips":50,"page_count":1,"pages":[{"x":0,"y":0,"width":1,"height":2,"raw":"bad"}]}}"#,
+            r#"{"type":"page_geometry","geometry":{"width_twips":50,"height_twips":50,"page_count":1,"pages":[{"x":0,"y":0,"width":1}]}}"#,
+        ] {
+            assert!(serde_json::from_str::<BridgeResponse>(invalid).is_err());
+        }
+        assert_eq!(
+            serde_json::from_str::<BridgeResponse>(r#"{"type":"page_geometry","geometry":null}"#).unwrap_or_else(|e| panic!("{e}")),
+            BridgeResponse::PageGeometry { geometry: None }
+        );
+        assert_eq!(serde_json::to_string(&BridgeRequest::PageGeometry).unwrap_or_else(|e| panic!("{e}")), r#"{"type":"page_geometry"}"#);
+    }
 
     fn hello_frame() -> Frame {
         Frame::json(&BridgeRequest::hello("test")).unwrap_or_else(|error| panic!("encode: {error}"))

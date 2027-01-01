@@ -162,6 +162,13 @@ fn open_save_save_as_export_pdf_and_tile_relay() {
     assert_eq!(reply.events.len(), 1);
     assert!(matches!(reply.response, BridgeResponse::State { .. }));
 
+    let reply = session.forward(BridgeRequest::PageGeometry).unwrap_or_else(|error| panic!("page geometry: {error}"));
+    let BridgeResponse::PageGeometry { geometry: Some(geometry) } = reply.response else { panic!("typed geometry") };
+    assert!(geometry.is_valid());
+    assert_eq!((geometry.width_twips, geometry.height_twips, geometry.page_count), (12808, 16408, 1));
+    assert!(reply.tile.is_none() && !session.is_dirty());
+    assert_eq!(fs::read(&destination).unwrap_or_default(), source_bytes());
+
     session.mark_dirty();
     assert!(session.is_dirty());
     let saved = session.execute(Command::Save).unwrap_or_else(|error| panic!("save: {error}"));
@@ -796,6 +803,7 @@ fn ordered_command_completion_uncertain_blocks_further_writes_and_preserves_reco
             assert!(matches!(session.restore_draft(), Err(EngineError::OrderedCommandCompletionUncertain)));
             assert!(matches!(session.discard_draft(), Err(EngineError::OrderedCommandCompletionUncertain)));
             assert!(matches!(session.forward(BridgeRequest::State), Err(EngineError::OrderedCommandCompletionUncertain)));
+            assert!(matches!(session.forward(BridgeRequest::PageGeometry), Err(EngineError::OrderedCommandCompletionUncertain)));
             assert!(!destination.exists() && !pdf.exists());
             assert_eq!(fs::read(&source).unwrap_or_default(), recovery_source_bytes());
             assert_eq!(fs::read(&private).unwrap_or_default(), original_private);

@@ -574,6 +574,67 @@ def run_selected_right_test(bridge_bin, lo_program, session, tmp):
         raise RuntimeError("explicit selection replacement failed or original source changed")
 
 
+def run_page_geometry_test(bridge_bin, lo_program, session, tmp):
+    fixtures = Path(__file__).resolve().parent.parent / "fixtures" / "doc-fidelity"
+    def page(x, y, width, height):
+        return {"x": x, "y": y, "width": width, "height": height}
+
+    portrait = page(284, 284, 11906, 16838)
+    landscape = page(284, 17406, 16838, 11906)
+    third = page(284, 29596, 16838, 11906)
+    baseline = {"width_twips": 17406, "height_twips": 41786, "pages": [portrait, landscape, third]}
+    for extension in ("docx", "odt"):
+        name = f"geometry.{extension}"
+        source = fixtures / f"sections-layout.{extension}"
+        shutil.copy(source, session / name)
+        bridge = Bridge(bridge_bin, lo_program, session, tmp / f"profile-geometry-{extension}")
+        try:
+            reply, _, _ = bridge.request({"type": "hello", "protocol": 1, "client": "pho-docs-page-geometry"})
+            if reply.get("type") != "hello":
+                raise RuntimeError(f"geometry hello failed: {reply}")
+            expect_error(bridge, {"type": "page_geometry"}, "no_document")
+            reply, _, _ = bridge.request({"type": "open", "name": name})
+            if reply.get("type") != "document_opened":
+                raise RuntimeError(f"geometry open failed: {reply}")
+            expect_error(bridge, {"type": "page_geometry", "untrusted": 1}, "bad_page_geometry_request")
+
+            def assert_geometry(expected):
+                tile, _, _ = bridge.request({"type": "paint_tile", "width": 64, "height": 64, "x_twips": 0, "y_twips": 0})
+                if tile.get("type") != "tile":
+                    raise RuntimeError(f"geometry tile failed: {tile}")
+                reply, _, _ = bridge.request({"type": "page_geometry"})
+                expected = expected | {"page_count": len(expected["pages"])}
+                if reply != {"type": "page_geometry", "geometry": expected}:
+                    raise RuntimeError(f"{extension} exact page geometry differs: {reply} expected {expected}")
+
+            def command(cmd, args=None):
+                request = {"type": "command", "command": cmd}
+                if args is not None:
+                    request["args"] = json.dumps(args, separators=(",", ":"))
+                reply, _, _ = bridge.request(request)
+                if reply.get("type") != "accepted":
+                    raise RuntimeError(f"geometry command failed: {reply}")
+
+            assert_geometry(baseline)
+            command(".uno:InsertPagebreak")
+            assert_geometry({"width_twips": 17406, "height_twips": 58908, "pages": [portrait, page(284, 17406, 11906, 16838), page(284, 34528, 16838, 11906), page(284, 46718, 16838, 11906)]})
+            command(".uno:Undo")
+            assert_geometry(baseline)
+            command(".uno:Orientation", {"isLandscape": {"type": "boolean", "value": "true"}})
+            assert_geometry({"width_twips": 17406, "height_twips": 36854, "pages": [page(284, 284, 16838, 11906), page(284, 12474, 16838, 11906), page(284, 24664, 16838, 11906)]})
+            command(".uno:Undo")
+            assert_geometry(baseline)
+            command(".uno:AttributePageSize", {"PaperFormat": {"type": "long", "value": "5"}})
+            assert_geometry({"width_twips": 17406, "height_twips": 36854, "pages": [page(284, 284, 8391, 11906), page(284, 12474, 16838, 11906), page(284, 24664, 16838, 11906)]})
+            command(".uno:Undo")
+            assert_geometry(baseline)
+            if (session / name).read_bytes() != source.read_bytes():
+                raise RuntimeError(f"{extension} geometry source changed")
+            bridge.shutdown()
+        finally:
+            bridge.close()
+
+
 def run_document_and_negative_tests(bridge, session):
     reply, _, _ = bridge.request({"type": "hello", "protocol": 1, "client": "pho-docs-smoke/0.1.0"})
     if reply.get("type") != "hello":
@@ -1235,6 +1296,7 @@ def main():
             run_pointer_selection_test(bridge_bin, lo_program, session, tmp)
             run_graphic_selection_test(bridge_bin, lo_program, session, tmp)
             run_selected_right_test(bridge_bin, lo_program, session, tmp)
+            run_page_geometry_test(bridge_bin, lo_program, session, tmp)
             other = Bridge(bridge_bin, lo_program, session, tmp / "profile-edit")
             try:
                 run_document_and_negative_tests(other, session)
@@ -1259,7 +1321,7 @@ def main():
             run_blank_document_test(bridge_bin, lo_program, session, tmp)
             run_p4b1_tests(bridge_bin, lo_program, session, tmp)
             print(
-                f"BRIDGE LOK SMOKE PASS: opened/edited/saved/reopened {opened} formats + actual pointer text/caret/graphic + selected Right and explicit selection replacement + find/replace + blank seed/page break + P4b1 table/picture/layout/home gaps, tile/command/input/save-negative checks passed"
+                f"BRIDGE LOK SMOKE PASS: opened/edited/saved/reopened {opened} formats + actual pointer text/caret/graphic + selected Right and explicit selection replacement + find/replace + authoritative mixed page geometry + blank seed/page break + P4b1 table/picture/layout/home gaps, tile/command/input/save-negative checks passed"
             )
             return 0
         except Exception as error:

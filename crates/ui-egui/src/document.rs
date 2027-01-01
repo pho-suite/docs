@@ -8,6 +8,7 @@ use egui::{Color32, ColorImage, TextureHandle, TextureId, TextureOptions};
 use pho_docs_engine::{BridgeReply, Command, CommandResult, EngineConfig, EngineError, Overwrite, OwnedPrintPreview, Session, TileData};
 use pho_docs_protocol::{
     BridgeEvent, BridgeRequest, BridgeResponse, ExtTextInputKind, KeyEventKind, MAX_EXT_TEXT_BYTES, MAX_SELECTION_BYTES, MouseEventKind,
+    PageGeometry, PageRect,
 };
 
 use crate::commands::SelectionContext;
@@ -857,6 +858,19 @@ pub(crate) struct DocumentWindow {
     tile_region: TileRegion,
     tile_geometry_epoch: u64,
     tile_invalidation_streak: u8,
+    /// Exact last reported LOK twips, not the ceil-rounded texture extent.
+    document_extent_twips: (i64, i64),
+    /// Physical page list is independent of the resident/visible tile region.
+    pub(crate) page_geometry: Option<PageGeometry>,
+    page_geometry_epoch: u64,
+    page_geometry_queried_epoch: Option<u64>,
+    // An old bridge may reject the optional request and discard queued callbacks.
+    // Never probe it again until an actual new core process is opened.
+    page_geometry_unsupported: bool,
+    pub(crate) viewport_page_index: usize,
+    pub(crate) zoom_target_page: usize,
+    pub(crate) zoom_anchor_requested: bool,
+    pub(crate) canvas_scroll_offset: egui::Vec2,
     pub(crate) zoom: f32,
     pub(crate) needs_paint: bool,
     pub(crate) tile_truncated: bool,
@@ -1012,6 +1026,15 @@ impl DocumentWindow {
             tile_region: TileRegion::initial(),
             tile_geometry_epoch: 0,
             tile_invalidation_streak: 0,
+            document_extent_twips: (info.width_twips, info.height_twips),
+            page_geometry: None,
+            page_geometry_epoch: 0,
+            page_geometry_queried_epoch: None,
+            page_geometry_unsupported: false,
+            viewport_page_index: 0,
+            zoom_target_page: 0,
+            zoom_anchor_requested: false,
+            canvas_scroll_offset: egui::Vec2::ZERO,
             zoom: 1.0,
             needs_paint: true,
             tile_truncated: false,
@@ -1157,7 +1180,14 @@ impl DocumentWindow {
 
     pub(crate) fn refresh_viewport_tiles(&mut self, region: TileRegion) -> Result<(), EngineError> {
         self.tile_region = region;
-        self.refresh_tiles()
+        let was_truncated = self.tile_truncated;
+        let result = self.refresh_tiles();
+        if was_truncated != self.tile_truncated {
+            // Status is rendered before the canvas; refresh the warning only
+            // when the actual visible-area cap state changes.
+            self.repaint_requested = true;
+        }
+        result
     }
 
     fn defer_invalidated_tiles(&mut self) -> Result<(), EngineError> {
@@ -1235,6 +1265,21 @@ impl DocumentWindow {
                 }
             }
         }
+        if self.page_geometry_queried_epoch != Some(self.page_geometry_epoch) {
+            if let Err(error) = self.refresh_page_geometry() {
+                self.needs_paint = dirty || self.needs_paint;
+                if self.needs_paint {
+                    self.tiles.clear();
+                }
+                return Err(error);
+            }
+            if epoch != self.tile_geometry_epoch || self.needs_paint {
+                // A query can deliver real LOK invalidation callbacks. Never
+                // publish staged pixels after invalidation just because paint
+                // itself succeeded. The same bounded defer applies.
+                return self.defer_invalidated_tiles();
+            }
+        }
         self.tile_invalidation_streak = 0;
         self.tiles.append(&mut missing);
         self.tiles.retain(|t| keys.contains(&key_of(t)));
@@ -1243,12 +1288,113 @@ impl DocumentWindow {
         Ok(())
     }
 
+    fn invalidate_page_geometry(&mut self) {
+        self.page_geometry = None;
+        self.page_geometry_epoch = self.page_geometry_epoch.wrapping_add(1);
+        self.page_geometry_queried_epoch = None;
+    }
+
+    /// Withdraw geometry before a known layout-changing operation, even if
+    /// a later chunk/error prevents its normal dirty-state update.
+    fn prepare_layout_edit(&mut self) {
+        self.invalidate_page_geometry();
+        self.needs_paint = true;
+    }
+
+    fn retire_unavailable_page_fit(&mut self) {
+        if self.zoom_preset.is_some() {
+            self.clear_zoom_preset();
+            self.status = Some(i18n::t("Page geometry is unavailable; use manual zoom.").to_owned());
+            self.repaint_requested = true;
+        }
+    }
+
+    fn refresh_page_geometry(&mut self) -> Result<(), EngineError> {
+        let generation = self.page_geometry_epoch;
+        if self.page_geometry_unsupported {
+            self.page_geometry_queried_epoch = Some(generation);
+            self.retire_unavailable_page_fit();
+            return Ok(());
+        }
+        let reply = match self.session.forward(BridgeRequest::PageGeometry) {
+            Ok(reply) => reply,
+            // Protocol-1 older bridges may not implement the optional read-only
+            // query. Cache unsupported capability for this process rather
+            // than dropping callback queues on repeated unsupported probes. Other transport/protocol
+            // errors keep the existing Session failure path.
+            Err(EngineError::Bridge { code, .. }) if code == "unknown_request" || code == "unsupported" => {
+                self.page_geometry_unsupported = true;
+                self.page_geometry_queried_epoch = Some(generation);
+                self.retire_unavailable_page_fit();
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
+        self.apply_events(reply.events);
+        let BridgeResponse::PageGeometry { geometry } = reply.response else {
+            return Err(EngineError::InvalidReply("unexpected page geometry reply".into()));
+        };
+        if generation != self.page_geometry_epoch {
+            // The reply belongs to a stale layout generation. A fresh paint
+            // and query will be scheduled by the existing bounded defer.
+            return Ok(());
+        }
+        self.page_geometry_queried_epoch = Some(generation);
+        let Some(geometry) = geometry.filter(|g| g.is_valid() && (i64::from(g.width_twips), i64::from(g.height_twips)) == self.document_extent_twips)
+        else {
+            // An invalid but typed optional snapshot is not a document
+            // failure. Never reopen unsaved content to recover page Fit.
+            self.retire_unavailable_page_fit();
+            return Ok(());
+        };
+        self.viewport_page_index = self.viewport_page_index.min(geometry.pages.len() - 1);
+        self.zoom_target_page = self.zoom_target_page.min(geometry.pages.len() - 1);
+        self.page_geometry = Some(geometry);
+        if self.status.as_deref() == Some(i18n::t("Page geometry is unavailable; use manual zoom.")) {
+            self.status = None;
+            self.repaint_requested = true;
+        }
+        if self.zoom_preset.is_some() {
+            self.repaint_requested = true;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn target_page(&self) -> Option<PageRect> {
+        self.page_geometry.as_ref()?.pages.get(self.zoom_target_page).copied()
+    }
+
+    /// Choose the largest actual positive page/viewport intersection, never
+    /// Writer's constant getPart or an assumed equal-height page index. Keep
+    /// the last real visible page across an empty gap; before the first
+    /// observation, index zero is the first authoritative returned rectangle.
+    pub(crate) fn observe_visible_page(&mut self, atlas: egui::Rect, visible: egui::Rect) {
+        let Some(geometry) = &self.page_geometry else { return };
+        let scale = self.zoom / TWIPS_PER_PIXEL as f32;
+        let mut best = 0.0;
+        for (index, page) in geometry.pages.iter().enumerate() {
+            let rect = egui::Rect::from_min_size(
+                atlas.min + egui::vec2(page.x as f32, page.y as f32) * scale,
+                egui::vec2(page.width as f32, page.height as f32) * scale,
+            )
+            .intersect(visible);
+            let area = if rect.is_positive() { rect.area() } else { 0.0 };
+            if area > best {
+                best = area;
+                self.viewport_page_index = index;
+            }
+        }
+    }
+
     fn apply_events(&mut self, events: Vec<BridgeEvent>) {
         self.apply_events_from(events, false);
     }
 
     fn apply_events_from(&mut self, events: Vec<BridgeEvent>, primary_reply: bool) {
         for BridgeEvent::Callback { kind, payload } in events {
+            if kind == "LOK_CALLBACK_DOCUMENT_SIZE_CHANGED" || kind == "LOK_CALLBACK_INVALIDATE_TILES" {
+                self.invalidate_page_geometry();
+            }
             if kind == "LOK_CALLBACK_STATE_CHANGED" {
                 self.apply_state_payload(&payload);
             }
@@ -1290,17 +1436,24 @@ impl DocumentWindow {
                     && *width_twips <= 1_000_000
                     && *height_twips <= 1_000_000
                     && let (Ok(width), Ok(height)) = (pixels_for_twips(i64::from(*width_twips)), pixels_for_twips(i64::from(*height_twips)))
-                    && (width != self.document_width_px || height != self.document_height_px)
                 {
-                    self.mini_selection.clear();
-                    self.selection_rectangles.clear();
-                    self.document_width_px = width;
-                    self.document_height_px = height;
-                    self.tiles.clear();
-                    self.tile_geometry_epoch = self.tile_geometry_epoch.wrapping_add(1);
-                    self.tile_truncated = false;
-                    self.needs_paint = true;
-                    self.repaint_requested = true;
+                    let exact_extent = (i64::from(*width_twips), i64::from(*height_twips));
+                    if exact_extent != self.document_extent_twips || width != self.document_width_px || height != self.document_height_px {
+                        // Retire the previous visual receipt only when actual
+                        // geometry changed, even at the same ceil pixel extent.
+                        self.retire_selection_geometry();
+                        self.repaint_requested = true;
+                    }
+                    self.document_extent_twips = exact_extent;
+                    if width != self.document_width_px || height != self.document_height_px {
+                        self.document_width_px = width;
+                        self.document_height_px = height;
+                        self.tiles.clear();
+                        self.tile_geometry_epoch = self.tile_geometry_epoch.wrapping_add(1);
+                        self.tile_truncated = false;
+                        self.needs_paint = true;
+                        self.repaint_requested = true;
+                    }
                 }
             }
             if kind == "LOK_CALLBACK_RULER_UPDATE" {
@@ -1343,6 +1496,7 @@ impl DocumentWindow {
     pub(crate) fn mark_edited(&mut self) {
         self.mini_selection.clear();
         self.invalidate_print_preview();
+        self.invalidate_page_geometry();
         if self.text_fallback {
             self.leave_text_fallback();
         }
@@ -1365,6 +1519,7 @@ impl DocumentWindow {
         // A partially accepted multi-chunk insert must not leave a preview
         // marked current just because a subsequent request failed.
         self.invalidate_print_preview();
+        self.prepare_layout_edit();
         for chunk in utf8_chunks(text, MAX_EXT_TEXT_BYTES.min(4000)) {
             self.retire_selection_geometry();
             let reply = self.session.forward(BridgeRequest::ExtTextInput { event: ExtTextInputKind::Input, text: chunk.to_owned() })?;
@@ -1389,6 +1544,9 @@ impl DocumentWindow {
         // We cannot prove a forwarded key or its release is paint-neutral.
         // This affects preview freshness only, not the existing dirty policy.
         self.invalidate_print_preview();
+        if edits && event == KeyEventKind::KeyInput {
+            self.prepare_layout_edit();
+        }
         let reply = self.session.forward(BridgeRequest::Key { event, char_code: 0, key_code, modifiers })?;
         let events = expect_accepted(reply)?;
         self.apply_events(events);
@@ -1491,6 +1649,7 @@ impl DocumentWindow {
         }
         if is_mutating_command(command) || command == ".uno:Orientation" {
             self.invalidate_print_preview();
+            self.prepare_layout_edit();
         }
         let reply = self.session.forward(BridgeRequest::Command { command: command.to_owned(), args })?;
         let events = expect_accepted(reply)?;
@@ -1509,6 +1668,9 @@ impl DocumentWindow {
         let height = pixels_for_twips(info.height_twips)?;
         self.document_width_px = width;
         self.document_height_px = height;
+        self.document_extent_twips = (info.width_twips, info.height_twips);
+        self.page_geometry_unsupported = false;
+        self.invalidate_page_geometry();
         self.tiles.clear();
         self.tile_geometry_epoch = self.tile_geometry_epoch.wrapping_add(1);
         self.tile_invalidation_streak = 0;
@@ -1826,16 +1988,24 @@ impl DocumentWindow {
     }
 
     pub(crate) fn set_zoom_preset(&mut self, preset: ZoomPreset) {
+        if self.page_geometry.is_none() {
+            self.clear_zoom_preset();
+            self.status = Some(i18n::t("Page geometry is unavailable; use manual zoom.").to_owned());
+            return;
+        }
+        self.zoom_target_page = self.viewport_page_index;
+        self.zoom_anchor_requested = true;
         self.zoom_preset = Some(preset);
     }
 
     pub(crate) fn clear_zoom_preset(&mut self) {
         self.zoom_preset = None;
+        self.zoom_anchor_requested = false;
     }
 
     pub(crate) fn reset_zoom(&mut self) {
         self.zoom = 1.0;
-        self.zoom_preset = None;
+        self.clear_zoom_preset();
     }
 
     pub(crate) fn open_insert_table(&mut self) {
@@ -1960,6 +2130,7 @@ impl DocumentWindow {
         }
         let args = replace_args(&query, &replacement, false, 2);
         self.invalidate_print_preview();
+        self.prepare_layout_edit();
         self.send_command(".uno:ExecuteSearch", Some(args))?;
         self.mark_edited();
         self.find_status = Some(i18n::t("Replaced 1 match").to_owned());
@@ -1971,6 +2142,7 @@ impl DocumentWindow {
         let replacement = self.replacement_checked()?;
         let args = replace_args(&query, &replacement, false, 3);
         self.invalidate_print_preview();
+        self.prepare_layout_edit();
         self.send_command(".uno:ExecuteSearch", Some(args))?;
         self.mark_edited();
         self.find_status = Some(i18n::t("Replaced all matches").to_owned());

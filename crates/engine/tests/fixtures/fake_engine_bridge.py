@@ -10,6 +10,11 @@ truncated_state = False
 selected_text = "fake"
 control_codes = False
 fail_insert_graphic = False
+document_size = [12808, 16408]
+geometry_pages = None
+geometry_mode = "valid"
+geometry_fail_second_input = 0
+geometry_fail_replace = False
 args = sys.argv[1:]
 i = 0
 while i < len(args):
@@ -77,6 +82,24 @@ while True:
         else:
             shutil.copyfile(source, session_dir / name)
         send({"type": "saved", "name": name, "format": fmt, "bytes": (session_dir / name).stat().st_size})
+    elif mtype == "page_geometry":
+        if geometry_mode == "unsupported":
+            send({"type": "error", "code": "unknown_request", "message": "optional geometry unavailable"})
+            continue
+        if geometry_mode == "missing":
+            send({"type": "page_geometry", "geometry": None})
+            continue
+        width, height = document_size
+        pages = [{"x": 0, "y": 0, "width": width, "height": height}] if geometry_pages is None else geometry_pages
+        geometry = {"width_twips": width, "height_twips": height, "page_count": len(pages), "pages": pages}
+        if geometry_mode == "invalid":
+            geometry["page_count"] += 1
+        if geometry_mode == "wrong_exact_extent":
+            geometry["width_twips"] -= 1
+        if geometry_mode == "query_invalidated_once":
+            geometry_mode = "valid"
+            send({"type": "callback", "kind": "LOK_CALLBACK_INVALIDATE_TILES", "payload": f"0, 0, {width}, {height}"}, kind=2)
+        send({"type": "page_geometry", "geometry": geometry})
     elif mtype == "paint_tile":
         width = int(message.get("width", 0))
         height = int(message.get("height", 0))
@@ -84,6 +107,11 @@ while True:
         sys.stdout.buffer.write(struct.pack(">I", width * height * 4 + 1) + b"\x03" + bytes([7]) * (width * height * 4))
         sys.stdout.buffer.flush()
     elif mtype == "ext_text_input":
+        if geometry_fail_second_input and message.get("event") == "input":
+            geometry_fail_second_input -= 1
+            if not geometry_fail_second_input:
+                send({"type": "error", "code": "input_failed", "message": "forced partial input failure"})
+                continue
         send({"type": "accepted", "operation": "ext_text_input"})
     elif mtype == "key":
         send({"type": "accepted", "operation": "key"})
@@ -104,11 +132,22 @@ while True:
             cmd = parsed.get("SearchItem.Command", {}).get("value", "")
             truncated_state = False
             if cmd in ("2", "3"):
+                if geometry_fail_replace:
+                    geometry_fail_replace = False
+                    send({"type": "error", "code": "replace_failed", "message": "forced replace failure"})
+                    continue
                 selected_text = ""
             else:
                 selected_text = "" if "missing" in query.lower() else query
             send({"type": "accepted", "operation": "command"})
             continue
+        if command == ".uno:TestGeometryFailSecondInput":
+            geometry_fail_second_input = 2
+        if command == ".uno:TestGeometryFailReplace":
+            geometry_fail_replace = True
+        if command == ".uno:Orientation" and geometry_pages and document_size == [17406, 36854]:
+            # Deliberately no callback; a known layout attempt must withdraw stale geometry.
+            geometry_pages[0]["width"] = 8391
         if command == ".uno:TestCrash":
             raise SystemExit(9)
         if command == ".uno:TestStateTruncated":
@@ -116,7 +155,21 @@ while True:
         if command == ".uno:ControlCodes":
             control_codes = not control_codes
             send({"type": "callback", "kind": "LOK_CALLBACK_STATE_CHANGED", "payload": f".uno:ControlCodes={'true' if control_codes else 'false'}"}, kind=2)
+        if command in (".uno:TestMixedGeometry", ".uno:TestMixedGeometrySameExtent", ".uno:TestGeometrySamePixelExtent", ".uno:TestGeometryWrongExactExtent", ".uno:TestGeometryMissing", ".uno:TestGeometryInvalid", ".uno:TestGeometryUnsupported", ".uno:TestGeometryQueryInvalidatesOnce", ".uno:TestLongGeometry"):
+            geometry_mode = {".uno:TestGeometryMissing": "missing", ".uno:TestGeometryInvalid": "invalid", ".uno:TestGeometryUnsupported": "unsupported", ".uno:TestGeometryQueryInvalidatesOnce": "query_invalidated_once", ".uno:TestGeometryWrongExactExtent": "wrong_exact_extent"}.get(command, "valid")
+            if command == ".uno:TestLongGeometry":
+                document_size = [17406, 387270]
+                geometry_pages = [{"x": 284, "y": 284 + i * 16000, "width": 16838, "height": 15716} for i in range(24)]
+            else:
+                document_size = [17407 if command in (".uno:TestGeometrySamePixelExtent", ".uno:TestGeometryWrongExactExtent") else 17406, 36854]
+                first_width = 16838 if command == ".uno:TestMixedGeometry" else 8391
+                geometry_pages = [{"x": 284, "y": 284, "width": first_width, "height": 11906}, {"x": 284, "y": 12474, "width": 16838, "height": 11906}, {"x": 284, "y": 24664, "width": 16838, "height": 11906}]
+            send({"type": "callback", "kind": "LOK_CALLBACK_INVALIDATE_TILES", "payload": f"0, 0, {document_size[0]}, {document_size[1]}"}, kind=2)
+            send({"type": "callback", "kind": "LOK_CALLBACK_DOCUMENT_SIZE_CHANGED", "payload": f"{document_size[0]}, {document_size[1]}"}, kind=2)
         if command == ".uno:TestDocumentSize":
+            document_size = [16408, 12808]
+            geometry_pages = None
+            geometry_mode = "valid"
             send({"type": "callback", "kind": "LOK_CALLBACK_DOCUMENT_SIZE_CHANGED", "payload": "16408, 12808"}, kind=2)
         if command == ".uno:TestRulerUpdate":
             send({"type": "callback", "kind": "LOK_CALLBACK_RULER_UPDATE", "payload": "{ \"margin1\": 1440, \"margin2\": 1440, \"pageWidth\": 12240, \"unit\": \"inch\" }"}, kind=2)

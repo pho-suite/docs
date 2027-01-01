@@ -1,4 +1,5 @@
 #include "../src/ordered_command_completion.hpp"
+#include "../src/page_geometry.hpp"
 #include "../src/selection_collapse_guard.hpp"
 
 #include <chrono>
@@ -229,5 +230,17 @@ int main() {
     require(!guard.confirm(current_none));
     guard.observe_empty();
     require(guard.confirm(current_none) && !guard.pending());
+    const auto geometry = pho::parse_page_geometry("284, 284, 11906, 16838; 284, 17406, 16838, 11906; 284, 29596, 16838, 11906", 17406, 41786, 3);
+    require(geometry && geometry->find(R"("page_count":3)") != std::string::npos &&
+            geometry->find(R"({"x":284,"y":29596,"width":16838,"height":11906})") != std::string::npos);
+    for (const auto invalid : {"", "0,0,0,1", "-1,0,1,1", "0,0,1000001,1", "0,0,1,0", "0,0,1,1;", "0,0,1,1 junk", "0,0,1,1;0,0,1,1", "0,0,100,100",
+                               "0,0,1", "0,0,99999999999999999999999,1"})
+        require(!pho::parse_page_geometry(invalid, 10, 10, 1));
+    require(!pho::parse_page_geometry("0,0,1,1", 10, 10, 2));
+    require(!pho::parse_page_geometry("0,0,1,1;0,1,1,1", 10, 10, 1));
+    require(!pho::parse_page_geometry("0,0,2,2;0,1,2,2", 10, 10, 2));
+    require(!pho::parse_page_geometry("0,0,1,1", 10, 10, 1025));
+    require(!pho::parse_page_geometry(std::string(pho::kMaxPageGeometryBytes + 1, ' '), 10, 10, 1));
+    require(!pho::parse_page_geometry("0,0,1,1", 1000001, 10, 1));
     return 0;
 }
