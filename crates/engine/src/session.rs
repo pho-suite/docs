@@ -520,7 +520,7 @@ impl Session {
 
     fn bridge_request(&mut self, request: BridgeRequest) -> Result<BridgeReply, EngineError> {
         self.require_known_command_completion()?;
-        let ordered = matches!(&request, BridgeRequest::Command { command, .. } if matches!(command.as_str(), ".uno:ExecuteSearch" | ".uno:SelectAll" | ".uno:Undo" | ".uno:Redo" | ".uno:CharBackColor" | ".uno:AttributePageSize" | ".uno:Orientation"));
+        let ordered = matches!(&request, BridgeRequest::Command { command, .. } if matches!(command.as_str(), ".uno:ExecuteSearch" | ".uno:SelectAll" | ".uno:Undo" | ".uno:Redo" | ".uno:CharBackColor" | ".uno:AttributePageSize" | ".uno:Orientation" | ".uno:DefaultBullet"));
         let result = self.bridge_request_inner(request);
         let transport_failure = matches!(&result, Err(EngineError::Core(_)) | Err(EngineError::Protocol(_)) | Err(EngineError::InvalidReply(_)));
         let receipt_failure = matches!(&result, Err(EngineError::Bridge { code, .. }) if code == "ordered_completion_timeout" || code == "ordered_completion_unavailable");
@@ -1402,6 +1402,66 @@ mod publication_uncertainty_tests {
         session.close().unwrap_or_else(|error| panic!("explicit close: {error}"));
         assert_eq!(read(&old_draft), PRIOR);
         assert_eq!(read(&foreign), FOREIGN);
+    }
+
+    #[test]
+    fn default_bullet_uncertain_completion_quarantines_source_and_recovery() {
+        for failure in ["ordered_completion_timeout", "ordered_completion_unavailable", "transport"] {
+            let fixture = Fixture::new(failure);
+            let config = fixture.config();
+            let script = fs::read_to_string(&config.bridge).unwrap_or_else(|error| panic!("fixture script: {error}"));
+            let marker = "        command = message.get(\"command\")\n";
+            assert_eq!(script.matches(marker).count(), 1);
+            let response = if failure == "transport" {
+                "            break\n".to_owned()
+            } else {
+                // Keep the fake bridge alive after its error so only the real
+                // engine quarantine path may stop it.
+                format!("            send({{\"type\":\"error\",\"code\":\"{failure}\",\"message\":\"uncertain bullet\"}})\n            continue\n")
+            };
+            let injected = format!("{marker}        if command == \".uno:DefaultBullet\":\n{response}");
+            fs::write(&config.bridge, script.replace(marker, &injected)).unwrap_or_else(|error| panic!("fixture: {error}"));
+            let source = fixture.0.join("source.txt");
+            let target = fixture.0.join("unused.txt");
+            let pdf = fixture.0.join("unused.pdf");
+            fs::write(&source, OLD).unwrap_or_else(|error| panic!("source: {error}"));
+            let mut session = Session::open(config, "bullet-uncertain", &source).unwrap_or_else(|error| panic!("open: {error}"));
+            let draft = session.recovery().write_draft(session.recovery_key(), PRIOR, true).unwrap_or_else(|error| panic!("draft: {error}"));
+            let private = session.session_dir().join("source.txt");
+            session.set_autosave(true);
+            assert!(!session.is_dirty() && !session.ordered_command_completion_uncertain());
+            assert!(session.supervisor.session_mut().is_some());
+            assert!(
+                matches!(
+                    session.forward(BridgeRequest::Command { command: ".uno:DefaultBullet".to_owned(), args: None }),
+                    Err(EngineError::OrderedCommandCompletionUncertain)
+                ),
+                "{failure}"
+            );
+            assert!(session.is_dirty() && session.ordered_command_completion_uncertain());
+            assert!(session.supervisor.session_mut().is_none(), "{failure}: uncertain core must be killed");
+            assert!(!session.publication_durability_unconfirmed());
+            let exports = session.export_counter;
+            let blocked = |error| matches!(error, EngineError::OrderedCommandCompletionUncertain);
+            assert!(session.save().is_err_and(blocked));
+            assert!(session.save_as(&target).is_err_and(blocked));
+            assert!(session.restart_core().is_err_and(blocked));
+            assert!(session.restore_draft().is_err_and(blocked));
+            assert!(session.autosave().is_err_and(blocked));
+            assert!(session.discard_draft().is_err_and(blocked));
+            assert!(session.export_pdf(&pdf).is_err_and(blocked));
+            assert!(session.forward(BridgeRequest::State).is_err_and(blocked));
+            assert_eq!(session.export_counter, exports);
+            assert!(session.supervisor.session_mut().is_none());
+            assert_eq!(session.destination(), source);
+            assert!(!target.exists() && !pdf.exists());
+            assert_eq!(read(&source), OLD);
+            assert_eq!(read(&private), OLD);
+            assert_eq!(read(&draft), PRIOR);
+            session.close().unwrap_or_else(|error| panic!("explicit close: {error}"));
+            assert_eq!(read(&source), OLD);
+            assert_eq!(read(&draft), PRIOR);
+        }
     }
 
     fn fail_before_namespace(_: &Path, _: &Path, _: bool, _: Option<&fs::Metadata>) -> io::Result<DirectorySync> {

@@ -73,6 +73,14 @@ def decoded_package_paragraphs(path, ext):
         return ["".join(p.itertext()) for p in paragraphs], [(p.tag, p.get(text + "outline-level")) for p in paragraphs], sum(1 for _ in body.iter(table + "table"))
 
 
+def has_rtf_roundtrip_marker(data):
+    """Fixture-specific independent marker witness, not a general RTF parser."""
+    # Writer emits \u224 plus one ANSI fallback byte for à. Accept the
+    # equivalent escaped/literal single-byte variants of this exact prefix.
+    prefix = rb"PHO-SMOKE-EDIT xin ch(?:\\u224(?:\\'[eE]0|\?)|\\'[eE]0|\xe0)oPHO Docs P0 sample"
+    return data.count(b"PHO-SMOKE-EDIT") == 1 and re.search(prefix, data) is not None
+
+
 def verify_roundtrip_artifact(source, output, ext, source_bytes):
     if ROUNDTRIP_MARKER.encode("utf-8") in source_bytes:
         raise RuntimeError(f"roundtrip marker is already present in {ext} source bytes")
@@ -93,10 +101,15 @@ def verify_roundtrip_artifact(source, output, ext, source_bytes):
         if output.read_bytes() != expected_bytes:
             raise RuntimeError("roundtrip txt persisted bytes mismatch")
     else:
-        # RTF has no independent parser here; strict fresh native selection below
-        # verifies all paragraphs, not a substring of the encoded RTF runs.
-        if not output.read_bytes().startswith(b"{\\rtf1"):
+        # This encoded fixture prefix is independent of the strict fresh native
+        # selection below, which still verifies every decoded paragraph.
+        payload = output.read_bytes()
+        if not payload.startswith(b"{\\rtf1"):
             raise RuntimeError("roundtrip RTF header missing")
+        if b"PHO-SMOKE-EDIT" in source_bytes:
+            raise RuntimeError("roundtrip RTF marker already present in source fixture")
+        if not has_rtf_roundtrip_marker(payload):
+            raise RuntimeError("roundtrip RTF persisted exact marker missing or duplicated")
 
 
 def verify_roundtrip_selection(reply, ext):
@@ -112,6 +125,16 @@ def observation_self_test():
         raise RuntimeError("observer lost an earlier genuine callback")
     if saw_caret_callback([("input", [{"type": "not_callback", "kind": "LOK_CALLBACK_TEXT_SELECTION_END"}]), ("mouse", [])]):
         raise RuntimeError("observer accepted a non-callback event")
+    rtf_marker = rb"PHO-SMOKE-EDIT xin ch\u224\'e0oPHO Docs P0 sample"
+    for valid in (rtf_marker, rb"PHO-SMOKE-EDIT xin ch\u224?oPHO Docs P0 sample",
+                  rb"PHO-SMOKE-EDIT xin ch\'E0oPHO Docs P0 sample",
+                  b"PHO-SMOKE-EDIT xin ch\xe0oPHO Docs P0 sample"):
+        if not has_rtf_roundtrip_marker(valid):
+            raise RuntimeError("observer rejected exact encoded RTF marker")
+    for invalid in (b"Xin chao!", b"PHO-SMOKE-EDIT xin chaoPHO Docs P0 sample",
+                    rtf_marker + rtf_marker, rtf_marker.replace(b"P0 sample", b"P0")):
+        if has_rtf_roundtrip_marker(invalid):
+            raise RuntimeError("observer accepted invalid or duplicate encoded RTF marker")
     for ext, paragraphs in ROUNDTRIP_SOURCE_PARAGRAPHS.items():
         expected = "\n".join(roundtrip_expected(ext))
         verify_roundtrip_selection({"type": "state", "selection": expected, "truncated": False}, ext)
@@ -202,13 +225,15 @@ class Bridge:
             if kind != 1:
                 raise RuntimeError(f"unexpected frame kind {kind}")
             reply = json.loads(body)
-            ordered = {".uno:ExecuteSearch", ".uno:SelectAll", ".uno:Undo", ".uno:Redo", ".uno:CharBackColor", ".uno:AttributePageSize", ".uno:Orientation"}
+            ordered = {".uno:ExecuteSearch", ".uno:SelectAll", ".uno:Undo", ".uno:Redo", ".uno:CharBackColor", ".uno:AttributePageSize", ".uno:Orientation", ".uno:DefaultBullet"}
             command = message.get("command")
             if message.get("type") == "command" and command in ordered and reply.get("type") == "accepted":
                 matching = [json.loads(event["payload"]) for event in events if event.get("kind") == "LOK_CALLBACK_UNO_COMMAND_RESULT"]
                 matching = [receipt for receipt in matching if receipt.get("commandName") == command]
                 if len(matching) != 1:
                     raise RuntimeError(f"{command} did not complete before its accepted acknowledgement: {matching}")
+                if command == ".uno:DefaultBullet" and reply.get("operation") != command:
+                    raise RuntimeError("DefaultBullet accepted operation did not match its unique completion receipt")
                 stamp = matching[0].get("startUnixTimeMics")
                 if type(stamp) is not int or stamp <= self.last_ordered_stamp:
                     raise RuntimeError(f"{command} receipt was not unique and increasing")
@@ -288,21 +313,28 @@ def run_handshake_and_open(bridge_bin, lo_program, session, tmp):
                     raise RuntimeError(f"fresh {ext} {command} was not accepted: {reply}")
             if (session / session_name).read_bytes() != source_bytes:
                 raise RuntimeError(f"fresh {ext} no-history commands modified the source")
-            reply, _, _ = bridge.request({"type": "ext_text_input", "event": "input", "text": ROUNDTRIP_MARKER})
+            edit_observations = []
+            reply, events, _ = bridge.request({"type": "ext_text_input", "event": "input", "text": ROUNDTRIP_MARKER})
+            edit_observations.append(("input", events))
             if reply.get("type") != "accepted":
                 raise RuntimeError(f"edit failed for {session_name}: {reply}")
-            reply, _, _ = bridge.request({"type": "ext_text_input", "event": "end", "text": ""})
+            reply, events, _ = bridge.request({"type": "ext_text_input", "event": "end", "text": ""})
+            edit_observations.append(("end", events))
             if reply.get("type") != "accepted":
                 raise RuntimeError(f"edit end failed for {session_name}: {reply}")
             out_name = f"roundtrip.{ext}"
-            reply, _, _ = bridge.request({"type": "save", "name": out_name, "format": ext})
+            reply, events, _ = bridge.request({"type": "save", "name": out_name, "format": ext})
+            edit_observations.append(("save", events))
             if reply.get("type") != "saved" or reply.get("bytes", 0) <= 0:
                 raise RuntimeError(f"save {ext} failed: {reply}")
             if source.read_bytes() != source_bytes:
                 raise RuntimeError(f"source {session_name} was modified by bridge edit/save")
             bridge.shutdown()
             output = session / out_name
-            verify_roundtrip_artifact(source, output, ext, source_bytes)
+            try:
+                verify_roundtrip_artifact(source, output, ext, source_bytes)
+            except RuntimeError as error:
+                raise RuntimeError(f"{error}; edit callbacks={callback_kinds_by_request(edit_observations)}") from error
             output_digest = hashlib.sha256(output.read_bytes()).digest()
         finally:
             bridge.close()
@@ -315,11 +347,16 @@ def run_handshake_and_open(bridge_bin, lo_program, session, tmp):
             reply, _, _ = verify.request({"type": "open", "name": f"roundtrip.{ext}"})
             if reply.get("type") != "document_opened":
                 raise RuntimeError(f"reopen {ext} failed: {reply}")
-            reply, _, _ = verify.request({"type": "command", "command": ".uno:SelectAll"})
-            if reply.get("type") != "accepted":
+            reply, events, _ = verify.request({"type": "command", "command": ".uno:SelectAll"})
+            verify_observations = [("select-all", events)]
+            if reply.get("type") != "accepted" or reply.get("operation") != ".uno:SelectAll":
                 raise RuntimeError(f"verify select-all {ext} failed: {reply}")
-            reply, _, _ = verify.request({"type": "state"})
-            verify_roundtrip_selection(reply, ext)
+            reply, events, _ = verify.request({"type": "state"})
+            verify_observations.append(("state", events))
+            try:
+                verify_roundtrip_selection(reply, ext)
+            except RuntimeError as error:
+                raise RuntimeError(f"{error}; reopen callbacks={callback_kinds_by_request(verify_observations)}") from error
             verify.shutdown()
             if source.read_bytes() != source_bytes or hashlib.sha256(output.read_bytes()).digest() != output_digest:
                 raise RuntimeError(f"roundtrip {ext} source/output modified during reopen")
@@ -787,19 +824,22 @@ def run_document_and_negative_tests(bridge, session):
         raise RuntimeError("malformed JSON was not rejected")
 
     reply, events, _ = bridge.request({"type": "command", "command": ".uno:SelectAll"})
+    state_observations = [("select-all", events)]
     if reply.get("type") != "accepted":
         raise RuntimeError(f"SelectAll failed: {reply}")
     reply, events, _ = bridge.request(
         {"type": "command", "command": ".uno:Bold", "args": '{"Bold":{"type":"boolean","value":"true"}}'}
     )
+    state_observations.append(("bold", events))
     if reply.get("type") != "accepted":
         raise RuntimeError(f"Bold failed: {reply}")
     callback_kinds = {event.get("kind") for event in events if event.get("type") == "callback"}
     if "LOK_CALLBACK_STATE_CHANGED" not in callback_kinds:
         _, pump_events, _ = bridge.request({"type": "paint_tile", "width": 64, "height": 64, "x_twips": 0, "y_twips": 0})
+        state_observations.append(("paint", pump_events))
         callback_kinds |= {event.get("kind") for event in pump_events if event.get("type") == "callback"}
     if "LOK_CALLBACK_STATE_CHANGED" not in callback_kinds:
-        raise RuntimeError(f"expected state callback, got {callback_kinds}")
+        raise RuntimeError(f"expected state callback, got {callback_kinds}; callbacks={callback_kinds_by_request(state_observations)}")
 
     input_observations = []
     reply, events, _ = bridge.request({"type": "key", "event": "key_input", "char_code": 88, "key_code": 0})
@@ -981,6 +1021,7 @@ def run_blank_document_test(bridge_bin, lo_program, session, tmp):
     seed = "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Noto Sans;}}\\f0\\fs24 }".encode("utf-8")
     (session / "blank.rtf").write_bytes(seed)
     bridge = Bridge(bridge_bin, lo_program, session, tmp / "profile-blank")
+    observations = []
     try:
         reply, _, _ = bridge.request({"type": "hello", "protocol": 1, "client": "pho-docs-smoke/0.1.0"})
         if reply.get("type") != "hello":
@@ -989,17 +1030,24 @@ def run_blank_document_test(bridge_bin, lo_program, session, tmp):
         if reply.get("type") != "document_opened" or reply.get("width_twips", 0) <= 0:
             raise RuntimeError(f"open blank.rtf failed: {reply}")
         for kind, text in (("input", "Blank page text"), ("end", "")):
-            reply, _, _ = bridge.request({"type": "ext_text_input", "event": kind, "text": text})
+            reply, events, _ = bridge.request({"type": "ext_text_input", "event": kind, "text": text})
+            observations.append((f"edit-{kind}", events))
             if reply.get("type") != "accepted":
                 raise RuntimeError(f"blank edit failed: {reply}")
         for name, fmt in (("blank.odt", "odt"), ("blank.pdf", "pdf")):
-            reply, _, _ = bridge.request({"type": "save", "name": name, "format": fmt})
+            reply, events, _ = bridge.request({"type": "save", "name": name, "format": fmt})
+            observations.append((f"save-{fmt}", events))
             if reply.get("type") != "saved" or reply.get("bytes", 0) <= 0:
                 raise RuntimeError(f"blank save {name} failed: {reply}")
             if not (session / name).is_file():
                 raise RuntimeError(f"blank save {name} missing")
         if (session / "blank.pdf").read_bytes()[:5] != b"%PDF-":
             raise RuntimeError("blank PDF has no %PDF- header")
+        paragraphs, _, tables = decoded_package_paragraphs(session / "blank.odt", "odt")
+        if paragraphs != ["Blank page text"] or tables != 0:
+            raise RuntimeError(f"blank ODT persisted marker/content mismatch before reopen; callbacks={callback_kinds_by_request(observations)}")
+        if (session / "blank.rtf").read_bytes() != seed:
+            raise RuntimeError("blank source seed was modified")
         bridge.shutdown()
     finally:
         bridge.close()
@@ -1011,10 +1059,16 @@ def run_blank_document_test(bridge_bin, lo_program, session, tmp):
         reply, _, _ = verify.request({"type": "open", "name": "blank.odt"})
         if reply.get("type") != "document_opened":
             raise RuntimeError(f"reopen blank.odt failed: {reply}")
-        verify.request({"type": "command", "command": ".uno:SelectAll"})
-        reply, _, _ = verify.request({"type": "state"})
+        reply, events, _ = verify.request({"type": "command", "command": ".uno:SelectAll"})
+        # Bridge.request already requires the unique matching ordered receipt
+        # and increasing timestamp for SelectAll; also validate accepted operation.
+        reopen_observations = [("select-all", events)]
+        if reply.get("type") != "accepted" or reply.get("operation") != ".uno:SelectAll":
+            raise RuntimeError(f"blank reopen select-all failed: {reply}")
+        reply, events, _ = verify.request({"type": "state"})
+        reopen_observations.append(("state", events))
         if reply.get("type") != "state" or "blank page text" not in reply.get("selection", "").lower():
-            raise RuntimeError(f"blank document lost edited text: {reply}")
+            raise RuntimeError(f"blank document lost edited text after persisted ODT marker verified; state={reply.get('type')}, selection length={len(reply.get('selection', ''))}, callbacks={callback_kinds_by_request(reopen_observations)}")
         verify.shutdown()
     finally:
         verify.close()
