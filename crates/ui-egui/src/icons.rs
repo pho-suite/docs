@@ -152,9 +152,10 @@ pub(crate) enum UiIcon {
     FirstLineIndent,
     RightIndent,
     Next,
+    FocusExit,
 }
 
-const GLYPH_COUNT: usize = UiIcon::Next as usize;
+const GLYPH_COUNT: usize = UiIcon::FocusExit as usize;
 static GLYPHS: [UiIcon; GLYPH_COUNT] = [
     UiIcon::Save,
     UiIcon::SaveAs,
@@ -294,6 +295,7 @@ static GLYPHS: [UiIcon; GLYPH_COUNT] = [
     UiIcon::FirstLineIndent,
     UiIcon::RightIndent,
     UiIcon::Next,
+    UiIcon::FocusExit,
 ];
 
 static ICON_FILES: &[(&str, &[u8])] = &[
@@ -435,6 +437,7 @@ static ICON_FILES: &[(&str, &[u8])] = &[
     ("pho_first_line_indent", include_bytes!("../icons/pho/first_line_indent.svg")),
     ("pho_right_indent", include_bytes!("../icons/fluent/ic_fluent_text_indent_increase_rtl_24_regular.svg")),
     ("pho_next", include_bytes!("../icons/fluent/ic_fluent_arrow_right_24_regular.svg")),
+    ("pho_focus_exit", include_bytes!("../icons/fluent/ic_fluent_full_screen_minimize_24_regular.svg")),
 ];
 
 static DOCS_ICONS: AppIcons = AppIcons::new("pho-docs-icons", None, ICON_FILES);
@@ -614,7 +617,7 @@ mod tests {
         install();
         assert_eq!(GLYPHS.len(), GLYPH_COUNT);
         assert_eq!(ICON_FILES.len(), GLYPH_COUNT);
-        assert_eq!(UiIcon::Next as usize, GLYPH_COUNT);
+        assert_eq!(UiIcon::FocusExit as usize, GLYPH_COUNT);
         for command_spec in COMMAND_SPECS {
             let _ = spec(for_command(command_spec.id));
         }
