@@ -837,6 +837,11 @@ pub(crate) struct DocumentWindow {
     pub(crate) command_search_open: bool,
     pub(crate) command_search_query: String,
     pub(crate) command_search_focus: bool,
+    pub(crate) command_search_pointer_capture: bool,
+    pub(crate) command_search_key_capture: Vec<egui::Key>,
+    // Accepted mapped canvas key downs: Search must not steal their release.
+    pub(crate) command_search_canvas_keys: Vec<egui::Key>,
+    pub(crate) command_search_epoch: u64,
     pub(crate) sample_preview: Option<PathBuf>,
     pub(crate) insert_panel: Option<InsertPanel>,
     pub(crate) ruler_open: bool,
@@ -980,6 +985,10 @@ impl DocumentWindow {
             command_search_open: false,
             command_search_query: String::new(),
             command_search_focus: false,
+            command_search_pointer_capture: false,
+            command_search_key_capture: Vec::new(),
+            command_search_canvas_keys: Vec::new(),
+            command_search_epoch: 0,
             sample_preview: None,
             insert_panel: None,
             ruler_open: false,
@@ -1390,6 +1399,7 @@ impl DocumentWindow {
         self.recovery_draft_present = true;
         self.last_edit = None;
         self.core_crashed = false;
+        self.command_search_canvas_keys.clear(); // restored draft replaced the native generation
         self.refresh_geometry()?;
         self.status = Some(i18n::t("Recovery draft restored").to_owned());
         Ok(())
@@ -1605,6 +1615,7 @@ impl DocumentWindow {
         self.action_panel = None;
         self.close_find();
         self.command_search_open = true;
+        self.command_search_epoch = self.command_search_epoch.wrapping_add(1);
         self.command_search_query.clear();
         self.command_search_focus = true;
     }
@@ -2179,6 +2190,7 @@ impl DocumentWindow {
                         Ok(true) => self.recovery_draft_present = true,
                         Err(EngineError::Core(_) | EngineError::Protocol(_) | EngineError::InvalidReply(_)) => {
                             self.core_crashed = true;
+                            self.command_search_canvas_keys.clear(); // stopped native generation
                             let _ = self.session.record_core_crash();
                         }
                         Err(EngineError::PublicationDurabilityUnconfirmed { path, .. }) => return self.publication_uncertainty_notice(&path),
@@ -2205,6 +2217,8 @@ impl DocumentWindow {
             EngineError::Core(_) | EngineError::Protocol(_) | EngineError::InvalidReply(_) => {
                 self.canvas_primary = None;
                 self.set_clipboard_selection(ClipboardSelectionVisual::Unknown);
+                // A stopped/restarted bridge cannot own old key releases.
+                self.command_search_canvas_keys.clear();
                 let allowed = self.session.record_core_crash();
                 if allowed {
                     match self.session.restart_core() {
@@ -2263,6 +2277,7 @@ impl DocumentWindow {
             }
             EngineError::OrderedCommandCompletionUncertain => {
                 self.core_crashed = true;
+                self.command_search_canvas_keys.clear(); // engine already stopped
                 self.last_edit = None;
                 self.recovery_draft_present |= self.session.recovery_draft_exists();
                 let command_body = i18n::t("The last Find/Replace, Select All, Undo or Redo command may not have completed. The document core has been stopped. Unsaved edits may not be recoverable. Saving and automatic recovery are paused; previous recovery drafts were kept. Close and reopen the document after checking recovery.");
