@@ -225,15 +225,15 @@ class Bridge:
             if kind != 1:
                 raise RuntimeError(f"unexpected frame kind {kind}")
             reply = json.loads(body)
-            ordered = {".uno:ExecuteSearch", ".uno:SelectAll", ".uno:Undo", ".uno:Redo", ".uno:CharBackColor", ".uno:AttributePageSize", ".uno:Orientation", ".uno:DefaultBullet"}
+            ordered = {".uno:ExecuteSearch", ".uno:SelectAll", ".uno:Undo", ".uno:Redo", ".uno:CharBackColor", ".uno:AttributePageSize", ".uno:Orientation", ".uno:DefaultBullet", ".uno:InsertPagebreak"}
             command = message.get("command")
             if message.get("type") == "command" and command in ordered and reply.get("type") == "accepted":
                 matching = [json.loads(event["payload"]) for event in events if event.get("kind") == "LOK_CALLBACK_UNO_COMMAND_RESULT"]
                 matching = [receipt for receipt in matching if receipt.get("commandName") == command]
                 if len(matching) != 1:
                     raise RuntimeError(f"{command} did not complete before its accepted acknowledgement: {matching}")
-                if command == ".uno:DefaultBullet" and reply.get("operation") != command:
-                    raise RuntimeError("DefaultBullet accepted operation did not match its unique completion receipt")
+                if command in (".uno:DefaultBullet", ".uno:InsertPagebreak") and reply.get("operation") != command:
+                    raise RuntimeError(f"{command} accepted operation did not match its unique completion receipt")
                 stamp = matching[0].get("startUnixTimeMics")
                 if type(stamp) is not int or stamp <= self.last_ordered_stamp:
                     raise RuntimeError(f"{command} receipt was not unique and increasing")
@@ -635,7 +635,114 @@ def run_page_geometry_test(bridge_bin, lo_program, session, tmp):
             bridge.close()
 
 
+def odt_pagebreak_witness(path):
+    # The actual synthetic numbered paragraph uses a directly assigned
+    # paragraph style. An unused style definition is not page-break evidence.
+    office = "{urn:oasis:names:tc:opendocument:xmlns:office:1.0}"
+    text = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
+    style = "{urn:oasis:names:tc:opendocument:xmlns:style:1.0}"
+    fo = "{urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0}"
+    with zipfile.ZipFile(path) as archive:
+        content = ET.fromstring(archive.read("content.xml"))
+        styles = ET.fromstring(archive.read("styles.xml"))
+    break_styles = {
+        node.get(style + "name")
+        for root in (content, styles)
+        for node in root.iter(style + "style")
+        if node.get(style + "family") == "paragraph"
+        and node.get(style + "name")
+        and any(child.get(fo + "break-before") == "page" for child in node.findall(style + "paragraph-properties"))
+    }
+    body = content.find(office + "body/" + office + "text")
+    paragraphs = [node for node in body.iter() if node.tag in (text + "p", text + "h")]
+    nonempty = [value for node in paragraphs if (value := "".join(node.itertext()))]
+    assigned_breaks = sum(node.get(text + "style-name") in break_styles for node in paragraphs)
+    return nonempty, assigned_breaks
+
+
+def run_pagebreak_persistence_test(bridge_bin, lo_program, session, tmp):
+    # An independent fresh Writer document per format isolates the PageBreak
+    # completion/persistence contract from the long historical formatting
+    # prefix. Use the real pinned bridge, save immediately after the receipt,
+    # then reopen saved and undone outputs to observe physical layout.
+    def open_document(bridge, name):
+        reply, _, _ = bridge.request({"type": "hello", "protocol": 1, "client": "pho-docs-pagebreak-persistence"})
+        if reply.get("type") != "hello":
+            raise RuntimeError(f"pagebreak hello failed: {reply}")
+        reply, _, _ = bridge.request({"type": "open", "name": name})
+        if reply.get("type") != "document_opened":
+            raise RuntimeError(f"pagebreak open {name} failed: {reply}")
+
+    def geometry(bridge):
+        reply, _, _ = bridge.request({"type": "paint_tile", "width": 64, "height": 64, "x_twips": 0, "y_twips": 0})
+        if reply.get("type") != "tile":
+            raise RuntimeError(f"pagebreak geometry paint failed: {reply}")
+        reply, _, _ = bridge.request({"type": "page_geometry"})
+        snapshot = reply.get("geometry")
+        if reply.get("type") != "page_geometry" or not snapshot or snapshot.get("page_count") != len(snapshot.get("pages", [])):
+            raise RuntimeError(f"pagebreak geometry snapshot unavailable: {reply}")
+        return snapshot
+
+    def command(bridge, name):
+        reply, _, _ = bridge.request({"type": "command", "command": name})
+        if reply.get("type") != "accepted" or reply.get("operation") != name:
+            raise RuntimeError(f"pagebreak command failed: {reply}")
+
+    def save(bridge, name, extension):
+        reply, _, _ = bridge.request({"type": "save", "name": name, "format": extension})
+        if reply.get("type") != "saved" or reply.get("bytes", 0) <= 0:
+            raise RuntimeError(f"pagebreak save {name} failed: {reply}")
+
+    for extension in ("odt", "docx"):
+        source = session / f"source.{extension}"
+        original = source.read_bytes()
+        original_text, original_shape, original_tables = decoded_package_paragraphs(source, extension)
+        broken = session / f"ordered-pagebreak.{extension}"
+        undone = session / f"ordered-pagebreak-undone.{extension}"
+        bridge = Bridge(bridge_bin, lo_program, session, tmp / f"profile-pagebreak-{extension}")
+        try:
+            open_document(bridge, source.name)
+            baseline = geometry(bridge)
+            if baseline["page_count"] != 1 or not original_text:
+                raise RuntimeError(f"unexpected synthetic pagebreak baseline: {extension}, {baseline}")
+            command(bridge, ".uno:InsertPagebreak")
+            save(bridge, broken.name, extension)  # no query/pump before immediate save
+            command(bridge, ".uno:Undo")
+            save(bridge, undone.name, extension)
+            bridge.shutdown()
+        finally:
+            bridge.close()
+
+        actual_text, _, actual_tables = decoded_package_paragraphs(broken, extension)
+        undone_text, undone_shape, undone_tables = decoded_package_paragraphs(undone, extension)
+        if [value for value in actual_text if value] != [value for value in original_text if value] or actual_tables != original_tables:
+            raise RuntimeError(f"pagebreak changed synthetic text/table content: {extension}")
+        if (undone_text, undone_shape, undone_tables) != (original_text, original_shape, original_tables):
+            raise RuntimeError(f"pagebreak undo changed original synthetic structure: {extension}")
+        if extension == "odt":
+            before_text, before_breaks = odt_pagebreak_witness(source)
+            after_text, after_breaks = odt_pagebreak_witness(broken)
+            if before_text != after_text or after_breaks != before_breaks + 1:
+                raise RuntimeError("pagebreak saved ODT paragraph style not actually assigned")
+        for path, expect_count in ((broken, 2), (undone, 1)):
+            digest = hashlib.sha256(path.read_bytes()).digest()
+            verify = Bridge(bridge_bin, lo_program, session, tmp / f"profile-reopen-{path.stem}-{extension}")
+            try:
+                open_document(verify, path.name)
+                snapshot = geometry(verify)
+                if snapshot["page_count"] != expect_count or (path == undone and snapshot != baseline):
+                    raise RuntimeError(f"pagebreak persisted physical geometry mismatch: {path.name}, {snapshot}")
+                verify.shutdown()
+            finally:
+                verify.close()
+            if hashlib.sha256(path.read_bytes()).digest() != digest:
+                raise RuntimeError("pagebreak verification modified saved artifact")
+        if source.read_bytes() != original:
+            raise RuntimeError("pagebreak modified original source")
+
+
 def run_document_and_negative_tests(bridge, session):
+    pagebreak_source_bytes = (session / "source.odt").read_bytes()
     reply, _, _ = bridge.request({"type": "hello", "protocol": 1, "client": "pho-docs-smoke/0.1.0"})
     if reply.get("type") != "hello":
         raise RuntimeError(f"hello failed: {reply}")
@@ -1084,6 +1191,14 @@ def run_document_and_negative_tests(bridge, session):
         added_break = (odt.read("content.xml") + odt.read("styles.xml")).decode("utf-8").lower().count('break-before="page"')
     if added_break <= baseline_break:
         raise RuntimeError(f"InsertPagebreak did not add a page break: baseline={baseline_break} after={added_break}")
+    # The prefix intentionally edits/formats the fixture. Preserve the actual
+    # numbered pre-break text, not an unrelated original-live-text expectation.
+    before_text, before_assigned = odt_pagebreak_witness(session / "numbered.odt")
+    after_text, after_assigned = odt_pagebreak_witness(session / "pagebreak.odt")
+    if not before_text or after_text != before_text or after_assigned != before_assigned + 1:
+        raise RuntimeError(f"InsertPagebreak changed pre-break text or lacked an assigned paragraph break: before={before_assigned} after={after_assigned}")
+    if (session / "source.odt").read_bytes() != pagebreak_source_bytes:
+        raise RuntimeError("pagebreak formatting prefix modified original source")
     bridge.shutdown()
 
 
@@ -1307,6 +1422,7 @@ def main():
             run_graphic_selection_test(bridge_bin, lo_program, session, tmp)
             run_selected_right_test(bridge_bin, lo_program, session, tmp)
             run_page_geometry_test(bridge_bin, lo_program, session, tmp)
+            run_pagebreak_persistence_test(bridge_bin, lo_program, session, tmp)
             other = Bridge(bridge_bin, lo_program, session, tmp / "profile-edit")
             try:
                 run_document_and_negative_tests(other, session)

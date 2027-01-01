@@ -758,6 +758,7 @@ fn ordered_command_completion_uncertain_blocks_further_writes_and_preserves_reco
         ".uno:AttributePageSize",
         ".uno:Orientation",
         ".uno:DefaultBullet",
+        ".uno:InsertPagebreak",
     ] {
         for code in ["ordered_completion_timeout", "ordered_completion_unavailable", "disconnect"] {
             let dir = TestDir::new(&format!("{code}-{command}"));
