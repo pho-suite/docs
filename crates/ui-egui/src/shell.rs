@@ -1313,6 +1313,15 @@ fn apply_capture_state(document: &mut DocumentWindow, state: &str) {
         "info" => document.open_backstage(BackstagePage::Info),
         "save-as" => document.open_backstage(BackstagePage::SaveAs),
         "export-pdf" => document.open_backstage(BackstagePage::ExportPdf),
+        "command-search" | "command-search-empty" | "command-search-disabled" => {
+            document.open_command_search();
+            document.command_search_query = match state {
+                "command-search" => i18n::t("Bold"),
+                "command-search-disabled" => i18n::t("Format Painter"),
+                _ => "",
+            }
+            .to_owned();
+        }
         "options" => document.open_options_dialog(),
         "find" => document.open_find(false),
         "navigation-styles" => {
@@ -1724,6 +1733,35 @@ impl StatusCanvasInput {
 
     fn blocks_shortcuts(&self) -> bool {
         self.shortcut_blocked
+    }
+
+    fn include_command_search(&mut self, document: &mut DocumentWindow, active: bool) {
+        for (event, owned) in &mut self.events {
+            let captured = match event {
+                egui::Event::Key { key, pressed, repeat, .. } => {
+                    let held = document.command_search_key_capture.contains(key);
+                    if *pressed {
+                        if !*repeat {
+                            document.command_search_key_capture.retain(|stored| stored != key);
+                        }
+                        let captured = active || *repeat && held;
+                        if captured && !document.command_search_key_capture.contains(key) {
+                            document.command_search_key_capture.push(*key);
+                        }
+                        captured
+                    } else {
+                        document.command_search_key_capture.retain(|stored| stored != key);
+                        active || held
+                    }
+                }
+                _ => active,
+            };
+            *owned |= captured;
+            self.shortcut_blocked |= captured && matches!(event, egui::Event::Key { pressed: true, .. });
+        }
+        self.shortcut_blocked |= active;
+        self.keyboard |= active;
+        self.primary_owned |= active;
     }
 
     fn include_font_modal_pointer(&mut self, modal: FontModalPointerOwnership) {
@@ -3509,6 +3547,25 @@ fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) 
     show_document_with_root_paste(document, ui, menu, None)
 }
 
+/// Search may start only between gestures. A known accepted mapped canvas
+/// key keeps its original release route, and an active or co-delivered
+/// pointer transition is not a safe time to transfer ownership. Never
+/// synthesize/replay input; the user can retry Search after releasing it.
+fn command_search_transition_clear(document: &DocumentWindow, ctx: &egui::Context, raw: &[egui::Event], trigger: Option<&egui::Response>) -> bool {
+    if !document.command_search_canvas_keys.is_empty() || document.canvas_primary_active() || ctx.input(|input| input.pointer.any_down()) {
+        return false;
+    }
+    !raw.iter().any(|event| {
+        if let egui::Event::PointerButton { pos, button, .. } = event {
+            // A real primary click on the Search trigger itself is already
+            // owned there. AT or Alt+Q cannot claim a simultaneous canvas release.
+            return !trigger
+                .is_some_and(|response| *button == egui::PointerButton::Primary && response.clicked_by(*button) && response.rect.contains(*pos));
+        }
+        false
+    })
+}
+
 fn show_document_with_root_paste(
     document: &mut DocumentWindow,
     ui: &mut Ui,
@@ -3530,6 +3587,19 @@ fn show_document_with_root_paste(
     let pane_focused_before = WorkspacePaneRoute::focused_before(document, ui.ctx()) || document.find_open && document.find_text_focused;
     let mut status_input = StatusInputFrame::begin(document, ui);
     CommandActivationInput::begin(document, ui.ctx(), &status_input.events);
+    // Retire stale receipts (e.g. platform focus was lost) without inventing a
+    // release. Keep a matching physical release in this pass until canvas
+    // routing has had the opportunity to forward it.
+    if ui.input(|input| !input.focused) || status_input.events.iter().any(|event| matches!(event, egui::Event::WindowFocused(false))) {
+        // The pinned platform also clears keys on actual focus loss. Retire
+        // this guard without fabricating an engine release or replaying it.
+        document.command_search_canvas_keys.clear();
+    } else {
+        document.command_search_canvas_keys.retain(|key| {
+            ui.input(|input| input.key_down(*key))
+                || status_input.events.iter().any(|event| matches!(event, egui::Event::Key { key: actual, pressed: false, .. } if actual == key))
+        });
+    }
     let font_modal_pointer = FontModalPointerRoute::begin(document, ui.ctx(), &status_input.events);
     let mut wide_paragraph = WideParagraphInputFrame::begin(document, ui, &status_input.events);
     let mut wide_font = WideFontInputFrame::begin(document, ui, &status_input.events);
@@ -3542,9 +3612,19 @@ fn show_document_with_root_paste(
         d.insert_temp(insert_table_menu_id(document).with("owned-input"), insert_owned);
     });
     let tab_had_focus = compact_tab_had_focus(document, ui.ctx());
+    let search_owned_before = document.command_search_open || document.command_search_pointer_capture;
+    if !document.command_search_open {
+        retire_command_search_layer(document, ui.ctx());
+    }
+    document.command_search_pointer_capture = search_owned_before && ui.input(|i| i.pointer.any_down());
     let word_count_open_before = document.word_count_dialog;
     let backstage_open_before = document.backstage.is_some();
     let owned_popup = adaptive_ribbon_popup_open(document, ui.ctx()) || tab_popup_open;
+    // The actual prior popup owns this pass, including dismissal/result AT
+    // requests. Wide Home pickers are registered by their own owner, not
+    // adaptive_ribbon_popup_open. Search cannot preempt either route.
+    let search_popup_owned =
+        owned_popup || insert_popup_open || wide_paragraph.popup_shortcuts_before || wide_font.popup_shortcuts_before || status_input.popup_was_open;
     let pager_had_focus = ui.ctx().data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).is_some_and(|page| {
         page.nav
             .into_iter()
@@ -3557,6 +3637,7 @@ fn show_document_with_root_paste(
     let navigation_key_event =
         ui.input(|input| input.events.iter().any(|event| matches!(event, egui::Event::Key { key, .. } if navigation_key(*key))));
     document.ribbon_navigation_input = owned_popup
+        || search_owned_before
         || pager_had_focus
         || tab_had_focus
         || word_count_open_before
@@ -3564,10 +3645,13 @@ fn show_document_with_root_paste(
         || (document.ribbon_keyboard_capture && navigation_key_event);
     document.ribbon_keyboard_capture = document.ribbon_navigation_input
         && ui.input(|input| [egui::Key::Enter, egui::Key::Space, egui::Key::Tab, egui::Key::Escape].into_iter().any(|key| input.key_down(key)));
-    document.ribbon_pointer_input = owned_popup || word_count_open_before || backstage_open_before || document.ribbon_pointer_capture;
+    document.ribbon_pointer_input =
+        owned_popup || search_owned_before || word_count_open_before || backstage_open_before || document.ribbon_pointer_capture;
     document.ribbon_pointer_capture = document.ribbon_pointer_input && ui.input(|input| input.pointer.any_down());
     let tokens = theme::tokens(ui);
-    office::resize_zones(ui.ctx(), Some(document.viewport_id), "doc", office::has_integrated_frame(ui.ctx()));
+    if !search_owned_before {
+        office::resize_zones(ui.ctx(), Some(document.viewport_id), "doc", office::has_integrated_frame(ui.ctx()));
+    }
     ui.painter().rect_filled(ui.max_rect(), 0.0, tokens.workspace);
 
     if ui.input(|input| input.viewport().close_requested()) {
@@ -3671,7 +3755,11 @@ fn show_document_with_root_paste(
         }
         let open_search = ui.input_mut(|input| input.consume_key(egui::Modifiers::ALT, egui::Key::Q));
         if open_search {
-            document.open_command_search();
+            if document.command_search_open {
+                document.command_search_focus = true;
+            } else if !search_popup_owned && command_search_transition_clear(document, ui.ctx(), &status_input.events, None) {
+                document.open_command_search();
+            }
             ui.ctx().request_repaint();
         }
     }
@@ -3702,6 +3790,7 @@ fn show_document_with_root_paste(
     let search_tooltip =
         if command_search_blocked { i18n::t("Command Search is unavailable in this view.") } else { i18n::t("Search commands (Alt+Q)") };
     let mut search_trigger = None;
+    let mut search_anchor = None;
     let header_panel = egui::Panel::top(("pho-docs-doc-qat", &document.session_id))
         .exact_size(theme::size::TOP_BAR)
         .show_separator_line(true)
@@ -3724,6 +3813,9 @@ fn show_document_with_root_paste(
                 titlebar_regions(rect, captions.is_some(), right_inset, tokens.ribbon_accent.a() > 0);
             let mut left_ui = ui.new_child(egui::UiBuilder::new().max_rect(left_rect).layout(Layout::left_to_right(Align::Center)));
             left_ui.spacing_mut().item_spacing.x = 6.0;
+            if search_owned_before || document.command_search_open {
+                left_ui.disable();
+            }
             if let Some((caps, plan)) = &captions
                 && !plan.left().is_empty()
             {
@@ -3738,28 +3830,28 @@ fn show_document_with_root_paste(
             }
             if compact_chrome {
                 if document.read_only_view {
-                    if button(&mut left_ui, i18n::t("Exit Read Mode"), Variant::PRIMARY) {
+                    if button(&mut left_ui, i18n::t("Exit Read Mode"), Variant::PRIMARY) && !search_owned_before {
                         document.read_only_view = false;
                         ui.ctx().request_repaint();
                     }
                     left_ui.label(RichText::new(i18n::t("Read-only view")).size(theme::font::CAPTION).color(tokens.text_secondary));
                 }
                 if document.focus_mode {
-                    if button(&mut left_ui, i18n::t("Exit Focus"), Variant::PRIMARY) {
+                    if button(&mut left_ui, i18n::t("Exit Focus"), Variant::PRIMARY) && !search_owned_before {
                         document.focus_mode = false;
                         ui.ctx().request_repaint();
                     }
                     left_ui.label(RichText::new(i18n::t("Focus mode")).size(theme::font::CAPTION).color(tokens.text_secondary));
                 }
                 if document.outline_view {
-                    if button(&mut left_ui, i18n::t("Exit Outline View"), Variant::PRIMARY) {
+                    if button(&mut left_ui, i18n::t("Exit Outline View"), Variant::PRIMARY) && !search_owned_before {
                         document.outline_view = false;
                         ui.ctx().request_repaint();
                     }
                     left_ui.label(RichText::new(i18n::t("Outline view (read-only)")).size(theme::font::CAPTION).color(tokens.text_secondary));
                 }
                 if document.draft_view {
-                    if button(&mut left_ui, i18n::t("Exit Draft View"), Variant::PRIMARY) {
+                    if button(&mut left_ui, i18n::t("Exit Draft View"), Variant::PRIMARY) && !search_owned_before {
                         document.draft_view = false;
                         document.fallback_lines.clear();
                         document.fallback_index = 0;
@@ -3868,6 +3960,9 @@ fn show_document_with_root_paste(
             };
             let mut right_ui = ui.new_child(egui::UiBuilder::new().max_rect(right_rect).layout(Layout::right_to_left(Align::Center)));
             right_ui.spacing_mut().item_spacing.x = theme::spacing::SM;
+            if search_owned_before || document.command_search_open {
+                right_ui.disable();
+            }
             if right_inset > 0.0 {
                 right_ui.add_space(right_inset);
             }
@@ -3929,14 +4024,19 @@ fn show_document_with_root_paste(
                 && !command_search_blocked
             {
                 search_trigger = Some(trigger.id);
-                if picked {
+                search_anchor = Some(trigger.rect);
+                if picked
+                    && !search_owned_before
+                    && !search_popup_owned
+                    && command_search_transition_clear(document, ui.ctx(), &status_input.events, Some(&trigger))
+                {
                     document.open_command_search();
                     ui.ctx().request_repaint();
                 }
             }
             // The titlebar helper also uses last-pass control bounds. A first frame after a resize can
             // put either Search control where the previous frame had empty draggable background.
-            if !on_current_search {
+            if !on_current_search && !search_owned_before && !document.command_search_open {
                 office::apply_titlebar_action(ui.ctx(), Some(document.viewport_id), title_action, maximized);
             }
             if tokens.ribbon_accent.a() > 0 {
@@ -3948,7 +4048,8 @@ fn show_document_with_root_paste(
             }
         });
     let _ = header_panel;
-    if top_autosave_toggle {
+    let search_owns_background = search_owned_before || document.command_search_open;
+    if top_autosave_toggle && !search_owns_background {
         let prefs = Arc::clone(&document.prefs);
         let root = document.file_root.clone();
         let mut status = document.status.clone();
@@ -3985,6 +4086,7 @@ fn show_document_with_root_paste(
                     if let Some(plan) = compact_tab_plan(ui, tabs_width, &visible_tabs, &contextual, active_tab, document.key_tips) {
                         let retiring = tab_request.is_some()
                             || modal_overlay_open(document)
+                            || search_owned_before
                             || document.command_search_open
                             || ui.input(|i| key_tip_transition_pending(document.key_tips, &i.events));
                         let (file, tab) = render_compact_tabs(document, ui, tabs_width, plan, &contextual, retiring);
@@ -4082,6 +4184,7 @@ fn show_document_with_root_paste(
             || compact_tab_popup_open(document, ui.ctx())
             || tab_request.is_some_and(|tab| tab != active_tab)
             || modal_overlay_open(document)
+            || search_owns_background
             || document.command_search_open
             || backstage_request.is_some()
             || ribbon_display_change.is_some();
@@ -4100,6 +4203,13 @@ fn show_document_with_root_paste(
     } else {
         retire_ribbon_page(document, ui.ctx());
     }
+    if search_owns_background {
+        ribbon_display_change = None;
+        toolbar = None;
+        tab_request = None;
+        backstage_request = None;
+        window_focus = None;
+    }
     if let Some(mode) = ribbon_display_change {
         let prefs = Arc::clone(&document.prefs);
         let root = document.file_root.clone();
@@ -4112,105 +4222,20 @@ fn show_document_with_root_paste(
         ui.ctx().request_repaint();
     }
 
-    if document.command_search_open {
-        let mut palette_action: Option<ToolbarAction> = None;
-        egui::Panel::top(("pho-docs-command-search", &document.session_id))
-            .show_separator_line(true)
-            .frame(egui::Frame::new().fill(tokens.raised).inner_margin(egui::Margin::symmetric(theme::spacing::MD as i8, theme::spacing::SM as i8)))
-            .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    let _ = Icon::new(icons::spec(UiIcon::Search)).show(ui);
-                    ui.label(RichText::new(i18n::t("Command Search")).strong().size(theme::font::TITLE).color(tokens.text_primary));
-                    let query = ui.add(
-                        egui::TextEdit::singleline(&mut document.command_search_query)
-                            .desired_width(260.0)
-                            .hint_text(i18n::t("Search commands and shortcuts")),
-                    );
-                    if document.command_search_focus {
-                        query.request_focus();
-                        document.command_search_focus = false;
-                    }
-                    if icon_text_button(ui, i18n::t("Close"), UiIcon::Close, Variant::GHOST) {
-                        document.close_command_search();
-                    }
-                });
-                ui.label(RichText::new(i18n::t("Search the command registry; Ctrl+F finds document text.")).color(tokens.text_secondary));
-                let results: Vec<CommandId> = search_commands(&document.command_search_query).into_iter().take(12).collect();
-                if !document.command_search_query.trim().is_empty() && results.is_empty() {
-                    ui.label(RichText::new(i18n::t("No matching commands.")).color(tokens.text_secondary));
-                }
-                egui::ScrollArea::vertical().max_height(220.0).auto_shrink([false, true]).show(ui, |ui| {
-                    for id in results {
-                        let spec = command_spec(id);
-                        let state = CommandState::for_document(document);
-                        let availability = if document.focus_mode && matches!(id, CommandId::Find | CommandId::Replace) {
-                            Availability::Disabled(i18n::t("Find and Replace are unavailable in Focus mode."))
-                        } else {
-                            command_availability(id, state)
-                        };
-                        let shortcut = spec.shortcuts.first().map(|shortcut| format!(" ({})", shortcut.label())).unwrap_or_default();
-                        let label = format!("{}{shortcut}", i18n::t(spec.label));
-                        let actionable = toolbar_action_for_command(id).is_some();
-                        match availability {
-                            Availability::Disabled(reason) => {
-                                let label = format!("{label} — {}", i18n::t("Unavailable"));
-                                let response = ui.add_enabled_ui(false, |ui| {
-                                    Button::new(label)
-                                        .icon(icons::spec(icons::for_command(id)))
-                                        .variant(Variant::GHOST)
-                                        .size(ControlSize::Sm)
-                                        .show(ui)
-                                });
-                                let _ = office::disabled_tip(response.response, reason);
-                            }
-                            Availability::Enabled if actionable => {
-                                if Button::new(label.clone())
-                                    .icon(icons::spec(icons::for_command(id)))
-                                    .variant(Variant::GHOST)
-                                    .size(ControlSize::Sm)
-                                    .show(ui)
-                                    .clicked()
-                                {
-                                    palette_action = toolbar_action_for_command(id);
-                                }
-                            }
-                            Availability::Enabled => {
-                                let response = ui.add_enabled_ui(false, |ui| {
-                                    Button::new(label.clone())
-                                        .icon(icons::spec(icons::for_command(id)))
-                                        .variant(Variant::GHOST)
-                                        .size(ControlSize::Sm)
-                                        .show(ui)
-                                });
-                                let _ = office::disabled_tip(response.response, i18n::t("Choose this list command from the ribbon."));
-                            }
-                        }
-                    }
-                });
-                if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-                    document.close_command_search();
-                }
-            });
-        // Dismissal wins if an accessibility action or a pointer event selected a result in the same frame.
-        if !document.command_search_open {
-            if let Some(trigger) = search_trigger {
-                ui.memory_mut(|m| m.request_focus(trigger));
-            }
-        } else if let Some(action) = palette_action {
-            document.close_command_search();
-            if document_shortcuts_blocked(document) {
-                ui.ctx().request_repaint();
-            } else {
-                if let Some(close) = apply_toolbar_action(document, action, ui.ctx()) {
-                    wide_paragraph.retire(ui.ctx(), &status_input.events);
-                    wide_font.retire(ui.ctx(), &status_input.events);
-                    wide_clipboard.retire(ui.ctx(), &status_input.events);
-                    status_input.retire(ui.ctx());
-                    return Some(close);
-                }
-                ui.ctx().request_repaint();
-            }
-        }
+    // The foreground palette does not consume layout space. Keep search ownership
+    // through the entire frame so dismissal/result clicks never act on the canvas.
+    if document.command_search_open && document_modal_open(document) {
+        document.close_command_search();
+    }
+    if !document.command_search_open && search_owned_before {
+        retire_command_search_layer(document, ui.ctx());
+    }
+    let search_receipt = document.command_search_open.then(|| render_command_search(document, ui, search_anchor));
+    if search_owns_background {
+        document.ribbon_navigation_input = true;
+        document.ribbon_pointer_input = true;
+        document.ribbon_pointer_capture |= ui.input(|i| i.pointer.any_down());
+        document.command_search_pointer_capture |= ui.input(|i| i.pointer.any_down());
     }
 
     if let Some(tab) = tab_request {
@@ -4274,6 +4299,7 @@ fn show_document_with_root_paste(
                 let items = status_metadata(document, proofing_reason, predictions_reason, accessibility_reason);
                 let plan = status_layout_plan(ui, tokens, &items);
                 let (mut responsive, status_fenced) = StatusResponsiveState::begin(ui.ctx(), &status_input, &plan);
+                let status_fenced = status_fenced || search_owns_background;
                 let dismiss_status_popup = dismiss_status_popup || status_fenced;
                 let compact_scope = status_responsive_id(status_input.id).with(responsive.epoch);
                 if plan.compact {
@@ -4554,7 +4580,7 @@ fn show_document_with_root_paste(
     let mut pane_strips = Vec::new();
     let mut pane_leaves = Vec::new();
     let (left_width, style_width) = workspace_pane_widths(ui.available_width(), document.find_open || document.nav_open, document.styles_open);
-    let pane_enabled = !canvas_input_blocked(document);
+    let pane_enabled = !canvas_input_blocked(document) && !search_owns_background;
     if !compact_chrome && document.find_open {
         let pane = egui::Panel::left(("pho-docs-find-pane", &document.session_id))
             .exact_size(left_width)
@@ -4590,7 +4616,7 @@ fn show_document_with_root_paste(
         // A preceding Find or Refresh action can open a real Notice in this
         // same pass. Do not accept a style mutation behind the newer modal or
         // concurrently with a search which is changing the selection.
-        let styles_enabled = !canvas_input_blocked(document) && !find_competing;
+        let styles_enabled = !canvas_input_blocked(document) && !search_owns_background && !find_competing;
         let pane = egui::Panel::right(("pho-docs-styles-pane", &document.session_id))
             .exact_size(style_width)
             .resizable(false)
@@ -4604,6 +4630,9 @@ fn show_document_with_root_paste(
         pane_strips.push((pane.response.rect, pane.inner));
     }
     WorkspacePaneRoute::include(document, ui.ctx(), pane_focused_before, pane_strips, pane_leaves, &mut status_canvas);
+    if search_owns_background {
+        toolbar = None;
+    }
     // Only the actual root Workspace caller opts into the deferred route.
     // A final locally accepted wide Clipboard Paste is not the enum alone:
     // all unrelated callers, compact groups, and overwritten winners retain
@@ -4669,9 +4698,13 @@ fn show_document_with_root_paste(
     status_canvas.include_wide_font(wide_font.finish(ui.ctx(), &raw));
     status_canvas.include_wide_clipboard(wide_clipboard.finish(ui.ctx(), &raw));
     status_canvas.include_font_modal_pointer(font_modal_pointer);
+    // Preserve the scoped activation receipt before Search joins its own
+    // mask; Search must not make competing editor input appear owned to
+    // the Select All safety check. Both finish before any toolbar dispatch.
     if !CommandActivationInput::finish(document, ui.ctx(), toolbar, &mut status_canvas) {
         toolbar = None;
     }
+    status_canvas.include_command_search(document, search_owns_background);
     if let Some(action) = toolbar {
         let close = if defer_root_paste { None } else { apply_toolbar_action(document, action, ui.ctx()) };
         if paragraph_launcher && document.paragraph_dialog {
@@ -4700,7 +4733,7 @@ fn show_document_with_root_paste(
         } else if document.text_fallback {
             render_text_fallback(document, ui);
         } else {
-            canvas_action = render_canvas(document, ui, &mut status_canvas);
+            canvas_action = render_canvas(document, ui, &mut status_canvas, search_owns_background);
         }
     });
 
@@ -4717,6 +4750,31 @@ fn show_document_with_root_paste(
     }
     if let Some(target) = window_focus {
         return Some(DocAction::Focus(target));
+    }
+    if let Some(receipt) = search_receipt
+        && (receipt.dismiss || receipt.actions.len() + usize::from(receipt.find_text) == 1)
+    {
+        document.close_command_search();
+        retire_command_search_layer(document, ui.ctx());
+        if receipt.dismiss {
+            if let Some(trigger) = search_trigger {
+                ui.memory_mut(|m| m.request_focus(trigger));
+            }
+        } else if receipt.find_text && command_search_text_find_enabled(document) {
+            let query = document.command_search_query.clone();
+            document.open_find(false);
+            if document.find_open {
+                document.find_query = query;
+                apply_find_action(document, FindAction::Next);
+            }
+        } else if !document_shortcuts_blocked(document)
+            && let Some(id) = receipt.actions.first().copied()
+            && let Some(action) = command_search_action(document, id)
+            && let Some(close) = apply_toolbar_action(document, action, ui.ctx())
+        {
+            return Some(close);
+        }
+        ui.ctx().request_repaint();
     }
     let result = show_overlays(document, ui);
     if document_modal_open(document) {
@@ -4737,6 +4795,341 @@ fn show_document_with_root_paste(
     result
 }
 
+fn command_search_area_id(document: &DocumentWindow) -> egui::Id {
+    egui::Id::unique(("pho-docs-command-search-overlay", &document.session_id))
+}
+
+fn retire_command_search_layer(document: &DocumentWindow, ctx: &egui::Context) {
+    let id = command_search_area_id(document);
+    // egui otherwise keeps the old foreground hit area for one more pass.
+    if let Some(mut state) = egui::AreaState::load(ctx, id)
+        && state.interactable
+    {
+        state.interactable = false;
+        ctx.memory_mut(|m| m.areas_mut().set_state(egui::LayerId::new(egui::Order::Foreground, id), state));
+    }
+}
+
+struct CommandSearchReceipt {
+    dismiss: bool,
+    actions: Vec<CommandId>,
+    find_text: bool,
+}
+
+fn command_search_action(document: &DocumentWindow, id: CommandId) -> Option<ToolbarAction> {
+    if document_shortcuts_blocked(document)
+        || document.focus_mode && matches!(id, CommandId::Find | CommandId::Replace)
+        || !matches!(command_availability(id, CommandState::for_document(document)), Availability::Enabled)
+    {
+        return None;
+    }
+    toolbar_action_for_command(id)
+}
+
+fn command_search_row(
+    ui: &mut Ui,
+    document: &DocumentWindow,
+    id: CommandId,
+    tokens: theme::Tokens,
+    default_candidate: bool,
+) -> (egui::Response, Option<CommandId>) {
+    let spec = command_spec(id);
+    let availability = if document.focus_mode && matches!(id, CommandId::Find | CommandId::Replace) {
+        Availability::Disabled(i18n::t("Find and Replace are unavailable in Focus mode."))
+    } else {
+        command_availability(id, CommandState::for_document(document))
+    };
+    let action = toolbar_action_for_command(id);
+    let enabled = matches!(availability, Availability::Enabled) && action.is_some();
+    let label = i18n::t(spec.label);
+    let shortcut = spec.shortcuts.first().map(|shortcut| shortcut.label()).unwrap_or_default();
+    let accessible = if shortcut.is_empty() { label.to_owned() } else { format!("{label} ({shortcut})") };
+    let accessible = if enabled { accessible } else { format!("{accessible} — {}", i18n::t("Unavailable")) };
+    let response = ui
+        .add_enabled_ui(enabled, |ui| {
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 46.0), egui::Sense::click());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), accessible.as_str()));
+            let fill = if response.is_pointer_button_down_on() {
+                tokens.pressed
+            } else if response.hovered() || response.has_focus() || (enabled && default_candidate) {
+                tokens.hover
+            } else {
+                tokens.raised
+            };
+            ui.painter().rect_filled(rect, 0.0, fill);
+            if response.has_focus() {
+                ui.painter().rect_stroke(rect.shrink(1.0), 2.0, egui::Stroke::new(1.0, tokens.focus_ring), egui::StrokeKind::Inside);
+                if response.gained_focus() {
+                    response.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
+                }
+            }
+            let color = if enabled { tokens.text_primary } else { tokens.text_secondary };
+            let env = pho_ui::runtime::env::Env::of(ui);
+            let icon = icons::spec(icons::for_command_active(id, command_active(document, id))).color(pho_ui::style::StyleColor(color));
+            let glyph = egui::Rect::from_center_size(egui::pos2(rect.left() + 24.0, rect.center().y), egui::Vec2::splat(24.0));
+            pho_ui::primitives::paint_icon(&ui.painter_at(glyph), &env.tokens, env.direction, glyph, &icon);
+            let font = egui::FontId::proportional(theme::font::LABEL);
+            let detail = if enabled { shortcut.as_str() } else { i18n::t("Unavailable") };
+            let shortcut_width = ui.painter().layout_no_wrap(detail.to_owned(), font.clone(), tokens.text_secondary).size().x;
+            let left = rect.left() + 46.0;
+            let right = rect.right() - 12.0;
+            let label_rect =
+                egui::Rect::from_min_max(egui::pos2(left, rect.top()), egui::pos2((right - shortcut_width - 12.0).max(left), rect.bottom()));
+            ui.painter_at(label_rect).text(egui::pos2(left, rect.center().y), egui::Align2::LEFT_CENTER, label, font.clone(), color);
+            ui.painter().text(egui::pos2(right, rect.center().y), egui::Align2::RIGHT_CENTER, detail, font, tokens.text_secondary);
+            response
+        })
+        .inner;
+    let tooltip = match availability {
+        Availability::Disabled(reason) => reason,
+        Availability::Enabled if action.is_none() => i18n::t("Choose this list command from the ribbon."),
+        _ => label,
+    };
+    let response = office::tip(response, enabled, tooltip);
+    (response, enabled.then_some(id))
+}
+
+fn command_search_text_find_enabled(document: &DocumentWindow) -> bool {
+    !document_shortcuts_blocked(document)
+        && !document.focus_mode
+        && !document.command_search_query.trim().is_empty()
+        && matches!(command_availability(CommandId::Find, CommandState::for_document(document)), Availability::Enabled)
+}
+
+fn command_search_text_find_row(ui: &mut Ui, document: &DocumentWindow, tokens: theme::Tokens) -> egui::Response {
+    let enabled = command_search_text_find_enabled(document);
+    let query = &document.command_search_query;
+    let response = ui
+        .add_enabled_ui(enabled, |ui| {
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 46.0), egui::Sense::click());
+            let label = i18n::tf("Find text: {query}", &[("query", query)]);
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), label.as_str()));
+            let fill = if response.is_pointer_button_down_on() {
+                tokens.pressed
+            } else if response.hovered() || response.has_focus() {
+                tokens.hover
+            } else {
+                tokens.raised
+            };
+            ui.painter().rect_filled(rect, 0.0, fill);
+            if response.has_focus() {
+                ui.painter().rect_stroke(rect.shrink(1.0), 2.0, egui::Stroke::new(1.0, tokens.focus_ring), egui::StrokeKind::Inside);
+            }
+            let color = if enabled { tokens.text_primary } else { tokens.text_secondary };
+            let glyph = egui::Rect::from_center_size(egui::pos2(rect.left() + 24.0, rect.center().y), egui::Vec2::splat(24.0));
+            let env = pho_ui::runtime::env::Env::of(ui);
+            let spec = icons::spec(UiIcon::Find).color(pho_ui::style::StyleColor(color));
+            pho_ui::primitives::paint_icon(&ui.painter_at(glyph), &env.tokens, env.direction, glyph, &spec);
+            let left = rect.left() + 46.0;
+            let clip = egui::Rect::from_min_max(egui::pos2(left, rect.top()), egui::pos2(rect.right() - 10.0, rect.bottom()));
+            ui.painter_at(clip).text(
+                egui::pos2(left, rect.top() + 13.0),
+                egui::Align2::LEFT_CENTER,
+                query,
+                egui::FontId::proportional(theme::font::LABEL),
+                color,
+            );
+            ui.painter_at(clip).text(
+                egui::pos2(left, rect.top() + 31.0),
+                egui::Align2::LEFT_CENTER,
+                if enabled { i18n::t("Open text Find") } else { i18n::t("Unavailable") },
+                egui::FontId::proportional(theme::font::CAPTION),
+                tokens.text_secondary,
+            );
+            response
+        })
+        .inner;
+    let reason = if enabled { query.as_str() } else { i18n::t("Find and Replace are unavailable in this view.") };
+    office::tip(response, enabled, reason)
+}
+
+fn render_command_search(document: &mut DocumentWindow, root: &mut Ui, anchor: Option<egui::Rect>) -> CommandSearchReceipt {
+    let ctx = root.ctx();
+    let screen = ctx.content_rect();
+    let width = 368.0_f32.min((screen.width() - 16.0).max(1.0));
+    let left = anchor
+        .map_or(screen.center().x - width / 2.0, |rect| rect.center().x - width / 2.0)
+        .clamp(screen.left() + 4.0, (screen.right() - width - 4.0).max(screen.left() + 4.0));
+    let top = anchor.map_or(screen.top() + 8.0, |rect| rect.top()).max(screen.top() + 4.0);
+    let query_id = egui::Id::unique(("pho-docs-command-search-query", &document.session_id, document.command_search_epoch));
+    let area_id = command_search_area_id(document);
+    let mut receipt = CommandSearchReceipt { dismiss: false, actions: Vec::new(), find_text: false };
+    let area = egui::Area::new(area_id).order(egui::Order::Foreground).fixed_pos(egui::pos2(left, top)).movable(false).show(ctx, |ui| {
+        let tokens = theme::tokens(ui);
+        ui.set_width(width);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let focus_before = ui.memory(|m| m.focused());
+        let query_focused = focus_before == Some(query_id);
+        // The pinned TextEdit keeps IME preedit in the backing String. Do
+        // not activate a registry command while that composition is pending.
+        let composing_before = egui::TextEdit::load_state(ctx, query_id).is_some_and(|state| state.preedit().is_some());
+        let mut focus_ids = vec![query_id];
+        let mut rows = Vec::new();
+        let tab_back = !composing_before && ui.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab));
+        let tab = tab_back || !composing_before && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab));
+        let escape = !composing_before && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        let enter_key = query_focused && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+        let enter = !composing_before && enter_key;
+        let down = !composing_before && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown));
+        let up = !composing_before && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp));
+        receipt.dismiss |= escape;
+        egui::Frame::new()
+            .fill(tokens.raised)
+            .stroke(egui::Stroke::new(1.0, tokens.border))
+            .corner_radius(3.0)
+            .inner_margin(egui::Margin::symmetric(6, 1))
+            .show(ui, |ui| {
+                ui.set_width(width - 14.0);
+                ui.allocate_ui_with_layout(egui::vec2(width - 14.0, 24.0), Layout::left_to_right(Align::Center), |ui| {
+                    let _ = Icon::new(icons::spec(UiIcon::Search)).size(ControlSize::Md).show(ui);
+                    let query = ui.add_sized(
+                        [(ui.available_width() - 32.0).max(1.0), 24.0],
+                        egui::TextEdit::singleline(&mut document.command_search_query)
+                            .id(query_id)
+                            .frame(egui::Frame::NONE)
+                            .hint_text(i18n::t("Search commands and shortcuts")),
+                    );
+                    ui.ctx().accesskit_node_builder(query.id, |node| node.set_label(i18n::t("Search commands and shortcuts").to_owned()));
+                    if document.command_search_focus {
+                        query.request_focus();
+                        document.command_search_focus = false;
+                    }
+                    let close = ui
+                        .push_id(("search-close", document.command_search_epoch), |ui| {
+                            IconButton::new(icons::spec(UiIcon::Close)).label(i18n::t("Close command search")).size(ControlSize::Sm).show(ui)
+                        })
+                        .inner;
+                    focus_ids.push(close.response.id);
+                    receipt.dismiss |= close.clicked();
+                    let _ = close.response.on_hover_text(i18n::t("Close command search"));
+                });
+            });
+        let composing = composing_before || egui::TextEdit::load_state(ctx, query_id).is_some_and(|state| state.preedit().is_some());
+        let mut results = search_commands(&document.command_search_query);
+        let needle = document.command_search_query.trim().to_lowercase();
+        // Exact English/localized label first, retain registry ordering for the rest.
+        results.sort_by_key(|id| {
+            let spec = command_spec(*id);
+            !(spec.label.to_lowercase() == needle || i18n::t(spec.label).to_lowercase() == needle)
+        });
+        results.truncate(12);
+        egui::Frame::new().fill(tokens.raised).stroke(egui::Stroke::new(1.0, tokens.border)).corner_radius(3.0).show(ui, |ui| {
+            ui.set_width(width - 2.0);
+            if results.is_empty() {
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(12.0);
+                    ui.label(
+                        RichText::new(if needle.is_empty() { i18n::t("Search commands and shortcuts") } else { i18n::t("No matching commands.") })
+                            .color(tokens.text_secondary),
+                    );
+                });
+                ui.add_space(12.0);
+            } else {
+                let best = results.len() == 1
+                    && results.first().is_some_and(|id| {
+                        let spec = command_spec(*id);
+                        (spec.label.to_lowercase() == needle || i18n::t(spec.label).to_lowercase() == needle)
+                            && toolbar_action_for_command(*id).is_some()
+                            && matches!(command_availability(*id, CommandState::for_document(document)), Availability::Enabled)
+                            && !(document.focus_mode && matches!(id, CommandId::Find | CommandId::Replace))
+                    });
+                let heading = if best { i18n::t("Best Action") } else { i18n::t("Commands") };
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(12.0);
+                    ui.label(RichText::new(heading).strong().color(tokens.text_primary));
+                });
+                ui.add_space(2.0);
+                let mut first_enabled = None;
+                egui::ScrollArea::vertical().max_height((screen.height() - 210.0).clamp(84.0, 294.0)).auto_shrink([false, true]).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for id in results {
+                        let (row, action) = ui
+                            .push_id(("search-result", document.command_search_epoch, id as u32), |ui| {
+                                command_search_row(ui, document, id, tokens, query_focused && first_enabled.is_none())
+                            })
+                            .inner;
+                        if let Some(action) = action {
+                            if first_enabled.is_none() {
+                                first_enabled = Some(action);
+                            }
+                            rows.push(row.id);
+                            focus_ids.push(row.id);
+                            if row.clicked() {
+                                receipt.actions.push(action);
+                            }
+                        }
+                    }
+                });
+                if enter && let Some(action) = first_enabled {
+                    receipt.actions.push(action);
+                }
+            }
+            if !needle.is_empty() {
+                ui.separator();
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(12.0);
+                    ui.label(RichText::new(i18n::t("Find in Document")).strong().color(tokens.text_primary));
+                });
+                ui.add_space(2.0);
+                let row = ui
+                    .push_id(("search-find-text", document.command_search_epoch, &document.command_search_query), |ui| {
+                        command_search_text_find_row(ui, document, tokens)
+                    })
+                    .inner;
+                if command_search_text_find_enabled(document) {
+                    rows.push(row.id);
+                    focus_ids.push(row.id);
+                    receipt.find_text |= row.clicked();
+                }
+            }
+            ui.separator();
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(12.0);
+                ui.label(RichText::new(i18n::t("Ctrl+F finds document text.")).size(theme::font::CAPTION).color(tokens.text_secondary));
+            });
+            ui.add_space(8.0);
+        });
+        if composing {
+            receipt.actions.clear();
+            receipt.find_text = false;
+        }
+        // The actual local query, close and active command leaves own the
+        // keyboard. Keep Tab/Shift+Tab and list navigation within that scope.
+        let target = if tab {
+            let at = focus_before.and_then(|id| focus_ids.iter().position(|item| *item == id)).unwrap_or(0);
+            Some(focus_ids[if tab_back { (at + focus_ids.len() - 1) % focus_ids.len() } else { (at + 1) % focus_ids.len() }])
+        } else if down {
+            focus_before
+                .and_then(|id| rows.iter().position(|item| *item == id))
+                .and_then(|at| rows.get(at + 1))
+                .copied()
+                .or_else(|| rows.first().copied())
+        } else if up {
+            Some(
+                focus_before
+                    .and_then(|id| rows.iter().position(|item| *item == id))
+                    .and_then(|at| at.checked_sub(1))
+                    .and_then(|at| rows.get(at))
+                    .copied()
+                    .unwrap_or(query_id),
+            )
+        } else {
+            None
+        };
+        if let Some(target) = target {
+            ui.memory_mut(|m| m.request_focus(target));
+        }
+    });
+    // Clicking outside dismisses without dispatching the underlying editor or ribbon.
+    let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.press_origin().is_some_and(|p| !area.response.rect.contains(p)));
+    receipt.dismiss |= outside;
+    receipt
+}
+
 fn render_find_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Option<FindAction>, leaves: &mut Vec<egui::Id>) {
     let tokens = theme::tokens(ui);
     leaves.push(workspace_pane_header(ui, i18n::t("Navigation"), i18n::t("Close Find pane"), action, FindAction::Close, |_| {}));
@@ -4752,7 +5145,7 @@ fn render_find_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Opt
     });
     let query = office::search_field(ui, tokens, &mut document.find_query, i18n::t("Find text"), ui.available_width(), id);
     leaves.push(query.id);
-    if document.find_focus_query {
+    if ui.is_enabled() && document.find_focus_query {
         query.request_focus();
         document.find_focus_query = false;
     }
@@ -5899,6 +6292,321 @@ fn render_options_page(
     render_options_content(*page, ui, prefs, file_root, status, ctx, on_ruler, commit);
 }
 
+fn paint_qat_options_glyph(ui: &Ui, rect: egui::Rect, icon: UiIcon, color: egui::Color32) {
+    let env = pho_ui::runtime::env::Env::of(ui);
+    let spec = icons::spec(icon).color(pho_ui::style::StyleColor(color));
+    pho_ui::primitives::paint_icon(&ui.painter_at(rect), &env.tokens, env.direction, rect, &spec);
+}
+
+#[derive(Clone, Copy, Default)]
+struct QatOptionsSelection {
+    available: Option<CommandId>,
+    current: Option<CommandId>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum QatOptionsAction {
+    Add(CommandId),
+    Remove(CommandId),
+    Move(CommandId, bool),
+    Reset,
+}
+
+#[derive(Default)]
+struct QatOptionsReceipt {
+    action: Option<QatOptionsAction>,
+    competing: bool,
+}
+
+impl QatOptionsReceipt {
+    fn observe(&mut self, action: QatOptionsAction) {
+        if self.action.is_some_and(|prior| prior != action) {
+            self.competing = true;
+        } else {
+            self.action = Some(action);
+        }
+    }
+
+    fn unique(self) -> Option<QatOptionsAction> {
+        if self.competing { None } else { self.action }
+    }
+}
+
+fn qat_options_list(
+    ui: &mut Ui,
+    label: &str,
+    scope: &'static str,
+    commands: &[CommandId],
+    selection: &mut Option<CommandId>,
+    width: f32,
+    height: f32,
+) {
+    let tokens = theme::tokens(ui);
+    ui.vertical(|ui| {
+        ui.set_width(width);
+        ui.set_max_width(width);
+        ui.label(RichText::new(label).size(theme::font::LABEL).color(tokens.text_primary));
+        egui::Frame::new().fill(tokens.frame).stroke(egui::Stroke::new(1.0, tokens.border)).inner_margin(2.0).show(ui, |ui| {
+            let mut style = egui::style::ScrollStyle::solid();
+            style.bar_inner_margin = 2.0;
+            style.bar_outer_margin = 2.0;
+            style.foreground_color = true;
+            style.fade.strength = 0.0;
+            ui.spacing_mut().scroll = style;
+            let render_rows = |ui: &mut Ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let mut row_ids = Vec::with_capacity(commands.len());
+                let mut keyboard_selection = None;
+                for (index, &command) in commands.iter().enumerate() {
+                    ui.push_id((scope, command as usize), |ui| {
+                        let label = i18n::t(command_spec(command).label);
+                        let selected = *selection == Some(command);
+                        let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), egui::Sense::click());
+                        row_ids.push(response.id);
+                        if response.has_focus() && response.enabled() {
+                            if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)) {
+                                keyboard_selection = Some(index.saturating_sub(1));
+                            } else if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)) {
+                                keyboard_selection = Some((index + 1).min(commands.len() - 1));
+                            }
+                        }
+                        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, label));
+                        ui.ctx().accesskit_node_builder(response.id, |node| node.set_selected(selected));
+                        let fill = if response.is_pointer_button_down_on() {
+                            Some(tokens.pressed)
+                        } else if response.hovered() || selected {
+                            Some(tokens.hover)
+                        } else {
+                            None
+                        };
+                        let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+                        if let Some(fill) = fill {
+                            painter.rect_filled(rect, 0.0, fill);
+                        }
+                        if selected || response.has_focus() {
+                            painter.rect_stroke(
+                                rect.shrink(0.5),
+                                1.0,
+                                egui::Stroke::new(
+                                    if response.has_focus() { 2.0 } else { 1.0 },
+                                    if response.has_focus() { tokens.focus_ring } else { tokens.border },
+                                ),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+                        let icon_rect = egui::Rect::from_center_size(egui::pos2(rect.left() + 13.0, rect.center().y), egui::Vec2::splat(16.0));
+                        paint_qat_options_glyph(ui, icon_rect, icons::for_command(command), tokens.text_secondary);
+                        let mut job = egui::text::LayoutJob::simple_singleline(
+                            label.to_owned(),
+                            egui::FontId::proportional(theme::font::LABEL),
+                            tokens.text_primary,
+                        );
+                        job.wrap.max_width = (rect.width() - 32.0).max(1.0);
+                        job.wrap.max_rows = 1;
+                        job.wrap.break_anywhere = true;
+                        let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+                        let origin = egui::pos2(rect.left() + 26.0, rect.center().y - galley.size().y * 0.5);
+                        painter.galley(origin, galley, tokens.text_primary);
+                        if response.gained_focus() {
+                            response.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
+                        }
+                        if response.clicked() {
+                            *selection = Some(command);
+                        }
+                        let _ = office::tip(response, true, label);
+                    });
+                }
+                if let Some(index) = keyboard_selection {
+                    *selection = Some(commands[index]);
+                    // Egui also recorded cardinal navigation at begin_pass;
+                    // this focused list owns the arrow, not global focus.
+                    ui.memory_mut(|memory| {
+                        memory.move_focus(egui::FocusDirection::None);
+                        memory.request_focus(row_ids[index]);
+                    });
+                }
+                // egui sets a minimum extent from the current cursor, not
+                // the list origin. Reserve only the remaining empty height;
+                // appending the whole height creates a blank scroll tail.
+                ui.set_min_height((height - commands.len() as f32 * 26.0).max(0.0));
+            };
+            if scope == "qat-current" {
+                // The bounded current toolbar (at most MAX_QAT rows) must
+                // remain part of the outer Options scroller. A nested
+                // non-scrolling ScrollArea loses row paint after the
+                // compact parent scrolls into its initially clipped area.
+                let content_height = height.max(commands.len() as f32 * 26.0);
+                let content = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), content_height));
+                ui.scope_builder(egui::UiBuilder::new().id_salt(scope).max_rect(content).layout(Layout::top_down(Align::Min)), render_rows);
+            } else {
+                egui::ScrollArea::vertical()
+                    .id_salt(scope)
+                    .max_height(height)
+                    .min_scrolled_height(height)
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                    .auto_shrink([false, false])
+                    .show(ui, render_rows);
+            }
+        });
+    });
+}
+
+fn qat_reorder_button(ui: &mut Ui, tokens: theme::Tokens, label: &str, icon: UiIcon, enabled: bool) -> egui::Response {
+    let response = ui
+        .add_enabled_ui(enabled, |ui| {
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 24.0), egui::Sense::click());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+            let fill = if !enabled {
+                tokens.frame
+            } else if response.is_pointer_button_down_on() {
+                tokens.pressed
+            } else if response.hovered() {
+                tokens.hover
+            } else {
+                tokens.raised
+            };
+            let edge = if enabled && response.has_focus() { tokens.focus_ring } else { tokens.border };
+            ui.painter().rect(
+                rect.shrink(0.5),
+                3.0,
+                fill,
+                egui::Stroke::new(if enabled && response.has_focus() { 2.0 } else { 1.0 }, edge),
+                egui::StrokeKind::Inside,
+            );
+            paint_qat_options_glyph(
+                ui,
+                egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(12.0)),
+                icon,
+                if enabled { tokens.text_primary } else { tokens.text_secondary.gamma_multiply(0.6) },
+            );
+            response
+        })
+        .inner;
+    office::tip(response, enabled, label)
+}
+
+fn render_qat_options(
+    ui: &mut Ui,
+    prefs: &Arc<Mutex<UiPreferences>>,
+    file_root: Option<&Path>,
+    status: &mut Option<String>,
+    commit: bool,
+    current: &UiPreferences,
+) {
+    let tokens = theme::tokens(ui);
+    ui.label(RichText::new(i18n::t("Quick Access Toolbar")).strong().color(tokens.text_primary));
+    let available: Vec<_> = crate::commands::COMMAND_SPECS
+        .iter()
+        .filter(|spec| spec.implemented && command_actionable(spec.id) && !current.qat.contains(&spec.id))
+        .map(|spec| spec.id)
+        .collect();
+    let id = ui.make_persistent_id("pho-docs-options-qat-selection");
+    let mut selection = ui.ctx().data(|d| d.get_temp::<QatOptionsSelection>(id)).unwrap_or_default();
+    if !selection.available.is_some_and(|command| available.contains(&command)) {
+        selection.available = available.first().copied();
+    }
+    if !selection.current.is_some_and(|command| current.qat.contains(&command)) {
+        selection.current = None;
+    }
+    let wide = ui.available_width() >= 535.0;
+    let width = if wide { ((ui.available_width() - 160.0) / 2.0).min(244.0) } else { (ui.available_width() - 8.0).max(100.0) };
+    let height = if wide { 398.0 } else { 138.0 };
+    let mut action = QatOptionsReceipt::default();
+    let transfer = |ui: &mut Ui, selection: &QatOptionsSelection, action: &mut QatOptionsReceipt| {
+        let add_enabled = selection.available.is_some() && current.qat.len() < state::MAX_QAT;
+        if office::dialog_action_button(ui, tokens, i18n::t("Add >>"), 80.0, add_enabled, false).clicked()
+            && let Some(command) = selection.available.filter(|_| add_enabled)
+        {
+            action.observe(QatOptionsAction::Add(command));
+        }
+        if office::dialog_action_button(ui, tokens, i18n::t("<< Remove"), 80.0, selection.current.is_some(), false).clicked()
+            && let Some(command) = selection.current
+        {
+            action.observe(QatOptionsAction::Remove(command));
+        }
+    };
+    let reorder = |ui: &mut Ui, selection: &QatOptionsSelection, action: &mut QatOptionsReceipt| {
+        let index = selection.current.and_then(|command| current.qat.iter().position(|id| *id == command));
+        for (up, label, icon, enabled) in [
+            (true, i18n::t("Move up"), UiIcon::ChevronUp, index.is_some_and(|i| i > 0)),
+            (false, i18n::t("Move down"), UiIcon::ChevronDown, index.is_some_and(|i| i + 1 < current.qat.len())),
+        ] {
+            if qat_reorder_button(ui, tokens, label, icon, enabled).clicked()
+                && let Some(command) = selection.current.filter(|_| enabled)
+            {
+                action.observe(QatOptionsAction::Move(command, up));
+            }
+        }
+    };
+    if wide {
+        ui.horizontal_top(|ui| {
+            qat_options_list(ui, i18n::t("Available commands"), "qat-available", &available, &mut selection.available, width, height);
+            ui.vertical(|ui| {
+                ui.add_space(height / 2.0 - 10.0);
+                transfer(ui, &selection, &mut action);
+            });
+            qat_options_list(ui, i18n::t("Current toolbar"), "qat-current", &current.qat, &mut selection.current, width, height);
+            ui.vertical(|ui| {
+                ui.add_space(height / 2.0 - 10.0);
+                reorder(ui, &selection, &mut action);
+            });
+        });
+    } else {
+        qat_options_list(ui, i18n::t("Available commands"), "qat-available", &available, &mut selection.available, width, height);
+        ui.horizontal_wrapped(|ui| transfer(ui, &selection, &mut action));
+        qat_options_list(ui, i18n::t("Current toolbar"), "qat-current", &current.qat, &mut selection.current, width, height);
+        ui.horizontal(|ui| reorder(ui, &selection, &mut action));
+    }
+    ui.label(RichText::new(i18n::tf("Add a command (maximum {count})", &[("count", &state::MAX_QAT.to_string())])).color(tokens.text_secondary));
+    if office::dialog_action_button(ui, tokens, i18n::t("Reset Quick Access Toolbar"), 80.0, true, false).clicked() {
+        action.observe(QatOptionsAction::Reset);
+    }
+    if let Some(action) = action.unique() {
+        let changed = change_option_preferences(prefs, file_root, status, commit, |next| match action {
+            QatOptionsAction::Add(id) => {
+                next.add_qat(id);
+            }
+            QatOptionsAction::Remove(id) => {
+                next.remove_qat(id);
+            }
+            QatOptionsAction::Move(id, up) => {
+                if let Some(index) = next.qat.iter().position(|entry| *entry == id) {
+                    if up && index > 0 {
+                        next.qat.swap(index, index - 1);
+                    } else if !up && index + 1 < next.qat.len() {
+                        next.qat.swap(index, index + 1);
+                    }
+                }
+            }
+            QatOptionsAction::Reset => next.qat = UiPreferences::default().qat,
+        });
+        if changed.is_some() {
+            match action {
+                QatOptionsAction::Add(id) => {
+                    selection.current = Some(id);
+                    selection.available = None;
+                }
+                QatOptionsAction::Remove(id) => {
+                    selection.available = Some(id);
+                    selection.current = None;
+                }
+                QatOptionsAction::Move(..) => {}
+                QatOptionsAction::Reset => {
+                    selection.current = None;
+                    selection.available = None;
+                }
+            }
+        }
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(id, selection));
+    let qat_note = if commit {
+        i18n::t("Quick Access Toolbar changes apply to open document windows and are saved locally.")
+    } else {
+        i18n::t("Quick Access Toolbar changes apply when Options is accepted.")
+    };
+    ui.label(RichText::new(qat_note).color(tokens.text_secondary));
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_options_content(
     page: OptionsPage,
@@ -5999,52 +6707,7 @@ fn render_options_content(
             );
         }
         OptionsPage::Keyboard => {
-            let tokens = theme::tokens(ui);
-            ui.label(RichText::new(i18n::t("Quick Access Toolbar")).strong().color(tokens.text_primary));
-            for command in &current.qat {
-                ui.horizontal(|ui| {
-                    let label = i18n::t(command_spec(*command).label);
-                    ui.label(label);
-                    if button(ui, i18n::t("Remove"), Variant::GHOST) {
-                        let _ = change_option_preferences(prefs, file_root, status, commit, |next| {
-                            next.remove_qat(*command);
-                        });
-                    }
-                });
-            }
-            if button(ui, i18n::t("Reset Quick Access Toolbar"), Variant::GHOST) {
-                let _ = change_option_preferences(prefs, file_root, status, commit, |next| next.qat = UiPreferences::default().qat);
-            }
-            ui.separator();
-            let at_limit = current.qat.len() >= state::MAX_QAT;
-            ui.label(
-                RichText::new(i18n::tf("Add a command (maximum {count})", &[("count", &state::MAX_QAT.to_string())])).color(tokens.text_secondary),
-            );
-            egui::ScrollArea::vertical().id_salt("pho-docs-options-qat-add").max_height(180.0).auto_shrink([false, true]).show(ui, |ui| {
-                for spec in crate::commands::COMMAND_SPECS {
-                    if !spec.implemented || current.qat.contains(&spec.id) || !command_actionable(spec.id) {
-                        continue;
-                    }
-                    let enabled = !at_limit;
-                    let response = ui.add_enabled_ui(enabled, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(i18n::t(spec.label));
-                            button(ui, i18n::t("Add"), Variant::GHOST)
-                        })
-                    });
-                    if response.inner.inner {
-                        let _ = change_option_preferences(prefs, file_root, status, commit, |next| {
-                            next.add_qat(spec.id);
-                        });
-                    }
-                }
-            });
-            let qat_note = if commit {
-                i18n::t("Quick Access Toolbar changes apply to open document windows and are saved locally.")
-            } else {
-                i18n::t("Quick Access Toolbar changes apply when Options is accepted.")
-            };
-            ui.label(RichText::new(qat_note).color(tokens.text_secondary));
+            render_qat_options(ui, prefs, file_root, status, commit, &current);
         }
         OptionsPage::Proofing => {
             let reason = i18n::t("Local proofing is unavailable: no offline dictionary engine is wired and network proofing is never used.");
@@ -10716,7 +11379,7 @@ fn render_draft_view(document: &DocumentWindow, ui: &mut Ui) {
     });
 }
 
-fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut StatusCanvasInput) -> Option<DocAction> {
+fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut StatusCanvasInput, search_owned: bool) -> Option<DocAction> {
     let ctx = ui.ctx().clone();
     let mut doc_action: Option<DocAction> = None;
     let available = ui.available_size();
@@ -10793,7 +11456,7 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
             canvas_rect_for_ruler = Some(page_rect);
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Document, ui.is_enabled(), i18n::t("Document canvas")));
 
-            let blocked = canvas_input_blocked(document);
+            let blocked = search_owned || canvas_input_blocked(document);
             #[cfg(test)]
             tests::root_paste_test_observe_canvas(&ctx, &response, page_rect, blocked);
             let mini_state = if blocked { None } else { mini_toolbar_state(document, page_rect, &ctx) };
@@ -10816,7 +11479,7 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
                 );
             }
             paper_painter.rect_stroke(page_rect, 0.0, egui::Stroke::new(1.0, tokens.page_border), egui::StrokeKind::Outside);
-            if response.clicked() {
+            if response.clicked() && !search_owned {
                 response.request_focus();
             }
             status.actual_canvas = Some(response.id);
@@ -10843,35 +11506,39 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
             }
             let mut menu_action: Option<ToolbarAction> = None;
             let read_only = document.read_only_view;
-            response.context_menu(|ui| {
-                ui.label(RichText::new(i18n::t("Clipboard")).size(theme::font::CAPTION).strong().color(theme::tokens(ui).text_secondary));
-                if !read_only {
-                    if context_clipboard_item(document, ui, CommandId::Cut) {
-                        menu_action = Some(ToolbarAction::Cut);
-                    }
-                    if context_clipboard_item(document, ui, CommandId::Copy) {
-                        menu_action = Some(ToolbarAction::Copy);
-                    }
-                    if icon_text_button(ui, i18n::t("Paste"), UiIcon::Paste, Variant::GHOST) {
-                        menu_action = Some(ToolbarAction::Paste);
-                    }
-                    ui.menu_button(i18n::t("Paste options"), |ui| {
-                        if button(ui, i18n::t("Keep Text Only"), Variant::GHOST) {
+            if search_owned {
+                egui::Popup::close_id(&ctx, egui::Popup::context_menu(&response).get_id());
+            } else {
+                response.context_menu(|ui| {
+                    ui.label(RichText::new(i18n::t("Clipboard")).size(theme::font::CAPTION).strong().color(theme::tokens(ui).text_secondary));
+                    if !read_only {
+                        if context_clipboard_item(document, ui, CommandId::Cut) {
+                            menu_action = Some(ToolbarAction::Cut);
+                        }
+                        if context_clipboard_item(document, ui, CommandId::Copy) {
+                            menu_action = Some(ToolbarAction::Copy);
+                        }
+                        if icon_text_button(ui, i18n::t("Paste"), UiIcon::Paste, Variant::GHOST) {
                             menu_action = Some(ToolbarAction::Paste);
                         }
-                        let blocked = ui.add_enabled_ui(false, |ui| button(ui, i18n::t("Keep Source Formatting"), Variant::GHOST));
-                        let _ = office::disabled_tip(
-                            blocked.response,
-                            i18n::t("Rich HTML/RTF paste is disabled: it requires a sanitized R3 clipboard backend."),
-                        );
-                    });
-                } else if context_clipboard_item(document, ui, CommandId::Copy) {
-                    menu_action = Some(ToolbarAction::Copy);
-                }
-                if icon_text_button(ui, i18n::t("Select All"), UiIcon::SelectAll, Variant::GHOST) {
-                    menu_action = Some(ToolbarAction::SelectAll);
-                }
-            });
+                        ui.menu_button(i18n::t("Paste options"), |ui| {
+                            if button(ui, i18n::t("Keep Text Only"), Variant::GHOST) {
+                                menu_action = Some(ToolbarAction::Paste);
+                            }
+                            let blocked = ui.add_enabled_ui(false, |ui| button(ui, i18n::t("Keep Source Formatting"), Variant::GHOST));
+                            let _ = office::disabled_tip(
+                                blocked.response,
+                                i18n::t("Rich HTML/RTF paste is disabled: it requires a sanitized R3 clipboard backend."),
+                            );
+                        });
+                    } else if context_clipboard_item(document, ui, CommandId::Copy) {
+                        menu_action = Some(ToolbarAction::Copy);
+                    }
+                    if icon_text_button(ui, i18n::t("Select All"), UiIcon::SelectAll, Variant::GHOST) {
+                        menu_action = Some(ToolbarAction::SelectAll);
+                    }
+                });
+            }
             if let Some(action) = menu_action {
                 let result = apply_toolbar_action(document, action, &ctx);
                 if result.is_some() {
@@ -11115,7 +11782,15 @@ fn process_canvas_input(
             egui::Event::Key { key, pressed, modifiers, .. } => {
                 if let Some(key_code) = lok_key_code(key) {
                     let event = if pressed { KeyEventKind::KeyInput } else { KeyEventKind::KeyUp };
-                    document.send_key(event, key_code, pressed && key_edits(key), key_modifiers(modifiers))
+                    let result = document.send_key(event, key_code, pressed && key_edits(key), key_modifiers(modifiers));
+                    if result.is_ok() {
+                        if pressed && !document.command_search_canvas_keys.contains(&key) {
+                            document.command_search_canvas_keys.push(key);
+                        } else if !pressed {
+                            document.command_search_canvas_keys.retain(|held| *held != key);
+                        }
+                    }
+                    result
                 } else {
                     Ok(())
                 }
@@ -13526,7 +14201,7 @@ mod tests {
         let small =
             egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(500.0, 400.0))), ..Default::default() };
         let mut output = ctx.run_ui(small, |ui| {
-            let _ = render_canvas(document, ui, &mut StatusCanvasInput::default());
+            let _ = render_canvas(document, ui, &mut StatusCanvasInput::default(), false);
         });
         output.textures_delta.clear();
         assert!(document.zoom < 1.0, "Page Width preset accounts for both rulers and scrollbars");
@@ -19309,6 +19984,10 @@ mod tests {
                 for events in frames {
                     assert!(!wm(&render(to, events)), "Search triggered a WM command, {from}->{to}, drag={drag}");
                 }
+                // The new title-anchored palette owns the title while open;
+                // reestablish the idle title for the next positive drag control.
+                let _ = render(to, vec![dux1a_key(egui::Key::Escape, egui::Modifiers::NONE)]);
+                let _ = render(to, vec![]);
             }
         }
         assert_eq!(stale_cases, [true, true], "exercise new Search over former drag zone in both resize directions");
@@ -19371,6 +20050,499 @@ mod tests {
         assert_ne!(closed.focus, search, "disabled Search must not steal focus");
         let _ = frame(doc, vec![dux1a_at(search, egui::accesskit::Action::Click), dux1a_key(egui::Key::Q, egui::Modifiers::ALT)]);
         assert!(!doc.command_search_open && doc.outline_view && !doc.is_dirty());
+    }
+
+    #[test]
+    fn command_search_actual_anchoring_navigation_and_dismissal_ownership() {
+        assert!(i18n::set_language("en"));
+        let dir = TestDir::new("search-overlay");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("search.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        let width = 1920.;
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let (search, anchor) = dux1a_search_node(&tree).unwrap_or_else(|| panic!("search"));
+        let canvas = |tree: &egui::accesskit::TreeUpdate| {
+            tree.nodes
+                .iter()
+                .find_map(|(_, n)| {
+                    let b = n.bounds()?;
+                    (n.label() == Some(i18n::t("Document canvas")))
+                        .then(|| egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)))
+                })
+                .unwrap_or_else(|| panic!("canvas"))
+        };
+        let original = canvas(&tree);
+        let before = dux1b_trace_counts(&trace);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(search, egui::accesskit::Action::Click)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        assert_eq!(canvas(&tree), original, "search must not reflow canvas");
+        let query = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some(i18n::t("Search commands and shortcuts")) && node.role() == egui::accesskit::Role::TextInput)
+            .map(|(id, _)| *id)
+            .unwrap_or_else(|| panic!("actual query"));
+        assert_eq!(tree.focus, query);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::Text("Bold".into())]);
+        assert_eq!(doc.command_search_query, "Bold");
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let (bold, row) = dux1b_named_node(&tree, "Bold (Ctrl+B)").unwrap_or_else(|| panic!("actual Bold result"));
+        assert!(
+            (row.left() - anchor.left()).abs() <= 2. && row.top() >= 40. && row.top() < 82. && (row.height() - 46.).abs() < 1.,
+            "{anchor:?} {row:?}"
+        );
+        assert_eq!(canvas(&tree), original);
+        assert_eq!(dux1b_trace_counts(&trace), before, "query must not leak input");
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::ArrowDown, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::ArrowDown, false, egui::Modifiers::NONE)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        assert_eq!(tree.focus, bold, "Down focuses actual result");
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
+        assert!(!doc.command_search_open);
+        let after = dux1b_trace_counts(&trace);
+        assert_eq!(after, [before[0] + 1, before[1], before[2], before[3], before[4]]);
+        // Open again, click through canvas outside palette: only dismissal (no raw press/release).
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let (search, _) = dux1a_search_node(&tree).unwrap_or_else(|| panic!("search"));
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(search, egui::accesskit::Action::Click)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let point = egui::pos2(canvas(&tree).left() + 50., canvas(&tree).top() + 300.);
+        status_input_click(&ctx, doc, &menu, width, &mut time, point);
+        assert!(!doc.command_search_open);
+        assert_eq!(dux1b_trace_counts(&trace), after, "dismissal leaked editor input");
+        // Underlying AT commands cannot fire while real palette is owned.
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let (search, _) = dux1a_search_node(&tree).unwrap_or_else(|| panic!("search"));
+        let ribbon_bold = dux1b_named_node(&tree, "Bold").unwrap_or_else(|| panic!("ribbon Bold")).0;
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(search, egui::accesskit::Action::Click)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(ribbon_bold, egui::accesskit::Action::Click)]);
+        assert!(doc.command_search_open);
+        assert_eq!(dux1b_trace_counts(&trace), after);
+        doc.command_search_query = "Word Count".to_owned();
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let (count, count_rect) = dux1b_named_node(&tree, "Word Count").unwrap_or_else(|| panic!("real Word Count"));
+        assert_ne!(count, bold, "different command/epoch must not reuse stale result ID");
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(bold, egui::accesskit::Action::Click)]);
+        assert!(doc.command_search_open && !doc.word_count_dialog);
+        assert_eq!(dux1b_trace_counts(&trace), after);
+        status_input_click(&ctx, doc, &menu, width, &mut time, count_rect.center());
+        assert!(doc.word_count_dialog && !doc.command_search_open, "actual pointer command executes once");
+        assert_eq!(dux1b_trace_counts(&trace), after);
+        doc.word_count_dialog = false;
+        doc.open_command_search();
+        doc.command_search_query = "Format Painter".to_owned();
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let (disabled, _) = dux1b_named_node(&tree, "Format Painter — Unavailable").unwrap_or_else(|| panic!("truthfully disabled Format Painter"));
+        assert!(tree.nodes.iter().any(|(id, node)| *id == disabled && node.is_disabled()));
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(disabled, egui::accesskit::Action::Click)]);
+        assert!(doc.command_search_open);
+        assert_eq!(dux1b_trace_counts(&trace), after);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
+        assert!(doc.command_search_open);
+        assert_eq!(dux1b_trace_counts(&trace), after);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)]);
+        assert!(!doc.command_search_open);
+        doc.open_command_search();
+        doc.command_search_query = "hello".to_owned();
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let (find, _) = dux1b_named_node(&tree, "Find text: hello").unwrap_or_else(|| panic!("actual text Find result"));
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(find, egui::accesskit::Action::Click)]);
+        assert!(doc.find_open && !doc.command_search_open && doc.find_query == "hello");
+        assert!(doc.find_status.is_some(), "actual local Find command must report result");
+        assert_eq!(dux1b_trace_counts(&trace), after, "text Find is not a raw editor event");
+        doc.close_find();
+        doc.open_command_search();
+        let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_key(egui::Key::F, egui::Modifiers::COMMAND)]);
+        assert!(doc.find_open && !doc.command_search_open);
+        assert!(
+            egui::AreaState::load(&ctx, command_search_area_id(doc)).is_some_and(|state| !state.interactable),
+            "Ctrl+F retires foreground hit layer immediately"
+        );
+        assert_eq!(fs::read(&source).unwrap_or_else(|e| panic!("source: {e}")), source_bytes());
+    }
+
+    #[test]
+    fn command_search_actual_ime_shortcut_and_secondary_dismissal_do_not_leak_input() {
+        assert!(i18n::set_language("en"));
+        let dir = TestDir::new("search-transition-ownership");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("search.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        let width = 1920.;
+        let before = dux1b_trace_counts(&trace);
+        doc.open_command_search();
+        let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::Text("B".into())]);
+        let _ = dux1b_frame(
+            &ctx,
+            doc,
+            &menu,
+            width,
+            &mut time,
+            vec![egui::Event::Ime(egui::ImeEvent::Preedit { text: "old".into(), active_range_chars: None })],
+        );
+        assert_eq!(doc.command_search_query, "Bold", "synthetic preedit is visible, not a command");
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
+        assert!(doc.command_search_open);
+        assert_eq!(dux1b_trace_counts(&trace), before);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::Ime(egui::ImeEvent::Commit("old".into()))]);
+        assert_eq!(doc.command_search_query, "Bold");
+        // Reopening with Alt+Q refocuses the same query, rather than clearing it.
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Q, true, egui::Modifiers::ALT)]);
+        assert!(doc.command_search_open && doc.command_search_query == "Bold");
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Q, false, egui::Modifiers::ALT)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
+        assert!(!doc.command_search_open);
+        let dispatched = dux1b_trace_counts(&trace);
+        assert_eq!(dispatched, [before[0] + 1, before[1], before[2], before[3], before[4]]);
+        doc.open_command_search();
+        let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        // Ctrl+F owns the new pane, not a co-delivered editor Text/Paste or
+        // a delayed release from a key held while searching.
+        let _ = dux1b_frame(
+            &ctx,
+            doc,
+            &menu,
+            width,
+            &mut time,
+            vec![status_input_key(egui::Key::A, true, egui::Modifiers::NONE), egui::Event::Text("A".into())],
+        );
+        let _ = dux1b_frame(
+            &ctx,
+            doc,
+            &menu,
+            width,
+            &mut time,
+            vec![
+                dux1a_key(egui::Key::F, egui::Modifiers::COMMAND),
+                egui::Event::Text("not an editor edit".into()),
+                egui::Event::Paste("not an editor paste".into()),
+            ],
+        );
+        assert!(doc.find_open && !doc.command_search_open);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let find = tree
+            .nodes
+            .iter()
+            .find(|(_, node)| node.role() == egui::accesskit::Role::TextInput && node.label() == Some(i18n::t("Find text")))
+            .map(|(id, _)| *id)
+            .unwrap_or_else(|| panic!("actual Find query"));
+        assert_eq!(tree.focus, find, "Ctrl+F focus survives the search dismissal frame");
+        let _ = dux1b_frame(
+            &ctx,
+            doc,
+            &menu,
+            width,
+            &mut time,
+            vec![status_input_key(egui::Key::A, false, egui::Modifiers::NONE), status_input_key(egui::Key::F, false, egui::Modifiers::COMMAND)],
+        );
+        assert_eq!(dux1b_trace_counts(&trace), dispatched);
+        doc.close_find();
+        doc.open_command_search();
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let canvas = tree
+            .nodes
+            .iter()
+            .find_map(|(_, n)| {
+                let b = n.bounds()?;
+                (n.label() == Some(i18n::t("Document canvas")))
+                    .then(|| egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)))
+            })
+            .unwrap_or_else(|| panic!("canvas"));
+        let point = egui::pos2(canvas.left() + 50., canvas.top() + 300.);
+        let secondary =
+            |pressed| egui::Event::PointerButton { pos: point, button: egui::PointerButton::Secondary, pressed, modifiers: egui::Modifiers::NONE };
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(point), secondary(true)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![secondary(false)]);
+        assert!(!doc.command_search_open && !egui::Popup::is_any_open(&ctx), "secondary dismissal must not open underlying canvas menu");
+        assert_eq!(dux1b_trace_counts(&trace), dispatched);
+        assert_eq!(fs::read(&source).unwrap_or_else(|e| panic!("source: {e}")), source_bytes());
+    }
+
+    #[test]
+    fn command_search_source_canvas_hold_does_not_lose_actual_release() {
+        let dir = TestDir::new("search-canvas-hold");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("search.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        let ctx = dux1a_context();
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("pho-docs-test-root-paste-observe"), true));
+        let mut time = 0.;
+        let width = 1920.;
+        let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let canvas = ctx
+            .data(|d| d.get_temp::<RootPasteTestCanvas>(root_paste_test_canvas_key(egui::ViewportId::ROOT)))
+            .unwrap_or_else(|| panic!("actual canvas"));
+        let point = canvas.visible.center();
+        status_input_click(&ctx, doc, &menu, width, &mut time, point);
+        let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let chord = |pressed| status_input_key(egui::Key::Q, pressed, egui::Modifiers::ALT);
+        for co_delivered_release in [false, true] {
+            let before = status_input_trace(&trace);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::ArrowLeft, true, egui::Modifiers::NONE)]);
+            assert!(doc.command_search_canvas_keys.contains(&egui::Key::ArrowLeft));
+            if co_delivered_release {
+                let _ = dux1b_frame(
+                    &ctx,
+                    doc,
+                    &menu,
+                    width,
+                    &mut time,
+                    vec![chord(true), status_input_key(egui::Key::ArrowLeft, false, egui::Modifiers::NONE), chord(false)],
+                );
+            } else {
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![chord(true)]);
+                assert!(!doc.command_search_open, "held native key prevents ownership transfer");
+                let _ = dux1b_frame(
+                    &ctx,
+                    doc,
+                    &menu,
+                    width,
+                    &mut time,
+                    vec![status_input_key(egui::Key::ArrowLeft, false, egui::Modifiers::NONE), chord(false)],
+                );
+            }
+            assert!(!doc.command_search_open && !doc.command_search_canvas_keys.contains(&egui::Key::ArrowLeft));
+            let after = status_input_trace(&trace);
+            let keys = after.iter().skip(before.len()).filter(|line| line.starts_with("key|")).collect::<Vec<_>>();
+            assert_eq!(keys.len(), 2, "actual original key pair: {keys:?}");
+            assert!(keys[0].starts_with("key|key_input|") && keys[1].starts_with("key|key_up|") && keys.iter().all(|line| line.ends_with("|1026")));
+            let before = status_input_trace(&trace);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(point), status_input_button(point, true)]);
+            assert!(doc.canvas_primary_active(), "Search must respect the accepted native primary generation");
+            if co_delivered_release {
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![chord(true), status_input_button(point, false), chord(false)]);
+            } else {
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![chord(true)]);
+                assert!(!doc.command_search_open, "held actual pointer prevents ownership transfer");
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_button(point, false), chord(false)]);
+            }
+            assert!(!doc.command_search_open && !doc.canvas_primary_active());
+            let after = status_input_trace(&trace);
+            let transitions = after.iter().skip(before.len()).filter(|line| line.starts_with("mouse|button_")).collect::<Vec<_>>();
+            assert_eq!(transitions.len(), 2, "actual original pointer pair: {transitions:?}");
+            assert!(transitions[0].starts_with("mouse|button_down|") && transitions[1].starts_with("mouse|button_up|"));
+        }
+        // Actual platform focus loss retires the search guard; no synthetic
+        // release is emitted if the platform did not deliver one. A fresh
+        // actual down/up generation and then a new shortcut remain usable.
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::ArrowLeft, true, egui::Modifiers::NONE)]);
+        assert!(doc.command_search_canvas_keys.contains(&egui::Key::ArrowLeft));
+        let lost = status_input_trace(&trace);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::WindowFocused(false)]);
+        assert!(doc.command_search_canvas_keys.is_empty());
+        assert_eq!(status_input_trace(&trace), lost, "focus retirement must not invent a native release");
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::WindowFocused(true)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::ArrowLeft, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::ArrowLeft, false, egui::Modifiers::NONE)]);
+        assert!(doc.command_search_canvas_keys.is_empty());
+        let before = status_input_trace(&trace);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![chord(true)]);
+        assert!(doc.command_search_open, "fresh isolated Alt+Q after actual release works");
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![chord(false)]);
+        assert_eq!(status_input_trace(&trace), before);
+        assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+    }
+
+    #[test]
+    fn command_search_actual_prior_highlight_popup_owns_competing_same_pass_at() {
+        use egui::accesskit::Action;
+        for search_first in [true, false] {
+            font_probe_fixture(&format!("search-highlight-popup-{search_first}"), |ctx, doc, menu, trace, time| {
+                let picker = FontProbePicker::Highlight;
+                let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
+                let (combo, _) = picker.combo(ctx, doc, &tree);
+                let baseline = status_input_trace(trace);
+                let _ = font_probe_delivery(
+                    ctx,
+                    doc,
+                    menu,
+                    time,
+                    1920.,
+                    (combo.accesskit_id(), Action::Click),
+                    vec![dux1a_at(combo.accesskit_id(), Action::Click)],
+                );
+                let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
+                let (highlight, _, _) = wide_para_popup_node(ctx, combo, &tree, picker.choice());
+                let (search, _) = dux1a_search_node(&tree).unwrap_or_else(|| panic!("actual Search trigger"));
+                assert_ne!(picker.current(doc), picker.choice());
+                assert_eq!(status_input_trace(trace), baseline, "opening actual popup must not send input");
+                let (first, second) = if search_first { (search, highlight) } else { (highlight, search) };
+                *time += 0.045;
+                let mut both_delivered = false;
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920., 1032.))),
+                        time: Some(*time),
+                        events: vec![dux1a_at(first, Action::Click), dux1a_at(second, Action::Click)],
+                        ..Default::default()
+                    },
+                    |ui| {
+                        both_delivered |= ui.input(|input| {
+                            [search, highlight].into_iter().all(|id| input.events.iter().any(|event| {
+                                matches!(event, egui::Event::AccessKitActionRequest(request) if request.target_node == id && request.action == Action::Click)
+                            }))
+                        });
+                        let _ = show_document(doc, ui, menu);
+                    },
+                );
+                output.textures_delta.clear();
+                assert!(both_delivered, "both actual AT requests must be delivered together");
+                let _ = wide_para_snapshot(ctx, doc, menu, time);
+                assert!(
+                    !doc.command_search_open && !egui::ComboBox::is_open(ctx, combo),
+                    "prior actual popup owner finishes without Search transfer"
+                );
+                assert_eq!(picker.current(doc), picker.choice());
+                let after = status_input_trace(trace);
+                let sent = &after[baseline.len()..];
+                assert_eq!(sent.len(), 1, "exactly one current popup action, no competing native/raw event: {sent:?}");
+                assert!(sent[0].starts_with("command||.uno:CharBackColor|"), "only legitimate current Highlight dispatch: {sent:?}");
+                let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
+                let (search, _) = dux1a_search_node(&tree).unwrap_or_else(|| panic!("fresh Search trigger"));
+                let _ = dux1b_frame(ctx, doc, menu, 1920., time, vec![dux1a_at(search, Action::Click)]);
+                assert!(doc.command_search_open, "fresh isolated Search works after popup retires");
+                assert_eq!(status_input_trace(trace), after);
+            });
+        }
+    }
+
+    #[test]
+    fn command_search_actual_competing_new_highlight_popup_does_not_dispatch() {
+        use egui::accesskit::Action;
+        for search_first in [true, false] {
+            font_probe_fixture(&format!("search-highlight-new-{search_first}"), |ctx, doc, menu, trace, time| {
+                let picker = FontProbePicker::Highlight;
+                let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
+                let (combo, _) = picker.combo(ctx, doc, &tree);
+                let (search, _) = dux1a_search_node(&tree).unwrap_or_else(|| panic!("actual Search trigger"));
+                assert!(!egui::ComboBox::is_open(ctx, combo) && !doc.command_search_open);
+                let baseline = status_input_trace(trace);
+                let (first, second) = if search_first { (search, combo.accesskit_id()) } else { (combo.accesskit_id(), search) };
+                *time += 0.045;
+                let mut both_delivered = false;
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920., 1032.))),
+                        time: Some(*time),
+                        events: vec![dux1a_at(first, Action::Click), dux1a_at(second, Action::Click)],
+                        ..Default::default()
+                    },
+                    |ui| {
+                        both_delivered |= ui.input(|input| {
+                            [search, combo.accesskit_id()].into_iter().all(|id| input.events.iter().any(|event| {
+                                matches!(event, egui::Event::AccessKitActionRequest(request) if request.target_node == id && request.action == Action::Click)
+                            }))
+                        });
+                        let _ = show_document(doc, ui, menu);
+                    },
+                );
+                output.textures_delta.clear();
+                assert!(both_delivered, "actual competing new-open requests delivered in one pass");
+                assert!(
+                    doc.command_search_open && !egui::ComboBox::is_open(ctx, combo),
+                    "with no prior popup, Search owns new overlay without dual popup"
+                );
+                assert_eq!(status_input_trace(trace), baseline, "no native/raw command for competing open controls");
+                let _ = dux1b_frame(ctx, doc, menu, 1920., time, vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)]);
+                let _ = dux1b_frame(ctx, doc, menu, 1920., time, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
+                let (tree, _, _) = wide_para_snapshot(ctx, doc, menu, time);
+                assert!(!doc.command_search_open);
+                let (combo, _) = picker.combo(ctx, doc, &tree);
+                let _ = font_probe_delivery(
+                    ctx,
+                    doc,
+                    menu,
+                    time,
+                    1920.,
+                    (combo.accesskit_id(), Action::Click),
+                    vec![dux1a_at(combo.accesskit_id(), Action::Click)],
+                );
+                let _ = wide_para_snapshot(ctx, doc, menu, time);
+                assert!(egui::ComboBox::is_open(ctx, combo), "fresh isolated Highlight opening still works");
+                assert_eq!(status_input_trace(trace), baseline);
+            });
+        }
+    }
+
+    #[test]
+    fn command_search_actual_compact_theme_focus_and_bounds() {
+        let dir = TestDir::new("search-geometry");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("search.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for theme_name in ["white", "black"] {
+                for scale in [1., 1.25] {
+                    let ctx = dux1a_context();
+                    theme::apply_preference(&ctx, Some(theme_name), true);
+                    ctx.set_pixels_per_point(scale);
+                    let mut time = 0.;
+                    for width in [640., 900., 1100., 1920.] {
+                        doc.open_command_search();
+                        doc.command_search_query = "Word Count".to_owned();
+                        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                        let (count, row) =
+                            dux1b_named_node(&tree, "Word Count").unwrap_or_else(|| panic!("count {lang}/{theme_name}/{scale}/{width}"));
+                        let (close, close_rect) = dux1b_named_node(&tree, "Close command search").unwrap_or_else(|| panic!("close"));
+                        let query = tree
+                            .nodes
+                            .iter()
+                            .find_map(|(id, node)| {
+                                let b = node.bounds()?;
+                                (node.label() == Some(i18n::t("Search commands and shortcuts")) && node.role() == egui::accesskit::Role::TextInput)
+                                    .then(|| {
+                                        (*id, egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)))
+                                    })
+                            })
+                            .unwrap_or_else(|| panic!("actual query"));
+                        for rect in [row, close_rect, query.1] {
+                            assert!(
+                                rect.left() > 0. && rect.right() < width && rect.top() >= 0. && rect.bottom() < 480.,
+                                "{lang}/{theme_name}/{scale}/{width}: {rect:?}"
+                            );
+                        }
+                        assert!(!row.intersects(close_rect) && !row.intersects(query.1) && !close_rect.intersects(query.1));
+                        assert_eq!(tree.focus, query.0);
+                        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Tab, true, egui::Modifiers::NONE)]);
+                        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Tab, false, egui::Modifiers::NONE)]);
+                        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                        assert_eq!(tree.focus, close, "Tab to close");
+                        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Tab, true, egui::Modifiers::NONE)]);
+                        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Tab, false, egui::Modifiers::NONE)]);
+                        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                        assert_eq!(tree.focus, count, "Tab to actual result");
+                        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(close, egui::accesskit::Action::Click)]);
+                        assert!(!doc.command_search_open);
+                    }
+                }
+            }
+        }
+        let _ = i18n::set_language("en");
+        assert!(!doc.is_dirty());
+        assert_eq!(fs::read(&source).unwrap_or_else(|e| panic!("source: {e}")), source_bytes());
     }
 
     #[test]
@@ -21429,6 +22601,318 @@ mod tests {
     }
 
     #[test]
+    fn qat_options_actual_two_lists_transfer_reorder_cancel_commit() {
+        let row = |tree: &egui::accesskit::TreeUpdate, command: CommandId| {
+            tree.nodes
+                .iter()
+                .find_map(|(id, node)| {
+                    let b = node.bounds()?;
+                    let selected = node.is_selected()?;
+                    (node.role() == egui::accesskit::Role::Button && node.label() == Some(i18n::t(command_spec(command).label))).then_some((
+                        *id,
+                        egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)),
+                        selected,
+                    ))
+                })
+                .unwrap_or_else(|| panic!("QAT row {command:?}"))
+        };
+        let button_node =
+            |tree: &egui::accesskit::TreeUpdate, name: &'static str| options_actual_node(tree, i18n::t(name), egui::accesskit::Role::Button);
+        for (width, lang, chrome, scale) in [(640., "en", "white", 1.), (1100., "vi", "black", 1.25), (1920., "en", "white", 1.)] {
+            let dir = TestDir::new("qat-options-live");
+            let (config, trace) = dux1b_traced_config(&dir);
+            let mut ws = Workspace::new(None, Some(config));
+            let source = dir.user_doc("qat.odt", source_bytes());
+            let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+            let menu = ws.window_menu();
+            let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+            let ctx = dux1a_context();
+            assert!(i18n::set_language(lang));
+            theme::apply_preference(&ctx, Some(chrome), false);
+            ctx.set_pixels_per_point(scale);
+            let mut time = 0.;
+            let before = dux1b_trace_counts(&trace);
+            let defaults = UiPreferences::default().qat;
+            let prefs_file = dir.path().join("state/pho-docs/ui/preferences.txt");
+            doc.open_options_dialog();
+            doc.options_page = OptionsPage::Keyboard;
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let (_, available_rect, _) = row(&tree, CommandId::SaveAs);
+            let (_, current_rect, _) = row(&tree, CommandId::Save);
+            assert_eq!(available_rect.height(), 26.);
+            assert_eq!(current_rect.height(), 26.);
+            if width == 640. {
+                assert!(current_rect.top() > available_rect.bottom());
+            } else {
+                assert!(current_rect.left() > available_rect.right() && (current_rect.top() - available_rect.top()).abs() <= 1.);
+            }
+            assert!(button_node(&tree, "<< Remove").2 && button_node(&tree, "Move up").2 && button_node(&tree, "Move down").2);
+            let bold = row(&tree, CommandId::Bold).0;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(bold, egui::accesskit::Action::Focus)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(tree.focus, bold);
+            let italic = row(&tree, CommandId::Italic).0;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_key(egui::Key::ArrowDown, egui::Modifiers::NONE)]);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::ArrowDown, false, egui::Modifiers::NONE)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(tree.focus, italic);
+            assert!(row(&tree, CommandId::Italic).2);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_key(egui::Key::ArrowUp, egui::Modifiers::NONE)]);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::ArrowUp, false, egui::Modifiers::NONE)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(tree.focus, bold);
+            assert!(row(&tree, CommandId::Bold).2);
+            let _ = dux1b_frame(
+                &ctx,
+                doc,
+                &menu,
+                width,
+                &mut time,
+                vec![dux1a_key(egui::Key::Space, egui::Modifiers::NONE), egui::Event::Text(" ".into())],
+            );
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Space, false, egui::Modifiers::NONE)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert!(row(&tree, CommandId::Bold).2);
+            let add = button_node(&tree, "Add >>");
+            assert!(!add.2 && add.1.height() == 24.);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(add.0, egui::accesskit::Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let current = doc.options_draft.as_ref().unwrap_or_else(|| panic!("draft")).qat.clone();
+            assert_eq!(current, [CommandId::Save, CommandId::Undo, CommandId::Redo, CommandId::Bold]);
+            assert!(row(&tree, CommandId::Bold).2);
+            assert!(button_node(&tree, "Move down").2);
+            let up = button_node(&tree, "Move up");
+            assert!(!up.2 && up.1.size() == egui::vec2(28., 24.));
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(up.0, egui::accesskit::Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(
+                doc.options_draft.as_ref().unwrap_or_else(|| panic!("draft")).qat,
+                [CommandId::Save, CommandId::Undo, CommandId::Bold, CommandId::Redo]
+            );
+            assert!(row(&tree, CommandId::Bold).2);
+            let down = button_node(&tree, "Move down");
+            assert!(!down.2);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(down.0, egui::accesskit::Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(doc.options_draft.as_ref().unwrap_or_else(|| panic!("draft")).qat, current);
+            let remove = button_node(&tree, "<< Remove");
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(remove.0, egui::accesskit::Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(doc.options_draft.as_ref().unwrap_or_else(|| panic!("draft")).qat, defaults);
+            assert!(row(&tree, CommandId::Bold).2);
+            let add = button_node(&tree, "Add >>").0;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(add, egui::accesskit::Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(doc.options_draft.as_ref().unwrap_or_else(|| panic!("draft")).qat, current);
+            assert_eq!(doc.qat_commands(), defaults);
+            assert!(!prefs_file.exists(), "selection/draft must not persist");
+            let cancel = button_node(&tree, "Cancel").0;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(cancel, egui::accesskit::Action::Click)]);
+            assert!(!doc.options_dialog && doc.qat_commands() == defaults);
+            doc.open_options_dialog();
+            doc.options_page = OptionsPage::Keyboard;
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let bold = row(&tree, CommandId::Bold).0;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(bold, egui::accesskit::Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let add = button_node(&tree, "Add >>").0;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(add, egui::accesskit::Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let up = button_node(&tree, "Move up").0;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(up, egui::accesskit::Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let ok = button_node(&tree, "OK").0;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(ok, egui::accesskit::Action::Click)]);
+            assert!(!doc.options_dialog);
+            let ordered = vec![CommandId::Save, CommandId::Undo, CommandId::Bold, CommandId::Redo];
+            assert_eq!(doc.qat_commands(), ordered);
+            assert_eq!(state::load_preferences(&dir.path().join("state")).qat, ordered);
+            doc.open_options_dialog();
+            doc.options_page = OptionsPage::Keyboard;
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let reset = button_node(&tree, "Reset Quick Access Toolbar").0;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(reset, egui::accesskit::Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(doc.options_draft.as_ref().unwrap_or_else(|| panic!("draft")).qat, defaults);
+            let ok = button_node(&tree, "OK").0;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(ok, egui::accesskit::Action::Click)]);
+            assert_eq!(doc.qat_commands(), defaults);
+            assert_eq!(state::load_preferences(&dir.path().join("state")).qat, defaults);
+            assert_eq!(dux1b_trace_counts(&trace), before);
+            assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
+        }
+        assert!(i18n::set_language("en"));
+    }
+
+    #[test]
+    fn qat_options_competing_actual_actions_fail_closed_in_start_and_modal() {
+        assert!(i18n::set_language("en"));
+        let dir = TestDir::new("qat-competing");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let state_root = dir.path().join("state");
+        let prefs_file = state_root.join("pho-docs/ui/preferences.txt");
+        let defaults = UiPreferences::default().qat;
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        ws.backstage_page = BackstagePage::Options;
+        ws.options_page = OptionsPage::Keyboard;
+        let button_id = |tree: &egui::accesskit::TreeUpdate, label: &str| options_actual_node(tree, label, egui::accesskit::Role::Button).0;
+        let tree = recent_root_tree(&ctx, &mut ws, 1920., &mut time);
+        let add = button_id(&tree, "Add >>");
+        let reset = button_id(&tree, "Reset Quick Access Toolbar");
+        let _ = recent_root_frame(
+            &ctx,
+            &mut ws,
+            1920.,
+            &mut time,
+            vec![dux1a_at(add, egui::accesskit::Action::Click), dux1a_at(reset, egui::accesskit::Action::Click)],
+        );
+        assert_eq!(ws.prefs.lock().unwrap_or_else(|e| e.into_inner()).qat, defaults);
+        assert!(!prefs_file.exists(), "competing Start actions must not persist either action");
+        let tree = recent_root_tree(&ctx, &mut ws, 1920., &mut time);
+        let add = button_id(&tree, "Add >>");
+        let _ = recent_root_frame(&ctx, &mut ws, 1920., &mut time, vec![dux1a_at(add, egui::accesskit::Action::Click)]);
+        let accepted = ws.prefs.lock().unwrap_or_else(|e| e.into_inner()).qat.clone();
+        assert_eq!(accepted.len(), defaults.len() + 1, "isolated Start action remains genuine");
+        let persisted = fs::read(&prefs_file).unwrap_or_else(|e| panic!("prefs: {e}"));
+        let tree = recent_root_tree(&ctx, &mut ws, 1920., &mut time);
+        let add = button_id(&tree, "Add >>");
+        let up = button_id(&tree, "Move up");
+        let _ = recent_root_frame(
+            &ctx,
+            &mut ws,
+            1920.,
+            &mut time,
+            vec![dux1a_at(up, egui::accesskit::Action::Click), dux1a_at(add, egui::accesskit::Action::Click)],
+        );
+        assert_eq!(ws.prefs.lock().unwrap_or_else(|e| e.into_inner()).qat, accepted);
+        assert_eq!(fs::read(&prefs_file).unwrap_or_default(), persisted);
+        let source = dir.user_doc("qat.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        let ctx = dux1a_context();
+        let before = status_input_trace(&trace);
+        doc.open_options_dialog();
+        doc.options_page = OptionsPage::Keyboard;
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1920., &mut time);
+        let add = button_id(&tree, "Add >>");
+        let reset = button_id(&tree, "Reset Quick Access Toolbar");
+        let _ = dux1b_frame(
+            &ctx,
+            doc,
+            &menu,
+            1920.,
+            &mut time,
+            vec![dux1a_at(add, egui::accesskit::Action::Click), dux1a_at(reset, egui::accesskit::Action::Click)],
+        );
+        assert_eq!(doc.options_draft.as_ref().unwrap_or_else(|| panic!("draft")).qat, accepted);
+        assert_eq!(doc.qat_commands(), accepted);
+        assert_eq!(fs::read(&prefs_file).unwrap_or_default(), persisted);
+        assert_eq!(status_input_trace(&trace), before);
+        assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
+    }
+
+    #[test]
+    fn qat_options_compact_outer_scroll_keeps_current_rows_painted_and_reachable() {
+        let dir = TestDir::new("qat-compact-scroll");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("qat.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        let before = dux1b_trace_counts(&trace);
+        assert!(i18n::set_language("en"));
+        for (theme_name, choice) in [("white", theme::ThemeChoice::White), ("black", theme::ThemeChoice::Black)] {
+            for count in [4, state::MAX_QAT] {
+                let ctx = dux1a_context();
+                theme::apply_preference(&ctx, Some(theme_name), false);
+                let palette = theme::Tokens::from_theme(choice, false, theme_name == "black");
+                doc.cancel_options_dialog();
+                doc.open_options_dialog();
+                doc.options_page = OptionsPage::Keyboard;
+                let draft = doc.options_draft.as_mut().unwrap_or_else(|| panic!("draft"));
+                for command in [
+                    CommandId::Bold,
+                    CommandId::Italic,
+                    CommandId::Underline,
+                    CommandId::Copy,
+                    CommandId::Cut,
+                    CommandId::Paste,
+                    CommandId::SaveAs,
+                    CommandId::SelectAll,
+                    CommandId::AlignLeft,
+                ] {
+                    if draft.qat.len() < count {
+                        draft.add_qat(command);
+                    }
+                }
+                assert_eq!(draft.qat.len(), count);
+                let last = *draft.qat.last().unwrap_or_else(|| panic!("current last"));
+                let mut time = 0.;
+                let dims = egui::vec2(640., 480.);
+                let settle = |doc: &mut DocumentWindow, time: &mut f64| {
+                    for _ in 0..4 {
+                        let _ = status_geometry_frame(&ctx, doc, &menu, dims, 1., time, vec![]);
+                    }
+                    status_geometry_frame(&ctx, doc, &menu, dims, 1., time, vec![])
+                };
+                let tree = dux1a_tree(settle(doc, &mut time));
+                let node_rect = |tree: &egui::accesskit::TreeUpdate, command: CommandId| {
+                    let label = i18n::t(command_spec(command).label);
+                    let (id, node) = tree
+                        .nodes
+                        .iter()
+                        .find(|(_, n)| n.label() == Some(label) && n.is_selected().is_some())
+                        .unwrap_or_else(|| panic!("row {command:?}"));
+                    let b = node.bounds().unwrap_or_else(|| panic!("row bounds"));
+                    (*id, egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)))
+                };
+                let (_, save) = node_rect(&tree, CommandId::Save);
+                let label = egui::pos2(save.center().x, save.top() - 12.);
+                let wheel = egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0., -300.),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                let _ = status_geometry_frame(&ctx, doc, &menu, dims, 1., &mut time, vec![egui::Event::PointerMoved(label), wheel]);
+                let output = settle(doc, &mut time);
+                let tree = dux1a_tree(settle(doc, &mut time));
+                let (_, save_after) = node_rect(&tree, CommandId::Save);
+                assert!(save_after.top() < save.top() - 20., "actual outer scroller moved current list");
+                let is_painted = |out: &egui::FullOutput, command: CommandId, hit: egui::Rect| {
+                    out.shapes.iter().any(|cs|matches!(&cs.shape,egui::Shape::Text(text) if text.galley.text()==i18n::t(command_spec(command).label) && hit.contains(text.visual_bounding_rect().center()) && cs.clip_rect.contains(text.visual_bounding_rect().center())))
+                };
+                if count == 4 {
+                    assert!(is_painted(&output, CommandId::Save, save_after), "short current-list text must actually paint after outer scroll");
+                }
+                let (last_id, _) = node_rect(&tree, last);
+                let _ = status_geometry_frame(&ctx, doc, &menu, dims, 1., &mut time, vec![dux1a_at(last_id, egui::accesskit::Action::Focus)]);
+                let _ = settle(doc, &mut time);
+                let output = settle(doc, &mut time);
+                let tree = dux1a_tree(settle(doc, &mut time));
+                let (_, last_rect) = node_rect(&tree, last);
+                assert_eq!(tree.focus, last_id);
+                assert!(is_painted(&output, last, last_rect), "last actual command text must paint after keyboard/AT focus scroll");
+                assert!(output.shapes.iter().any(|cs|matches!(&cs.shape,egui::Shape::Rect(rect) if rect.stroke==egui::Stroke::new(2.,palette.focus_ring) && (rect.rect.center()-last_rect.center()).length()<1.)));
+                let (_, ok, _, _) = options_actual_node(&tree, "OK", egui::accesskit::Role::Button);
+                assert!(ok.bottom() < 480.);
+                let (_, cancel, _, _) = options_actual_node(&tree, "Cancel", egui::accesskit::Role::Button);
+                assert!(cancel.bottom() < 480.);
+                assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == "Cancel" && cancel.contains(text.visual_bounding_rect().center()) && shape.clip_rect.contains(text.visual_bounding_rect().center()))), "actual footer text must paint within clip");
+                status_input_click(&ctx, doc, &menu, 640., &mut time, cancel.center());
+                assert!(!doc.options_dialog, "visible compact Cancel must be pointer-reachable");
+            }
+        }
+        assert_eq!(dux1b_trace_counts(&trace), before);
+        assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
+    }
+
+    #[test]
     fn options_actual_adaptive_footer_and_category_geometry() {
         let dir = TestDir::new("options-adaptive");
         let mut ws = Workspace::new(None, Some(dir.config()));
@@ -22038,7 +23522,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    render_canvas(doc, ui, &mut StatusCanvasInput::default());
+                    render_canvas(doc, ui, &mut StatusCanvasInput::default(), false);
                 },
             );
             output.textures_delta.clear();

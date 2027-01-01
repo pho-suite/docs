@@ -703,7 +703,10 @@ pub(crate) fn options_dialog(
     // Craft caps modal content against the physical viewport; reserve its
     // title band, padding and footer before budgeting the two scroll panes.
     let width = (view.width() * 0.94 - 30.0).clamp(300.0, 802.0);
-    let body_height = (view.height() * 0.91 - 84.0).clamp(160.0, 604.0);
+    // Compact capped overlays reserve the shell/title band and footer before
+    // sizing scroll panes. A button's un-clipped accessibility bounds alone
+    // do not prove its paint/hit target is reachable on a small viewport.
+    let body_height = if view.height() < 900.0 { view.height() * 0.86 - 120.0 } else { view.height() * 0.91 - 84.0 }.clamp(160.0, 604.0);
     let rail_width = if width < 650.0 { 146.0 } else { 140.0 };
     let mut accepted = false;
     let mut chosen_nav = None;
