@@ -95,6 +95,8 @@ fn install_runtime(ctx: &egui::Context, decision: Decision, language: &str) {
         .frame(decision)
         .placement(placement);
     let fonts = pho_ui::fonts::UiFonts::new(&pho_ui::fonts::I18nScripts).ui_language(language);
+    // Passive per-viewport edge receipt must precede Craft's input strip.
+    ctx.add_plugin(shell::CommandActivationPreInput);
     if let Err(error) = pho_ui::shell::embed::install(ctx, spec, &fonts) {
         eprintln!("craft-ui runtime was not installed: {error}");
     }

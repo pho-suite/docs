@@ -1503,6 +1503,7 @@ struct StatusInputFrame {
     dismiss_popup: bool,
     keyboard_before: bool,
     escape_from_status_modal: bool,
+    replace_escape_owned: bool,
     local_confirmation_modal: bool,
 }
 
@@ -1830,6 +1831,7 @@ impl StatusInputFrame {
             dismiss_popup,
             keyboard_before,
             escape_from_status_modal: false,
+            replace_escape_owned: false,
             local_confirmation_modal: document.close_dialog
                 || document.recovery_dialog
                 || document.dialog.is_some()
@@ -1842,6 +1844,14 @@ impl StatusInputFrame {
     /// of the canvas when this modal took input ownership from the status controls.
     fn note_modal_escape(&mut self) {
         self.escape_from_status_modal = self.route.modal_from_status.take().is_some();
+    }
+
+    /// A real early Replace dismiss consumed the fresh raw plain Escape.
+    /// Only that physical generation, not a pre-existing held repeat, is owned.
+    fn note_replace_escape(&mut self) {
+        self.replace_escape_owned = self.events.iter().any(
+            |event| matches!(event, egui::Event::Key { key: egui::Key::Escape, pressed: true, repeat: false, modifiers, .. } if !modifiers.any()),
+        );
     }
 
     fn finish(mut self, ctx: &egui::Context, mut surface: Option<StatusSurface>) -> StatusCanvasInput {
@@ -1876,6 +1886,7 @@ impl StatusInputFrame {
             || surface.as_ref().is_some_and(|surface| surface.focus.is_some());
         let mut guard = StatusCanvasInput { keyboard, ..Default::default() };
         let mut opened_by_press = false;
+        let mut replace_escape_owned = self.replace_escape_owned;
         for event in self.events {
             let owned = match &event {
                 egui::Event::PointerButton { pos, button, pressed, .. } => {
@@ -1889,7 +1900,7 @@ impl StatusInputFrame {
                         std::mem::take(capture)
                     }
                 }
-                egui::Event::Key { key, pressed, repeat, .. } => {
+                egui::Event::Key { key, pressed, repeat, modifiers, .. } => {
                     let was_owned = self.route.keys.contains(key);
                     if *pressed {
                         if !*repeat {
@@ -1898,10 +1909,15 @@ impl StatusInputFrame {
                         // A Table or confirmation field/button can close this pass.
                         // Own that modal-origin generation until its matching up. Do not
                         // adopt an existing canvas-origin physical hold on repeat.
+                        let replace_press = replace_escape_owned && !*repeat && !modifiers.any() && *key == egui::Key::Escape;
+                        if replace_press {
+                            replace_escape_owned = false;
+                        }
                         let owned = keyboard
                             || (!*repeat && self.local_confirmation_modal)
                             || (*repeat && was_owned)
-                            || (self.escape_from_status_modal && *key == egui::Key::Escape);
+                            || (self.escape_from_status_modal && *key == egui::Key::Escape)
+                            || replace_press;
                         if owned && !self.route.keys.contains(key) {
                             self.route.keys.push(*key);
                         }
@@ -2592,6 +2608,7 @@ impl WideParagraphInputFrame {
 
 include!("wide_font_input.rs");
 include!("wide_clipboard_input.rs");
+include!("command_activation_input.rs");
 include!("root_ribbon_paste.rs");
 
 // The status zoom control is a real number field and short slider, with
@@ -3512,6 +3529,7 @@ fn show_document_with_root_paste(
     }
     let pane_focused_before = WorkspacePaneRoute::focused_before(document, ui.ctx()) || document.find_open && document.find_text_focused;
     let mut status_input = StatusInputFrame::begin(document, ui);
+    CommandActivationInput::begin(document, ui.ctx(), &status_input.events);
     let font_modal_pointer = FontModalPointerRoute::begin(document, ui.ctx(), &status_input.events);
     let mut wide_paragraph = WideParagraphInputFrame::begin(document, ui, &status_input.events);
     let mut wide_font = WideFontInputFrame::begin(document, ui, &status_input.events);
@@ -3607,6 +3625,7 @@ fn show_document_with_root_paste(
         if document.options_dialog {
             document.cancel_options_dialog();
         } else if document.replace_dialog {
+            status_input.note_replace_escape();
             document.close_find();
         } else if document.font_dialog {
             wide_font.note_modal_escape();
@@ -3785,11 +3804,12 @@ fn show_document_with_root_paste(
                         );
                         let _ = office::disabled_tip(shield, &tooltip);
                     }
-                    if shown.inner.clicked()
-                        && enabled
-                        && let Some(action) = toolbar_action_for_command(command)
-                    {
-                        toolbar = Some(action);
+                    if enabled && let Some(action) = toolbar_action_for_command(command) {
+                        let clicked = shown.inner.clicked();
+                        CommandActivationInput::observe(document, &shown.inner.response, action, clicked, shown.inner.held);
+                        if clicked {
+                            toolbar = Some(action);
+                        }
                     }
                 }
             }
@@ -4649,6 +4669,9 @@ fn show_document_with_root_paste(
     status_canvas.include_wide_font(wide_font.finish(ui.ctx(), &raw));
     status_canvas.include_wide_clipboard(wide_clipboard.finish(ui.ctx(), &raw));
     status_canvas.include_font_modal_pointer(font_modal_pointer);
+    if !CommandActivationInput::finish(document, ui.ctx(), toolbar, &mut status_canvas) {
+        toolbar = None;
+    }
     if let Some(action) = toolbar {
         let close = if defer_root_paste { None } else { apply_toolbar_action(document, action, ui.ctx()) };
         if paragraph_launcher && document.paragraph_dialog {
@@ -8109,6 +8132,16 @@ fn render_disabled_placeholder(ui: &mut Ui, label: &'static str, icon: UiIcon, t
 }
 
 fn render_horizontal_command(document: &DocumentWindow, ui: &mut Ui, id: CommandId, action: &mut Option<ToolbarAction>) -> ClipboardLeafReceipt {
+    render_horizontal_command_with_room(document, ui, id, action, None)
+}
+
+fn render_horizontal_command_with_room(
+    document: &DocumentWindow,
+    ui: &mut Ui,
+    id: CommandId,
+    action: &mut Option<ToolbarAction>,
+    room: Option<&'static str>,
+) -> ClipboardLeafReceipt {
     let state = CommandState::for_document(document);
     let availability = command_availability(id, state);
     let enabled = matches!(availability, Availability::Enabled);
@@ -8117,17 +8150,29 @@ fn render_horizontal_command(document: &DocumentWindow, ui: &mut Ui, id: Command
     let label = i18n::t(command_spec(id).label);
     let icon = icons::for_command_active(id, active);
     let variant = if active { Variant::PRIMARY } else { Variant::GHOST };
-    let shown = ui.add_enabled_ui(enabled, |ui| Button::new(label).icon(icons::spec(icon)).variant(variant).size(ControlSize::Md).show(ui));
+    let shown = ui.add_enabled_ui(enabled, |ui| {
+        let button = Button::new(label).icon(icons::spec(icon)).variant(variant).size(ControlSize::Md);
+        if let Some(room) = room {
+            // Localized Editing rows reserve one common natural width, with
+            // the existing small ribbon glyph and unchanged actual command.
+            with_ribbon_glyphs(ui, |ui| button.room_for(room).align(pho_ui::primitives::HAlign::Start).show(ui))
+        } else {
+            button.show(ui)
+        }
+    });
     let leaf_id = shown.inner.response.id;
     let focused_nonpointer = shown.inner.response.has_focus() && !shown.inner.held && !shown.inner.response.clicked_by(egui::PointerButton::Primary);
     let _ = office::tip(shown.response, enabled, &tooltip);
     let mut accepted = None;
-    if shown.inner.clicked()
-        && enabled
-        && let Some(command) = toolbar_action_for_command(id)
-    {
-        *action = Some(command);
-        accepted = Some(command);
+    if enabled && let Some(command) = toolbar_action_for_command(id) {
+        let clicked = shown.inner.clicked();
+        if matches!(id, CommandId::Find | CommandId::Replace | CommandId::SelectAll) {
+            CommandActivationInput::observe(document, &shown.inner.response, command, clicked, shown.inner.held);
+        }
+        if clicked {
+            *action = Some(command);
+            accepted = Some(command);
+        }
     }
     ClipboardLeafReceipt { id: leaf_id, accepted, focused_nonpointer }
 }
@@ -9036,13 +9081,38 @@ fn render_ribbon_group(
     }
     if group.tab == RibbonTab::Home && group.label == "Editing" {
         let tokens = theme::tokens(ui);
-        office::ribbon_group(ui, tokens, i18n::t(group.label), |ui| {
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, 2.0);
-                for command in group.commands {
-                    render_horizontal_command(document, ui, *command, action);
-                }
-            });
+        let room = group
+            .commands
+            .iter()
+            .map(|id| i18n::t(command_spec(*id).label))
+            .max_by(|left, right| {
+                let width = |label: &str| {
+                    ui.painter().layout_no_wrap(label.to_owned(), egui::FontId::proportional(theme::font::LABEL), tokens.text_primary).size().x
+                };
+                width(left).total_cmp(&width(right))
+            })
+            .unwrap_or_default();
+        // Current shared group already centers captions; preserve its owner
+        // identity instead of introducing a different receipt class.
+        let _receipt = office::ribbon_group_with_launcher(
+            ui,
+            tokens,
+            i18n::t(group.label),
+            |ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::XS, 2.0);
+                    for command in group.commands {
+                        render_horizontal_command_with_room(document, ui, *command, action, Some(room));
+                    }
+                });
+            },
+            None,
+        );
+        // Capture the same actual rendered group/label receipt in tests as
+        // the Font and Paragraph geometry checks; measure uses a separate ctx.
+        #[cfg(test)]
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(egui::Id::unique(("pho-docs-editing-group-test", &document.session_id)), (_receipt.rect, _receipt.legacy_caption));
         });
         return;
     }
@@ -14448,6 +14518,104 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn editing_rows_have_equal_localized_hits_and_remain_reachable() {
+        use egui::accesskit::{Action, Role};
+        let dir = TestDir::new("editing-visual");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("editing.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|error| panic!("{error}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        let editing_index =
+            ribbon_entries(RibbonTab::Home).iter().position(|entry| entry.label() == "Editing").unwrap_or_else(|| panic!("Editing group"));
+        for (language, preference, scale) in [("en", "white", 1.0), ("vi", "black", 1.25)] {
+            assert!(i18n::set_language(language));
+            for width in [640.0, 1100.0, 1920.0] {
+                let ctx = dux1a_context();
+                theme::apply_preference(&ctx, Some(preference), true);
+                ctx.set_pixels_per_point(scale);
+                doc.active_tab = RibbonTab::Home;
+                doc.close_find();
+                let mut time = 0.0;
+                let mut tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                for _ in 0..8 {
+                    let page = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(doc))).unwrap_or_else(|| panic!("actual page"));
+                    if page.range.contains(&editing_index) {
+                        break;
+                    }
+                    let label = if page.range.start > editing_index { "Previous ribbon groups" } else { "More ribbon groups" };
+                    let (nav, _) = dux1b_named_node(&tree, label).unwrap_or_else(|| panic!("actual {label}"));
+                    let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(nav, Action::Click)]);
+                    tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                }
+                let page = ctx.data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(doc))).unwrap_or_else(|| panic!("actual page"));
+                assert!(page.range.contains(&editing_index), "Editing reachable via actual pager at {language}/{width}");
+                let output = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![]);
+                tree = output.platform_output.accesskit_update.unwrap_or_else(|| panic!("actual AccessKit tree"));
+                let leaves = dux1b_leaf_nodes(&tree);
+                let rows = ["Find", "Replace", "Select All"].map(|name| {
+                    let matching = leaves.iter().filter(|(_, label, _)| label == i18n::t(name)).collect::<Vec<_>>();
+                    assert_eq!(matching.len(), 1, "exact actual row {name}: {language}/{width}");
+                    let (id, _, rect) = matching[0];
+                    let node =
+                        tree.nodes.iter().find(|(node_id, _)| node_id == id).map(|(_, node)| node).unwrap_or_else(|| panic!("actual row node"));
+                    assert!(node.role() == Role::Button && !node.is_disabled() && node.supports_action(Action::Click));
+                    *rect
+                });
+                for rect in rows {
+                    assert!((rect.height() - 24.0).abs() <= 0.01);
+                    assert!((rect.left() - rows[0].left()).abs() <= 0.01);
+                    assert!((rect.width() - rows[0].width()).abs() <= 0.01);
+                    assert!(rect.left() >= 0.0 && rect.right() <= width, "actual uncropped row {language}/{width}");
+                }
+                assert!((rows[1].top() - rows[0].top() - 26.0).abs() <= 0.01);
+                assert!((rows[2].top() - rows[1].top() - 26.0).abs() <= 0.01);
+                let (group, caption_id) = ctx
+                    .data(|data| data.get_temp::<(egui::Rect, Option<egui::Id>)>(egui::Id::unique(("pho-docs-editing-group-test", &doc.session_id))))
+                    .unwrap_or_else(|| panic!("actual group receipt"));
+                let caption_id = caption_id.unwrap_or_else(|| panic!("actual Editing label receipt"));
+                let caption_widget = ctx.widget_rect_last_pass(caption_id).unwrap_or_else(|| panic!("actual Editing label bounds"));
+                let caption_node = tree
+                    .nodes
+                    .iter()
+                    .find(|(id, _)| *id == caption_id.accesskit_id())
+                    .map(|(_, node)| node)
+                    .unwrap_or_else(|| panic!("actual Editing label node"));
+                let caption_visual = output
+                    .shapes
+                    .iter()
+                    .filter_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.text() == i18n::t("Editing") => Some(text.visual_bounding_rect()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                println!("Editing geometry {language}/{width}: rows={rows:?}, group={group:?}, caption={caption_widget:?}, paint={caption_visual:?}");
+                assert_eq!(caption_node.role(), Role::Label);
+                assert_eq!(caption_node.value(), Some(i18n::t("Editing")));
+                let b = caption_node.bounds().unwrap_or_else(|| panic!("Editing caption AT bounds"));
+                let at = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+                assert_eq!(at, caption_widget.rect);
+                assert!(group.contains_rect(caption_widget.interact_rect) && rows.iter().all(|row| group.contains_rect(*row)));
+                assert!((caption_widget.rect.center().x - group.center().x).abs() <= 1.0, "actual centered Editing label");
+                let painted = caption_visual.into_iter().filter(|rect| group.contains_rect(*rect)).collect::<Vec<_>>();
+                assert_eq!(painted.len(), 1, "actual unique painted Editing caption");
+                assert!((painted[0].center().x - group.center().x).abs() <= 2.0, "actual centered Editing caption paint");
+                assert!(painted[0].top() >= rows[2].bottom(), "actual caption clear of third row");
+
+                // Real Find opens from the enlarged right-hand target, without
+                // inventing a split menu or changing the command dispatch.
+                let right = egui::pos2(rows[0].right() - 4.0, rows[0].center().y);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(right), status_input_button(right, true)]);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_button(right, false)]);
+                assert!(doc.find_open && !doc.replace_dialog, "actual full-row Find target");
+                doc.close_find();
+                assert!(!doc.is_dirty());
+                assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+            }
+        }
+    }
+
     fn dux1b_leaf_signature(tree: &egui::accesskit::TreeUpdate, id: egui::accesskit::NodeId, label: String) -> (String, String, bool, bool) {
         let node = tree.nodes.iter().find(|(node_id, _)| *node_id == id).map(|(_, node)| node).unwrap_or_else(|| panic!("leaf"));
         (label, format!("{:?}", node.role()), node.is_disabled(), node.supports_action(egui::accesskit::Action::Click))
@@ -17114,6 +17282,7 @@ mod tests {
     include!("root_ribbon_paste_tests.rs");
     include!("font_modal_escape_tests.rs");
     include!("font_dialog_layout_tests.rs");
+    include!("editing_qat_diagnostic_tests.rs");
 
     fn status_input_trace_config(dir: &TestDir) -> (EngineConfig, PathBuf) {
         let config = dir.config();

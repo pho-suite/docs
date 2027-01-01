@@ -1,0 +1,316 @@
+// Scoped QAT / Editing command activation. Craft may strip a complete
+// Space down/Text/up or an entire repeated press batch before UI rendering.
+// Preserve only bounded, passive pre-Craft activation metadata, never input
+// text contents, and apply it only to a real current accepted command leaf.
+#[derive(Clone, Copy)]
+enum ActivationEdge {
+    Key { key: egui::Key, pressed: bool, plain: bool },
+    LiteralSpace,
+    Boundary,
+    ClipboardConflict,
+    FocusBoundary,
+}
+
+#[derive(Clone, Default)]
+struct ActivationBatch {
+    frame: u64,
+    pass: u64,
+    edges: Vec<ActivationEdge>,
+    overflow: bool,
+}
+
+impl ActivationBatch {
+    const MAX_EDGES: usize = 256;
+
+    fn id(viewport: egui::ViewportId) -> egui::Id {
+        egui::Id::unique(("pho-docs-activation-pre-craft", viewport))
+    }
+
+    fn capture(frame: u64, pass: u64, events: impl IntoIterator<Item = impl std::borrow::Borrow<egui::Event>>) -> Self {
+        let mut batch = Self { frame, pass, ..Self::default() };
+        for event in events {
+            let edge = match event.borrow() {
+                egui::Event::Key { key, pressed, modifiers, .. } if matches!(key, egui::Key::Space | egui::Key::Enter) => {
+                    ActivationEdge::Key { key: *key, pressed: *pressed, plain: modifiers.is_none() }
+                }
+                egui::Event::Text(text) if text == " " => ActivationEdge::LiteralSpace,
+                // Craft may strip native clipboard events from a nontext
+                // focused ribbon leaf before its selected action is drawn.
+                // Retain the kind only: do not replay or store the payload.
+                egui::Event::Paste(_) | egui::Event::Cut => ActivationEdge::ClipboardConflict,
+                egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_) => continue,
+                egui::Event::ModifiersChanged(modifiers) if modifiers.is_none() => continue,
+                egui::Event::PointerButton { .. }
+                | egui::Event::AccessKitActionRequest(_)
+                | egui::Event::WindowFocused(_)
+                | egui::Event::PointerGone
+                | egui::Event::Touch { .. } => ActivationEdge::FocusBoundary,
+                _ => ActivationEdge::Boundary,
+            };
+            if batch.edges.len() == Self::MAX_EDGES {
+                batch.overflow = true;
+                break;
+            }
+            batch.edges.push(edge);
+        }
+        batch
+    }
+
+    fn actual(document: &DocumentWindow, ctx: &egui::Context) -> Option<Self> {
+        if ctx.viewport_id() != document.viewport_id {
+            return None;
+        }
+        let frame = ctx.cumulative_frame_nr();
+        let pass = ctx.cumulative_pass_nr();
+        ctx.data(|data| data.get_temp::<Self>(Self::id(document.viewport_id)))
+            .filter(|batch| batch.frame == frame && batch.pass == pass)
+    }
+}
+
+/// Install before the pinned Craft runtime. This input hook never changes
+/// RawInput, claims no event, and keeps only per-viewport bounded edge markers.
+pub(crate) struct CommandActivationPreInput;
+
+impl egui::Plugin for CommandActivationPreInput {
+    fn debug_name(&self) -> &'static str {
+        "pho-docs-command-activation-input"
+    }
+
+    fn input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        let viewport = input.viewport_id;
+        let batch = ActivationBatch::capture(ctx.cumulative_frame_nr_for(viewport), ctx.cumulative_pass_nr_for(viewport), &input.events);
+        ctx.data_mut(|data| data.insert_temp(ActivationBatch::id(viewport), batch));
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CommandActivationReceipt {
+    leaf: egui::Id,
+    action: ToolbarAction,
+}
+
+#[derive(Clone, Copy)]
+struct DelayedSpace {
+    owner: CommandActivationReceipt,
+    frame: u64,
+}
+
+#[derive(Clone, Default)]
+struct CommandActivationInput {
+    frame: Option<u64>,
+    pass: u64,
+    entry: Option<egui::Id>,
+    observed: Option<CommandActivationReceipt>,
+    accepted: Vec<CommandActivationReceipt>,
+    owner: Option<CommandActivationReceipt>,
+    keys: Vec<egui::Key>,
+    delayed: Option<DelayedSpace>,
+    entry_owner: Option<CommandActivationReceipt>,
+    entry_keys: Vec<egui::Key>,
+    entry_delayed: Option<DelayedSpace>,
+}
+
+impl CommandActivationInput {
+    fn id(document: &DocumentWindow) -> egui::Id {
+        egui::Id::unique(("pho-docs-command-activation", &document.session_id))
+    }
+
+    fn begin(document: &DocumentWindow, ctx: &egui::Context, events: &[egui::Event]) {
+        let id = Self::id(document);
+        let mut route = ctx.data(|data| data.get_temp::<Self>(id)).unwrap_or_default();
+        let frame = ctx.cumulative_frame_nr();
+        if route.frame != Some(frame) {
+            route.entry_keys = route.keys.clone();
+            route.entry_owner = route.owner;
+            route.entry_delayed = route.delayed;
+            route.frame = Some(frame);
+        }
+        route.pass = ctx.cumulative_pass_nr();
+        route.entry = ctx.memory(|memory| memory.focused());
+        route.observed = None;
+        route.accepted.clear();
+        // Even an early return to Backstage retires the captured generation.
+        // finish() will reconsider this exact snapshot only if the editor draws.
+        let batch = ActivationBatch::actual(document, ctx).unwrap_or_else(|| ActivationBatch::capture(frame, route.pass, events));
+        route.keys = route.entry_keys.clone();
+        route.owner = route.entry_owner;
+        route.delayed = None;
+        for edge in &batch.edges {
+            match edge {
+                ActivationEdge::Key { key, pressed: false, .. } => route.keys.retain(|stored| stored != key),
+                ActivationEdge::FocusBoundary => route.owner = None,
+                _ => {}
+            }
+        }
+        if route.keys.is_empty() {
+            route.owner = None;
+        }
+        ctx.data_mut(|data| data.insert_temp(id, route));
+    }
+
+    fn observe(document: &DocumentWindow, response: &egui::Response, action: ToolbarAction, clicked: bool, held: bool) {
+        let ctx = &response.ctx;
+        // Independent sizing/measurement contexts have no matching begin
+        // receipt. Require actual current focus and the exact prior live hit.
+        if ctx.viewport_id() != document.viewport_id
+            || !response.enabled()
+            || !response.has_focus()
+            || !ctx.widget_rect_last_pass(response.id).is_some_and(|prior| {
+                prior.enabled && prior.sense.interactive() && prior.rect == response.rect && prior.layer_id == response.layer_id
+            })
+        {
+            return;
+        }
+        let frame = ctx.cumulative_frame_nr();
+        let pass = ctx.cumulative_pass_nr();
+        let keyboard = clicked && !held && !response.clicked_by(egui::PointerButton::Primary);
+        ctx.data_mut(|data| {
+            let id = Self::id(document);
+            if let Some(mut route) = data.get_temp::<Self>(id)
+                && route.frame == Some(frame)
+                && route.pass == pass
+                && route.entry == Some(response.id)
+            {
+                let receipt = CommandActivationReceipt { leaf: response.id, action };
+                route.observed = Some(receipt);
+                if keyboard {
+                    route.accepted.push(receipt);
+                }
+                data.insert_temp(id, route);
+            }
+        });
+    }
+
+    /// Map the exact ordinal when Craft preserved the count. If it removed a
+    /// subset, a surviving occurrence can only be adopted when every original
+    /// occurrence had this owner. An ambiguous mixed count is never guessed.
+    fn mapped(owners: &[bool], index: usize, remaining_count: usize) -> bool {
+        if owners.len() == remaining_count {
+            owners.get(index).copied().unwrap_or(false)
+        } else {
+            remaining_count <= owners.len() && !owners.is_empty() && owners.iter().all(|owned| *owned)
+        }
+    }
+
+    /// Join only per-event flags into the existing ordered canvas snapshot.
+    /// False rejects an ambiguous toolbar Select All rather than selecting
+    /// the whole document immediately before unowned text can replace it.
+    fn finish(document: &DocumentWindow, ctx: &egui::Context, action: Option<ToolbarAction>, canvas: &mut StatusCanvasInput) -> bool {
+        let id = Self::id(document);
+        let Some(mut route) = ctx.data(|data| data.get_temp::<Self>(id)) else { return true };
+        let frame = ctx.cumulative_frame_nr();
+        let batch = ActivationBatch::actual(document, ctx)
+            .unwrap_or_else(|| ActivationBatch::capture(frame, ctx.cumulative_pass_nr(), canvas.events.iter().map(|(event, _)| event)));
+        let current = route.observed.filter(|leaf| ctx.memory(|memory| memory.has_focus(leaf.leaf)));
+        let accepted_receipt = (route.accepted.len() == 1)
+            .then(|| route.accepted[0])
+            .filter(|leaf| current == Some(*leaf) && Some(leaf.action) == action);
+        let focus_boundary = batch.edges.iter().any(|edge| matches!(edge, ActivationEdge::FocusBoundary));
+        let accepted = accepted_receipt.filter(|_| !focus_boundary && !batch.overflow);
+        let previous_owner = route.entry_owner.filter(|owner| current == Some(*owner) && !focus_boundary && !batch.overflow);
+        let mut keys = route.entry_keys.clone();
+        let mut owner = previous_owner;
+        let mut pending = route.entry_delayed.is_some_and(|delayed| {
+            current == Some(delayed.owner) && previous_owner == Some(delayed.owner) && delayed.frame.checked_add(1) == Some(frame)
+        });
+        let mut current_pending = false;
+        let mut fresh_grant = accepted;
+        let mut ambiguous = false;
+        let mut literals = Vec::new();
+        // At most four possible raw key kinds: Space/Enter down/up. Keep the
+        // exact ordered ownership per kind without copying any document text.
+        let mut key_owners = [Vec::<bool>::new(), Vec::new(), Vec::new(), Vec::new()];
+        let key_index = |key: egui::Key, pressed: bool| if key == egui::Key::Space { usize::from(!pressed) } else { 2 + usize::from(!pressed) };
+        for edge in &batch.edges {
+            match *edge {
+                ActivationEdge::Key { key, pressed: true, plain } => {
+                    let repeated = owner.is_some() && keys.contains(&key);
+                    let fresh = plain && !repeated && keys.is_empty() && fresh_grant.is_some();
+                    let actual = plain && (repeated || fresh);
+                    if fresh {
+                        owner = fresh_grant.take();
+                    } else if repeated {
+                        // A repeated accepted press is the same generation,
+                        // not permission for another fresh down in this pass.
+                        fresh_grant = None;
+                    }
+                    ambiguous |= accepted.is_some() && !actual;
+                    keys.retain(|stored| *stored != key);
+                    if actual {
+                        keys.push(key);
+                    }
+                    pending = actual && key == egui::Key::Space;
+                    current_pending = pending;
+                    key_owners[key_index(key, true)].push(actual);
+                }
+                ActivationEdge::Key { key, pressed: false, .. } => {
+                    let owned = keys.contains(&key);
+                    keys.retain(|stored| *stored != key);
+                    key_owners[key_index(key, false)].push(owned);
+                    // Release ends this physical generation. Do not adopt
+                    // a separate literal after it as an activation companion.
+                    if key == egui::Key::Space {
+                        pending = false;
+                        current_pending = false;
+                    }
+                }
+                ActivationEdge::LiteralSpace => {
+                    literals.push(pending);
+                    pending = false;
+                    current_pending = false;
+                }
+                ActivationEdge::Boundary | ActivationEdge::FocusBoundary | ActivationEdge::ClipboardConflict => {
+                    pending = false;
+                    current_pending = false;
+                    fresh_grant = None;
+                }
+            }
+        }
+
+        let count = canvas.events.iter().filter(|(event, _)| matches!(event, egui::Event::Text(text) if text == " ")).count();
+        let mut count_keys = [0; 4];
+        for (event, _) in &canvas.events {
+            if let egui::Event::Key { key, pressed, .. } = event
+                && matches!(key, egui::Key::Space | egui::Key::Enter)
+            {
+                count_keys[key_index(*key, *pressed)] += 1;
+            }
+        }
+        let mut index = 0;
+        let mut key_indices = [0; 4];
+        let mut unowned_change = false;
+        for (event, owned) in &mut canvas.events {
+            match event {
+                egui::Event::Text(text) if text == " " => {
+                    *owned |= !batch.overflow && Self::mapped(&literals, index, count);
+                    index += 1;
+                    unowned_change |= !*owned;
+                }
+                egui::Event::Key { key, pressed, .. } if matches!(key, egui::Key::Space | egui::Key::Enter) => {
+                    let kind = key_index(*key, *pressed);
+                    *owned |= Self::mapped(&key_owners[kind], key_indices[kind], count_keys[kind]);
+                    key_indices[kind] += 1;
+                    unowned_change |= *pressed && !*owned;
+                }
+                egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Paste(_) | egui::Event::Cut => unowned_change |= !*owned,
+                egui::Event::Key { key, pressed: true, .. } if lok_key_code(*key).is_some() => unowned_change |= !*owned,
+                _ => {}
+            }
+        }
+        route.delayed = if pending && current_pending && keys.contains(&egui::Key::Space) && !batch.overflow {
+            owner.map(|owner| DelayedSpace { owner, frame })
+        } else {
+            None
+        };
+        route.keys = keys;
+        route.owner = if route.keys.is_empty() && route.delayed.is_none() { None } else { owner };
+        ctx.data_mut(|data| data.insert_temp(id, route));
+
+        // No broad text fence or changed global shortcut policy. An accepted
+        // toolbar Select All with ambiguous mixed input must not introduce
+        // a new selection before unrelated genuine editor input, regardless
+        // whether its source was keyboard, AT, or pointer.
+        let clipboard_conflict = batch.edges.iter().any(|edge| matches!(edge, ActivationEdge::ClipboardConflict));
+        !(action == Some(ToolbarAction::SelectAll) && (unowned_change || ambiguous || clipboard_conflict || batch.overflow))
+    }
+}
