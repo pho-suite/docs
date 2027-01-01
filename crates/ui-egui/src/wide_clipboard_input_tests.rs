@@ -135,8 +135,23 @@ fn clipboard_probe_scrolled(ctx: &egui::Context, doc: &mut DocumentWindow, menu:
 }
 
 fn clipboard_probe_fixture(title: &str, run: impl FnOnce(&egui::Context, &mut DocumentWindow, &WindowMenu, &Path, &mut f64)) {
+    clipboard_probe_fixture_with_empty_state(title, false, run);
+}
+
+fn clipboard_probe_fixture_with_empty_state(
+    title: &str,
+    empty: bool,
+    run: impl FnOnce(&egui::Context, &mut DocumentWindow, &WindowMenu, &Path, &mut f64),
+) {
     let dir = TestDir::new(title);
     let (config, trace) = status_input_trace_config(&dir);
+    if empty {
+        let bridge = dir.path().join("fake_bridge.py");
+        let script = fs::read_to_string(&bridge).unwrap_or_else(|e| panic!("{e}"));
+        let marker = r#"selected_text = "fake""#;
+        assert_eq!(script.matches(marker).count(), 1);
+        fs::write(&bridge, script.replace(marker, r#"selected_text = """#)).unwrap_or_else(|e| panic!("{e}"));
+    }
     let mut ws = Workspace::new(None, Some(config));
     let source = dir.user_doc("synthetic-clipboard-probe.odt", source_bytes());
     let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
@@ -360,6 +375,238 @@ fn wide_clipboard_input_ptr_at_keyboard_and_delayed_paste() {
                 }
             });
         }
+    }
+}
+
+#[test]
+fn wide_clipboard_input_empty_authoritative_selection_never_deletes_or_offers() {
+    for label in ["Cut", "Copy"] {
+        for activation in
+            [ClipboardProbeActivation::Pointer, ClipboardProbeActivation::At, ClipboardProbeActivation::Enter, ClipboardProbeActivation::Space]
+        {
+            clipboard_probe_fixture_with_empty_state(&format!("clipboard-empty-{label}-{activation:?}"), true, |ctx, doc, menu, trace, time| {
+                // Even a stale UI selection flag must never override the
+                // authoritative empty plaintext selection from the bridge.
+                doc.has_text_selection = true;
+                assert_eq!(doc.selected_text().unwrap_or_else(|e| panic!("{e}")), None);
+                let (tree, page, clip) = clipboard_probe_wide(ctx, doc, menu, time);
+                let control = clipboard_probe_node(ctx, &tree, label, page, clip);
+                if matches!(activation, ClipboardProbeActivation::Enter | ClipboardProbeActivation::Space) {
+                    font_probe_focus(ctx, doc, menu, time, control.0);
+                }
+                let start = status_input_trace(trace).len();
+                let receipt = clipboard_probe_activate(ctx, doc, menu, time, control, activation);
+                let rows = clipboard_probe_trace(trace, start, &format!("empty-{label}-{activation:?}"), &receipt, doc);
+                assert!(
+                    receipt.copies.is_empty() && receipt.requests.is_empty() && rows.is_empty(),
+                    "no clipboard offer, UNO command or raw input for empty authoritative selection"
+                );
+                assert!(!doc.is_dirty());
+                assert_eq!(doc.dialog.as_ref().map(|notice| notice.title.as_str()), Some("No text is selected."));
+                assert!(doc.dialog.as_ref().is_some_and(|notice| notice.body.contains("Pictures")));
+            });
+        }
+    }
+    for (label, key) in [("Copy", egui::Key::C), ("Cut", egui::Key::X)] {
+        clipboard_probe_fixture_with_empty_state(&format!("clipboard-empty-canvas-{label}"), true, |ctx, doc, menu, trace, time| {
+            let (tree, _, _) = clipboard_probe_wide(ctx, doc, menu, time);
+            let canvas_id = tree.nodes.iter().find(|(_, node)| node.label() == Some("Document canvas")).unwrap_or_else(|| panic!("actual canvas")).0;
+            font_probe_focus(ctx, doc, menu, time, canvas_id);
+            let mut receipt = ClipboardProbeReceipt::default();
+            let start = status_input_trace(trace).len();
+            let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![status_input_key(key, true, egui::Modifiers::COMMAND)], &mut receipt);
+            let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![status_input_key(key, false, egui::Modifiers::COMMAND)], &mut receipt);
+            let _ = clipboard_probe_drain(ctx, doc, menu, time, 1920., &mut receipt);
+            let rows = clipboard_probe_trace(trace, start, &format!("empty-canvas-Ctrl-{label}"), &receipt, doc);
+            assert!(receipt.copies.is_empty() && receipt.requests.is_empty() && rows.is_empty(), "shortcut cannot issue raw or UNO Cut/Copy");
+            assert!(!doc.is_dirty());
+            assert_eq!(doc.dialog.as_ref().map(|notice| notice.title.as_str()), Some("No text is selected."));
+        });
+    }
+}
+
+#[test]
+fn wide_clipboard_input_real_measuring_fenced_offer_never_cuts_or_copies() {
+    clipboard_probe_fixture("clipboard-measure-fenced", |ctx, doc, menu, trace, time| {
+        assert_eq!(doc.selected_text().unwrap_or_else(|e| panic!("{e}")), Some("fake".to_owned()));
+        let before = status_input_trace(trace).len();
+        *time += 0.045;
+        let mut receipt = ClipboardProbeReceipt::default();
+        let out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920., 1032.))),
+                time: Some(*time),
+                ..Default::default()
+            },
+            |ui| {
+                pho_ui::runtime::measure::run(ui.ctx(), || {
+                    assert_eq!(write_clipboard_text(ui.ctx(), "fake"), Ok(pho_platform::clipboard::Written::Fenced));
+                    copy_or_cut_to_clipboard(doc, true, ui.ctx());
+                    copy_or_cut_to_clipboard(doc, false, ui.ctx());
+                });
+            },
+        );
+        clipboard_probe_output(&out, &mut receipt);
+        let _ = clipboard_probe_drain(ctx, doc, menu, time, 1920., &mut receipt);
+        assert!(receipt.copies.is_empty() && receipt.requests.is_empty());
+        assert!(clipboard_probe_trace(trace, before, "actual-measure-fenced-no-clipboard-or-uno", &receipt, doc).is_empty());
+        assert!(!doc.is_dirty() && doc.dialog.is_none());
+    });
+}
+
+// Uses the pinned native core and generated image, but no OS clipboard.
+// The caller supplies a new disposable output directory and 240x120 magenta PNG.
+#[test]
+#[ignore = "Requires a pinned native LibreOffice runtime and a disposable synthetic PNG"]
+fn wide_clipboard_native_picture_refusal_persists_graphic() {
+    let dir = TestDir::new("clipboard-native-picture");
+    let bridge = std::env::var("PHO_LEGACY_CORE").unwrap_or_else(|e| panic!("{e}"));
+    let program = std::env::var("PHO_LEGACY_LO").unwrap_or_else(|e| panic!("{e}"));
+    let output = PathBuf::from(std::env::var("PHO_CLIPBOARD_NATIVE_OUTPUT").unwrap_or_else(|e| panic!("{e}")));
+    let image = PathBuf::from(std::env::var("PHO_CLIPBOARD_NATIVE_PNG").unwrap_or_else(|e| panic!("{e}")));
+    let baseline = output.join("graphic-before.odt");
+    let saved = output.join("graphic-after.odt");
+    assert!(!baseline.exists() && !saved.exists());
+    let bytes = include_bytes!("../../../sample/p0/hello.odt");
+    let source = dir.user_doc("synthetic-base.odt", bytes);
+    let config = EngineConfig::new(dir.path().join("state"), bridge, program);
+    let mut creation = Workspace::new(None, Some(config.clone()));
+    let id = creation.open_path(&source).unwrap_or_else(|e| panic!("open synthetic source: {e}"));
+    let doc = creation.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+    doc.insert_picture(&image).unwrap_or_else(|e| panic!("native picture insertion: {e}"));
+    doc.save_as(&baseline, None).unwrap_or_else(|e| panic!("save synthetic graphic fixture: {e}"));
+    assert_eq!(fs::read(&source).unwrap_or_else(|e| panic!("{e}")), bytes);
+    drop(creation);
+
+    let original = fs::read(&baseline).unwrap_or_else(|e| panic!("{e}"));
+    let mut ws = Workspace::new(None, Some(config));
+    let id = ws.open_path_from_root(&baseline).unwrap_or_else(|e| panic!("native open: {e}"));
+    let menu = ws.window_menu();
+    let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+    assert!(!doc.is_dirty());
+    let ctx = dux1a_context();
+    assert!(i18n::set_language("en"));
+    theme::apply_preference(&ctx, Some("white"), true);
+    doc.zoom = 1.0;
+    doc.zoom_preset = None;
+    let mut receipt = ClipboardProbeReceipt::default();
+    let mut time = 0.;
+    let out = clipboard_probe_drain(&ctx, doc, &menu, &mut time, 1920., &mut receipt);
+    let (page, clip) = clipboard_probe_geometry(&out, doc);
+
+    // Find the known magenta image in the actual native document tiles,
+    // not a guessed click coordinate or an external screenshot fixture.
+    let mut marker = egui::Rect::NOTHING;
+    let mut pixels = 0;
+    for tile in &doc.tiles {
+        for (index, pixel) in tile.pixels.as_chunks::<4>().0.iter().enumerate() {
+            if pixel[0] >= 240 && pixel[1] <= 20 && pixel[2] >= 240 && pixel[3] >= 220 {
+                let x = tile.x_px + index as u32 % tile.width;
+                let y = tile.y_px + index as u32 / tile.width;
+                let p = egui::pos2(x as f32, y as f32);
+                marker = marker.union(egui::Rect::from_min_size(p, egui::vec2(1., 1.)));
+                pixels += 1;
+            }
+        }
+    }
+    assert!(pixels > 1000 && marker.width() > 20. && marker.height() > 20., "native generated image is visible: {marker:?}, {pixels} pixels");
+    doc.test_graphic_selection_payload = None;
+    let point = page.min + marker.center().to_vec2();
+    assert!(page.intersect(clip).contains(point), "actual generated picture center is in viewport");
+    let _ = clipboard_probe_frame(
+        &ctx,
+        doc,
+        &menu,
+        &mut time,
+        1920.,
+        vec![egui::Event::PointerMoved(point), status_input_button(point, true)],
+        &mut receipt,
+    );
+    let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920., vec![status_input_button(point, false)], &mut receipt);
+    let tree = dux1a_tree(clipboard_probe_drain(&ctx, doc, &menu, &mut time, 1920., &mut receipt));
+    assert_eq!(doc.selected_text().unwrap_or_else(|e| panic!("actual plaintext selection: {e}")), None);
+    assert!(
+        doc.test_graphic_selection_payload.as_ref().is_some_and(|payload| {
+            !payload.trim().is_empty() && !payload.trim().eq_ignore_ascii_case("EMPTY") && payload.contains("isWriterGraphic")
+        }),
+        "actual click must receive a native Writer graphic selection callback, not merely a caret"
+    );
+
+    assert!(!doc.is_dirty());
+    let (_, cut_rect, _) = font_probe_node(&tree, "Cut");
+    let cut = cut_rect.center();
+    let mut cut_receipt = ClipboardProbeReceipt::default();
+    let _ = clipboard_probe_frame(
+        &ctx,
+        doc,
+        &menu,
+        &mut time,
+        1920.,
+        vec![egui::Event::PointerMoved(cut), status_input_button(cut, true)],
+        &mut cut_receipt,
+    );
+    let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920., vec![status_input_button(cut, false)], &mut cut_receipt);
+    let _ = clipboard_probe_drain(&ctx, doc, &menu, &mut time, 1920., &mut cut_receipt);
+    assert_eq!(doc.dialog.as_ref().map(|notice| notice.title.as_str()), Some("No text is selected."));
+    assert!(!doc.is_dirty(), "actual graphic Cut refusal cannot mark a clean document edited");
+    assert!(cut_receipt.copies.is_empty() && cut_receipt.requests.is_empty());
+    doc.dialog = None;
+    doc.save_as(&saved, None).unwrap_or_else(|e| panic!("save after actual refusal: {e}"));
+    assert_eq!(fs::read(&baseline).unwrap_or_else(|e| panic!("{e}")), original);
+    let status = std::process::Command::new("python3")
+        .args([
+            "-c",
+            r#"
+import sys, zipfile
+def image(path):
+    with zipfile.ZipFile(path) as z:
+        parts = [n for n in z.namelist() if n.startswith('Pictures/') and not n.endswith('/')]
+        assert z.read('content.xml').count(b'<draw:image') == 1, path
+        assert len(parts) == 1, path
+        return z.read(parts[0])
+assert image(sys.argv[1]) == image(sys.argv[2]), 'native Cut refusal changed persisted picture bytes'
+"#,
+        ])
+        .arg(&baseline)
+        .arg(&saved)
+        .status()
+        .unwrap_or_else(|e| panic!("native graphic archive validation: {e}"));
+    assert!(status.success());
+    println!("actual rendered graphic Cut refused, original unchanged, before/after one identical picture payload");
+}
+
+#[test]
+fn wide_clipboard_input_extra_buttons_never_alias_primary() {
+    use egui::PointerButton;
+    assert_eq!(mouse_button(PointerButton::Primary), Some(0));
+    assert_eq!(mouse_button(PointerButton::Middle), Some(1));
+    assert_eq!(mouse_button(PointerButton::Secondary), Some(2));
+    for button in [PointerButton::Extra1, PointerButton::Extra2] {
+        assert_eq!(mouse_button(button), None);
+        clipboard_probe_fixture(&format!("unsupported-extra-button-{button:?}"), |ctx, doc, menu, trace, time| {
+            let (_, page, clip) = clipboard_probe_wide(ctx, doc, menu, time);
+            let point = page.intersect(clip).center();
+            let before = status_input_trace(trace).len();
+            let mut receipt = ClipboardProbeReceipt::default();
+            for pressed in [true, false] {
+                let _ = clipboard_probe_frame(
+                    ctx,
+                    doc,
+                    menu,
+                    time,
+                    1920.,
+                    vec![
+                        egui::Event::PointerMoved(point),
+                        egui::Event::PointerButton { pos: point, button, pressed, modifiers: egui::Modifiers::NONE },
+                    ],
+                    &mut receipt,
+                );
+            }
+            let _ = clipboard_probe_drain(ctx, doc, menu, time, 1920., &mut receipt);
+            assert!(clipboard_probe_trace(trace, before, "unsupported-extra-canvas-button", &receipt, doc).is_empty());
+            assert!(receipt.copies.is_empty() && receipt.requests.is_empty());
+            assert!(!doc.is_dirty());
+        });
     }
 }
 

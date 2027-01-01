@@ -10323,10 +10323,11 @@ fn process_canvas_input(
                 }
             }
             egui::Event::PointerButton { pos, button, pressed, modifiers } if if pressed { visible.contains(pos) } else { rect.contains(pos) } => {
+                let Some(logical_button) = mouse_button(button) else { continue };
                 let (x, y) = twips_from_pos(rect.min, pos, document.zoom);
                 let event = if pressed { MouseEventKind::ButtonDown } else { MouseEventKind::ButtonUp };
                 let modifiers = mouse_modifiers(modifiers);
-                document.send_mouse(event, x, y, 1, mouse_button(button), modifiers)
+                document.send_mouse(event, x, y, 1, logical_button, modifiers)
             }
             _ => Ok(()),
         };
@@ -10423,12 +10424,12 @@ fn twips_from_pos(origin: egui::Pos2, pos: egui::Pos2, zoom: f32) -> (i32, i32) 
     (x, y)
 }
 
-fn mouse_button(button: egui::PointerButton) -> i32 {
+fn mouse_button(button: egui::PointerButton) -> Option<i32> {
     match button {
-        egui::PointerButton::Primary => 0,
-        egui::PointerButton::Middle => 1,
-        egui::PointerButton::Secondary => 2,
-        _ => 0,
+        egui::PointerButton::Primary => Some(0),
+        egui::PointerButton::Middle => Some(1),
+        egui::PointerButton::Secondary => Some(2),
+        _ => None,
     }
 }
 
@@ -10460,7 +10461,7 @@ fn mouse_modifiers(modifiers: egui::Modifiers) -> i32 {
     value
 }
 
-fn write_clipboard_text(ctx: &egui::Context, text: &str) -> Result<(), String> {
+fn write_clipboard_text(ctx: &egui::Context, text: &str) -> Result<pho_platform::clipboard::Written, String> {
     // Synthetic regression only: the actual UI route must not cut if its
     // clipboard offer fails. This never executes in a production build.
     #[cfg(test)]
@@ -10473,7 +10474,7 @@ fn write_clipboard_text(ctx: &egui::Context, text: &str) -> Result<(), String> {
         return Err("synthetic clipboard offer failure".into());
     }
     let clipboard = pho_ui::runtime::commands::ClipboardHandle::of(ctx);
-    clipboard.offer(&[pho_ui::runtime::commands::ClipItem::Text(std::sync::Arc::from(text))]).map(|_| ()).map_err(|error| error.to_string())
+    clipboard.offer(&[pho_ui::runtime::commands::ClipItem::Text(std::sync::Arc::from(text))]).map_err(|error| error.to_string())
 }
 
 fn copy_or_cut_to_clipboard(document: &mut DocumentWindow, cut: bool, ctx: &egui::Context) {
@@ -10481,18 +10482,35 @@ fn copy_or_cut_to_clipboard(document: &mut DocumentWindow, cut: bool, ctx: &egui
         Err(error) => {
             document.handle_error(error);
         }
-        Ok(selection) => {
-            if let Some(text) = selection
-                && let Err(detail) = write_clipboard_text(ctx, &text)
-            {
-                let notice = Notice {
-                    title: i18n::t("Clipboard unavailable").to_owned(),
-                    body: i18n::tf("The system clipboard could not be updated: {detail}", &[("detail", &detail)]),
-                };
-                document.status = Some(notice.title.clone());
-                document.dialog = Some(notice);
-                ctx.request_repaint();
-                return;
+        Ok(None) => {
+            // The host clipboard supports plaintext only. In particular a
+            // selected graphic can have no text while UNO Cut still deletes
+            // the graphic. Never issue Copy/Cut without an actual successful
+            // host clipboard offer for the selected text.
+            let notice = Notice {
+                title: i18n::t("No text is selected.").to_owned(),
+                body: i18n::t("Select text to copy or cut. Pictures and other non-text selections are not supported by the plain-text clipboard; the document was not changed.").to_owned(),
+            };
+            document.status = Some(notice.title.clone());
+            document.dialog = Some(notice);
+            ctx.request_repaint();
+        }
+        Ok(Some(text)) => {
+            match write_clipboard_text(ctx, &text) {
+                Ok(pho_platform::clipboard::Written::Written) => {}
+                // A measuring/synthetic operation deliberately wrote nothing.
+                // It must have no document or notice side effect either.
+                Ok(pho_platform::clipboard::Written::Fenced) => return,
+                Err(detail) => {
+                    let notice = Notice {
+                        title: i18n::t("Clipboard unavailable").to_owned(),
+                        body: i18n::tf("The system clipboard could not be updated: {detail}", &[("detail", &detail)]),
+                    };
+                    document.status = Some(notice.title.clone());
+                    document.dialog = Some(notice);
+                    ctx.request_repaint();
+                    return;
+                }
             }
             if let Err(error) = document.finish_clipboard_command(cut) {
                 document.handle_error(error);

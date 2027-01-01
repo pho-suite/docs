@@ -69,6 +69,8 @@
 	View	Xem
 	Paste	Dán
 	Clipboard unavailable	Không dùng được clipboard
+	No text is selected.	Chưa chọn văn bản.
+	Select text to copy or cut. Pictures and other non-text selections are not supported by the plain-text clipboard; the document was not changed.	Hãy chọn văn bản để sao chép hoặc cắt. Clipboard chỉ hỗ trợ văn bản thuần, không hỗ trợ ảnh hoặc vùng chọn phi văn bản; tài liệu chưa bị thay đổi.
 	The system clipboard could not be updated: {detail}	Không thể cập nhật clipboard hệ thống: {detail}
 	A recovery draft exists for {name}. Restore it into the editor, discard it, or keep it for later.	Có bản nháp khôi phục cho {name}. Khôi phục vào trình soạn thảo, bỏ đi, hoặc giữ lại sau.
 	Restore	Khôi phục
