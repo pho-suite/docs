@@ -6,6 +6,8 @@
 enum ActivationEdge {
     Key { key: egui::Key, pressed: bool, plain: bool },
     LiteralSpace,
+    PlainEscape { pressed: bool, repeat: bool },
+    AtFocusOrClick { target: egui::accesskit::NodeId, click: bool },
     Boundary,
     ClipboardConflict,
     FocusBoundary,
@@ -33,6 +35,9 @@ impl ActivationBatch {
                 egui::Event::Key { key, pressed, modifiers, .. } if matches!(key, egui::Key::Space | egui::Key::Enter) => {
                     ActivationEdge::Key { key: *key, pressed: *pressed, plain: modifiers.is_none() }
                 }
+                egui::Event::Key { key: egui::Key::Escape, pressed, repeat, modifiers, .. } if modifiers.is_none() => {
+                    ActivationEdge::PlainEscape { pressed: *pressed, repeat: *repeat }
+                }
                 egui::Event::Text(text) if text == " " => ActivationEdge::LiteralSpace,
                 // Craft may strip native clipboard events from a nontext
                 // focused ribbon leaf before its selected action is drawn.
@@ -40,6 +45,11 @@ impl ActivationBatch {
                 egui::Event::Paste(_) | egui::Event::Cut => ActivationEdge::ClipboardConflict,
                 egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_) => continue,
                 egui::Event::ModifiersChanged(modifiers) if modifiers.is_none() => continue,
+                egui::Event::AccessKitActionRequest(request)
+                    if matches!(request.action, egui::accesskit::Action::Focus | egui::accesskit::Action::Click) =>
+                {
+                    ActivationEdge::AtFocusOrClick { target: request.target_node, click: request.action == egui::accesskit::Action::Click }
+                }
                 egui::Event::PointerButton { .. }
                 | egui::Event::AccessKitActionRequest(_)
                 | egui::Event::WindowFocused(_)
@@ -62,8 +72,7 @@ impl ActivationBatch {
         }
         let frame = ctx.cumulative_frame_nr();
         let pass = ctx.cumulative_pass_nr();
-        ctx.data(|data| data.get_temp::<Self>(Self::id(document.viewport_id)))
-            .filter(|batch| batch.frame == frame && batch.pass == pass)
+        ctx.data(|data| data.get_temp::<Self>(Self::id(document.viewport_id))).filter(|batch| batch.frame == frame && batch.pass == pass)
     }
 }
 
@@ -138,7 +147,7 @@ impl CommandActivationInput {
         for edge in &batch.edges {
             match edge {
                 ActivationEdge::Key { key, pressed: false, .. } => route.keys.retain(|stored| stored != key),
-                ActivationEdge::FocusBoundary => route.owner = None,
+                ActivationEdge::FocusBoundary | ActivationEdge::AtFocusOrClick { .. } => route.owner = None,
                 _ => {}
             }
         }
@@ -155,9 +164,9 @@ impl CommandActivationInput {
         if ctx.viewport_id() != document.viewport_id
             || !response.enabled()
             || !response.has_focus()
-            || !ctx.widget_rect_last_pass(response.id).is_some_and(|prior| {
-                prior.enabled && prior.sense.interactive() && prior.rect == response.rect && prior.layer_id == response.layer_id
-            })
+            || !ctx
+                .widget_rect_last_pass(response.id)
+                .is_some_and(|prior| prior.enabled && prior.sense.interactive() && prior.rect == response.rect && prior.layer_id == response.layer_id)
         {
             return;
         }
@@ -202,10 +211,9 @@ impl CommandActivationInput {
         let batch = ActivationBatch::actual(document, ctx)
             .unwrap_or_else(|| ActivationBatch::capture(frame, ctx.cumulative_pass_nr(), canvas.events.iter().map(|(event, _)| event)));
         let current = route.observed.filter(|leaf| ctx.memory(|memory| memory.has_focus(leaf.leaf)));
-        let accepted_receipt = (route.accepted.len() == 1)
-            .then(|| route.accepted[0])
-            .filter(|leaf| current == Some(*leaf) && Some(leaf.action) == action);
-        let focus_boundary = batch.edges.iter().any(|edge| matches!(edge, ActivationEdge::FocusBoundary));
+        let accepted_receipt =
+            (route.accepted.len() == 1).then(|| route.accepted[0]).filter(|leaf| current == Some(*leaf) && Some(leaf.action) == action);
+        let focus_boundary = batch.edges.iter().any(|edge| matches!(edge, ActivationEdge::FocusBoundary | ActivationEdge::AtFocusOrClick { .. }));
         let accepted = accepted_receipt.filter(|_| !focus_boundary && !batch.overflow);
         let previous_owner = route.entry_owner.filter(|owner| current == Some(*owner) && !focus_boundary && !batch.overflow);
         let mut keys = route.entry_keys.clone();
@@ -259,7 +267,11 @@ impl CommandActivationInput {
                     pending = false;
                     current_pending = false;
                 }
-                ActivationEdge::Boundary | ActivationEdge::FocusBoundary | ActivationEdge::ClipboardConflict => {
+                ActivationEdge::Boundary
+                | ActivationEdge::FocusBoundary
+                | ActivationEdge::AtFocusOrClick { .. }
+                | ActivationEdge::ClipboardConflict
+                | ActivationEdge::PlainEscape { .. } => {
                     pending = false;
                     current_pending = false;
                     fresh_grant = None;
