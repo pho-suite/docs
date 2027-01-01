@@ -2260,6 +2260,16 @@ impl DocumentWindow {
         }
     }
 
+    /// The minimal native strip is truthful only while the exact viewport
+    /// reports fullscreen and this Focus interval owns or borrows that mode.
+    /// A latched local-only interval never upgrades merely on metadata return.
+    pub(crate) fn native_focus_strip_active(&self, ctx: &egui::Context, fullscreen: Option<bool>) -> bool {
+        self.focus_mode
+            && fullscreen == Some(true)
+            && crate::focus_fullscreen::current(ctx, self.viewport_id) == crate::focus_fullscreen::Capability::NativeReported
+            && matches!(self.focus_viewport, Some(FocusViewport::Borrowed | FocusViewport::Owned { acknowledged: true }))
+    }
+
     /// Release a single owned request. A pending request must be cancelled even
     /// while the host still reports windowed; an acknowledged mode already
     /// externally restored needs no further command.
