@@ -1672,8 +1672,37 @@ impl StatusCanvasInput {
             return self.events.pop_front().is_some_and(|(_, owned)| owned);
         }
         (self.keyboard
-            && matches!(event, egui::Event::Key { pressed: true, .. } | egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Paste(_)))
-            || (self.clipboard_keyboard && matches!(event, egui::Event::Key { pressed: true, .. } | egui::Event::Text(_) | egui::Event::Ime(_)))
+            && matches!(
+                event,
+                egui::Event::Key { pressed: true, .. }
+                    | egui::Event::Text(_)
+                    | egui::Event::Ime(_)
+                    | egui::Event::Paste(_)
+                    | egui::Event::Copy
+                    | egui::Event::Cut
+            ))
+            || (self.clipboard_keyboard
+                && matches!(
+                    event,
+                    egui::Event::Key { pressed: true, .. } | egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Copy | egui::Event::Cut
+                ))
+    }
+
+    fn clipboard_shortcut_owned(&self, command: CommandId) -> bool {
+        let (key, native) = match command {
+            CommandId::Copy => (egui::Key::C, egui::Event::Copy),
+            CommandId::Cut => (egui::Key::X, egui::Event::Cut),
+            _ => return false,
+        };
+        // A logical key and native event may both describe one operation.
+        // Do not revive it when the ordered raw receipt assigned either
+        // shape to another owner, even if final focus moved to the canvas.
+        self.events.iter().any(|(event, owned)| {
+            *owned
+                && (*event == native
+                    || matches!(event, egui::Event::Key { key: actual, pressed: true, modifiers, .. }
+                        if *actual == key && (modifiers.ctrl || modifiers.command)))
+        })
     }
 
     fn has_canvas_press(&self, rect: egui::Rect) -> bool {
@@ -1872,7 +1901,7 @@ impl StatusInputFrame {
                         was_owned
                     }
                 }
-                egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Paste(_) => keyboard,
+                egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Paste(_) | egui::Event::Copy | egui::Event::Cut => keyboard,
                 _ => false,
             };
             guard.events.push_back((event, owned));
@@ -2513,7 +2542,7 @@ impl WideParagraphInputFrame {
                         was_owned
                     }
                 }
-                egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Paste(_) => keyboard,
+                egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Paste(_) | egui::Event::Copy | egui::Event::Cut => keyboard,
                 _ => false,
             };
             flags.push(owned);
@@ -3434,7 +3463,7 @@ impl WorkspacePaneRoute {
                         held
                     }
                 }
-                egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Paste(_) => keyboard,
+                egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Paste(_) | egui::Event::Copy | egui::Event::Cut => keyboard,
                 _ => false,
             };
             *owned |= pane_owned;
@@ -10219,6 +10248,10 @@ fn shortcut_allowed_in_view(read_only: bool, command: CommandId) -> bool {
     !read_only || matches!(command, CommandId::Copy | CommandId::SelectAll)
 }
 
+fn consume_native_copy_cut(ui: &Ui) {
+    ui.input_mut(|input| input.events.retain(|event| !matches!(event, egui::Event::Copy | egui::Event::Cut)));
+}
+
 fn pointer_in_mini_toolbar(pos: egui::Pos2, mini_toolbar: Option<egui::Rect>) -> bool {
     mini_toolbar.is_some_and(|rect| rect.contains(pos))
 }
@@ -10245,17 +10278,54 @@ fn process_canvas_input(
     let outside_press_id = egui::Id::unique(("pho-docs-canvas-outside-press", &document.session_id));
     let mut outside_press = ui.ctx().data(|data| data.get_temp::<[bool; 5]>(outside_press_id)).unwrap_or_default();
     let tab_popup_owned = ui.ctx().data(|d| d.get_temp::<bool>(compact_tab_input_id(document))).unwrap_or(false);
-    let shortcut = if status.blocks_shortcuts() || tab_popup_owned || insert_table_input_owned(document, ui.ctx()) {
+    let insert_popup_owned = insert_table_input_owned(document, ui.ctx());
+    let canvas_clipboard_owner = status.actual_canvas.is_some_and(|id| {
+        let (focused, prior) = ui.memory(|memory| (memory.has_focus(id), memory.had_focus_last_frame(id)));
+        let frame = ui.ctx().cumulative_frame_nr();
+        let fence_id = egui::Id::unique(("pho-docs-clipboard-focus-transfer", &document.session_id));
+        // Craft may already have stripped the other owner's native clipboard
+        // event before the egui pass. Its logical duplicate must not regain
+        // authority on the same frame as a newly focused canvas, even across
+        // a discarded layout pass. A fresh later frame can claim normally.
+        if focused && !prior {
+            ui.ctx().data_mut(|data| data.insert_temp(fence_id, frame));
+        }
+        focused && prior && ui.ctx().data(|data| data.get_temp::<u64>(fence_id)) != Some(frame)
+    }) && ui.input(|input| input.focused && !input.viewport().close_requested())
+        && ui.ctx().viewport_id() == document.viewport_id
+        && !status.blocks_shortcuts()
+        && !document.ribbon_navigation_input
+        && !document.key_tips
+        && !tab_popup_owned
+        && !insert_popup_owned
+        && !egui::Popup::is_any_open(ui.ctx())
+        && !(document.find_open && (document.find_text_focused || document.find_focus_query))
+        && !canvas_input_blocked(document);
+    // Snapshot before processing/draining individual raw events: an owned
+    // logical/native duplicate must not regain authority later in this pass.
+    let copy_owned = status.clipboard_shortcut_owned(CommandId::Copy);
+    let cut_owned = status.clipboard_shortcut_owned(CommandId::Cut);
+    let clipboard_may_claim = |command| match command {
+        CommandId::Copy => canvas_clipboard_owner && !copy_owned,
+        CommandId::Cut => canvas_clipboard_owner && !cut_owned,
+        _ => true,
+    };
+    let shortcut = if status.blocks_shortcuts() || tab_popup_owned || insert_popup_owned {
         None
     } else {
         ui.input_mut(|input| {
             crate::commands::SHORTCUT_COMMANDS
                 .iter()
                 .copied()
-                .find(|command| shortcut_allowed_in_view(read_only, *command) && consume_shortcut(input, *command))
+                .find(|command| shortcut_allowed_in_view(read_only, *command) && clipboard_may_claim(*command) && consume_shortcut(input, *command))
         })
     };
     if let Some(command) = shortcut {
+        if matches!(command, CommandId::Copy | CommandId::Cut) {
+            // The accepted focused-canvas shortcut owns the operation once,
+            // including a simultaneous native event or discarded pass.
+            consume_native_copy_cut(ui);
+        }
         return toolbar_action_for_command(command).and_then(|action| apply_toolbar_action(document, action, ui.ctx()));
     }
 
@@ -10279,6 +10349,20 @@ fn process_canvas_input(
         if let egui::Event::PointerButton { pos, .. } = &event
             && pointer_in_mini_toolbar(*pos, blocked_pointer_rect)
         {
+            continue;
+        }
+        // The pinned native event integration consumes Ctrl+C/X into
+        // Event::Copy/Cut instead of Key. The actual focused canvas may
+        // claim them only after ordered non-canvas ownership has refused
+        // them; do not intercept text widgets' own clipboard operations.
+        if matches!(event, egui::Event::Copy | egui::Event::Cut) {
+            let command = if matches!(event, egui::Event::Cut) { CommandId::Cut } else { CommandId::Copy };
+            if clipboard_may_claim(command) {
+                consume_native_copy_cut(ui);
+                if shortcut_allowed_in_view(read_only, command) {
+                    return toolbar_action_for_command(command).and_then(|action| apply_toolbar_action(document, action, ui.ctx()));
+                }
+            }
             continue;
         }
         // Read Mode keeps pointer selection (drag) and Copy/Select All shortcuts, but blocks
@@ -10364,7 +10448,9 @@ fn find_owns_canvas_event(document: &DocumentWindow, event: &egui::Event) -> boo
     }
     match event {
         egui::Event::Key { key: egui::Key::Escape, .. } => true,
-        egui::Event::Text(_) | egui::Event::Key { .. } | egui::Event::Ime(_) | egui::Event::Paste(_) => document.find_text_focused,
+        egui::Event::Text(_) | egui::Event::Key { .. } | egui::Event::Ime(_) | egui::Event::Paste(_) | egui::Event::Copy | egui::Event::Cut => {
+            document.find_text_focused
+        }
         _ => false,
     }
 }

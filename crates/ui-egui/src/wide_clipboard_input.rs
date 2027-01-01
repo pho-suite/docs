@@ -502,7 +502,7 @@ impl WideClipboardInputFrame {
                         was_owned
                     }
                 }
-                egui::Event::Text(_) | egui::Event::Ime(_) => keyboard,
+                egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Copy | egui::Event::Cut => keyboard,
                 // Never swallow a paste on behalf of this group. Existing
                 // separate Status/Paragraph/Font flags stay authoritative.
                 egui::Event::Paste(_) => false,

@@ -672,7 +672,7 @@ impl WideFontInputFrame {
                         was_owned
                     }
                 }
-                egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Paste(_) => keyboard,
+                egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Paste(_) | egui::Event::Copy | egui::Event::Cut => keyboard,
                 _ => false,
             };
             flags.push(owned);

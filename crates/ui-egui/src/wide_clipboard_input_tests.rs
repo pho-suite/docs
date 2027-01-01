@@ -426,6 +426,247 @@ fn wide_clipboard_input_empty_authoritative_selection_never_deletes_or_offers() 
 }
 
 #[test]
+fn wide_clipboard_input_native_events_canvas_owner_deduplicate_and_empty() {
+    for (label, key, native) in [("Copy", egui::Key::C, egui::Event::Copy), ("Cut", egui::Key::X, egui::Event::Cut)] {
+        for mode in ["native", "duplicate-native", "key-and-native", "empty-native"] {
+            clipboard_probe_fixture_with_empty_state(&format!("clipboard-{label}-{mode}"), mode == "empty-native", |ctx, doc, menu, trace, time| {
+                let (tree, _, _) = clipboard_probe_wide(ctx, doc, menu, time);
+                let canvas_id =
+                    tree.nodes.iter().find(|(_, node)| node.label() == Some("Document canvas")).unwrap_or_else(|| panic!("actual canvas")).0;
+                font_probe_focus(ctx, doc, menu, time, canvas_id);
+                let events = match mode {
+                    "duplicate-native" => vec![native.clone(), native.clone()],
+                    "key-and-native" => vec![status_input_key(key, true, egui::Modifiers::COMMAND), native.clone()],
+                    _ => vec![native.clone()],
+                };
+                let mut receipt = ClipboardProbeReceipt::default();
+                let start = status_input_trace(trace).len();
+                let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., events, &mut receipt);
+                if mode == "key-and-native" {
+                    let _ = clipboard_probe_frame(
+                        ctx,
+                        doc,
+                        menu,
+                        time,
+                        1920.,
+                        vec![status_input_key(key, false, egui::Modifiers::COMMAND)],
+                        &mut receipt,
+                    );
+                }
+                let _ = clipboard_probe_drain(ctx, doc, menu, time, 1920., &mut receipt);
+                let rows = clipboard_probe_trace(trace, start, &format!("{label}-{mode}"), &receipt, doc);
+                if mode == "empty-native" {
+                    assert!(receipt.copies.is_empty() && receipt.requests.is_empty() && rows.is_empty());
+                    assert!(!doc.is_dirty());
+                    assert_eq!(doc.dialog.as_ref().map(|notice| notice.title.as_str()), Some("No text is selected."));
+                } else {
+                    clipboard_probe_expect_effect(label, &receipt, &rows, doc);
+                    assert_eq!(doc.is_dirty(), label == "Cut");
+                }
+            });
+        }
+    }
+}
+
+#[test]
+fn wide_clipboard_input_native_events_never_steal_non_canvas_text_owner() {
+    clipboard_probe_fixture("clipboard-native-ribbon-owner", |ctx, doc, menu, trace, time| {
+        let (tree, page, clip) = clipboard_probe_wide(ctx, doc, menu, time);
+        let control = clipboard_probe_node(ctx, &tree, "Copy", page, clip);
+        font_probe_focus(ctx, doc, menu, time, control.0);
+        let before = status_input_trace(trace).len();
+        let mut receipt = ClipboardProbeReceipt::default();
+        let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![egui::Event::Cut, egui::Event::Copy], &mut receipt);
+        let _ = clipboard_probe_drain(ctx, doc, menu, time, 1920., &mut receipt);
+        assert!(receipt.copies.is_empty() && receipt.requests.is_empty());
+        assert!(clipboard_probe_trace(trace, before, "native-clipboard-ribbon-owner", &receipt, doc).is_empty());
+        assert!(!doc.is_dirty());
+        // An integration may expose both logical and native shapes; a
+        // duplicate must not revive a document action on a non-canvas owner.
+        let before = status_input_trace(trace).len();
+        let mut receipt = ClipboardProbeReceipt::default();
+        let _ = clipboard_probe_frame(
+            ctx,
+            doc,
+            menu,
+            time,
+            1920.,
+            vec![status_input_key(egui::Key::X, true, egui::Modifiers::COMMAND), egui::Event::Cut],
+            &mut receipt,
+        );
+        let _ =
+            clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![status_input_key(egui::Key::X, false, egui::Modifiers::COMMAND)], &mut receipt);
+        let _ = clipboard_probe_drain(ctx, doc, menu, time, 1920., &mut receipt);
+        assert!(receipt.copies.is_empty() && receipt.requests.is_empty());
+        assert!(clipboard_probe_trace(trace, before, "mixed-key-native-ribbon-owner", &receipt, doc).is_empty());
+        assert!(!doc.is_dirty());
+    });
+    clipboard_probe_fixture("clipboard-native-find-text-owner", |ctx, doc, menu, trace, time| {
+        doc.open_find(false);
+        let mut receipt = ClipboardProbeReceipt::default();
+        let _ = clipboard_probe_drain(ctx, doc, menu, time, 1920., &mut receipt);
+        assert!(doc.find_text_focused);
+        let before = status_input_trace(trace).len();
+        let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![egui::Event::Text("find-only".into())], &mut receipt);
+        assert_eq!(doc.find_query, "find-only");
+        let _ =
+            clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![status_input_key(egui::Key::A, true, egui::Modifiers::COMMAND)], &mut receipt);
+        let _ =
+            clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![status_input_key(egui::Key::A, false, egui::Modifiers::COMMAND)], &mut receipt);
+        let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![egui::Event::Copy], &mut receipt);
+        let _ = clipboard_probe_drain(ctx, doc, menu, time, 1920., &mut receipt);
+        assert_eq!(receipt.copies, ["find-only"], "native Copy belongs to the actual Find text field, not the document");
+        let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![egui::Event::Cut], &mut receipt);
+        let _ = clipboard_probe_drain(ctx, doc, menu, time, 1920., &mut receipt);
+        assert_eq!(receipt.copies, ["find-only", "find-only"]);
+        assert!(doc.find_query.is_empty());
+        assert!(clipboard_probe_trace(trace, before, "native-clipboard-find-text-owner", &receipt, doc).is_empty());
+        assert!(!doc.is_dirty());
+    });
+    clipboard_probe_fixture("clipboard-native-modal-owner", |ctx, doc, menu, trace, time| {
+        doc.open_options_dialog();
+        let mut receipt = ClipboardProbeReceipt::default();
+        let _ = clipboard_probe_drain(ctx, doc, menu, time, 1920., &mut receipt);
+        let before = status_input_trace(trace).len();
+        let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![egui::Event::Cut, egui::Event::Copy], &mut receipt);
+        let _ = clipboard_probe_drain(ctx, doc, menu, time, 1920., &mut receipt);
+        assert!(doc.options_dialog);
+        assert!(receipt.copies.is_empty() && receipt.requests.is_empty());
+        assert!(clipboard_probe_trace(trace, before, "native-clipboard-modal-owner", &receipt, doc).is_empty());
+        assert!(!doc.is_dirty());
+    });
+}
+
+#[test]
+fn wide_clipboard_input_native_events_ordered_stale_owner_never_revives_cut() {
+    use egui::accesskit::Action;
+    for owner in ["ribbon", "find"] {
+        for mode in ["native-before", "mixed-before", "native-both-owners", "native-before-key-after"] {
+            clipboard_probe_fixture(&format!("native-stale-{owner}-owner-{mode}"), |ctx, doc, menu, trace, time| {
+                let (tree, page, clip) = clipboard_probe_wide(ctx, doc, menu, time);
+                let ribbon = clipboard_probe_node(ctx, &tree, "Copy", page, clip).0;
+                let canvas = tree.nodes.iter().find(|(_, node)| node.label() == Some("Document canvas")).unwrap_or_else(|| panic!("actual canvas")).0;
+                let mut setup = ClipboardProbeReceipt::default();
+                if owner == "ribbon" {
+                    font_probe_focus(ctx, doc, menu, time, ribbon);
+                    assert_eq!(ctx.memory(|m| m.focused()).map(|id| id.accesskit_id()), Some(ribbon));
+                } else {
+                    doc.open_find(false);
+                    let _ = clipboard_probe_drain(ctx, doc, menu, time, 1920., &mut setup);
+                    assert!(doc.find_text_focused);
+                    let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![egui::Event::Text("private-find-only".into())], &mut setup);
+                    assert_eq!(doc.find_query, "private-find-only");
+                    let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![status_input_key(egui::Key::A, true, egui::Modifiers::COMMAND)], &mut setup);
+                    let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![status_input_key(egui::Key::A, false, egui::Modifiers::COMMAND)], &mut setup);
+                    assert!(ctx.memory(|m| m.focused()).is_some());
+                    assert_ne!(ctx.memory(|m| m.focused()).map(|id| id.accesskit_id()), Some(canvas));
+                }
+                let mut events = Vec::new();
+                if mode == "mixed-before" {
+                    events.push(status_input_key(egui::Key::X, true, egui::Modifiers::COMMAND));
+                }
+                events.push(egui::Event::Cut);
+                events.push(dux1a_at(canvas, Action::Focus));
+                if mode == "native-both-owners" {
+                    events.push(egui::Event::Cut);
+                } else if mode == "native-before-key-after" {
+                    events.push(status_input_key(egui::Key::X, true, egui::Modifiers::COMMAND));
+                }
+                let before = status_input_trace(trace).len();
+                let mut receipt = ClipboardProbeReceipt::default();
+                let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., events, &mut receipt);
+                if matches!(mode, "mixed-before" | "native-before-key-after") {
+                    let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![status_input_key(egui::Key::X, false, egui::Modifiers::COMMAND)], &mut receipt);
+                }
+                let tree = dux1a_tree(clipboard_probe_drain(ctx, doc, menu, time, 1920., &mut receipt));
+                // The exact framework receipt differs by initial owner. Find is a
+                // real editable widget and retains native shapes; Craft strips
+                // Ribbon-owned native Cut before show_document (but reads it).
+                // Require the actual delivered focus and all expected raw shapes
+                // rather than claiming that a stripped event reached our shell.
+                let delivered = receipt.raw.iter().find(|events| events.iter().any(|e|
+                    matches!(e, egui::Event::AccessKitActionRequest(r) if r.target_node==canvas && r.action==Action::Focus)
+                )).expect("actual delivered later Canvas focus");
+                let focus = delivered.iter().position(|e| matches!(e, egui::Event::AccessKitActionRequest(r) if r.target_node==canvas && r.action==Action::Focus)).unwrap();
+                let cuts = delivered.iter().enumerate().filter_map(|(i,e)| matches!(e, egui::Event::Cut).then_some(i)).collect::<Vec<_>>();
+                let key = delivered.iter().position(|e| matches!(e, egui::Event::Key {key: egui::Key::X, pressed: true, ..}));
+                assert_eq!(receipt.focus.first().copied().flatten(), Some(canvas), "actual destination focused in the event pass");
+                assert!(receipt.keyed.iter().any(|value| *value), "framework observed the supplied edit");
+                if owner == "ribbon" {
+                    assert_eq!(tree.focus, canvas);
+                    assert!(cuts.is_empty(), "Pinned Craft removes non-editor native Cut before shell");
+                } else {
+                    assert_eq!(cuts.len(), if mode == "native-both-owners" {2} else {1});
+                    assert!(cuts[0] < focus);
+                    if mode == "native-both-owners" { assert!(focus < cuts[1]); }
+                    assert_eq!(doc.find_query, "private-find-only", "focus transfer did not authorize stale document or local edit");
+                }
+                match mode {
+                    "mixed-before" => assert!(key.is_some_and(|i| i < focus)),
+                    "native-before-key-after" => assert!(key.is_some_and(|i| i > focus)),
+                    _ => assert!(key.is_none()),
+                }
+                assert!(receipt.copies.is_empty() && receipt.requests.is_empty());
+                assert!(clipboard_probe_trace(trace, before, "stale-owner-cut-before-canvas-focus", &receipt, doc).is_empty());
+                assert!(!doc.is_dirty(), "stale non-canvas clipboard event must never cut document");
+                if owner == "ribbon" {
+                    // The focus-transfer fence is limited to the ambiguous
+                    // frame. Actual later Canvas-native Copy and Cut must work.
+                    for (label,native) in [("Copy",egui::Event::Copy),("Cut",egui::Event::Cut)] {
+                        let mut fresh = ClipboardProbeReceipt::default();
+                        let before = status_input_trace(trace).len();
+                        let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![native], &mut fresh);
+                        let _ = clipboard_probe_drain(ctx, doc, menu, time, 1920., &mut fresh);
+                        let rows = clipboard_probe_trace(trace, before, label, &fresh, doc);
+                        clipboard_probe_expect_effect(label, &fresh, &rows, doc);
+                        assert_eq!(doc.is_dirty(), label=="Cut");
+                    }
+                }
+            });
+        }
+    }
+}
+
+#[test]
+fn wide_clipboard_input_owned_shortcut_snapshot_fences_cross_shape_duplicates() {
+    let key = status_input_key(egui::Key::X, true, egui::Modifiers::COMMAND);
+    for events in [[(key.clone(), true), (egui::Event::Cut, false)], [(egui::Event::Cut, true), (key.clone(), false)]] {
+        let status = StatusCanvasInput { events: events.into_iter().collect(), ..Default::default() };
+        assert!(status.clipboard_shortcut_owned(CommandId::Cut));
+        assert!(!status.clipboard_shortcut_owned(CommandId::Copy));
+    }
+}
+
+#[test]
+fn wide_clipboard_input_native_events_read_mode_only_copies() {
+    use egui::accesskit::Action;
+    clipboard_probe_fixture("native-read-mode-clipboard", |ctx, doc, menu, trace, time| {
+        doc.read_only_view = true;
+        let mut receipt = ClipboardProbeReceipt::default();
+        let tree = dux1a_tree(clipboard_probe_drain(ctx, doc, menu, time, 1920., &mut receipt));
+        let canvas =
+            tree.nodes.iter().find(|(_, node)| node.label() == Some("Document canvas")).unwrap_or_else(|| panic!("actual read-mode canvas")).0;
+        let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![dux1a_at(canvas, Action::Focus)], &mut receipt);
+        let tree = dux1a_tree(clipboard_probe_drain(ctx, doc, menu, time, 1920., &mut receipt));
+        assert_eq!(tree.focus, canvas);
+        let mut receipt = ClipboardProbeReceipt::default();
+        let start = status_input_trace(trace).len();
+        let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![egui::Event::Copy], &mut receipt);
+        let _ = clipboard_probe_drain(ctx, doc, menu, time, 1920., &mut receipt);
+        let rows = clipboard_probe_trace(trace, start, "read-mode-native-copy", &receipt, doc);
+        clipboard_probe_expect_effect("Copy", &receipt, &rows, doc);
+        assert!(!doc.is_dirty());
+        let mut receipt = ClipboardProbeReceipt::default();
+        let start = status_input_trace(trace).len();
+        let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![egui::Event::Cut], &mut receipt);
+        let _ = clipboard_probe_drain(ctx, doc, menu, time, 1920., &mut receipt);
+        assert!(receipt.copies.is_empty() && receipt.requests.is_empty());
+        assert!(clipboard_probe_trace(trace, start, "read-mode-native-cut-blocked", &receipt, doc).is_empty());
+        assert!(!doc.is_dirty());
+    });
+}
+
+#[test]
 fn wide_clipboard_input_real_measuring_fenced_offer_never_cuts_or_copies() {
     clipboard_probe_fixture("clipboard-measure-fenced", |ctx, doc, menu, trace, time| {
         assert_eq!(doc.selected_text().unwrap_or_else(|e| panic!("{e}")), Some("fake".to_owned()));
