@@ -881,6 +881,9 @@ pub(crate) struct DocumentWindow {
     // Never probe it again until an actual new core process is opened.
     page_geometry_unsupported: bool,
     pub(crate) viewport_page_index: usize,
+    /// Ordinals of actual physical pages positively intersecting the viewport.
+    pub(crate) viewport_visible_pages: Vec<usize>,
+    requested_view_page: Option<(u64, usize, PageRect)>,
     pub(crate) zoom_target_page: usize,
     pub(crate) zoom_anchor_requested: bool,
     pub(crate) canvas_scroll_offset: egui::Vec2,
@@ -919,6 +922,7 @@ pub(crate) struct DocumentWindow {
     pub(crate) find_focus_query: bool,
     pub(crate) find_text_focused: bool,
     pub(crate) nav_open: bool,
+    pub(crate) nav_show_pages: bool,
     pub(crate) styles_open: bool,
     pub(crate) nav_outline: Vec<String>,
     pub(crate) nav_loaded: bool,
@@ -1047,6 +1051,8 @@ impl DocumentWindow {
             page_geometry_queried_epoch: None,
             page_geometry_unsupported: false,
             viewport_page_index: 0,
+            viewport_visible_pages: Vec::new(),
+            requested_view_page: None,
             zoom_target_page: 0,
             zoom_anchor_requested: false,
             canvas_scroll_offset: egui::Vec2::ZERO,
@@ -1085,6 +1091,7 @@ impl DocumentWindow {
             find_focus_query: false,
             find_text_focused: false,
             nav_open: false,
+            nav_show_pages: false,
             styles_open: false,
             nav_outline: Vec::new(),
             nav_loaded: false,
@@ -1306,6 +1313,11 @@ impl DocumentWindow {
     }
 
     fn invalidate_page_geometry(&mut self) {
+        if self.page_geometry.is_some() || !self.viewport_visible_pages.is_empty() || self.requested_view_page.is_some() {
+            self.repaint_requested = true;
+        }
+        self.viewport_visible_pages.clear();
+        self.requested_view_page = None;
         self.page_geometry = None;
         self.page_geometry_epoch = self.page_geometry_epoch.wrapping_add(1);
         self.page_geometry_queried_epoch = None;
@@ -1385,22 +1397,54 @@ impl DocumentWindow {
     /// Writer's constant getPart or an assumed equal-height page index. Keep
     /// the last real visible page across an empty gap; before the first
     /// observation, index zero is the first authoritative returned rectangle.
-    pub(crate) fn observe_visible_page(&mut self, atlas: egui::Rect, visible: egui::Rect) {
-        let Some(geometry) = &self.page_geometry else { return };
-        let scale = self.zoom / TWIPS_PER_PIXEL as f32;
-        let mut best = 0.0;
-        for (index, page) in geometry.pages.iter().enumerate() {
-            let rect = egui::Rect::from_min_size(
-                atlas.min + egui::vec2(page.x as f32, page.y as f32) * scale,
-                egui::vec2(page.width as f32, page.height as f32) * scale,
-            )
-            .intersect(visible);
-            let area = if rect.is_positive() { rect.area() } else { 0.0 };
-            if area > best {
-                best = area;
-                self.viewport_page_index = index;
+    pub(crate) fn observe_visible_page(&mut self, atlas: egui::Rect, visible: egui::Rect) -> bool {
+        let mut pages_in_view = Vec::new();
+        if let Some(geometry) = &self.page_geometry {
+            let scale = self.zoom / TWIPS_PER_PIXEL as f32;
+            let mut best = 0.0;
+            for (index, page) in geometry.pages.iter().enumerate() {
+                let intersection = egui::Rect::from_min_size(
+                    atlas.min + egui::vec2(page.x as f32, page.y as f32) * scale,
+                    egui::vec2(page.width as f32, page.height as f32) * scale,
+                )
+                .intersect(visible);
+                if intersection.is_positive() {
+                    pages_in_view.push(index);
+                    if intersection.area() > best {
+                        best = intersection.area();
+                        self.viewport_page_index = index;
+                    }
+                }
             }
         }
+        if self.viewport_visible_pages == pages_in_view {
+            return false;
+        }
+        self.viewport_visible_pages = pages_in_view;
+        true
+    }
+
+    pub(crate) fn page_geometry_revision(&self) -> Option<u64> {
+        self.page_geometry.as_ref().map(|_| self.page_geometry_epoch)
+    }
+
+    /// A page row scrolls the actual canvas only, never sends caret/UNO input.
+    /// Revision and exact rectangle protect delayed actions, including a
+    /// layout mutation that returns the same physical rectangles.
+    pub(crate) fn request_view_page(&mut self, revision: u64, index: usize, page: PageRect) {
+        if self.page_geometry_revision() == Some(revision) && self.page_geometry.as_ref().and_then(|g| g.pages.get(index)).copied() == Some(page) {
+            self.requested_view_page = Some((revision, index, page));
+        }
+    }
+
+    pub(crate) fn take_view_page_request(&mut self) -> Option<(usize, PageRect)> {
+        let (revision, index, page) = self.requested_view_page.take()?;
+        (self.page_geometry_revision() == Some(revision) && self.page_geometry.as_ref()?.pages.get(index).copied() == Some(page))
+            .then_some((index, page))
+    }
+
+    pub(crate) fn clear_view_page_request(&mut self) {
+        self.requested_view_page = None;
     }
 
     fn apply_events(&mut self, events: Vec<BridgeEvent>) {
@@ -2815,7 +2859,7 @@ impl DocumentWindow {
 
     pub(crate) fn toggle_navigation_pane(&mut self) -> Result<(), EngineError> {
         self.nav_open = !self.nav_open;
-        if self.nav_open && !self.nav_loaded {
+        if self.nav_open && !self.nav_show_pages && !self.nav_loaded {
             self.refresh_navigation_outline()?;
         }
         Ok(())
