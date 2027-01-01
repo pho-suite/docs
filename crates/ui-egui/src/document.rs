@@ -1777,6 +1777,22 @@ impl DocumentWindow {
             self.open_options_dialog();
             return;
         }
+        // Save is a File rail command, not a separate editor destination.
+        // On failure keep the originating page (and its available Save As
+        // route); on success retire Backstage only after the real save.
+        if page == BackstagePage::Save {
+            if self.is_untitled() {
+                self.open_backstage(BackstagePage::SaveAs);
+            } else {
+                match self.save() {
+                    Ok(_) => self.leave_backstage(),
+                    Err(error) => {
+                        self.handle_error(error);
+                    }
+                }
+            }
+            return;
+        }
         self.backstage = Some(page);
         self.prepare_backstage_page(page);
     }
