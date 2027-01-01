@@ -517,6 +517,43 @@ def full_xml_document(path, fmt):
     return paragraphs, {tag: sum(node.tag == tag for node in body.iter()) for tag in tags}
 
 
+def has_empty_selection_callback(events):
+    return any(e.get("kind") == "LOK_CALLBACK_TEXT_SELECTION" and e.get("payload") == "" for e in events)
+
+
+def observe_right_collapse(bridge, right_callbacks):
+    # Strict fidelity measures a deliberate append at the end, not whether
+    # a physical Right followed by immediate typing beats an asynchronous
+    # native callback. The raw key pair is already posted exactly once.
+    # No sleeps or input replay: at most three ordinary read-only phases.
+    # Empty state text is corroboration, never authoritative NONE; the
+    # bridge selection-collapse guard still has the final authority.
+    callbacks = list(right_callbacks)
+    observations = []
+    for phase in range(3):
+        paint_events = []
+        if phase or not has_empty_selection_callback(callbacks):
+            tile, paint_events, pixels = bridge.request({"type": "paint_tile", "width": 64, "height": 64, "x_twips": 0, "y_twips": 0})
+            if tile.get("type") != "tile" or not pixels or len(pixels) != tile.get("byte_len"):
+                raise RuntimeError(f"Right collapse precondition paint failed: {tile}")
+            callbacks.extend(paint_events)
+        state, state_events, _ = bridge.request({"type": "state"})
+        callbacks.extend(state_events)
+        if state.get("type") != "state":
+            raise RuntimeError(f"Right collapse precondition state failed: {state.get('type')}")
+        empty_text = state.get("selection") == "" and state.get("truncated") is False
+        observed_empty = has_empty_selection_callback(callbacks)
+        observations.append({
+            "paint_callback_kinds": [e.get("kind") for e in paint_events],
+            "state_callback_kinds": [e.get("kind") for e in state_events],
+            "observed_empty_callback": observed_empty,
+            "nontruncated_empty_text": empty_text,
+        })
+        if observed_empty and empty_text:
+            return callbacks, observations
+    raise RuntimeError(f"Right collapse precondition unconfirmed; no Input or End sent: {observations}")
+
+
 def run_fixture(entry, data, fixtures_dir, bridge_bin, lo_program, out_dir, tmp, update_golden):
     fid, fmt, expected = entry["fixture_id"], entry["format"], entry["expected"]
     artifacts = out_dir / f"{fid}-{fmt}"
@@ -606,16 +643,27 @@ def run_fixture(entry, data, fixtures_dir, bridge_bin, lo_program, out_dir, tmp,
         # (same pattern as the bridge smoke page-break check), avoiding focus-dependent shortcuts.
         bridge.command(".uno:SelectAll")
         right_callbacks = bridge.key(0x0403, 0)  # Right collapses selection to end
+        # Only the five previously verified native TEXT->NONE fixtures
+        # require this receipt. Mixed/non-TEXT fixtures retain the original
+        # raw path and the same strict persisted integrity checks.
+        verify_collapse = fid == "basic-text" or (fid == "tables" and fmt == "odt")
+        collapse_callbacks, collapse_observations = right_callbacks, []
+        if verify_collapse:
+            collapse_callbacks, collapse_observations = observe_right_collapse(bridge, right_callbacks)
         for kind, text in (("input", EDIT_MARKER), ("end", "")):
             reply, callbacks, _ = bridge.request({"type": "ext_text_input", "event": kind, "text": text})
             if reply.get("type") != "accepted":
-                raise RuntimeError(f"edit failed: {reply}; phase={kind}, Right callback kinds={[e.get('kind') for e in right_callbacks]}")
-            if kind == "input" and (fid == "basic-text" or (fid == "tables" and fmt == "odt")):
-                # These five fixtures had actual native TEXT->NONE verified.
-                # The raw key-up may carry the empty receipt; do not wait for
-                # it before key-up or replace any persisted integrity check.
-                observed_empty = any(e.get("kind") == "LOK_CALLBACK_TEXT_SELECTION" and e.get("payload") == "" for e in right_callbacks + callbacks)
-                check("right_collapse_empty_callback", observed_empty, {"observed_before_accepted_input": observed_empty})
+                raise RuntimeError(f"edit failed: {reply}; phase={kind}, Right callback kinds={[e.get('kind') for e in right_callbacks]}, "
+                                   f"collapse observations={collapse_observations}")
+            if kind == "input" and verify_collapse:
+                # Keep the original genuine callback witness; also report
+                # the explicit precondition observations (never synthesized).
+                observed_empty = has_empty_selection_callback(collapse_callbacks + callbacks)
+                check("right_collapse_empty_callback", observed_empty, {
+                    "observed_before_accepted_input": observed_empty,
+                    "raw_right_callback_kinds": [e.get("kind") for e in right_callbacks],
+                    "precondition_observations": collapse_observations,
+                })
         bridge.command(".uno:SelectAll")
         state, _, _ = bridge.request({"type": "state"})
         edited_selection = state.get("selection", "") if state.get("type") == "state" else ""

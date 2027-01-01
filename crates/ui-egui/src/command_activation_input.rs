@@ -19,6 +19,12 @@ struct ActivationBatch {
     pass: u64,
     edges: Vec<ActivationEdge>,
     overflow: bool,
+    // Separate passive presentation metadata only. FocusBoundary in the
+    // existing activation router intentionally conflates several edges;
+    // a genuine primary pair must not be mistaken for a competitor.
+    mini_primary: bool,
+    mini_competing: bool,
+    mini_focus_gained: bool,
 }
 
 impl ActivationBatch {
@@ -31,6 +37,16 @@ impl ActivationBatch {
     fn capture(frame: u64, pass: u64, events: impl IntoIterator<Item = impl std::borrow::Borrow<egui::Event>>) -> Self {
         let mut batch = Self { frame, pass, ..Self::default() };
         for event in events {
+            match event.borrow() {
+                egui::Event::PointerButton { button: egui::PointerButton::Primary, .. } => batch.mini_primary = true,
+                egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_) => {}
+                egui::Event::ModifiersChanged(modifiers) if modifiers.is_none() => {}
+                // Ordinary initial focus acquisition can accompany a real
+                // click. A focus gain during an already held generation is
+                // ambiguous and will be rejected by the presentation owner.
+                egui::Event::WindowFocused(true) => batch.mini_focus_gained = true,
+                _ => batch.mini_competing = true,
+            }
             let edge = match event.borrow() {
                 egui::Event::Key { key, pressed, modifiers, .. } if matches!(key, egui::Key::Space | egui::Key::Enter) => {
                     ActivationEdge::Key { key: *key, pressed: *pressed, plain: modifiers.is_none() }
