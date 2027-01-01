@@ -757,20 +757,32 @@ struct CanvasPrimaryPoint {
 }
 
 /// UI-only mini-toolbar provenance, never clipboard or editing authority.
-/// LOK callbacks have no causal request ID, so a pointer reply is only bounded
-/// evidence, not proof of callback origin. Ambiguous selections stay visible
-/// but cannot qualify for automatic floating chrome.
+/// LOK callback batches are untagged: these are bounded presentation receipts,
+/// not proof of native causality (an overlapping stale selection is possible).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MiniSelectionDelivery {
+    Primary,
+    NextPaint,
+    Unrelated,
+}
+
 #[derive(Default)]
 struct MiniSelectionOrigin {
     gesture: Option<MiniSelectionGesture>,
     anchor: Option<(i32, i32)>,
+    passive_fenced: bool,
 }
 
 struct MiniSelectionGesture {
     start: (i32, i32),
+    last: (i32, i32),
+    displaced: bool,
     moved: bool,
     saw_clear: bool,
-    fresh: bool,
+    primary_fresh: bool,
+    passive_fresh: bool,
+    primary_empty: bool,
+    next_paint: bool,
 }
 
 impl MiniSelectionOrigin {
@@ -779,42 +791,127 @@ impl MiniSelectionOrigin {
         self.anchor = None;
     }
 
-    fn begin(&mut self, start: (i32, i32), visual: ClipboardSelectionVisual) {
+    fn fence(&mut self) {
+        self.passive_fenced = true;
         self.clear();
-        self.gesture = Some(MiniSelectionGesture { start, moved: false, saw_clear: visual == ClipboardSelectionVisual::None, fresh: false });
     }
 
-    fn move_to(&mut self, point: (i32, i32)) {
+    fn fence_passive(&mut self) {
+        self.passive_fenced = true;
         if let Some(gesture) = &mut self.gesture {
-            gesture.moved |= gesture.start.0.abs_diff(point.0) > 30 || gesture.start.1.abs_diff(point.1) > 30;
+            gesture.next_paint = false;
+            gesture.passive_fresh = false;
         }
     }
 
-    fn observe(&mut self, visual: ClipboardSelectionVisual, changed: bool, primary_reply: bool) {
+    fn interrupt(&mut self) {
+        if self.gesture.is_some() {
+            self.fence();
+        } else {
+            self.clear();
+        }
+    }
+
+    fn begin(&mut self, start: (i32, i32), visual: ClipboardSelectionVisual) {
+        self.interrupt();
+        self.gesture = Some(MiniSelectionGesture {
+            start,
+            last: start,
+            displaced: false,
+            moved: false,
+            saw_clear: visual == ClipboardSelectionVisual::None,
+            primary_fresh: false,
+            passive_fresh: false,
+            primary_empty: false,
+            next_paint: false,
+        });
+    }
+
+    fn revoke_next_paint(&mut self) {
+        if let Some(gesture) = &mut self.gesture {
+            gesture.next_paint = false;
+        }
+    }
+
+    // Called only after an actual accepted Move of a currently held primary
+    // generation. Repeated same-coordinate catch-up moves grant nothing.
+    fn move_to(&mut self, point: (i32, i32)) {
+        if let Some(gesture) = &mut self.gesture {
+            let changed = gesture.last != point;
+            gesture.displaced |= changed;
+            if changed {
+                // Passive evidence belongs only to the latest accepted
+                // distinct position. A later empty paint cannot renew it.
+                gesture.passive_fresh = false;
+            }
+            gesture.last = point;
+            let beyond_start = gesture.start.0.abs_diff(point.0) > 30 || gesture.start.1.abs_diff(point.1) > 30;
+            gesture.moved |= beyond_start;
+            gesture.next_paint = changed && beyond_start && gesture.saw_clear && !self.passive_fenced;
+        }
+    }
+
+    // Consume before sending the very next actual PaintTile request, even
+    // when its reply has no selection callback, invalid pixels, or an error.
+    fn take_next_paint(&mut self, held: bool) -> bool {
+        self.gesture.as_mut().is_some_and(|gesture| std::mem::take(&mut gesture.next_paint) && held && !self.passive_fenced)
+    }
+
+    fn observe(&mut self, visual: ClipboardSelectionVisual, changed: bool, delivery: MiniSelectionDelivery, genuine_empty: bool) {
+        use MiniSelectionDelivery::{NextPaint, Primary, Unrelated};
         if visual != ClipboardSelectionVisual::Text || changed {
             self.anchor = None;
         }
         if let Some(gesture) = &mut self.gesture {
-            match (primary_reply, visual) {
-                (true, ClipboardSelectionVisual::None) => {
+            match (delivery, visual) {
+                (Primary, ClipboardSelectionVisual::None) => {
                     gesture.saw_clear = true;
-                    gesture.fresh = false;
+                    gesture.primary_empty |= genuine_empty;
+                    gesture.primary_fresh = false;
+                    gesture.passive_fresh = false;
+                    gesture.next_paint = false;
                 }
-                (true, ClipboardSelectionVisual::Text) if gesture.saw_clear && gesture.moved && changed => gesture.fresh = true,
-                (_, ClipboardSelectionVisual::Graphic | ClipboardSelectionVisual::Unknown) => {
-                    self.clear();
+                (Primary, ClipboardSelectionVisual::Text) if gesture.saw_clear && gesture.moved && changed => {
+                    gesture.primary_fresh = true;
+                    gesture.next_paint = false;
                 }
-                (false, _) if changed || visual != ClipboardSelectionVisual::Text => {
-                    self.clear();
+                (NextPaint, ClipboardSelectionVisual::Text) if gesture.saw_clear && gesture.moved && changed && !self.passive_fenced => {
+                    gesture.passive_fresh = true;
                 }
+                (_, ClipboardSelectionVisual::Graphic | ClipboardSelectionVisual::Unknown) => self.fence(),
+                (Unrelated | NextPaint, _) if changed || visual != ClipboardSelectionVisual::Text => self.fence(),
                 _ => {}
             }
         }
     }
 
-    fn finish(&mut self, point: (i32, i32), has_geometry: bool) {
-        self.anchor = self.gesture.take().filter(|g| g.moved && g.fresh && has_geometry).map(|_| point);
+    fn finish(&mut self, point: (i32, i32), has_geometry: bool, visual: ClipboardSelectionVisual) {
+        self.anchor = None;
+        if let Some(gesture) = self.gesture.take() {
+            if gesture.displaced || point != gesture.start {
+                // A completed displaced drag may still have an untagged
+                // delayed receipt. Future passive admission must be rearmed.
+                self.passive_fenced = true;
+            } else if gesture.primary_empty && visual == ClipboardSelectionVisual::None && !has_geometry {
+                // Actual matched caret click, not merely a passive empty
+                // callback or an initial/guessed visual state.
+                self.passive_fenced = false;
+            }
+            let fresh = gesture.primary_fresh || (gesture.passive_fresh && point == gesture.last);
+            if gesture.moved && fresh && has_geometry {
+                self.anchor = Some(point);
+            }
+        }
     }
+}
+
+/// The visual parser intentionally keeps usable fragments for ordinary drawing
+/// and clipboard availability. Passive mini evidence is stricter only: every
+/// documented semicolon-separated rectangle must be valid, bounded and present.
+/// The native bridge caps callback payloads at 4096 bytes; reject that boundary
+/// rather than treating potentially truncated geometry as presentation evidence.
+fn complete_mini_text_rectangles(payload: &str, rectangles: &[[i32; 4]]) -> bool {
+    !rectangles.is_empty() && payload.len() < 4096 && payload.trim().split(';').count() == rectangles.len()
 }
 
 /// UI state for the exact PDF publication receipt from the engine.
@@ -1261,14 +1358,26 @@ impl DocumentWindow {
                     i32::try_from(i64::from(x_px) * TWIPS_PER_PIXEL).map_err(|_| EngineError::InvalidReply("tile x offset out of range".into()))?;
                 let y_twips =
                     i32::try_from(i64::from(y_px) * TWIPS_PER_PIXEL).map_err(|_| EngineError::InvalidReply("tile y offset out of range".into()))?;
+                let eligible = self.mini_selection.take_next_paint(self.canvas_primary.is_some());
                 let reply = self.session.forward(BridgeRequest::PaintTile { width, height, x_twips, y_twips })?;
-                self.apply_events(reply.events);
-                let tile = reply.tile.ok_or_else(|| EngineError::InvalidReply("tile reply is missing pixels".into()))?;
-                if tile.width != width || tile.height != height {
-                    return Err(EngineError::InvalidReply("tile dimensions do not match request".into()));
+                let tile_result = (|| {
+                    let tile = reply.tile.ok_or_else(|| EngineError::InvalidReply("tile reply is missing pixels".into()))?;
+                    if tile.width != width || tile.height != height {
+                        return Err(EngineError::InvalidReply("tile dimensions do not match request".into()));
+                    }
+                    let pixels = tile_rgba(&tile, width, height)?;
+                    Ok(RenderedTile { x_px, y_px, width, height, pixels, texture: None })
+                })();
+                if tile_result.is_err() {
+                    self.mini_selection.fence();
                 }
-                let pixels = tile_rgba(&tile, width, height)?;
-                Ok(RenderedTile { x_px, y_px, width, height, pixels, texture: None })
+                // Ordinary visual callback effects still apply even on a bad
+                // tile; only mini presentation requires a valid tile receipt.
+                self.apply_events_from(
+                    reply.events,
+                    if eligible && tile_result.is_ok() { MiniSelectionDelivery::NextPaint } else { MiniSelectionDelivery::Unrelated },
+                );
+                tile_result
             })();
             match result {
                 Ok(tile) => {
@@ -1281,6 +1390,7 @@ impl DocumentWindow {
                     missing.push(tile);
                 }
                 Err(error) => {
+                    self.mini_selection.fence();
                     self.needs_paint = dirty || self.needs_paint;
                     if self.needs_paint {
                         self.tiles.clear();
@@ -1345,6 +1455,7 @@ impl DocumentWindow {
             self.retire_unavailable_page_fit();
             return Ok(());
         }
+        self.mini_selection.revoke_next_paint();
         let reply = match self.session.forward(BridgeRequest::PageGeometry) {
             Ok(reply) => reply,
             // Protocol-1 older bridges may not implement the optional read-only
@@ -1352,12 +1463,16 @@ impl DocumentWindow {
             // than dropping callback queues on repeated unsupported probes. Other transport/protocol
             // errors keep the existing Session failure path.
             Err(EngineError::Bridge { code, .. }) if code == "unknown_request" || code == "unsupported" => {
+                self.mini_selection.interrupt();
                 self.page_geometry_unsupported = true;
                 self.page_geometry_queried_epoch = Some(generation);
                 self.retire_unavailable_page_fit();
                 return Ok(());
             }
-            Err(error) => return Err(error),
+            Err(error) => {
+                self.mini_selection.fence();
+                return Err(error);
+            }
         };
         self.apply_events(reply.events);
         let BridgeResponse::PageGeometry { geometry } = reply.response else {
@@ -1448,10 +1563,11 @@ impl DocumentWindow {
     }
 
     fn apply_events(&mut self, events: Vec<BridgeEvent>) {
-        self.apply_events_from(events, false);
+        self.apply_events_from(events, MiniSelectionDelivery::Unrelated);
     }
 
-    fn apply_events_from(&mut self, events: Vec<BridgeEvent>, primary_reply: bool) {
+    fn apply_events_from(&mut self, events: Vec<BridgeEvent>, delivery: MiniSelectionDelivery) {
+        let mut passive_available = delivery == MiniSelectionDelivery::NextPaint;
         for BridgeEvent::Callback { kind, payload } in events {
             if kind == "LOK_CALLBACK_DOCUMENT_SIZE_CHANGED" || kind == "LOK_CALLBACK_INVALIDATE_TILES" {
                 self.invalidate_page_geometry();
@@ -1465,6 +1581,10 @@ impl DocumentWindow {
                 self.caret_position = Some((x, y));
             }
             if kind == "LOK_CALLBACK_GRAPHIC_SELECTION" {
+                // Even EMPTY is an ambiguous object transition for mini
+                // provenance; ordinary clipboard/geometry behavior is unchanged.
+                self.mini_selection.fence();
+                passive_available = false;
                 #[cfg(test)]
                 {
                     self.test_graphic_selection_payload = Some(payload.clone());
@@ -1482,7 +1602,19 @@ impl DocumentWindow {
                 // object is active cannot replace the graphic receipt.
                 let (visual, rectangles) = text_selection_geometry(&payload);
                 let changed = rectangles != self.selection_rectangles || visual != self.clipboard_selection;
-                self.mini_selection.observe(visual, changed, primary_reply);
+                let passive_receipt = std::mem::take(&mut passive_available);
+                let complete_text = visual == ClipboardSelectionVisual::Text && complete_mini_text_rectangles(&payload, &rectangles);
+                if passive_receipt && !complete_text {
+                    self.mini_selection.fence();
+                }
+                let mini_delivery = if passive_receipt && complete_text && changed {
+                    MiniSelectionDelivery::NextPaint
+                } else if delivery == MiniSelectionDelivery::Primary {
+                    MiniSelectionDelivery::Primary
+                } else {
+                    MiniSelectionDelivery::Unrelated
+                };
+                self.mini_selection.observe(visual, changed, mini_delivery, payload.is_empty());
                 self.selection_rectangles = rectangles;
                 self.set_clipboard_selection(visual);
                 if changed {
@@ -1502,6 +1634,8 @@ impl DocumentWindow {
                     if exact_extent != self.document_extent_twips || width != self.document_width_px || height != self.document_height_px {
                         // Retire the previous visual receipt only when actual
                         // geometry changed, even at the same ceil pixel extent.
+                        self.mini_selection.fence();
+                        passive_available = false;
                         self.retire_selection_geometry();
                         self.repaint_requested = true;
                     }
@@ -1515,6 +1649,9 @@ impl DocumentWindow {
                         self.needs_paint = true;
                         self.repaint_requested = true;
                     }
+                } else {
+                    self.mini_selection.fence();
+                    passive_available = false;
                 }
             }
             if kind == "LOK_CALLBACK_RULER_UPDATE" {
@@ -1555,7 +1692,7 @@ impl DocumentWindow {
     }
 
     pub(crate) fn mark_edited(&mut self) {
-        self.mini_selection.clear();
+        self.mini_selection.fence();
         self.invalidate_print_preview();
         self.invalidate_page_geometry();
         if self.text_fallback {
@@ -1573,7 +1710,7 @@ impl DocumentWindow {
 
     /// Relays plain text or committed IME text through `postWindowExtTextInputEvent`.
     pub(crate) fn insert_text(&mut self, text: &str) -> Result<(), EngineError> {
-        self.mini_selection.clear();
+        self.mini_selection.fence();
         if text.is_empty() {
             return Ok(());
         }
@@ -1597,6 +1734,7 @@ impl DocumentWindow {
 
     /// Relays one non-text key (Backspace, Delete, arrows, Enter, ...) with a VCL key code and modifier flags.
     pub(crate) fn send_key(&mut self, event: KeyEventKind, key_code: u32, edits: bool, modifiers: u32) -> Result<(), EngineError> {
+        self.mini_selection.fence();
         if event == KeyEventKind::KeyInput {
             self.retire_selection_geometry();
         }
@@ -1620,7 +1758,7 @@ impl DocumentWindow {
     }
 
     pub(crate) fn send_mouse(&mut self, event: MouseEventKind, x: i32, y: i32, count: i32, button: i32, modifiers: i32) -> Result<(), EngineError> {
-        self.mini_selection.clear();
+        self.mini_selection.fence();
         self.send_mouse_from(BridgeRequest::Mouse { event, x, y, count, button, modifiers }, false)
     }
 
@@ -1633,12 +1771,13 @@ impl DocumentWindow {
         // arrived. Treat any forwarded gesture as potentially changing the
         // PDF; do not infer that a caret click is necessarily an edit.
         self.invalidate_print_preview();
+        self.mini_selection.revoke_next_paint();
         let reply = self.session.forward(request)?;
         let events = expect_accepted(reply)?;
         if let Some(point) = moved {
             self.mini_selection.move_to(point);
         }
-        self.apply_events_from(events, primary_reply);
+        self.apply_events_from(events, if primary_reply { MiniSelectionDelivery::Primary } else { MiniSelectionDelivery::Unrelated });
         self.needs_paint = true;
         Ok(())
     }
@@ -1652,7 +1791,7 @@ impl DocumentWindow {
     pub(crate) fn send_canvas_primary(&mut self, event: MouseEventKind, x: i32, y: i32, modifiers: i32) -> Result<(), EngineError> {
         let result = self.send_canvas_primary_inner(event, x, y, modifiers);
         if result.is_err() {
-            self.mini_selection.clear();
+            self.mini_selection.fence();
         }
         result
     }
@@ -1675,7 +1814,7 @@ impl DocumentWindow {
             MouseEventKind::ButtonUp => {
                 if self.canvas_primary.take().is_some() {
                     self.send_mouse_from(BridgeRequest::Mouse { event, x, y, count: 1, button: 0, modifiers }, true)?;
-                    self.mini_selection.finish((x, y), !self.selection_rectangles.is_empty());
+                    self.mini_selection.finish((x, y), !self.selection_rectangles.is_empty(), self.clipboard_selection);
                 }
             }
         }
@@ -1683,7 +1822,19 @@ impl DocumentWindow {
     }
 
     pub(crate) fn clear_mini_selection(&mut self) {
-        self.mini_selection.clear();
+        self.mini_selection.interrupt();
+    }
+
+    /// Competing UI input retires only mini presentation evidence, never the
+    /// actual accepted native primary generation or its matching release.
+    pub(crate) fn fence_mini_selection(&mut self) {
+        self.mini_selection.fence();
+    }
+
+    /// Missing installed pre-input receipt cannot authorize the new passive
+    /// presentation path. Keep the original primary receipt behavior intact.
+    pub(crate) fn fence_passive_mini_selection(&mut self) {
+        self.mini_selection.fence_passive();
     }
 
     pub(crate) fn mini_selection_anchor(&self) -> Option<(i32, i32)> {
@@ -1695,8 +1846,9 @@ impl DocumentWindow {
     /// Close only a known accepted generation if the platform drops its up
     /// (focus loss, pointer disappearance, or a canvas hidden by a modal).
     pub(crate) fn cancel_canvas_primary(&mut self) -> Result<(), EngineError> {
-        self.mini_selection.clear();
+        self.mini_selection.interrupt();
         if let Some(point) = self.canvas_primary.take() {
+            self.mini_selection.fence();
             self.send_mouse(MouseEventKind::ButtonUp, point.x, point.y, 1, 0, point.modifiers)?;
         }
         Ok(())
@@ -1704,8 +1856,10 @@ impl DocumentWindow {
 
     /// Relays one allowlisted `.uno:*` command (Copy/Cut/Undo/Redo/SelectAll/Bold/Italic/Underline).
     pub(crate) fn send_command(&mut self, command: &str, args: Option<String>) -> Result<(), EngineError> {
-        self.mini_selection.clear();
-        if command != ".uno:Copy" {
+        if command == ".uno:Copy" {
+            self.mini_selection.interrupt();
+        } else {
+            self.mini_selection.fence();
             self.retire_selection_geometry();
         }
         if is_mutating_command(command) || command == ".uno:Orientation" {
@@ -1741,7 +1895,7 @@ impl DocumentWindow {
 
     /// Reads the current selection and applies bridge events returned with the State reply.
     fn read_selection(&mut self) -> Result<(String, bool), EngineError> {
-        self.mini_selection.clear();
+        self.mini_selection.interrupt();
         let (selection, truncated, events) = self.session.selection_text_with_events()?;
         self.apply_events(events);
         Ok((selection, truncated))
@@ -1752,7 +1906,7 @@ impl DocumentWindow {
             self.selection_rectangles.clear();
         }
         if matches!(visual, ClipboardSelectionVisual::Graphic | ClipboardSelectionVisual::Unknown) {
-            self.mini_selection.clear();
+            self.mini_selection.fence();
         }
         if visual == ClipboardSelectionVisual::None {
             self.mini_selection.anchor = None;
@@ -1806,6 +1960,7 @@ impl DocumentWindow {
     pub(crate) fn restore_recovery_draft(&mut self) -> Result<(), EngineError> {
         self.require_publication_durability()?;
         self.invalidate_print_preview();
+        self.mini_selection.fence();
         if !self.session.restore_draft()? {
             return Err(EngineError::InvalidDocument("no recovery draft is available".into()));
         }
@@ -1824,6 +1979,7 @@ impl DocumentWindow {
 
     pub(crate) fn discard_recovery_draft(&mut self) -> Result<(), EngineError> {
         self.require_publication_durability()?;
+        self.mini_selection.fence();
         self.session.discard_draft()?;
         self.recovery_dialog = false;
         self.recovery_draft_present = false;
@@ -2031,7 +2187,7 @@ impl DocumentWindow {
         self.backstage = None;
         self.action_panel = None;
         self.close_find();
-        self.mini_selection.clear();
+        self.mini_selection.interrupt();
         self.command_search_open = true;
         self.command_search_epoch = self.command_search_epoch.wrapping_add(1);
         self.command_search_query.clear();
@@ -2120,7 +2276,7 @@ impl DocumentWindow {
     }
 
     pub(crate) fn open_find(&mut self, replace: bool) {
-        self.mini_selection.clear();
+        self.mini_selection.interrupt();
         if self.read_only_view || self.focus_mode || self.outline_view || self.draft_view {
             self.close_find();
             return;
@@ -2385,7 +2541,7 @@ impl DocumentWindow {
     /// Opens a Backstage (File) page and prepares its path field when needed.
     /// Options is a modal dialog over the editor (Word flow), not a Backstage page.
     pub(crate) fn open_backstage(&mut self, page: BackstagePage) {
-        self.mini_selection.clear();
+        self.mini_selection.interrupt();
         if page == BackstagePage::Options {
             self.open_options_dialog();
             return;
@@ -2505,6 +2661,7 @@ impl DocumentWindow {
         if self.is_untitled() {
             return Err(EngineError::InvalidDocument("a new document needs a Save As destination".into()));
         }
+        self.mini_selection.fence();
         match self.session.execute(Command::Save).map_err(|error| self.observe_save_error(error))? {
             CommandResult::Saved(path) => {
                 self.after_save(&path);
@@ -2517,6 +2674,7 @@ impl DocumentWindow {
 
     pub(crate) fn save_as(&mut self, path: &Path, confirmed: Option<&Overwrite>) -> Result<PathBuf, EngineError> {
         self.require_publication_durability()?;
+        self.mini_selection.fence();
         let saved = self.session.save_as_checked(path, confirmed).map_err(|error| self.observe_save_error(error))?;
         self.invalidate_print_preview();
         self.path = saved.clone();
@@ -2628,6 +2786,7 @@ impl DocumentWindow {
     }
 
     pub(crate) fn export_pdf(&mut self, path: &Path, confirmed: Option<&Overwrite>) -> Result<PathBuf, EngineError> {
+        self.mini_selection.fence();
         let saved = self.session.export_pdf_checked(path, confirmed)?;
         self.action_panel = None;
         self.status = Some(i18n::t("Exported PDF").to_owned());
@@ -2650,6 +2809,7 @@ impl DocumentWindow {
             self.last_edit = None;
             return Ok(false);
         }
+        self.mini_selection.fence();
         match self.session.autosave() {
             Ok(saved) => {
                 self.last_edit = None;
@@ -2667,6 +2827,7 @@ impl DocumentWindow {
 
     pub(crate) fn discard_draft(&mut self) -> Result<(), EngineError> {
         self.require_publication_durability()?;
+        self.mini_selection.fence();
         let result = self.session.discard_draft();
         if result.is_ok() {
             self.recovery_draft_present = false;
@@ -2677,6 +2838,7 @@ impl DocumentWindow {
 
     /// Maps engine errors to clear UI notices and records core crashes in the breaker.
     pub(crate) fn handle_error(&mut self, error: EngineError) -> Notice {
+        self.mini_selection.fence();
         let notice = match &error {
             EngineError::SourceChanged => {
                 let autosave = self.autosave_enabled();
@@ -2834,6 +2996,7 @@ impl DocumentWindow {
     }
 
     pub(crate) fn close(&mut self) {
+        self.mini_selection.fence();
         let _ = self.session.execute(Command::Close);
         if let Some(seed) = self.untitled_seed.take() {
             let _ = std::fs::remove_file(seed);
@@ -2895,6 +3058,7 @@ impl DocumentWindow {
     /// never accept an arbitrary
     /// preview/cleanup destination. A failed export keeps the preceding file.
     pub(crate) fn generate_print_preview(&mut self) -> Result<PathBuf, EngineError> {
+        self.mini_selection.fence();
         let receipt = self.session.generate_print_preview()?;
         let path = receipt.path().to_owned();
         let preview = PrintPreviewFile { receipt, generated_at: SystemTime::now(), stale: false };
@@ -3171,47 +3335,191 @@ mod tests {
     #[test]
     fn mini_selection_requires_fresh_accepted_drag_geometry() {
         use ClipboardSelectionVisual::{Graphic, None, Text, Unknown};
+        use MiniSelectionDelivery::{Primary, Unrelated};
         let mut origin = MiniSelectionOrigin::default();
-        origin.observe(Text, true, false);
+        origin.observe(Text, true, Unrelated, false);
         assert!(origin.anchor.is_none());
         origin.begin((10, 20), Text);
         origin.move_to((100, 20));
-        origin.observe(Text, true, true);
-        origin.finish((100, 20), true);
+        origin.observe(Text, true, Primary, false);
+        origin.finish((100, 20), true, Text);
         assert!(origin.anchor.is_none(), "prior selection without a clear is ambiguous");
         origin.begin((10, 20), Text);
-        origin.observe(None, true, true);
+        origin.observe(None, true, Primary, true);
         origin.move_to((100, 20));
-        origin.observe(Text, true, true);
+        origin.observe(Text, true, Primary, false);
         assert!(origin.anchor.is_none(), "never during the held gesture");
-        origin.finish((100, 20), true);
+        origin.finish((100, 20), true, Text);
         assert_eq!(origin.anchor, Some((100, 20)));
-        origin.observe(Text, false, false);
+        origin.observe(Text, false, Unrelated, false);
         assert_eq!(origin.anchor, Some((100, 20)));
-        origin.observe(Text, true, false);
+        origin.observe(Text, true, Unrelated, false);
         assert!(origin.anchor.is_none(), "changed late selection is not pointer evidence");
         for visual in [Graphic, Unknown] {
             origin.begin((10, 20), None);
             origin.move_to((100, 20));
-            origin.observe(Text, true, true);
-            origin.observe(visual, true, true);
-            origin.finish((100, 20), true);
+            origin.observe(Text, true, Primary, false);
+            origin.observe(visual, true, Primary, false);
+            origin.finish((100, 20), true, Text);
             assert!(origin.anchor.is_none());
         }
         origin.begin((10, 20), None);
         origin.move_to((100, 20));
-        origin.finish((100, 20), false);
-        origin.observe(Text, true, false);
+        origin.finish((100, 20), false, None);
+        origin.observe(Text, true, Unrelated, false);
         assert!(origin.anchor.is_none(), "late paint receipt after release must not promote");
         origin.begin((10, 20), None);
-        origin.observe(Text, true, true);
-        origin.finish((10, 20), true);
+        origin.observe(Text, true, Primary, false);
+        origin.finish((10, 20), true, Text);
         assert!(origin.anchor.is_none(), "click alone must not promote");
         origin.begin((10, 20), None);
-        origin.observe(Text, true, true);
+        origin.observe(Text, true, Primary, false);
         origin.move_to((100, 20));
-        origin.finish((100, 20), true);
+        origin.finish((100, 20), true, Text);
         assert!(origin.anchor.is_none(), "a stale down receipt cannot qualify a later drag");
+    }
+
+    #[test]
+    fn mini_passive_move_budget_is_immediate_single_and_rearmed_only_by_actual_caret() {
+        use ClipboardSelectionVisual::{None, Text};
+        use MiniSelectionDelivery::{NextPaint, Primary, Unrelated};
+        let mut origin = MiniSelectionOrigin::default();
+        let start = (10, 20);
+        let end = (100, 20);
+        origin.begin(start, None);
+        origin.move_to(start);
+        assert!(!origin.take_next_paint(true), "implicit same-point Move has no budget");
+        origin.move_to((35, 20));
+        assert!(!origin.take_next_paint(true), "current displacement below threshold");
+        origin.move_to(end);
+        assert!(origin.take_next_paint(true));
+        assert!(!origin.take_next_paint(true), "one immediate actual request only");
+        origin.observe(Text, true, NextPaint, false);
+        origin.finish(end, true, Text);
+        assert_eq!(origin.anchor, Some(end));
+        assert!(origin.passive_fenced, "prior displaced generation has delayed-receipt debt");
+
+        origin.begin(start, None);
+        origin.move_to(end);
+        assert!(!origin.take_next_paint(true));
+        origin.observe(Text, true, Unrelated, false);
+        origin.finish(end, true, Text);
+        assert!(origin.anchor.is_none(), "prior displaced pointer cannot lend passive provenance");
+
+        // Passive empty or an initial known visual None cannot rearm a debt.
+        origin.begin(start, None);
+        origin.observe(None, false, Unrelated, true);
+        origin.finish(start, false, None);
+        assert!(origin.passive_fenced);
+        // A matching actual click with a genuine primary empty receipt may.
+        origin.begin(start, None);
+        origin.observe(None, false, Primary, true);
+        origin.finish(start, false, None);
+        assert!(!origin.passive_fenced);
+
+        origin.begin(start, None);
+        origin.move_to(end);
+        origin.revoke_next_paint(); // an actual intervening request
+        assert!(!origin.take_next_paint(true));
+        origin.observe(Text, true, Unrelated, false);
+        origin.finish(end, true, Text);
+        assert!(origin.anchor.is_none());
+
+        // An actual primary receipt route remains available while fenced.
+        origin.begin(start, None);
+        origin.move_to(end);
+        assert!(!origin.take_next_paint(true));
+        origin.observe(Text, true, Primary, false);
+        origin.finish(end, true, Text);
+        assert_eq!(origin.anchor, Some(end));
+    }
+
+    #[test]
+    fn mini_passive_empty_aborted_and_second_changed_receipts_fail_closed() {
+        use ClipboardSelectionVisual::{None, Text};
+        use MiniSelectionDelivery::{NextPaint, Unrelated};
+        let start = (10, 20);
+        let end = (100, 20);
+        for mode in ["empty", "same-point", "return-near-start", "not-held", "second-changed", "aborted", "competing"] {
+            let mut origin = MiniSelectionOrigin::default();
+            origin.begin(start, None);
+            origin.move_to(end);
+            match mode {
+                "empty" => {
+                    assert!(origin.take_next_paint(true)); // valid paint, no selection callback
+                    assert!(!origin.take_next_paint(true));
+                    origin.observe(Text, true, Unrelated, false);
+                }
+                "same-point" => {
+                    origin.move_to(end);
+                    assert!(!origin.take_next_paint(true));
+                }
+                "return-near-start" => {
+                    origin.move_to((25, 20));
+                    assert!(!origin.take_next_paint(true));
+                }
+                "not-held" => assert!(!origin.take_next_paint(false)),
+                "second-changed" => {
+                    assert!(origin.take_next_paint(true));
+                    origin.observe(Text, true, NextPaint, false);
+                    origin.observe(Text, true, Unrelated, false);
+                }
+                "aborted" => {
+                    origin.interrupt();
+                    origin.begin(start, None);
+                    origin.move_to(end);
+                    assert!(!origin.take_next_paint(true));
+                    origin.observe(Text, true, Unrelated, false);
+                }
+                "competing" => {
+                    origin.fence();
+                    origin.begin(start, None);
+                    origin.move_to(end);
+                    assert!(!origin.take_next_paint(true));
+                    origin.observe(Text, true, Unrelated, false);
+                }
+                _ => unreachable!(),
+            }
+            origin.finish(end, true, Text);
+            assert!(origin.anchor.is_none(), "{mode}");
+        }
+    }
+
+    #[test]
+    fn mini_passive_only_latest_accepted_move_and_matching_release_can_qualify() {
+        use ClipboardSelectionVisual::{None, Text};
+        use MiniSelectionDelivery::{NextPaint, Primary};
+        for mode in ["later-empty", "different-up", "primary-still-fresh"] {
+            let mut origin = MiniSelectionOrigin::default();
+            origin.begin((10, 20), None);
+            origin.move_to((100, 20));
+            assert!(origin.take_next_paint(true));
+            origin.observe(Text, true, NextPaint, false);
+            if mode == "primary-still-fresh" {
+                origin.observe(Text, true, Primary, false);
+            }
+            if mode != "different-up" {
+                origin.move_to((160, 20));
+                assert!(origin.take_next_paint(true)); // valid next paint, no selection callback
+            }
+            origin.finish((160, 20), true, Text);
+            assert_eq!(origin.anchor.is_some(), mode == "primary-still-fresh", "{mode}");
+        }
+    }
+
+    #[test]
+    fn mini_passive_payload_must_be_complete_without_changing_ordinary_geometry() {
+        let complete = "100,200,300,40; 100,250,300,40";
+        let (_, rectangles) = text_selection_geometry(complete);
+        assert!(complete_mini_text_rectangles(complete, &rectangles));
+        for partial in ["100,200,300,40; malformed", "100,200,300,40;", "100,200,300,40; 1,2,0,4"] {
+            let (visual, rectangles) = text_selection_geometry(partial);
+            assert_eq!(visual, ClipboardSelectionVisual::Text, "ordinary useful fragments unchanged");
+            assert!(!complete_mini_text_rectangles(partial, &rectangles));
+        }
+        let oversized = format!("{}1,2,3,4", " ".repeat(4096));
+        let (_, rectangles) = text_selection_geometry(&oversized);
+        assert!(!complete_mini_text_rectangles(&oversized, &rectangles));
     }
 
     #[test]

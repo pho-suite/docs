@@ -12569,6 +12569,76 @@ fn render_canvas_with_overlay(
             // the raw engine event router must never treat a scrollbar, ruler
             // or clipped-off page region as a document hit.
             let visible_page = page_rect.intersect(viewport.translate(outer_rect.min.to_vec2()));
+            // The first existing paint may drain a delayed selection callback
+            // before raw routing. A real competing owner/input must retire
+            // only presentation evidence now, not the accepted primary hold
+            // or its eventual matching native Up.
+            let classify = |event: &egui::Event| {
+                let primary = matches!(event, egui::Event::PointerButton { button: egui::PointerButton::Primary, .. });
+                let competing = matches!(
+                    event,
+                    egui::Event::Key { .. }
+                        | egui::Event::Text(_)
+                        | egui::Event::Ime(_)
+                        | egui::Event::Paste(_)
+                        | egui::Event::Copy
+                        | egui::Event::Cut
+                        | egui::Event::AccessKitActionRequest(_)
+                        | egui::Event::WindowFocused(false)
+                        | egui::Event::PointerGone
+                ) || matches!(event, egui::Event::PointerButton { button, .. } if *button != egui::PointerButton::Primary);
+                (primary, competing)
+            };
+            let combine = |(primary, competing): (bool, bool), (next_primary, next_competing)| (primary || next_primary, competing || next_competing);
+            let (primary_in_pass, competing_raw) = if status.events.is_empty() {
+                ui.input(|input| input.events.iter().map(classify).fold((false, false), combine))
+            } else {
+                status.events.iter().map(|(event, _)| classify(event)).fold((false, false), combine)
+            };
+            let primary_active = document.canvas_primary_active();
+            let pre = ActivationBatch::actual(document, &ctx);
+            let canvas_down = |event: &egui::Event| {
+                matches!(event, egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. }
+                    if visible_page.intersect(ui.clip_rect()).contains(*pos))
+            };
+            // Only an actual unowned visible canvas Down can start the new
+            // generation. The mini/context owner also uses primary edges;
+            // do not retire a visible mini before its own accepted click.
+            let upcoming_canvas = !document.ribbon_pointer_input
+                && if status.events.is_empty() {
+                    !status.primary_owned && !overlay.primary_owned && ui.input(|input| input.events.iter().any(canvas_down))
+                } else {
+                    status.events.iter().any(|(event, owned)| !*owned && canvas_down(event))
+                };
+            let ambiguous_pre_only_primary =
+                !primary_in_pass && !status.primary_owned && !overlay.primary_owned && pre.as_ref().is_some_and(|batch| batch.mini_primary);
+            let new_or_ambiguous_canvas = upcoming_canvas || ambiguous_pre_only_primary;
+            if (primary_active || new_or_ambiguous_canvas) && pre.is_none() && ctx.plugin_opt::<CommandActivationPreInput>().is_some() {
+                // Installed runtime must provide a current per-viewport/pass
+                // receipt: raw-only cannot prove that Craft stripped nothing.
+                // No change to primary receipt authority or matching Up.
+                document.fence_passive_mini_selection();
+            }
+            let competing_pre = pre.is_some_and(|batch| batch.overflow || batch.mini_competing || (primary_active && batch.mini_focus_gained));
+            if competing_raw || competing_pre || status.primary_owned || status.keyboard {
+                if primary_active {
+                    document.fence_mini_selection();
+                } else if new_or_ambiguous_canvas {
+                    // Before an actual accepted Down there is no current
+                    // native drag to retire. Only new passive admission is
+                    // ambiguous; preserve existing overlay action authority.
+                    document.fence_passive_mini_selection();
+                }
+            }
+            if search_owned
+                || canvas_input_blocked(document)
+                || competing_popup
+                || response.context_menu_opened()
+                || response.secondary_clicked()
+                || !ctx.input(|input| input.focused)
+            {
+                document.clear_mini_selection();
+            }
             // A paint failure opens the existing actionable notice. Do not retry the
             // same failing bridge operation behind it every frame.
             if !document.core_crashed && document.dialog.is_none() {
