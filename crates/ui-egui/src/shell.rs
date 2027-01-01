@@ -4999,10 +4999,10 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
         return None;
     }
     if let Some(next) = new_page {
-        if next == BackstagePage::Options {
+        document.open_backstage(next);
+        if document.backstage.is_none() {
             ui.ctx().data_mut(|d| d.remove::<BackstagePage>(rail_page_id));
         }
-        document.open_backstage(next);
         ui.ctx().request_repaint();
         return None;
     }
@@ -5125,31 +5125,8 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
             BackstagePage::Info => {
                 render_backstage_info(document, ui, tokens, &options_prefs, &snapshots, &mut action);
             }
-            BackstagePage::Save => {
-                if document.is_untitled() {
-                    ui.label(
-                        RichText::new(i18n::t("A new blank document needs a Save As destination before it can be saved."))
-                            .color(tokens.text_secondary),
-                    );
-                    ui.add_space(theme::spacing::MD);
-                    if icon_text_button(ui, i18n::t("Save As"), UiIcon::SaveAs, Variant::PRIMARY) {
-                        document.open_backstage(BackstagePage::SaveAs);
-                    }
-                } else {
-                    ui.label(RichText::new(i18n::t("Save changes to the original file.")).color(tokens.text_secondary));
-                    ui.add_space(theme::spacing::MD);
-                    if icon_text_button(ui, i18n::t("Save"), UiIcon::Save, Variant::PRIMARY) {
-                        match document.save() {
-                            Ok(_) => {
-                                document.leave_backstage();
-                            }
-                            Err(error) => {
-                                document.handle_error(error);
-                            }
-                        }
-                    }
-                }
-            }
+            // Save is a rail command handled by open_backstage, not a page.
+            BackstagePage::Save => {},
             BackstagePage::SaveAs | BackstagePage::ExportPdf => {
                 render_backstage_path(document, page, ui);
             }
@@ -14941,6 +14918,196 @@ mod tests {
         assert_eq!(dux1b_trace_counts(&trace), before, "File navigation must not type in the canvas");
         assert!(!doc.is_dirty());
         assert_eq!(fs::read(source).unwrap_or_default(), source_bytes());
+    }
+
+    #[test]
+    fn backstage_save_direct_actual_pointer_keyboard_modal_and_untitled() {
+        let node = |tree: &egui::accesskit::TreeUpdate, label: &'static str| {
+            backstage_rail_nodes(tree).into_iter().find(|(_, name, ..)| name == i18n::t(label)).unwrap_or_else(|| panic!("File rail {label}"))
+        };
+        let click =
+            |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let release = |key| egui::Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers: egui::Modifiers::NONE };
+        for (width, lang, theme_name, keyboard) in
+            [(640., "en", "white", true), (1100., "vi", "black", false), (1920., "en", "white", false), (1920., "vi", "black", true)]
+        {
+            let dir = TestDir::new("file-save-direct");
+            let (config, trace) = dux1b_traced_config(&dir);
+            let mut ws = Workspace::new(None, Some(config));
+            let source = dir.user_doc("file-save.odt", source_bytes());
+            let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("open: {e}"));
+            let menu = ws.window_menu();
+            let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+            assert!(i18n::set_language(lang));
+            let ctx = dux1a_context();
+            theme::apply_preference(&ctx, Some(theme_name), false);
+            if theme_name == "black" {
+                ctx.set_pixels_per_point(1.25);
+            }
+            let mut time = 0.;
+            doc.insert_text("dirty fixture").unwrap_or_else(|e| panic!("edit: {e}"));
+            doc.open_backstage(BackstagePage::Info);
+            let before = dux1b_trace_counts(&trace);
+            let saves = || fs::read_to_string(&trace).unwrap_or_default().lines().filter(|line| *line == "save|").count();
+            let count = saves();
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let (save, _, rect, disabled, selected) = node(&tree, "Save");
+            assert!(!disabled && !selected);
+            if keyboard {
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(save, egui::accesskit::Action::Focus)]);
+                let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                assert_eq!(tree.focus, save);
+                let _ = dux1b_frame(
+                    &ctx,
+                    doc,
+                    &menu,
+                    width,
+                    &mut time,
+                    vec![dux1a_key(egui::Key::Space, egui::Modifiers::NONE), egui::Event::Text(" ".into())],
+                );
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![release(egui::Key::Space)]);
+            } else {
+                let pos = egui::pos2(rect.right() - 8., rect.center().y);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(pos), click(pos, true)]);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![click(pos, false)]);
+            }
+            assert!(doc.backstage.is_none() && !doc.is_dirty() && doc.dialog.is_none(), "one Save returns to editor");
+            assert_eq!(doc.destination_path(), source.as_path());
+            assert_eq!(saves(), count + 1, "one actual save receipt");
+            assert_eq!(versions::list_snapshots(doc.version_root(), &source).len(), 1);
+            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(save, egui::accesskit::Action::Click)]);
+            assert_eq!(saves(), count + 1, "retired rail action cannot save again");
+            assert_eq!(dux1b_trace_counts(&trace), before, "no navigation keys or pointer leaked to editor");
+
+            // External change must not be overwritten; the real error stays on
+            // the originating File page, with a reachable Save As after close.
+            fs::write(&source, b"external newer bytes").unwrap_or_else(|e| panic!("{e}"));
+            doc.insert_text("second edit").unwrap_or_else(|e| panic!("{e}"));
+            doc.open_backstage(BackstagePage::Home);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let failed = node(&tree, "Save").0;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(failed, egui::accesskit::Action::Click)]);
+            assert!(doc.is_dirty() && doc.backstage == Some(BackstagePage::Home));
+            assert_eq!(doc.dialog.as_ref().map(|notice| notice.title.as_str()), Some(i18n::t("Source file changed")));
+            assert_eq!(fs::read(&source).unwrap_or_default(), b"external newer bytes");
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let save_as = node(&tree, "Save As").0;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(save_as, egui::accesskit::Action::Click)]);
+            assert!(doc.dialog.is_some() && doc.backstage == Some(BackstagePage::Home));
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_key(egui::Key::Escape, egui::Modifiers::NONE)]);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![release(egui::Key::Escape)]);
+            assert!(doc.dialog.is_none());
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let save_as = node(&tree, "Save As").0;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(save_as, egui::accesskit::Action::Click)]);
+            assert!(doc.is_dirty() && doc.backstage == Some(BackstagePage::SaveAs));
+            assert!(matches!(&doc.action_panel, Some(panel) if panel.kind == PathPanelKind::SaveAs));
+            assert_eq!(fs::read(&source).unwrap_or_default(), b"external newer bytes");
+
+            let id = ws.open_blank().unwrap_or_else(|e| panic!("blank: {e}"));
+            let menu = ws.window_menu();
+            let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("blank doc"));
+            doc.insert_text("new fixture").unwrap_or_else(|e| panic!("{e}"));
+            let seed = doc.untitled_seed.clone().unwrap_or_else(|| panic!("seed"));
+            doc.open_backstage(BackstagePage::Home);
+            let ctx = dux1a_context();
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let count = saves();
+            let before = dux1b_trace_counts(&trace);
+            let save = node(&tree, "Save").0;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(save, egui::accesskit::Action::Click)]);
+            assert!(doc.is_untitled() && doc.is_dirty() && doc.backstage == Some(BackstagePage::SaveAs));
+            assert!(doc.action_panel.as_ref().is_some_and(|panel| panel.kind == PathPanelKind::SaveAs && panel.text != seed.to_string_lossy()));
+            assert_eq!(saves(), count, "untitled Save must not write a private seed");
+            assert_eq!(dux1b_trace_counts(&trace), before);
+        }
+        assert!(i18n::set_language("en"));
+    }
+
+    #[test]
+    fn backstage_save_direct_retains_guarded_page_and_recovery_authority() {
+        use pho_docs_engine::RecoveryStore;
+
+        assert!(i18n::set_language("en"));
+        for ordered in [false, true] {
+            let dir = TestDir::new(if ordered { "file-save-ordered" } else { "file-save-publication" });
+            let (config, trace) = dux1b_traced_config(&dir);
+            if ordered {
+                let fixture = fs::read_to_string(&config.bridge).unwrap_or_else(|e| panic!("{e}"));
+                let marker = "        if command == \".uno:ExecuteSearch\":\n";
+                let replacement = format!(
+                    "{marker}            send({{\"type\":\"error\",\"code\":\"ordered_completion_timeout\",\"message\":\"uncertain command\"}})\n            break\n"
+                );
+                assert_eq!(fixture.matches(marker).count(), 1);
+                fs::write(&config.bridge, fixture.replace(marker, &replacement)).unwrap_or_else(|e| panic!("{e}"));
+            }
+            let source = dir.user_doc("guarded.odt", source_bytes());
+            let recovery = RecoveryStore::new(&config.state_root, config.recovery_limits);
+            let mut ws = Workspace::new(None, Some(config));
+            let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+            let menu = ws.window_menu();
+            let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+            doc.insert_text("dirty fixture").unwrap_or_else(|e| panic!("{e}"));
+            let draft = recovery.write_draft(&RecoveryStore::key_for_path(&source), b"prior recovery", true).unwrap_or_else(|e| panic!("{e}"));
+            let prior = fs::read(&draft).unwrap_or_else(|e| panic!("{e}"));
+            doc.open_backstage(BackstagePage::Info);
+            let ctx = dux1a_context();
+            let mut time = 0.;
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, 1100., &mut time);
+            let rail_node = |tree: &egui::accesskit::TreeUpdate, label: &'static str| {
+                backstage_rail_nodes(tree).into_iter().find(|(_, name, ..)| name == label).unwrap_or_else(|| panic!("File rail {label}"))
+            };
+            let stale_save = rail_node(&tree, "Save").0;
+            let stale_save_as = rail_node(&tree, "Save As").0;
+            let error = if ordered {
+                doc.find_query = "Hello".to_owned();
+                let error = doc.find_next(false).expect_err("ordered receipt must be uncertain");
+                assert!(matches!(error, EngineError::OrderedCommandCompletionUncertain));
+                error
+            } else {
+                // The real namespace fault belongs to the engine tests; this
+                // UI boundary receives its typed uncertain publication result.
+                EngineError::PublicationDurabilityUnconfirmed { path: source.clone(), cause: None }
+            };
+            let title = if ordered { "Command completion uncertain" } else { "Save publication uncertain" };
+            assert_eq!(doc.handle_error(error).title, title);
+            assert!(doc.is_dirty() && !doc.can_create_snapshot());
+            let save_count = || fs::read_to_string(&trace).unwrap_or_else(|e| panic!("{e}")).lines().filter(|line| *line == "save|").count();
+            let before = save_count();
+            for stale in [stale_save, stale_save_as] {
+                let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![dux1a_at(stale, egui::accesskit::Action::Click)]);
+                assert_eq!(doc.dialog.as_ref().map(|notice| notice.title.as_str()), Some(title));
+                assert_eq!(doc.backstage, Some(BackstagePage::Info));
+            }
+            let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![dux1a_key(egui::Key::Escape, egui::Modifiers::NONE)]);
+            let _ = dux1b_frame(
+                &ctx,
+                doc,
+                &menu,
+                1100.,
+                &mut time,
+                vec![egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: false,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+            assert!(doc.dialog.is_none() && doc.backstage == Some(BackstagePage::Info));
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, 1100., &mut time);
+            let (save, _, _, disabled, selected) = rail_node(&tree, "Save");
+            assert_eq!(disabled, ordered, "stopped core disables the rail; publication authority refuses through save()");
+            assert!(!selected);
+            let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![dux1a_at(save, egui::accesskit::Action::Click)]);
+            assert_eq!(doc.dialog.as_ref().map(|notice| notice.title.as_str()), (!ordered).then_some(title));
+            assert!(doc.is_dirty() && doc.backstage == Some(BackstagePage::Info) && doc.action_panel.is_none());
+            assert_eq!(save_count(), before, "guarded File Save cannot issue another backend save");
+            assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+            assert_eq!(fs::read(&draft).unwrap_or_default(), prior);
+            assert!(versions::list_snapshots(doc.version_root(), &source).is_empty());
+        }
     }
 
     #[test]
