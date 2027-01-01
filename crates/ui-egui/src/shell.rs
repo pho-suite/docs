@@ -2648,6 +2648,7 @@ impl WideParagraphInputFrame {
 include!("wide_font_input.rs");
 include!("wide_clipboard_input.rs");
 include!("command_activation_input.rs");
+include!("selection_overlay_input.rs");
 include!("root_ribbon_paste.rs");
 
 // The status zoom control is a real number field and short slider, with
@@ -3588,6 +3589,7 @@ fn show_document_with_root_paste(
     let pane_focused_before = WorkspacePaneRoute::focused_before(document, ui.ctx()) || document.find_open && document.find_text_focused;
     let mut status_input = StatusInputFrame::begin(document, ui);
     CommandActivationInput::begin(document, ui.ctx(), &status_input.events);
+    let mut selection_overlay = SelectionOverlayInput::begin(document, ui.ctx(), &status_input.events);
     // Retire stale receipts (e.g. platform focus was lost) without inventing a
     // release. Keep a matching physical release in this pass until canvas
     // routing has had the opportunity to forward it.
@@ -3624,8 +3626,9 @@ fn show_document_with_root_paste(
     // The actual prior popup owns this pass, including dismissal/result AT
     // requests. Wide Home pickers are registered by their own owner, not
     // adaptive_ribbon_popup_open. Search cannot preempt either route.
-    let search_popup_owned =
+    let selection_competing_popup_before =
         owned_popup || insert_popup_open || wide_paragraph.popup_shortcuts_before || wide_font.popup_shortcuts_before || status_input.popup_was_open;
+    let search_popup_owned = selection_competing_popup_before || selection_overlay.popup_before;
     let pager_had_focus = ui.ctx().data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).is_some_and(|page| {
         page.nav
             .into_iter()
@@ -4559,6 +4562,7 @@ fn show_document_with_root_paste(
         popup_scope: status_popup_scope,
         focus: None,
     });
+    let selection_status_popup = status_surface.as_ref().is_some_and(|surface| egui::Popup::is_id_open(ui.ctx(), surface.popup_id));
     let mut status_canvas = status_input.finish(ui.ctx(), status_surface);
 
     if autosave_toggle {
@@ -4631,7 +4635,7 @@ fn show_document_with_root_paste(
         pane_strips.push((pane.response.rect, pane.inner));
     }
     WorkspacePaneRoute::include(document, ui.ctx(), pane_focused_before, pane_strips, pane_leaves, &mut status_canvas);
-    if search_owns_background {
+    if search_owns_background || selection_overlay.popup_before {
         toolbar = None;
     }
     // Only the actual root Workspace caller opts into the deferred route.
@@ -4695,10 +4699,22 @@ fn show_document_with_root_paste(
     // status_canvas still holds the identical ordered snapshot from begin().
     // Join each scoped ownership decision exactly once before raw canvas routing.
     let raw = status_canvas.events.iter().map(|(event, _)| event.clone()).collect::<Vec<_>>();
-    status_canvas.include_wide_paragraph(wide_paragraph.finish(ui.ctx(), &raw));
-    status_canvas.include_wide_font(wide_font.finish(ui.ctx(), &raw));
+    let paragraph_ownership = wide_paragraph.finish(ui.ctx(), &raw);
+    let font_ownership = wide_font.finish(ui.ctx(), &raw);
+    // Presentation only: the actual competing popup suppresses/retire selection
+    // chrome, never bypasses the raw generation-matched Canvas release.
+    let selection_competing_popup = selection_competing_popup_before
+        || selection_status_popup
+        || paragraph_ownership.popup_shortcuts
+        || font_ownership.popup_shortcuts
+        || adaptive_ribbon_popup_open(document, ui.ctx())
+        || compact_tab_popup_open(document, ui.ctx())
+        || insert_table_popup_open(document, ui.ctx());
+    status_canvas.include_wide_paragraph(paragraph_ownership);
+    status_canvas.include_wide_font(font_ownership);
     status_canvas.include_wide_clipboard(wide_clipboard.finish(ui.ctx(), &raw));
     status_canvas.include_font_modal_pointer(font_modal_pointer);
+    selection_overlay.join(&mut status_canvas);
     // Preserve the scoped activation receipt before Search joins its own
     // mask; Search must not make competing editor input appear owned to
     // the Select All safety check. Both finish before any toolbar dispatch.
@@ -4706,6 +4722,11 @@ fn show_document_with_root_paste(
         toolbar = None;
     }
     status_canvas.include_command_search(document, search_owns_background);
+    // One actual winner: a prior context fences toolbar above; an accepted
+    // Home/QAT action wins over a simultaneously realized mini action.
+    if toolbar.is_some() || find_competing || selection_competing_popup {
+        selection_overlay.suppress_action();
+    }
     if let Some(action) = toolbar {
         let close = if defer_root_paste { None } else { apply_toolbar_action(document, action, ui.ctx()) };
         if paragraph_launcher && document.paragraph_dialog {
@@ -4734,7 +4755,8 @@ fn show_document_with_root_paste(
         } else if document.text_fallback {
             render_text_fallback(document, ui);
         } else {
-            canvas_action = render_canvas(document, ui, &mut status_canvas, search_owns_background);
+            canvas_action =
+                render_canvas_with_overlay(document, ui, &mut status_canvas, search_owns_background, selection_competing_popup, &selection_overlay);
         }
     });
 
@@ -11437,20 +11459,80 @@ struct MiniToolbarState {
     entries: Vec<(CommandId, bool, bool, String)>,
 }
 
+const CONTEXT_ROW_WIDTH: f32 = 212.0;
+const CONTEXT_ROW_HEIGHT: f32 = 28.0;
+const CONTEXT_FORMAT_TOOLS: &[CommandId] = &[
+    CommandId::GrowFont,
+    CommandId::ShrinkFont,
+    CommandId::ClearFormatting,
+    CommandId::Bold,
+    CommandId::Italic,
+    CommandId::Underline,
+    CommandId::Bullet,
+    CommandId::Numbering,
+];
+
 fn mini_toolbar_estimate_width(entries: usize) -> f32 {
-    // Generous upper bound for icon + label buttons (including Vietnamese labels) plus frame padding.
-    entries as f32 * 112.0 + 32.0
+    // Actual 24pt icon targets, 2pt gaps, cluster spaces and frame.
+    entries as f32 * 28.0 + 16.0
 }
 
-fn context_clipboard_item(document: &DocumentWindow, ui: &mut Ui, id: CommandId) -> bool {
-    debug_assert!(matches!(id, CommandId::Cut | CommandId::Copy));
+struct SelectionOverlayLeaf {
+    response: egui::Response,
+    action: Option<ToolbarAction>,
+    available_action: Option<ToolbarAction>,
+}
+
+fn selection_format_tool(ui: &mut Ui, id: CommandId, enabled: bool, active: bool, tooltip: &str) -> SelectionOverlayLeaf {
+    let shown = ui.add_enabled_ui(enabled, |ui| {
+        with_ribbon_glyphs(ui, |ui| {
+            IconButton::new(icons::spec(icons::for_command_active(id, active)))
+                .label(i18n::t(command_spec(id).label))
+                .size(ControlSize::Md)
+                .glyphs(GlyphRole::Tool)
+                .selected(active)
+                .show(ui)
+        })
+    });
+    let clicked = shown.inner.clicked() && enabled;
+    let response = shown.inner.response;
+    let _ = office::tip(response.clone(), enabled, tooltip);
+    let available_action = if enabled { toolbar_action_for_command(id) } else { None };
+    SelectionOverlayLeaf { response, action: if clicked { available_action } else { None }, available_action }
+}
+
+fn context_command_row(document: &DocumentWindow, ui: &mut Ui, id: CommandId) -> SelectionOverlayLeaf {
     let state = CommandState::for_document(document);
     let enabled = matches!(command_availability(id, state), Availability::Enabled);
     let label = i18n::t(command_spec(id).label);
-    let row = ui.add_enabled_ui(enabled, |ui| icon_text_button(ui, label, icons::for_command_active(id, false), Variant::GHOST));
-    let clicked = enabled && row.inner;
-    let _ = office::tip(row.response, enabled, &command_tooltip(id, state));
-    clicked
+    let tokens = theme::tokens(ui);
+    let icon = icons::for_command_active(id, false);
+    let shown = ui.add_enabled_ui(enabled, |ui| {
+        let glyph = egui::Atom::paint(egui::Vec2::splat(f32::from(RIBBON_SMALL_GLYPH)), move |ui, args| {
+            paint_ribbon_picker_glyph(ui, args.rect, icon, if enabled { tokens.text_primary } else { tokens.text_secondary });
+        });
+        let button = ui.add_sized(
+            [CONTEXT_ROW_WIDTH, CONTEXT_ROW_HEIGHT],
+            egui::Button::new((glyph, RichText::new(label).size(theme::font::LABEL), egui::Atom::grow()))
+                .frame_when_inactive(false)
+                .sense(if enabled { egui::Sense::click() } else { egui::Sense::hover() }),
+        );
+        button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+        if button.has_focus() {
+            ui.painter().rect_stroke(button.rect.shrink(0.5), 2.0, egui::Stroke::new(1.0, tokens.focus_ring), egui::StrokeKind::Inside);
+        }
+        button
+    });
+    let response = shown.inner;
+    let action = if enabled && response.clicked() { toolbar_action_for_command(id) } else { None };
+    let tooltip = if id == CommandId::Paste && enabled {
+        format!("{} — {}", command_tooltip(id, state), i18n::t("Keep Text Only"))
+    } else {
+        command_tooltip(id, state)
+    };
+    let _ = office::tip(response.clone(), enabled, &tooltip);
+    let available_action = if enabled { toolbar_action_for_command(id) } else { None };
+    SelectionOverlayLeaf { response, action, available_action }
 }
 
 fn mini_anchor_screen_point(document: &DocumentWindow, canvas_rect: egui::Rect) -> Option<egui::Pos2> {
@@ -11472,8 +11554,7 @@ fn mini_toolbar_state(document: &DocumentWindow, canvas_rect: egui::Rect, visibl
     }
     let read_only = document.read_only_view;
     let state = CommandState::for_document(document);
-    let ids: &[CommandId] =
-        if read_only { &[CommandId::Copy] } else { &[CommandId::Bold, CommandId::Italic, CommandId::Underline, CommandId::Copy, CommandId::Cut] };
+    let ids = if read_only { vec![CommandId::Copy] } else { CONTEXT_FORMAT_TOOLS.iter().copied().chain([CommandId::Copy, CommandId::Cut]).collect() };
     let entries: Vec<(CommandId, bool, bool, String)> = ids
         .iter()
         .map(|id| {
@@ -11504,34 +11585,42 @@ fn mini_toolbar_state(document: &DocumentWindow, canvas_rect: egui::Rect, visibl
     Some(MiniToolbarState { pos, entries })
 }
 
-fn show_mini_toolbar(ctx: &egui::Context, mini: &MiniToolbarState, session_id: &str) -> (egui::Rect, Option<ToolbarAction>) {
-    let mut mini_action: Option<ToolbarAction> = None;
+struct SelectionOverlayShown {
+    rect: egui::Rect,
+    scope: egui::Id,
+    leaves: Vec<SelectionOverlayLeaf>,
+}
+
+fn show_mini_toolbar(ctx: &egui::Context, mini: &MiniToolbarState, session_id: &str) -> SelectionOverlayShown {
+    let mut leaves = Vec::new();
     let area = egui::Area::new(egui::Id::unique(("pho-docs-selection-mini-toolbar", session_id)))
         .order(egui::Order::Foreground)
         .fixed_pos(mini.pos)
         .show(ctx, |ui| {
+            let scope = ui.scope_id();
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    for (id, enabled, active, tooltip) in &mini.entries {
-                        let variant = if *active { Variant::PRIMARY } else { Variant::GHOST };
-                        let label = i18n::t(command_spec(*id).label);
-                        let added = ui.add_enabled_ui(*enabled, |ui| {
-                            Button::new(label)
-                                .icon(icons::spec(icons::for_command_active(*id, *active)))
-                                .variant(variant)
-                                .size(ControlSize::Sm)
-                                .show(ui)
-                        });
-                        let clicked = added.inner.clicked();
-                        let _ = office::tip(added.response, *enabled, tooltip);
-                        if clicked && *enabled {
-                            mini_action = toolbar_action_for_command(*id);
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for (index, (id, enabled, active, tooltip)) in mini.entries.iter().enumerate() {
+                        if mini.entries.len() > 5 && matches!(index, 3 | 8) {
+                            ui.add_space(4.0);
                         }
+                        leaves.push(selection_format_tool(ui, *id, *enabled, *active, tooltip));
                     }
                 });
             });
+            scope
         });
-    (area.response.rect, mini_action)
+    SelectionOverlayShown { rect: area.response.rect, scope: area.inner, leaves }
+}
+
+impl SelectionOverlayShown {
+    #[cfg(test)]
+    fn chosen(&self) -> Option<ToolbarAction> {
+        let mut actions = self.leaves.iter().filter_map(|leaf| leaf.action);
+        let action = actions.next()?;
+        actions.next().is_none().then_some(action)
+    }
 }
 
 fn render_outline_view(document: &mut DocumentWindow, ui: &mut Ui) {
@@ -11603,7 +11692,22 @@ fn render_draft_view(document: &DocumentWindow, ui: &mut Ui) {
     });
 }
 
+#[cfg(test)]
 fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut StatusCanvasInput, search_owned: bool) -> Option<DocAction> {
+    let events = ui.input(|input| input.events.clone());
+    let overlay = SelectionOverlayInput::begin(document, ui.ctx(), &events);
+    overlay.join(status);
+    render_canvas_with_overlay(document, ui, status, search_owned, false, &overlay)
+}
+
+fn render_canvas_with_overlay(
+    document: &mut DocumentWindow,
+    ui: &mut Ui,
+    status: &mut StatusCanvasInput,
+    search_owned: bool,
+    competing_popup: bool,
+    overlay: &SelectionOverlayInput,
+) -> Option<DocAction> {
     let ctx = ui.ctx().clone();
     let mut doc_action: Option<DocAction> = None;
     let available = ui.available_size();
@@ -11702,12 +11806,12 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
             let blocked = search_owned || canvas_input_blocked(document);
             #[cfg(test)]
             tests::root_paste_test_observe_canvas(&ctx, &response, page_rect, blocked);
-            if blocked || response.context_menu_opened() || response.secondary_clicked() {
+            if blocked || competing_popup || response.context_menu_opened() || response.secondary_clicked() {
                 document.clear_mini_selection();
             }
             let visible_selection = visible_page.intersect(ui.clip_rect());
             retire_hidden_mini_selection(document, page_rect, visible_selection, ctx.input(|input| input.focused));
-            let mini_state = if blocked { None } else { mini_toolbar_state(document, page_rect, visible_selection) };
+            let mini_state = if blocked || competing_popup { None } else { mini_toolbar_state(document, page_rect, visible_selection) };
 
             let paper_painter = ui.painter_at(outer_rect);
             // Actual Writer sheets underneath the unchanged LOK atlas. The
@@ -11761,66 +11865,102 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
             if status.restore_paragraph_canvas_focus && !blocked && response.enabled() && ctx.memory(|m| m.focused()).is_none() {
                 response.request_focus();
             }
-            let mut mini_rect: Option<egui::Rect> = None;
-            let mut mini_action: Option<ToolbarAction> = None;
-            if let Some(mini) = &mini_state {
-                let (rect, action) = show_mini_toolbar(&ctx, mini, &document.session_id);
-                mini_rect = Some(rect);
-                mini_action = action;
+            let popup_id = egui::Popup::context_menu(&response).get_id();
+            let mut menu = None;
+            let read_only = document.read_only_view;
+            if blocked || competing_popup || overlay.secondary_owned || overlay.dismiss && (overlay.popup_before || !response.secondary_clicked()) {
+                egui::Popup::close_id(&ctx, popup_id);
+                document.clear_mini_selection();
+            } else {
+                let mut leaves = Vec::new();
+                let mut scope = None;
+                let popup = egui::Popup::context_menu(&response)
+                    .frame(
+                        egui::Frame::popup(ui.style())
+                            .fill(tokens.raised)
+                            .stroke(egui::Stroke::new(1.0, tokens.border))
+                            .corner_radius(3.0)
+                            .inner_margin(egui::Margin::same(4)),
+                    )
+                    .show(|ui| {
+                        scope = Some(ui.scope_id());
+                        ui.set_min_width(CONTEXT_ROW_WIDTH);
+                        ui.spacing_mut().item_spacing = egui::vec2(2.0, 0.0);
+                        ui.spacing_mut().button_padding = egui::vec2(6.0, 2.0);
+                        let visuals = &mut ui.style_mut().visuals.widgets;
+                        for widget in [&mut visuals.inactive, &mut visuals.hovered, &mut visuals.active] {
+                            widget.corner_radius = egui::CornerRadius::same(2);
+                        }
+                        visuals.hovered.bg_fill = tokens.hover;
+                        visuals.hovered.weak_bg_fill = tokens.hover;
+                        visuals.active.bg_fill = tokens.pressed;
+                        visuals.active.weak_bg_fill = tokens.pressed;
+                        if !read_only {
+                            let state = CommandState::for_document(document);
+                            ui.horizontal(|ui| {
+                                for (index, id) in CONTEXT_FORMAT_TOOLS.iter().copied().enumerate() {
+                                    if index == 3 {
+                                        ui.add_space(4.0);
+                                    }
+                                    leaves.push(selection_format_tool(
+                                        ui,
+                                        id,
+                                        matches!(command_availability(id, state), Availability::Enabled),
+                                        command_active(document, id),
+                                        &command_tooltip(id, state),
+                                    ));
+                                }
+                            });
+                            ui.separator();
+                        }
+                        let commands: &[CommandId] = if read_only {
+                            &[CommandId::Copy, CommandId::SelectAll]
+                        } else {
+                            &[
+                                CommandId::Cut,
+                                CommandId::Copy,
+                                CommandId::Paste,
+                                CommandId::SelectAll,
+                                CommandId::FontDialog,
+                                CommandId::ParagraphDialog,
+                            ]
+                        };
+                        for id in commands.iter().copied() {
+                            if id == CommandId::FontDialog {
+                                ui.separator();
+                            }
+                            leaves.push(context_command_row(document, ui, id));
+                        }
+                    });
+                if let Some(popup) = popup
+                    && let Some(scope) = scope
+                {
+                    menu = Some(SelectionOverlayShown { rect: popup.response.rect, scope, leaves });
+                }
             }
+            let mini = if menu.is_none() && !overlay.dismiss && !blocked && !competing_popup {
+                mini_state.as_ref().map(|mini| show_mini_toolbar(&ctx, mini, &document.session_id))
+            } else {
+                None
+            };
+            let mini_rect = mini.as_ref().map(|shown| shown.rect);
+            let action = overlay.finish(&ctx, menu.as_ref().or(mini.as_ref()), menu.as_ref().map(|_| popup_id));
+            // No newly positioned popup claims the opening secondary gesture.
+            // The prior raw origin mask owns only matching UI-origin edges.
             if !blocked {
                 doc_action = process_canvas_input(document, ui, page_rect, visible_page, mini_rect, status);
             } else {
                 cancel_unheld_canvas_primary(document, &ctx);
             }
-            if let Some(action) = mini_action {
+            if let Some(action) = action {
+                egui::Popup::close_id(&ctx, popup_id);
+                document.clear_mini_selection();
                 let result = apply_toolbar_action(document, action, &ctx);
                 if result.is_some() {
                     doc_action = result;
                 }
             }
-            let mut menu_action: Option<ToolbarAction> = None;
-            let read_only = document.read_only_view;
-            if search_owned {
-                egui::Popup::close_id(&ctx, egui::Popup::context_menu(&response).get_id());
-            } else {
-                response.context_menu(|ui| {
-                    ui.label(RichText::new(i18n::t("Clipboard")).size(theme::font::CAPTION).strong().color(theme::tokens(ui).text_secondary));
-                    if !read_only {
-                        if context_clipboard_item(document, ui, CommandId::Cut) {
-                            menu_action = Some(ToolbarAction::Cut);
-                        }
-                        if context_clipboard_item(document, ui, CommandId::Copy) {
-                            menu_action = Some(ToolbarAction::Copy);
-                        }
-                        if icon_text_button(ui, i18n::t("Paste"), UiIcon::Paste, Variant::GHOST) {
-                            menu_action = Some(ToolbarAction::Paste);
-                        }
-                        ui.menu_button(i18n::t("Paste options"), |ui| {
-                            if button(ui, i18n::t("Keep Text Only"), Variant::GHOST) {
-                                menu_action = Some(ToolbarAction::Paste);
-                            }
-                            let blocked = ui.add_enabled_ui(false, |ui| button(ui, i18n::t("Keep Source Formatting"), Variant::GHOST));
-                            let _ = office::disabled_tip(
-                                blocked.response,
-                                i18n::t("Rich HTML/RTF paste is disabled: it requires a sanitized R3 clipboard backend."),
-                            );
-                        });
-                    } else if context_clipboard_item(document, ui, CommandId::Copy) {
-                        menu_action = Some(ToolbarAction::Copy);
-                    }
-                    if icon_text_button(ui, i18n::t("Select All"), UiIcon::SelectAll, Variant::GHOST) {
-                        menu_action = Some(ToolbarAction::SelectAll);
-                    }
-                });
-            }
-            if let Some(action) = menu_action {
-                let result = apply_toolbar_action(document, action, &ctx);
-                if result.is_some() {
-                    doc_action = result;
-                }
-            }
-            if status.root_paste_capture && !blocked && mini_action.is_none() && menu_action.is_none() && !response.context_menu_opened() {
+            if status.root_paste_capture && !blocked && mini.is_none() && menu.is_none() && action.is_none() && !response.context_menu_opened() {
                 status.root_paste_canvas = RootPasteCanvas::from_response(&ctx, &response, page_rect);
             }
         });
@@ -11957,7 +12097,9 @@ fn process_canvas_input(
             if *pressed {
                 // An actual new down retires any abandoned former generation
                 // before ownership of the new one is considered.
-                if let Err(error) = document.cancel_canvas_primary() {
+                if document.canvas_primary_active()
+                    && let Err(error) = document.cancel_canvas_primary()
+                {
                     document.handle_error(error);
                     return None;
                 }
@@ -15003,7 +15145,9 @@ mod tests {
         let mut actual = egui::Rect::NOTHING;
         let mut action = Some(ToolbarAction::Save);
         let mut output = ctx.run_ui(input, |_ui| {
-            let (rect, picked) = show_mini_toolbar(&ctx, &state, "mini-test");
+            let shown = show_mini_toolbar(&ctx, &state, "mini-test");
+            let rect = shown.rect;
+            let picked = shown.chosen();
             actual = rect;
             action = picked;
         });
@@ -18579,6 +18723,7 @@ mod tests {
     include!("editing_qat_diagnostic_tests.rs");
     include!("page_geometry_tests.rs");
     include!("page_sheet_tests.rs");
+    include!("selection_overlay_input_tests.rs");
 
     fn status_input_trace_config(dir: &TestDir) -> (EngineConfig, PathBuf) {
         let config = dir.config();
