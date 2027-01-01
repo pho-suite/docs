@@ -63,6 +63,85 @@ fn recovery_source_bytes() -> &'static [u8] {
 }
 
 #[test]
+fn owned_print_preview_only_removes_the_unchanged_published_file() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let dir = TestDir::new("owned-pdf-preview");
+    let config = dir.config();
+    let parent = config.state_root.join("pho-docs");
+    let source = dir.user_doc("preview-source.odt", source_bytes());
+    let mut session = Session::open(config, "owned-preview", &source).unwrap_or_else(|e| panic!("open: {e}"));
+    let first = session.generate_print_preview().unwrap_or_else(|e| panic!("first preview: {e}"));
+    let first_path = first.path().to_owned();
+    assert_eq!(first_path.parent(), Some(parent.as_path()));
+    assert_eq!(fs::metadata(&parent).unwrap_or_else(|e| panic!("parent: {e}")).permissions().mode() & 0o777, 0o700);
+    assert_eq!(fs::metadata(&first_path).unwrap_or_else(|e| panic!("preview: {e}")).permissions().mode() & 0o777, 0o600);
+    assert_eq!(first.current_bytes(), Some(b"%PDF-1.4\nfake\n".len() as u64));
+    assert!(first.is_current());
+    // Public paths cannot overwrite the generated protected preview.
+    assert!(matches!(session.export_pdf(&first_path), Err(EngineError::UnsafePath(_))));
+    assert!(matches!(session.save_as(&first_path), Err(EngineError::UnsafePath(_))));
+
+    // Same bytes at the same name but a different inode are not owned.
+    let second = session.generate_print_preview().unwrap_or_else(|e| panic!("second preview: {e}"));
+    let second_path = second.path().to_owned();
+    assert_ne!(first_path, second_path);
+    fs::remove_file(&second_path).unwrap_or_else(|e| panic!("remove: {e}"));
+    fs::write(&second_path, b"%PDF-1.4\nfake\n").unwrap_or_else(|e| panic!("replace: {e}"));
+    assert!(second.current_bytes().is_none() && !second.is_current());
+    second.cleanup();
+    assert_eq!(fs::read(&second_path).unwrap_or_else(|e| panic!("replacement: {e}")), b"%PDF-1.4\nfake\n");
+
+    let third = session.generate_print_preview().unwrap_or_else(|e| panic!("third preview: {e}"));
+    let third_path = third.path().to_owned();
+    fs::remove_file(&third_path).unwrap_or_else(|e| panic!("remove: {e}"));
+    symlink(&source, &third_path).unwrap_or_else(|e| panic!("symlink: {e}"));
+    assert!(third.current_bytes().is_none() && !third.is_current());
+    third.cleanup();
+    assert!(fs::symlink_metadata(&third_path).unwrap_or_else(|e| panic!("link: {e}")).file_type().is_symlink());
+
+    let fourth = session.generate_print_preview().unwrap_or_else(|e| panic!("fourth preview: {e}"));
+    let fourth_path = fourth.path().to_owned();
+    fs::remove_file(&fourth_path).unwrap_or_else(|e| panic!("remove: {e}"));
+    assert!(fourth.current_bytes().is_none() && !fourth.is_current());
+    fourth.cleanup();
+    assert!(!fourth_path.exists());
+
+    first.cleanup();
+    assert!(!first_path.exists());
+    assert_eq!(session.destination(), source.as_path());
+    assert!(!session.is_dirty() && session.destination_baseline_verified());
+    assert_eq!(fs::read(&source).unwrap_or_else(|e| panic!("source: {e}")), source_bytes());
+}
+
+#[test]
+fn invalid_pdf_export_never_publishes_or_replaces_a_destination() {
+    let dir = TestDir::new("bad-pdf-export");
+    let config = dir.config();
+    let bridge = dir.path().join("fake_bridge.py");
+    let script = fs::read_to_string(&bridge).unwrap_or_else(|e| panic!("fixture: {e}"));
+    let valid = r#"b"%PDF-1.4\nfake\n""#;
+    assert_eq!(script.matches(valid).count(), 1);
+    fs::write(&bridge, script.replace(valid, r#"b"invalid exported bytes""#)).unwrap_or_else(|e| panic!("fixture: {e}"));
+    let source = dir.user_doc("source.odt", source_bytes());
+    let mut session = Session::open(config, "bad-pdf", &source).unwrap_or_else(|e| panic!("open: {e}"));
+    let fresh = dir.path().join("fresh.pdf");
+    assert!(matches!(session.export_pdf(&fresh), Err(EngineError::InvalidDocument(_))));
+    assert!(!fresh.exists());
+    assert!(matches!(session.generate_print_preview(), Err(EngineError::InvalidDocument(_))));
+    let leaked = fs::read_dir(session.state_root().join("pho-docs"))
+        .unwrap_or_else(|e| panic!("state: {e}"))
+        .filter_map(Result::ok)
+        .any(|entry| entry.file_name().to_string_lossy().starts_with("print-preview-"));
+    assert!(!leaked, "invalid PDF bytes must not be published as a preview");
+    let existing = dir.user_doc("existing.pdf", b"%PDF-existing");
+    let Err(EngineError::OverwriteRequired(overwrite)) = session.export_pdf(&existing) else { panic!("must first confirm") };
+    assert!(matches!(session.export_pdf_checked(&existing, Some(&overwrite)), Err(EngineError::InvalidDocument(_))));
+    assert_eq!(fs::read(&existing).unwrap_or_else(|e| panic!("existing: {e}")), b"%PDF-existing");
+    assert_eq!(fs::read(&source).unwrap_or_else(|e| panic!("source: {e}")), source_bytes());
+}
+
+#[test]
 fn open_save_save_as_export_pdf_and_tile_relay() {
     let dir = TestDir::new("lifecycle");
     let config = dir.config();
