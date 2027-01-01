@@ -5,7 +5,7 @@ use egui::{Key, Modifiers};
 
 use crate::i18n;
 
-use crate::document::{DocumentWindow, RibbonTab};
+use crate::document::{ClipboardSelectionVisual, DocumentWindow, RibbonTab};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CommandId {
@@ -384,6 +384,7 @@ pub(crate) struct CommandState {
     pub(crate) core_crashed: bool,
     pub(crate) untitled: bool,
     pub(crate) has_recovery_draft: bool,
+    pub(crate) clipboard_selection: ClipboardSelectionVisual,
     pub(crate) selection_context: SelectionContext,
 }
 
@@ -393,6 +394,7 @@ impl CommandState {
             core_crashed: document.core_crashed,
             untitled: document.untitled_seed.is_some(),
             has_recovery_draft: document.recovery_draft_exists(),
+            clipboard_selection: document.clipboard_selection,
             selection_context: document.selection_context,
         }
     }
@@ -474,6 +476,19 @@ pub(crate) fn command_availability(id: CommandId, state: CommandState) -> Availa
     }
     if spec.requires_core && state.core_crashed {
         return Availability::Disabled(i18n::t("The document core is stopped; close or reopen the document before using this command."));
+    }
+    if matches!(id, CommandId::Cut | CommandId::Copy) {
+        let reason = match state.clipboard_selection {
+            ClipboardSelectionVisual::Unknown => Some(i18n::t("Select text to copy or cut.")),
+            ClipboardSelectionVisual::None => Some(i18n::t("No text is selected.")),
+            ClipboardSelectionVisual::Graphic => {
+                Some(i18n::t("Pictures and other non-text selections are not supported by the plain-text clipboard."))
+            }
+            ClipboardSelectionVisual::Text => None,
+        };
+        if let Some(reason) = reason {
+            return Availability::Disabled(reason);
+        }
     }
     if id == CommandId::DiscardDraft && !state.has_recovery_draft {
         return Availability::Disabled(i18n::t("No recovery draft to discard."));
@@ -659,8 +674,13 @@ pub(crate) fn search_commands(query: &str) -> Vec<CommandId> {
             let label = spec.label.to_lowercase();
             let localized = i18n::t(spec.label).to_lowercase();
             let shortcut = spec.shortcuts.iter().any(|shortcut| shortcut.label().to_lowercase().contains(&needle));
-            let state =
-                CommandState { core_crashed: false, untitled: false, has_recovery_draft: false, selection_context: SelectionContext::default() };
+            let state = CommandState {
+                core_crashed: false,
+                untitled: false,
+                has_recovery_draft: false,
+                clipboard_selection: ClipboardSelectionVisual::Unknown,
+                selection_context: SelectionContext::default(),
+            };
             let reason = match command_availability(spec.id, state) {
                 Availability::Disabled(reason) => reason.to_lowercase(),
                 Availability::Enabled => String::new(),
@@ -709,7 +729,13 @@ mod tests {
     use super::*;
 
     fn state() -> CommandState {
-        CommandState { core_crashed: false, untitled: false, has_recovery_draft: false, selection_context: SelectionContext::default() }
+        CommandState {
+            core_crashed: false,
+            untitled: false,
+            has_recovery_draft: false,
+            clipboard_selection: ClipboardSelectionVisual::Unknown,
+            selection_context: SelectionContext::default(),
+        }
     }
 
     #[test]
@@ -812,6 +838,29 @@ mod tests {
         assert_eq!(command_availability(CommandId::NewBlank, crashed), Availability::Enabled);
         assert_eq!(command_availability(CommandId::ZoomIn, crashed), Availability::Enabled);
         assert!(matches!(backstage_availability(crate::document::BackstagePage::ExportPdf, crashed), Availability::Disabled(_)));
+    }
+
+    #[test]
+    fn clipboard_availability_is_confirmed_plaintext_only() {
+        let unknown = state();
+        for command in [CommandId::Cut, CommandId::Copy] {
+            assert_eq!(command_availability(command, unknown), Availability::Disabled(i18n::t("Select text to copy or cut.")));
+            let none = CommandState { clipboard_selection: ClipboardSelectionVisual::None, ..unknown };
+            assert_eq!(command_availability(command, none), Availability::Disabled(i18n::t("No text is selected.")));
+            let text = CommandState { clipboard_selection: ClipboardSelectionVisual::Text, ..unknown };
+            assert_eq!(command_availability(command, text), Availability::Enabled);
+            let graphic = CommandState { clipboard_selection: ClipboardSelectionVisual::Graphic, ..text };
+            assert_eq!(
+                command_availability(command, graphic),
+                Availability::Disabled(i18n::t("Pictures and other non-text selections are not supported by the plain-text clipboard."))
+            );
+            let crashed = CommandState { core_crashed: true, ..text };
+            assert_eq!(
+                command_availability(command, crashed),
+                Availability::Disabled(i18n::t("The document core is stopped; close or reopen the document before using this command."))
+            );
+        }
+        assert_eq!(command_availability(CommandId::Paste, unknown), Availability::Enabled);
     }
 
     #[test]

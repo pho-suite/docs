@@ -145,19 +145,27 @@ fn clipboard_probe_fixture_with_empty_state(
 ) {
     let dir = TestDir::new(title);
     let (config, trace) = status_input_trace_config(&dir);
+    let bridge = dir.path().join("fake_bridge.py");
+    let mut script = fs::read_to_string(&bridge).unwrap_or_else(|e| panic!("{e}"));
     if empty {
-        let bridge = dir.path().join("fake_bridge.py");
-        let script = fs::read_to_string(&bridge).unwrap_or_else(|e| panic!("{e}"));
         let marker = r#"selected_text = "fake""#;
         assert_eq!(script.matches(marker).count(), 1);
-        fs::write(&bridge, script.replace(marker, r#"selected_text = """#)).unwrap_or_else(|e| panic!("{e}"));
+        script = script.replace(marker, r#"selected_text = """#);
     }
+    let marker = r#"        send({"type": "state", "selection": selected_text, "truncated": truncated_state})"#;
+    assert_eq!(script.matches(marker).count(), 1);
+    script = script.replace(marker, &format!(r#"        send({{"type": "callback", "kind": "LOK_CALLBACK_TEXT_SELECTION", "payload": "1724, 1724, 1912, 331" if selected_text else ""}}, kind=2)
+{marker}"#));
+    fs::write(&bridge, script).unwrap_or_else(|e| panic!("{e}"));
     let mut ws = Workspace::new(None, Some(config));
     let source = dir.user_doc("synthetic-clipboard-probe.odt", source_bytes());
     let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
     let menu = ws.window_menu();
     let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("synthetic doc"));
     assert!(i18n::set_language("en"));
+    let selected = doc.selected_text().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(selected.is_some(), !empty);
+    assert_eq!(doc.clipboard_selection, if empty { ClipboardSelectionVisual::None } else { ClipboardSelectionVisual::Text });
     let ctx = dux1a_context();
     theme::apply_preference(&ctx, Some("white"), true);
     let mut time = 0.;
@@ -387,8 +395,8 @@ fn wide_clipboard_input_empty_authoritative_selection_never_deletes_or_offers() 
             clipboard_probe_fixture_with_empty_state(&format!("clipboard-empty-{label}-{activation:?}"), true, |ctx, doc, menu, trace, time| {
                 // Even a stale UI selection flag must never override the
                 // authoritative empty plaintext selection from the bridge.
-                doc.has_text_selection = true;
                 assert_eq!(doc.selected_text().unwrap_or_else(|e| panic!("{e}")), None);
+                doc.clipboard_selection = ClipboardSelectionVisual::Text;
                 let (tree, page, clip) = clipboard_probe_wide(ctx, doc, menu, time);
                 let control = clipboard_probe_node(ctx, &tree, label, page, clip);
                 if matches!(activation, ClipboardProbeActivation::Enter | ClipboardProbeActivation::Space) {

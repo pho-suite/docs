@@ -363,10 +363,24 @@ impl RootPasteTestFixture {
 fn root_paste_test_fixture(name: &str, at: bool, run: impl FnOnce(&mut RootPasteTestFixture, &TestDir)) {
     let dir = TestDir::new(name);
     let (config, trace) = status_input_trace_config(&dir);
+    // The competing Copy leaf must have the genuine known synthetic
+    // text selection receipt, not a dummy enabled control.
+    let bridge = dir.path().join("fake_bridge.py");
+    let script = fs::read_to_string(&bridge).unwrap_or_else(|e| panic!("{e}"));
+    let marker = r#"        send({"type": "state", "selection": selected_text, "truncated": truncated_state})"#;
+    assert_eq!(script.matches(marker).count(), 1);
+    let script = script.replace(marker, &format!(r#"        send({{"type":"callback","kind":"LOK_CALLBACK_TEXT_SELECTION","payload":"1724, 1724, 1912, 331" if selected_text else ""}}, kind=2)
+{marker}"#));
+    fs::write(&bridge, script).unwrap_or_else(|e| panic!("{e}"));
     let mut workspace = Workspace::new(None, Some(config));
     let source = dir.user_doc("synthetic-b3b-root.odt", source_bytes());
     let root = workspace.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(workspace.root_document, Some(root));
+    {
+        let document = workspace.windows.get_mut(root).unwrap_or_else(|| panic!("synthetic root"));
+        assert_eq!(document.selected_text().unwrap_or_else(|e| panic!("{e}")), Some("fake".to_owned()));
+        assert_eq!(document.clipboard_selection, ClipboardSelectionVisual::Text);
+    }
     assert!(i18n::set_language("en"));
     let ctx = dux1a_context();
     if !at {

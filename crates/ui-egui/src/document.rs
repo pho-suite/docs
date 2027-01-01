@@ -499,8 +499,42 @@ pub(crate) fn replace_args(query: &str, replacement: &str, backward: bool, comma
     )
 }
 
-fn selection_payload_active(payload: &str) -> bool {
-    !payload.trim().is_empty()
+/// The clipboard's visual availability, not authority to perform an edit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ClipboardSelectionVisual {
+    #[default]
+    Unknown,
+    None,
+    Text,
+    Graphic,
+}
+
+fn text_selection_visual(payload: &str) -> ClipboardSelectionVisual {
+    let payload = payload.trim();
+    if payload.is_empty() || payload.eq_ignore_ascii_case("EMPTY") {
+        return ClipboardSelectionVisual::None;
+    }
+    // LOK's documented semicolon-separated selection rectangles. Only actual
+    // bounded positive geometry proves a visual text selection.
+    let valid = payload.split(';').take(128).any(|part| {
+        let mut values = part.split(',').map(|value| value.trim().parse::<i32>().ok());
+        let (Some(Some(x)), Some(Some(y)), Some(Some(w)), Some(Some(h))) = (values.next(), values.next(), values.next(), values.next()) else {
+            return false;
+        };
+        values.next().is_none()
+            && x >= 0
+            && y >= 0
+            && w > 0
+            && h > 0
+            && x.checked_add(w).is_some_and(|right| right <= 10_000_000)
+            && y.checked_add(h).is_some_and(|bottom| bottom <= 10_000_000)
+    });
+    if valid { ClipboardSelectionVisual::Text } else { ClipboardSelectionVisual::Unknown }
+}
+
+fn graphic_selection_active(payload: &str) -> bool {
+    let payload = payload.trim();
+    !payload.is_empty() && !payload.eq_ignore_ascii_case("EMPTY")
 }
 
 fn parse_caret_position(payload: &str) -> Option<(i32, i32)> {
@@ -701,6 +735,16 @@ impl SaveAuthorityStatus {
     }
 }
 
+/// Last accepted point of a real canvas-origin primary mouse generation.
+/// Stored separately from UI hover/focus so a hidden surface cannot invent
+/// a Move or release, and an actual engine down is matched exactly once.
+#[derive(Clone, Copy)]
+struct CanvasPrimaryPoint {
+    x: i32,
+    y: i32,
+    modifiers: i32,
+}
+
 /// A document window owns one engine session (one core process, A4) and its tile grid.
 pub(crate) struct DocumentWindow {
     pub(crate) session_id: String,
@@ -785,7 +829,8 @@ pub(crate) struct DocumentWindow {
     pub(crate) font_dialog: bool,
     pub(crate) paragraph_dialog: bool,
     pub(crate) word_count_dialog: bool,
-    pub(crate) has_text_selection: bool,
+    pub(crate) clipboard_selection: ClipboardSelectionVisual,
+    canvas_primary: Option<CanvasPrimaryPoint>,
     #[cfg(test)]
     pub(crate) test_graphic_selection_payload: Option<String>,
     pub(crate) zoom_preset: Option<ZoomPreset>,
@@ -927,7 +972,8 @@ impl DocumentWindow {
             font_dialog: false,
             paragraph_dialog: false,
             word_count_dialog: false,
-            has_text_selection: false,
+            clipboard_selection: ClipboardSelectionVisual::Unknown,
+            canvas_primary: None,
             #[cfg(test)]
             test_graphic_selection_payload: None,
             zoom_preset: None,
@@ -1097,18 +1143,23 @@ impl DocumentWindow {
             {
                 self.caret_position = Some((x, y));
             }
-            #[cfg(test)]
             if kind == "LOK_CALLBACK_GRAPHIC_SELECTION" {
-                // Native disposable picture regression only: observe the actual
-                // callback, without teaching production UI to infer selection.
-                self.test_graphic_selection_payload = Some(payload.clone());
-            }
-            if kind == "LOK_CALLBACK_TEXT_SELECTION" {
-                let active = selection_payload_active(&payload);
-                if active != self.has_text_selection {
-                    self.has_text_selection = active;
-                    self.repaint_requested = true;
+                #[cfg(test)]
+                {
+                    self.test_graphic_selection_payload = Some(payload.clone());
                 }
+                if graphic_selection_active(&payload) {
+                    self.set_clipboard_selection(ClipboardSelectionVisual::Graphic);
+                } else if self.clipboard_selection == ClipboardSelectionVisual::Graphic {
+                    // A graphic clearing does not resurrect stale text receipts.
+                    self.set_clipboard_selection(ClipboardSelectionVisual::Unknown);
+                }
+            }
+            if kind == "LOK_CALLBACK_TEXT_SELECTION" && self.clipboard_selection != ClipboardSelectionVisual::Graphic {
+                // The observed native transition GraphicSelection EMPTY then
+                // TextSelection authorizes fresh text; late text while an
+                // object is active cannot replace the graphic receipt.
+                self.set_clipboard_selection(text_selection_visual(&payload));
             }
             if kind == "LOK_CALLBACK_DOCUMENT_SIZE_CHANGED" {
                 let sizes = parse_numbers(&payload);
@@ -1210,6 +1261,43 @@ impl DocumentWindow {
         Ok(())
     }
 
+    pub(crate) fn canvas_primary_active(&self) -> bool {
+        self.canvas_primary.is_some()
+    }
+
+    /// Only a successful actual primary down starts a generation. Move and
+    /// release are bound to that generation, not today's pointer location.
+    pub(crate) fn send_canvas_primary(&mut self, event: MouseEventKind, x: i32, y: i32, modifiers: i32) -> Result<(), EngineError> {
+        match event {
+            MouseEventKind::ButtonDown => {
+                self.cancel_canvas_primary()?;
+                self.send_mouse(event, x, y, 1, 0, modifiers)?;
+                self.canvas_primary = Some(CanvasPrimaryPoint { x, y, modifiers });
+            }
+            MouseEventKind::Move => {
+                if self.canvas_primary.is_some() {
+                    self.send_mouse(event, x, y, 1, 0, modifiers)?;
+                    self.canvas_primary = Some(CanvasPrimaryPoint { x, y, modifiers });
+                }
+            }
+            MouseEventKind::ButtonUp => {
+                if self.canvas_primary.take().is_some() {
+                    self.send_mouse(event, x, y, 1, 0, modifiers)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Close only a known accepted generation if the platform drops its up
+    /// (focus loss, pointer disappearance, or a canvas hidden by a modal).
+    pub(crate) fn cancel_canvas_primary(&mut self) -> Result<(), EngineError> {
+        if let Some(point) = self.canvas_primary.take() {
+            self.send_mouse(MouseEventKind::ButtonUp, point.x, point.y, 1, 0, point.modifiers)?;
+        }
+        Ok(())
+    }
+
     /// Relays one allowlisted `.uno:*` command (Copy/Cut/Undo/Redo/SelectAll/Bold/Italic/Underline).
     pub(crate) fn send_command(&mut self, command: &str, args: Option<String>) -> Result<(), EngineError> {
         let reply = self.session.forward(BridgeRequest::Command { command: command.to_owned(), args })?;
@@ -1243,14 +1331,29 @@ impl DocumentWindow {
         Ok((selection, truncated))
     }
 
+    fn set_clipboard_selection(&mut self, visual: ClipboardSelectionVisual) {
+        if self.clipboard_selection != visual {
+            self.clipboard_selection = visual;
+            self.repaint_requested = true;
+        }
+    }
+
     /// Reads the visible selection for OS Copy/Cut, rejecting an oversized/truncated selection.
     pub(crate) fn selected_text(&mut self) -> Result<Option<String>, EngineError> {
         let (selection, truncated) = self.read_selection()?;
         if selection.is_empty() {
+            if self.clipboard_selection != ClipboardSelectionVisual::Graphic {
+                self.set_clipboard_selection(ClipboardSelectionVisual::None);
+            }
             return Ok(None);
         }
         if truncated || selection.len() >= MAX_SELECTION_BYTES {
             return Err(EngineError::InvalidDocument("selection is too large to copy safely".into()));
+        }
+        // The explicit action queried actual plaintext; no paint-time query
+        // or guessed selection. Never replace a current object receipt.
+        if self.clipboard_selection != ClipboardSelectionVisual::Graphic {
+            self.set_clipboard_selection(ClipboardSelectionVisual::Text);
         }
         Ok(Some(selection))
     }
@@ -1280,6 +1383,9 @@ impl DocumentWindow {
         if !self.session.restore_draft()? {
             return Err(EngineError::InvalidDocument("no recovery draft is available".into()));
         }
+        // The old core generation no longer exists after restoration.
+        self.canvas_primary = None;
+        self.set_clipboard_selection(ClipboardSelectionVisual::Unknown);
         self.recovery_dialog = false;
         self.recovery_draft_present = true;
         self.last_edit = None;
@@ -2097,6 +2203,8 @@ impl DocumentWindow {
                 Notice { title: i18n::t("Source file changed").to_owned(), body: body.to_owned() }
             }
             EngineError::Core(_) | EngineError::Protocol(_) | EngineError::InvalidReply(_) => {
+                self.canvas_primary = None;
+                self.set_clipboard_selection(ClipboardSelectionVisual::Unknown);
                 let allowed = self.session.record_core_crash();
                 if allowed {
                     match self.session.restart_core() {
@@ -2537,10 +2645,20 @@ mod tests {
         assert!(!key_edits(egui::Key::ArrowLeft));
     }
     #[test]
-    fn selection_payload_activity_is_trimmed_nonempty() {
-        assert!(!selection_payload_active(""));
-        assert!(!selection_payload_active("  \n "));
-        assert!(selection_payload_active("100, 200, 300, 40"));
+    fn clipboard_selection_visual_requires_valid_geometry_or_explicit_graphic() {
+        use ClipboardSelectionVisual::{None, Text, Unknown};
+        for payload in ["", "  \n ", " EMPTY "] {
+            assert_eq!(text_selection_visual(payload), None);
+        }
+        for payload in ["malformed rectangle", "100,200,0,40", "100,200,300,-1", "100,200,300,40,50", "2147483647,0,40,40"] {
+            assert_eq!(text_selection_visual(payload), Unknown);
+        }
+        assert_eq!(text_selection_visual("100, 200, 300, 40"), Text);
+        assert_eq!(text_selection_visual("100,200,300,40; 100,250,300,40"), Text);
+        assert!(!graphic_selection_active(""));
+        assert!(!graphic_selection_active(" EMPTY "));
+        assert!(graphic_selection_active(r#"4604, 1418, 3599, 1799, 0, {"isWriterGraphic":true}"#));
+        assert!(graphic_selection_active("unknown object payload"));
     }
 
     #[test]
