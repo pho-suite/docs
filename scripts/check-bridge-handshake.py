@@ -329,6 +329,137 @@ def run_handshake_and_open(bridge_bin, lo_program, session, tmp):
     return opened
 
 
+def run_pointer_selection_test(bridge_bin, lo_program, session, tmp):
+    # Logical primary pointer, not SelectAll, on the known bundled DOCX.
+    source = session / "source.docx"
+    original = source.read_bytes()
+    bridge = Bridge(bridge_bin, lo_program, session, tmp / "profile-pointer-selection")
+    try:
+        reply, _, _ = bridge.request({"type": "hello", "protocol": 1, "client": "pho-docs-pointer-smoke"})
+        if reply.get("type") != "hello":
+            raise RuntimeError(f"pointer hello failed: {reply}")
+        reply, _, _ = bridge.request({"type": "open", "name": source.name})
+        if reply.get("type") != "document_opened":
+            raise RuntimeError(f"pointer open failed: {reply}")
+
+        def pump():
+            return bridge.request({"type": "paint_tile", "width": 64, "height": 64, "x_twips": 0, "y_twips": 0})[1]
+
+        def primary(event, x):
+            reply, events, _ = bridge.request({"type": "mouse", "event": event, "x": x, "y": 1800, "count": 1, "button": 0, "modifiers": 0})
+            if reply.get("type") != "accepted":
+                raise RuntimeError(f"pointer {event} failed: {reply}")
+            return events + pump()
+
+        pump()
+        seen = set()
+        for event, x in (("button_down", 1750), ("move", 2300), ("move", 3600), ("button_up", 3600)):
+            seen.update(e.get("kind") for e in primary(event, x) if e.get("type") == "callback")
+        reply, events, _ = bridge.request({"type": "state"})
+        seen.update(e.get("kind") for e in events)
+        if reply.get("selection") != "PHO Docs P0 sample" or "LOK_CALLBACK_TEXT_SELECTION" not in seen:
+            raise RuntimeError(f"real pointer drag did not select the expected sample text; callbacks={seen}")
+        primary("button_down", 1750)
+        primary("button_up", 1750)
+        reply, _, _ = bridge.request({"type": "state"})
+        if reply.get("type") != "state" or reply.get("selection") != "":
+            raise RuntimeError("real pointer caret did not clear the sample text selection")
+        # The same logical-index allowlist remains enforced.
+        for button in (1, 2):
+            reply, _, _ = bridge.request({"type": "mouse", "event": "move", "x": 1750, "y": 1800, "count": 1, "button": button, "modifiers": 0})
+            if reply.get("type") != "accepted":
+                raise RuntimeError(f"approved logical mouse button {button} rejected: {reply}")
+        for bad in (-1, 3, 4):
+            expect_error(bridge, {"type": "mouse", "event": "move", "x": 1750, "y": 1800, "count": 1, "button": bad, "modifiers": 0}, "bad_mouse_event")
+        bridge.shutdown()
+    finally:
+        bridge.close()
+    if source.read_bytes() != original:
+        raise RuntimeError("pointer-only selection modified original sample")
+
+
+def run_graphic_selection_test(bridge_bin, lo_program, session, tmp):
+    # Original generated picture, isolated native fixture; no OS clipboard.
+    import zlib
+    def png_chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
+    png = b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", struct.pack(">IIBBBBB", 240, 120, 8, 2, 0, 0, 0))
+    png += png_chunk(b"IDAT", zlib.compress((b"\x00" + b"\xff\x00\xff" * 240) * 120)) + png_chunk(b"IEND", b"")
+    case = tmp / "graphic-selection-session"
+    case.mkdir()
+    source = case / "source.odt"
+    original = (session / "source.odt").read_bytes()
+    source.write_bytes(original)
+    image = case / "image-1.png"
+    image.write_bytes(png)
+    profile = tmp / "profile-graphic-create"
+    bridge = Bridge(bridge_bin, lo_program, case, profile)
+    try:
+        reply, _, _ = bridge.request({"type": "hello", "protocol": 1, "client": "pho-docs-graphic-smoke"})
+        if reply.get("type") != "hello":
+            raise RuntimeError("graphic fixture hello failed")
+        reply, _, _ = bridge.request({"type": "open", "name": source.name})
+        if reply.get("type") != "document_opened":
+            raise RuntimeError("graphic fixture open failed")
+        args = json.dumps({"FileName": {"type": "string", "value": str(image)}}, separators=(",", ":"))
+        reply, _, _ = bridge.request({"type": "command", "command": ".uno:InsertGraphic", "args": args})
+        if reply.get("type") != "accepted":
+            raise RuntimeError("graphic fixture insert failed")
+        reply, _, _ = bridge.request({"type": "save", "name": "graphic.odt", "format": "odt"})
+        if reply.get("type") != "saved":
+            raise RuntimeError("graphic fixture save failed")
+        bridge.shutdown()
+    finally:
+        bridge.close()
+
+    fixture = case / "graphic.odt"
+    fixture_bytes = fixture.read_bytes()
+    with zipfile.ZipFile(fixture) as package:
+        pictures = [name for name in package.namelist() if name.startswith("Pictures/") and not name.endswith("/")]
+        if package.read("content.xml").count(b"<draw:image") != 1 or len(pictures) != 1:
+            raise RuntimeError("graphic fixture must contain one native image")
+    bridge = Bridge(bridge_bin, lo_program, case, tmp / "profile-graphic-selection")
+    try:
+        reply, _, _ = bridge.request({"type": "hello", "protocol": 1, "client": "pho-docs-graphic-select"})
+        if reply.get("type") != "hello":
+            raise RuntimeError("graphic selection hello failed")
+        reply, _, _ = bridge.request({"type": "open", "name": fixture.name})
+        if reply.get("type") != "document_opened":
+            raise RuntimeError("graphic selection open failed")
+        w, h = min((reply["width_twips"] + 14) // 15, 1024), min((reply["height_twips"] + 14) // 15, 1024)
+        paint = {"type": "paint_tile", "width": w, "height": h, "x_twips": 0, "y_twips": 0}
+        reply, _, pixels = bridge.request(paint)
+        if reply.get("type") != "tile" or len(pixels) != w * h * 4:
+            raise RuntimeError("graphic selection tile failed")
+        # Find actual generated magenta content in native RGBA/BGRA tile.
+        points = [(i // 4 % w, i // 4 // w) for i in range(0, len(pixels), 4)
+                  if pixels[i] >= 240 and pixels[i+1] <= 20 and pixels[i+2] >= 240 and pixels[i+3] >= 220]
+        if len(points) < 1000:
+            raise RuntimeError("native generated picture is not visible")
+        x = (min(p[0] for p in points) + max(p[0] for p in points)) * 15 // 2
+        y = (min(p[1] for p in points) + max(p[1] for p in points)) * 15 // 2
+        observed = []
+        for event in ("button_down", "button_up"):
+            reply, events, _ = bridge.request({"type": "mouse", "event": event, "x": x, "y": y, "count": 1, "button": 0, "modifiers": 0})
+            if reply.get("type") != "accepted":
+                raise RuntimeError(f"graphic click {event} failed")
+            observed.extend(events)
+        reply, events, _ = bridge.request({"type": "state"})
+        observed.extend(events)
+        _, events, _ = bridge.request(paint)
+        observed.extend(events)
+        reply, events, _ = bridge.request({"type": "state"})
+        observed.extend(events)
+        graphic_receipts = [e.get("payload", "") for e in observed if e.get("kind") == "LOK_CALLBACK_GRAPHIC_SELECTION"]
+        if not graphic_receipts or "isWriterGraphic" not in graphic_receipts[-1] or reply.get("type") != "state" or reply.get("selection") != "":
+            raise RuntimeError("real logical picture click must select a native graphic with no plaintext")
+        bridge.shutdown()
+    finally:
+        bridge.close()
+    if source.read_bytes() != original or fixture.read_bytes() != fixture_bytes or image.read_bytes() != png:
+        raise RuntimeError("pointer-only graphic selection modified a synthetic source")
+
+
 def run_document_and_negative_tests(bridge, session):
     reply, _, _ = bridge.request({"type": "hello", "protocol": 1, "client": "pho-docs-smoke/0.1.0"})
     if reply.get("type") != "hello":
@@ -970,6 +1101,8 @@ def main():
             shutil.copy(samples / source, session / target)
         try:
             opened = run_handshake_and_open(bridge_bin, lo_program, session, tmp)
+            run_pointer_selection_test(bridge_bin, lo_program, session, tmp)
+            run_graphic_selection_test(bridge_bin, lo_program, session, tmp)
             other = Bridge(bridge_bin, lo_program, session, tmp / "profile-edit")
             try:
                 run_document_and_negative_tests(other, session)
@@ -994,7 +1127,7 @@ def main():
             run_blank_document_test(bridge_bin, lo_program, session, tmp)
             run_p4b1_tests(bridge_bin, lo_program, session, tmp)
             print(
-                f"BRIDGE LOK SMOKE PASS: opened/edited/saved/reopened {opened} formats + find/replace + blank seed/page break + P4b1 table/picture/layout/home gaps, tile/command/input/save-negative checks passed"
+                f"BRIDGE LOK SMOKE PASS: opened/edited/saved/reopened {opened} formats + actual pointer text/caret/graphic + find/replace + blank seed/page break + P4b1 table/picture/layout/home gaps, tile/command/input/save-negative checks passed"
             )
             return 0
         except Exception as error:

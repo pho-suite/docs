@@ -739,6 +739,8 @@ pub(crate) struct DocumentWindow {
     pub(crate) paragraph_dialog: bool,
     pub(crate) word_count_dialog: bool,
     pub(crate) has_text_selection: bool,
+    #[cfg(test)]
+    pub(crate) test_graphic_selection_payload: Option<String>,
     pub(crate) zoom_preset: Option<ZoomPreset>,
     pub(crate) command_search_open: bool,
     pub(crate) command_search_query: String,
@@ -876,6 +878,8 @@ impl DocumentWindow {
             paragraph_dialog: false,
             word_count_dialog: false,
             has_text_selection: false,
+            #[cfg(test)]
+            test_graphic_selection_payload: None,
             zoom_preset: None,
             command_search_open: false,
             command_search_query: String::new(),
@@ -1000,6 +1004,12 @@ impl DocumentWindow {
                 && let Some((x, y)) = parse_caret_position(&payload)
             {
                 self.caret_position = Some((x, y));
+            }
+            #[cfg(test)]
+            if kind == "LOK_CALLBACK_GRAPHIC_SELECTION" {
+                // Native disposable picture regression only: observe the actual
+                // callback, without teaching production UI to infer selection.
+                self.test_graphic_selection_payload = Some(payload.clone());
             }
             if kind == "LOK_CALLBACK_TEXT_SELECTION" {
                 let active = selection_payload_active(&payload);

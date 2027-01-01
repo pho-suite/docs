@@ -54,6 +54,13 @@ constexpr std::size_t kMaxExtTextBytes = 4096;
 constexpr std::size_t kMaxFileNameBytes = 128;
 constexpr std::size_t kMaxEvents = 64;
 constexpr std::size_t kMaxEventPayload = 4096;
+
+// The wire uses logical indices; LibreOfficeKit expects mouse-button flags.
+constexpr int lok_mouse_button(int logical_button) { return logical_button >= 0 && logical_button <= 2 ? 1 << logical_button : 0; }
+static_assert(lok_mouse_button(0) == 1);
+static_assert(lok_mouse_button(1) == 2);
+static_assert(lok_mouse_button(2) == 4);
+static_assert(lok_mouse_button(-1) == 0 && lok_mouse_button(3) == 0);
 constexpr std::size_t kMaxSelectionBytes = std::size_t{256} * 1024;
 
 struct IncomingFrame {
@@ -1007,6 +1014,10 @@ int main(int argc, char **argv) {
                 continue;
             }
             state.open_temp_path = load_copy;
+            // Initialize the tiled client before observing callbacks or forwarding
+            // pointer input. Older LOK implementations may not expose this hook.
+            if (doc->pClass->initializeForRendering != nullptr)
+                doc->pClass->initializeForRendering(doc, "{}");
             if (doc->pClass->registerCallback != nullptr)
                 doc->pClass->registerCallback(doc, bridge_callback, nullptr);
             long width = 0;
@@ -1136,7 +1147,7 @@ int main(int argc, char **argv) {
                 (void)send_error("unsupported", "postMouseEvent is unavailable");
                 continue;
             }
-            state.doc->pClass->postMouseEvent(state.doc, event, x, y, count, button, modifiers);
+            state.doc->pClass->postMouseEvent(state.doc, event, x, y, count, lok_mouse_button(button), modifiers);
             if (!flush_events() || !send_json("{\"type\":\"accepted\",\"operation\":\"mouse\"}"))
                 exit_code = 1;
             if (exit_code != 0)

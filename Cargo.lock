@@ -3759,6 +3759,7 @@ dependencies = [
  "craft-host",
  "craft-i18n",
  "craft-i18n-build",
+ "craft-platform",
  "craft-theme",
  "craft-ui",
  "craft-window",
