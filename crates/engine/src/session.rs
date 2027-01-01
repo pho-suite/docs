@@ -586,7 +586,7 @@ impl Session {
 
     fn bridge_request(&mut self, request: BridgeRequest) -> Result<BridgeReply, EngineError> {
         self.require_known_command_completion()?;
-        let ordered = matches!(&request, BridgeRequest::Command { command, .. } if matches!(command.as_str(), ".uno:ExecuteSearch" | ".uno:SelectAll" | ".uno:Undo" | ".uno:Redo" | ".uno:CharBackColor" | ".uno:AttributePageSize" | ".uno:Orientation" | ".uno:DefaultBullet"));
+        let ordered = matches!(&request, BridgeRequest::Command { command, .. } if matches!(command.as_str(), ".uno:ExecuteSearch" | ".uno:SelectAll" | ".uno:Undo" | ".uno:Redo" | ".uno:CharBackColor" | ".uno:AttributePageSize" | ".uno:Orientation" | ".uno:DefaultBullet" | ".uno:InsertPagebreak"));
         let result = self.bridge_request_inner(request);
         let transport_failure = matches!(&result, Err(EngineError::Core(_)) | Err(EngineError::Protocol(_)) | Err(EngineError::InvalidReply(_)));
         let receipt_failure = matches!(&result, Err(EngineError::Bridge { code, .. }) if code == "ordered_completion_timeout" || code == "ordered_completion_unavailable");
@@ -1533,6 +1533,15 @@ mod publication_uncertainty_tests {
 
     #[test]
     fn default_bullet_uncertain_completion_quarantines_source_and_recovery() {
+        assert_clean_ordered_command_quarantine(".uno:DefaultBullet");
+    }
+
+    #[test]
+    fn pagebreak_uncertain_completion_quarantines_source_and_recovery() {
+        assert_clean_ordered_command_quarantine(".uno:InsertPagebreak");
+    }
+
+    fn assert_clean_ordered_command_quarantine(command: &str) {
         for failure in ["ordered_completion_timeout", "ordered_completion_unavailable", "transport"] {
             let fixture = Fixture::new(failure);
             let config = fixture.config();
@@ -1544,15 +1553,15 @@ mod publication_uncertainty_tests {
             } else {
                 // Keep the fake bridge alive after its error so only the real
                 // engine quarantine path may stop it.
-                format!("            send({{\"type\":\"error\",\"code\":\"{failure}\",\"message\":\"uncertain bullet\"}})\n            continue\n")
+                format!("            send({{\"type\":\"error\",\"code\":\"{failure}\",\"message\":\"uncertain command\"}})\n            continue\n")
             };
-            let injected = format!("{marker}        if command == \".uno:DefaultBullet\":\n{response}");
+            let injected = format!("{marker}        if command == \"{command}\":\n{response}");
             fs::write(&config.bridge, script.replace(marker, &injected)).unwrap_or_else(|error| panic!("fixture: {error}"));
             let source = fixture.0.join("source.txt");
             let target = fixture.0.join("unused.txt");
             let pdf = fixture.0.join("unused.pdf");
             fs::write(&source, OLD).unwrap_or_else(|error| panic!("source: {error}"));
-            let mut session = Session::open(config, "bullet-uncertain", &source).unwrap_or_else(|error| panic!("open: {error}"));
+            let mut session = Session::open(config, "ordered-uncertain", &source).unwrap_or_else(|error| panic!("open: {error}"));
             let draft = session.recovery().write_draft(session.recovery_key(), PRIOR, true).unwrap_or_else(|error| panic!("draft: {error}"));
             let private = session.session_dir().join("source.txt");
             session.set_autosave(true);
@@ -1560,7 +1569,7 @@ mod publication_uncertainty_tests {
             assert!(session.supervisor.session_mut().is_some());
             assert!(
                 matches!(
-                    session.forward(BridgeRequest::Command { command: ".uno:DefaultBullet".to_owned(), args: None }),
+                    session.forward(BridgeRequest::Command { command: command.to_owned(), args: None }),
                     Err(EngineError::OrderedCommandCompletionUncertain)
                 ),
                 "{failure}"
@@ -1578,6 +1587,7 @@ mod publication_uncertainty_tests {
             assert!(session.discard_draft().is_err_and(blocked));
             assert!(session.export_pdf(&pdf).is_err_and(blocked));
             assert!(session.forward(BridgeRequest::State).is_err_and(blocked));
+            assert!(session.forward(BridgeRequest::PageGeometry).is_err_and(blocked));
             assert_eq!(session.export_counter, exports);
             assert!(session.supervisor.session_mut().is_none());
             assert_eq!(session.destination(), source);
