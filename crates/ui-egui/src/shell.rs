@@ -11254,9 +11254,21 @@ fn context_clipboard_item(document: &DocumentWindow, ui: &mut Ui, id: CommandId)
     clicked
 }
 
-fn mini_toolbar_state(document: &DocumentWindow, canvas_rect: egui::Rect, ctx: &egui::Context) -> Option<MiniToolbarState> {
-    let (caret_x, caret_y) = document.caret_position?;
-    if document.clipboard_selection != ClipboardSelectionVisual::Text {
+fn mini_anchor_screen_point(document: &DocumentWindow, canvas_rect: egui::Rect) -> Option<egui::Pos2> {
+    let (x, y) = document.mini_selection_anchor()?;
+    let factor = document.zoom / TWIPS_PER_PIXEL as f32;
+    Some(canvas_rect.min + egui::vec2(x as f32 * factor, y as f32 * factor))
+}
+
+fn retire_hidden_mini_selection(document: &mut DocumentWindow, canvas_rect: egui::Rect, visible_page: egui::Rect, focused: bool) {
+    if !focused || mini_anchor_screen_point(document, canvas_rect).is_some_and(|point| !visible_page.is_positive() || !visible_page.contains(point)) {
+        document.clear_mini_selection();
+    }
+}
+
+fn mini_toolbar_state(document: &DocumentWindow, canvas_rect: egui::Rect, visible_page: egui::Rect) -> Option<MiniToolbarState> {
+    let doc_pos = mini_anchor_screen_point(document, canvas_rect)?;
+    if !visible_page.is_positive() || document.find_text_focused {
         return None;
     }
     let read_only = document.read_only_view;
@@ -11269,13 +11281,26 @@ fn mini_toolbar_state(document: &DocumentWindow, canvas_rect: egui::Rect, ctx: &
             (*id, matches!(command_availability(*id, state), Availability::Enabled), command_active(document, *id), command_tooltip(*id, state))
         })
         .collect();
-    let doc_pos = canvas_rect.min
-        + egui::vec2(caret_x.max(0) as f32 / TWIPS_PER_PIXEL as f32 * document.zoom, caret_y.max(0) as f32 / TWIPS_PER_PIXEL as f32 * document.zoom);
-    let screen = ctx.content_rect();
     let width = mini_toolbar_estimate_width(entries.len());
+    // Until compact chrome is implemented, hide rather than overflow a small
+    // viewport. Never position a selection toolbar on unrendered atlas space.
+    if !visible_page.contains(doc_pos)
+        || visible_page.width() < width + 8.0
+        || visible_page.height() < 48.0
+        || !document.tiles.iter().any(|tile| {
+            let rect = egui::Rect::from_min_size(
+                canvas_rect.min + egui::vec2(tile.x_px as f32 * document.zoom, tile.y_px as f32 * document.zoom),
+                egui::vec2(tile.width as f32 * document.zoom, tile.height as f32 * document.zoom),
+            );
+            rect.contains(doc_pos)
+        })
+    {
+        return None;
+    }
+    let y = if doc_pos.y >= visible_page.top() + 44.0 { doc_pos.y - 40.0 } else { doc_pos.y + 8.0 };
     let pos = egui::pos2(
-        doc_pos.x.clamp(screen.left() + 4.0, (screen.right() - width - 4.0).max(screen.left() + 4.0)),
-        (doc_pos.y - 34.0).max(screen.top() + 4.0),
+        doc_pos.x.clamp(visible_page.left() + 4.0, visible_page.right() - width - 4.0),
+        y.clamp(visible_page.top() + 4.0, visible_page.bottom() - 44.0),
     );
     Some(MiniToolbarState { pos, entries })
 }
@@ -11459,7 +11484,12 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
             let blocked = search_owned || canvas_input_blocked(document);
             #[cfg(test)]
             tests::root_paste_test_observe_canvas(&ctx, &response, page_rect, blocked);
-            let mini_state = if blocked { None } else { mini_toolbar_state(document, page_rect, &ctx) };
+            if blocked || response.context_menu_opened() || response.secondary_clicked() {
+                document.clear_mini_selection();
+            }
+            let visible_selection = visible_page.intersect(ui.clip_rect());
+            retire_hidden_mini_selection(document, page_rect, visible_selection, ctx.input(|input| input.focused));
+            let mini_state = if blocked { None } else { mini_toolbar_state(document, page_rect, visible_selection) };
 
             let paper_painter = ui.painter_at(outer_rect);
             // The Word desktop page is a flat square-edged sheet. The border
@@ -11477,6 +11507,20 @@ fn render_canvas(document: &mut DocumentWindow, ui: &mut Ui, status: &mut Status
                     egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                     theme::image_tint(),
                 );
+                let rendered = egui::Rect::from_min_size(min, tile_size).intersect(visible_selection);
+                if rendered.is_positive() {
+                    for [x, y, w, h] in &document.selection_rectangles {
+                        let factor = document.zoom / TWIPS_PER_PIXEL as f32;
+                        let selected = egui::Rect::from_min_size(
+                            page_rect.min + egui::vec2(*x as f32 * factor, *y as f32 * factor),
+                            egui::vec2(*w as f32 * factor, *h as f32 * factor),
+                        )
+                        .intersect(rendered);
+                        if selected.is_positive() {
+                            painter.rect_filled(selected, 0.0, tokens.text_secondary.gamma_multiply(0.26));
+                        }
+                    }
+                }
             }
             paper_painter.rect_stroke(page_rect, 0.0, egui::Stroke::new(1.0, tokens.page_border), egui::StrokeKind::Outside);
             if response.clicked() && !search_owned {
@@ -11689,6 +11733,9 @@ fn process_canvas_input(
             } else {
                 let _ = status.owns(&event);
                 outside_press[egui::PointerButton::Primary as usize] = false;
+                if !visible.contains(*pos) {
+                    document.clear_mini_selection();
+                }
                 let result = match bounded_canvas_point(rect, *pos, document.zoom) {
                     Some((x, y)) => document.send_canvas_primary(MouseEventKind::ButtonUp, x, y, mouse_modifiers(*modifiers)),
                     None => document.cancel_canvas_primary(),
@@ -17614,6 +17661,103 @@ mod tests {
             assert!(!doc.is_dirty());
         }
         assert_eq!(fs::read(source).unwrap_or_else(|error| panic!("{error}")), source_bytes());
+    }
+
+    #[test]
+    fn selection_mini_requires_accepted_displaced_move_and_retires_when_hidden() {
+        let dir = TestDir::new("selection-mini-accepted-move");
+        let (config, _trace) = dux1b_traced_config(&dir);
+        let bridge = dir.path().join("fake_bridge.py");
+        let script = fs::read_to_string(&bridge).unwrap_or_else(|e| panic!("{e}"));
+        let marker = "    elif mtype == \"mouse\":\n";
+        assert_eq!(script.matches(marker).count(), 1);
+        let hook = format!(
+            r#"{marker}        if message.get('event') == 'button_down':
+            send({{"type":"callback","kind":"LOK_CALLBACK_TEXT_SELECTION","payload":""}}, kind=2)
+        elif message.get('event') == 'button_up':
+            send({{"type":"callback","kind":"LOK_CALLBACK_TEXT_SELECTION","payload":"100,200,300,40"}}, kind=2)
+"#
+        );
+        fs::write(&bridge, script.replace(marker, &hook)).unwrap_or_else(|e| panic!("{e}"));
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("geometry.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+        let drag = |doc: &mut DocumentWindow, moved: bool| {
+            doc.send_canvas_primary(MouseEventKind::ButtonDown, 100, 200, 0).unwrap_or_else(|e| panic!("{e}"));
+            if moved {
+                doc.send_canvas_primary(MouseEventKind::Move, 400, 200, 0).unwrap_or_else(|e| panic!("{e}"));
+            }
+            doc.send_canvas_primary(MouseEventKind::ButtonUp, 400, 200, 0).unwrap_or_else(|e| panic!("{e}"));
+        };
+        drag(doc, false);
+        assert!(doc.mini_selection_anchor().is_none(), "displaced Up alone is not an actual accepted Move");
+        assert_eq!(doc.selection_rectangles, [[100, 200, 300, 40]], "actual callback still paints selection");
+        drag(doc, true);
+        assert_eq!(doc.mini_selection_anchor(), Some((400, 200)));
+        let canvas = egui::Rect::from_min_size(egui::pos2(0., 0.), egui::vec2(1000., 1000.));
+        retire_hidden_mini_selection(doc, canvas, canvas, true);
+        assert!(doc.mini_selection_anchor().is_some());
+        retire_hidden_mini_selection(doc, canvas, canvas, false);
+        retire_hidden_mini_selection(doc, canvas, canvas, true);
+        assert!(doc.mini_selection_anchor().is_none(), "focus regain cannot resurrect anchor");
+        drag(doc, true);
+        let offscreen = egui::Rect::from_min_size(egui::pos2(500., 500.), egui::vec2(100., 100.));
+        retire_hidden_mini_selection(doc, canvas, offscreen, true);
+        retire_hidden_mini_selection(doc, canvas, canvas, true);
+        assert!(doc.mini_selection_anchor().is_none(), "scroll back cannot resurrect anchor");
+        assert_eq!(doc.selection_rectangles, [[100, 200, 300, 40]]);
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+    }
+
+    #[test]
+    fn selection_geometry_retires_on_callbackless_input_or_unknown_edit_only() {
+        let dir = TestDir::new("selection-geometry-retirement");
+        let (config, _trace) = dux1b_traced_config(&dir);
+        let bridge = dir.path().join("fake_bridge.py");
+        let script = fs::read_to_string(&bridge).unwrap_or_else(|e| panic!("{e}"));
+        let anchor = r#"        command = message.get("command")"#;
+        assert_eq!(script.matches(anchor).count(), 1);
+        let hook = format!(
+            r#"{anchor}
+        if command in (".uno:TestGeometry", ".uno:TestGeometryReplacement"):
+            send({{"type":"callback","kind":"LOK_CALLBACK_TEXT_SELECTION","payload":"100,200,300,40"}}, kind=2)
+            send({{"type":"accepted","operation":"command"}}, kind=1)
+            continue
+        if command == ".uno:TestGeometryFailure":
+            send({{"type":"error","code":"unsupported","message":"synthetic failure"}})
+            continue
+        if command in (".uno:ExecuteSearch", ".uno:Copy"):
+            send({{"type":"accepted","operation":"command"}}, kind=1)
+            continue"#
+        );
+        fs::write(&bridge, script.replace(anchor, &hook)).unwrap_or_else(|e| panic!("{e}"));
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("geometry.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+        let seed = |doc: &mut DocumentWindow| {
+            doc.send_command(".uno:TestGeometry", None).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(doc.selection_rectangles, [[100, 200, 300, 40]]);
+            assert_eq!(doc.clipboard_selection, ClipboardSelectionVisual::Text);
+        };
+        seed(doc);
+        doc.send_command(".uno:Copy", None).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(doc.selection_rectangles, [[100, 200, 300, 40]], "Copy does not retire actual geometry");
+        doc.send_command(".uno:ExecuteSearch", None).unwrap_or_else(|e| panic!("{e}"));
+        assert!(doc.selection_rectangles.is_empty(), "without a fresh replacement callback old geometry cannot survive");
+        assert_eq!(doc.clipboard_selection, ClipboardSelectionVisual::Text, "visual geometry retirement is not clipboard authority");
+        seed(doc);
+        doc.insert_text("callbackless text").unwrap_or_else(|e| panic!("{e}"));
+        assert!(doc.selection_rectangles.is_empty());
+        seed(doc);
+        assert!(doc.send_command(".uno:TestGeometryFailure", None).is_err());
+        assert!(doc.selection_rectangles.is_empty(), "unknown failure must not retain old geometry");
+        seed(doc);
+        doc.send_command(".uno:TestGeometryReplacement", None).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(doc.selection_rectangles, [[100, 200, 300, 40]], "fresh actual accepted operation callback survives retirement");
+        assert!(doc.mini_selection_anchor().is_none());
+        assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
     }
 
     #[test]
