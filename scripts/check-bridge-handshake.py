@@ -202,7 +202,7 @@ class Bridge:
             if kind != 1:
                 raise RuntimeError(f"unexpected frame kind {kind}")
             reply = json.loads(body)
-            ordered = {".uno:ExecuteSearch", ".uno:SelectAll", ".uno:Undo", ".uno:Redo"}
+            ordered = {".uno:ExecuteSearch", ".uno:SelectAll", ".uno:Undo", ".uno:Redo", ".uno:CharBackColor", ".uno:AttributePageSize", ".uno:Orientation"}
             command = message.get("command")
             if message.get("type") == "command" and command in ordered and reply.get("type") == "accepted":
                 matching = [json.loads(event["payload"]) for event in events if event.get("kind") == "LOK_CALLBACK_UNO_COMMAND_RESULT"]

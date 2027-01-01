@@ -46,6 +46,12 @@ int main() {
     require(!pho::JsonParser(R"({"command":"search","result":{"type":"void"}})").parse_flat_object(flat));
 
     using pho::OrderedCommand;
+    const auto highlight = ordered_receipt(receipt(12, ".uno:CharBackColor"));
+    require(highlight && highlight->command == OrderedCommand::CharBackColor);
+    const auto size = ordered_receipt(receipt(12, ".uno:AttributePageSize"));
+    require(size && size->command == OrderedCommand::AttributePageSize);
+    const auto orientation = ordered_receipt(receipt(12, ".uno:Orientation"));
+    require(orientation && orientation->command == OrderedCommand::Orientation);
     pho::OrderedCommandCompletion completion;
     require(!completion.observe(receipt(now_micros())));
     require(!completion.wait_for(1ms));
@@ -71,6 +77,25 @@ int main() {
     require(completion.wait_for(1ms));
     require(completion.begin(OrderedCommand::Redo));
     require(completion.observe(receipt(now_micros(), ".uno:Redo")));
+    require(completion.wait_for(1ms));
+    require(completion.begin(OrderedCommand::CharBackColor));
+    require(!completion.observe(receipt(now_micros(), ".uno:AttributePageSize")));
+    const auto highlight_done = receipt(now_micros(), ".uno:CharBackColor");
+    require(completion.observe(highlight_done));
+    require(completion.wait_for(1ms));
+    require(completion.begin(OrderedCommand::AttributePageSize));
+    require(!completion.observe(highlight_done));
+    require(!completion.observe(receipt(now_micros(), ".uno:Orientation")));
+    require(completion.observe(receipt(now_micros(), ".uno:AttributePageSize")));
+    require(completion.wait_for(1ms));
+    require(completion.begin(OrderedCommand::Orientation));
+    require(!completion.observe(receipt(now_micros(), ".uno:CharBackColor")));
+    const auto orientation_done = receipt(now_micros(), ".uno:Orientation");
+    require(completion.observe(orientation_done));
+    require(completion.wait_for(1ms));
+    require(completion.begin(OrderedCommand::Orientation));
+    require(!completion.observe(orientation_done));
+    require(completion.observe(receipt(now_micros(), ".uno:Orientation")));
     require(completion.wait_for(1ms));
     require(completion.begin(OrderedCommand::ExecuteSearch));
     require(!completion.wait_for(1ms));

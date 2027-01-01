@@ -663,7 +663,9 @@ fn restart_core_recovers_dirty_draft_and_discard_clears_it() {
 
 #[test]
 fn ordered_command_completion_uncertain_blocks_further_writes_and_preserves_recovery() {
-    for command in [".uno:ExecuteSearch", ".uno:SelectAll", ".uno:Undo", ".uno:Redo"] {
+    for command in
+        [".uno:ExecuteSearch", ".uno:SelectAll", ".uno:Undo", ".uno:Redo", ".uno:CharBackColor", ".uno:AttributePageSize", ".uno:Orientation"]
+    {
         for code in ["ordered_completion_timeout", "ordered_completion_unavailable", "disconnect"] {
             let dir = TestDir::new(&format!("{code}-{command}"));
             let config = dir.config();
@@ -690,7 +692,13 @@ fn ordered_command_completion_uncertain_blocks_further_writes_and_preserves_reco
             let original_private = fs::read(&private).unwrap_or_else(|e| panic!("private: {e}"));
             let err = session.forward(BridgeRequest::Command {
             command: command.to_owned(),
-            args: (command == ".uno:ExecuteSearch").then(|| r#"{"SearchItem.SearchString":{"type":"string","value":"Hello"},"SearchItem.Backward":{"type":"boolean","value":"false"},"SearchItem.ReplaceString":{"type":"string","value":"Hi"},"SearchItem.Command":{"type":"long","value":"2"}}"#.to_owned()),
+            args: match command {
+                ".uno:ExecuteSearch" => Some(r#"{"SearchItem.SearchString":{"type":"string","value":"Hello"},"SearchItem.Backward":{"type":"boolean","value":"false"},"SearchItem.ReplaceString":{"type":"string","value":"Hi"},"SearchItem.Command":{"type":"long","value":"2"}}"#.to_owned()),
+                ".uno:CharBackColor" => Some(r#"{"CharBackColor":{"type":"long","value":"-1"}}"#.to_owned()),
+                ".uno:AttributePageSize" => Some(r#"{"PaperFormat":{"type":"long","value":"5"}}"#.to_owned()),
+                ".uno:Orientation" => Some(r#"{"isLandscape":{"type":"boolean","value":"true"}}"#.to_owned()),
+                _ => None,
+            },
         }).expect_err("command completion must be uncertain");
             assert!(matches!(err, EngineError::OrderedCommandCompletionUncertain));
             assert!(session.ordered_command_completion_uncertain() && session.is_dirty());
