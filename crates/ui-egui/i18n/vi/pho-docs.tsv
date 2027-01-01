@@ -203,7 +203,7 @@
 	Picture inserted	Đã chèn ảnh
 	Portrait orientation applied	Đã áp dụng hướng dọc
 	Rows (1-20)	Hàng (1-20)
-	Ruler (page size geometry from LibreOfficeKit; margin editing is unavailable)	Thước (hình học cỡ trang từ LibreOfficeKit; không sửa lề được)
+	Read-only inch ruler of the rendered document extent. Margin editing is unavailable.	Thước inch chỉ đọc theo kích thước tài liệu hiển thị. Không sửa lề được.
 	Table inserted	Đã chèn bảng
 	The image is copied into the private session before insertion.	Ảnh được sao chép vào phiên riêng trước khi chèn.
 	Right	Phải
@@ -350,7 +350,7 @@
 	Rich HTML/RTF paste is disabled: it requires a sanitized R3 clipboard backend.	Dán HTML/RTF giàu định dạng bị tắt: cần backend clipboard R3 đã làm sạch.
 	Statistics come from local LibreOfficeKit state callbacks; no network or document upload is used.	Số liệu đến từ callback trạng thái LibreOfficeKit cục bộ; không dùng mạng hay tải tài liệu lên.
 	Vertical Ruler	Thước dọc
-	Vertical ruler (page height geometry from LibreOfficeKit; margin handles are unavailable)	Thước dọc (hình học chiều cao trang từ LibreOfficeKit; không có tay nắm lề)
+	Read-only vertical inch ruler of the rendered document extent. Page boundaries and margin handles are unavailable.	Thước dọc inch chỉ đọc theo kích thước tài liệu hiển thị. Không có ranh giới trang hay tay nắm lề.
 	Word Count	Đếm từ
 	Page Gaps	Khoảng cách trang
 	Go To Page	Đi tới trang
