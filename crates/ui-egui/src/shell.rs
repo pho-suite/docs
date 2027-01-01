@@ -6490,6 +6490,53 @@ fn show_word_count_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<
     None
 }
 
+// Word reference: 503×510 outer at 100%. The pinned Craft title/header stays native-style;
+// use a compact body and a true footer, not a new dialog/global layout implementation.
+const FONT_DIALOG_BODY_WIDTH: f32 = 491.0;
+const FONT_DIALOG_FORM_VIEW: f32 = 376.0;
+const FONT_DIALOG_SPACIOUS_FORM_VIEW: f32 = 379.0;
+const FONT_DIALOG_SPACIOUS_MIN_VIEWPORT: f32 = 570.0;
+const FONT_DIALOG_COLUMN_GAP: f32 = 10.0;
+
+fn font_dialog_text_width(ui: &Ui, tokens: theme::Tokens, text: &str) -> f32 {
+    ui.painter().layout_no_wrap(text.to_owned(), egui::FontId::proportional(theme::font::LABEL), tokens.text_primary).size().x
+}
+
+fn font_dialog_columns(ui: &Ui, tokens: theme::Tokens) -> Option<[f32; 3]> {
+    let room = (ui.available_width() - 2.0 * FONT_DIALOG_COLUMN_GAP).max(0.0);
+    // The reference's narrow style column is only a minimum: the actual localized
+    // row label (e.g. Vietnamese Bold Italic) must fit before reserving Size.
+    let style_rows = ["Regular", "Italic", "Bold", "Bold Italic"]
+        .into_iter()
+        .map(|label| font_dialog_text_width(ui, tokens, i18n::t(label)) + 12.0)
+        .fold(82.0_f32, f32::max);
+    let style = (font_dialog_text_width(ui, tokens, i18n::t("Font style:")) + 4.0).max(style_rows);
+    let family = 214.0_f32.min(room - style - 105.0);
+    let size = room - family - style;
+    (room.is_finite() && family >= 140.0 && size >= 105.0).then_some([family, style, size])
+}
+
+fn font_dialog_list(ui: &mut Ui, tokens: theme::Tokens, contents: impl FnOnce(&mut Ui)) {
+    egui::Frame::new().fill(tokens.raised).stroke(egui::Stroke::new(1.0, tokens.border)).show(ui, |ui| {
+        ui.set_min_width(ui.available_width().max(0.0));
+        // Keep the 22pt accessible list rows from main (five supported families).
+        ui.set_min_height(FONT_FAMILIES.len() as f32 * 22.0);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        contents(ui);
+    });
+}
+
+fn font_dialog_form_height(ui: &Ui, body: egui::Rect, spacious: bool) -> f32 {
+    // Craft's actual body rect excludes the measured across-footer/header. Intersect the
+    // current inner UI's room after tabs and panel padding, never guess a viewport margin.
+    let offered = (body.bottom().min(ui.max_rect().bottom()) - ui.cursor().min.y).max(0.0);
+    let available = ui.available_height();
+    let cap = if spacious { FONT_DIALOG_SPACIOUS_FORM_VIEW } else { FONT_DIALOG_FORM_VIEW };
+    let offered = if offered.is_finite() { offered } else { cap };
+    let available = if available.is_finite() { available.max(0.0) } else { cap };
+    cap.min(offered).min(available)
+}
+
 fn show_font_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAction> {
     if !document.font_dialog {
         return None;
@@ -6505,195 +6552,298 @@ fn show_font_dialog(document: &mut DocumentWindow, ui: &mut Ui) -> Option<DocAct
     let superscript = document.format.superscript;
     let text_color = document.format.text_color;
     let mut open = true;
-    let mut close = false;
     let mut pending: Vec<ToolbarAction> = Vec::new();
     let effect_reason = i18n::t("This text effect is not exposed by pinned LibreOfficeKit in this prototype.");
     let dismiss_id = FontModalPointerRoute::dismissal_id(document, ui.ctx());
     let view = ui.ctx().input(|input| input.viewport_rect());
-    let width = (view.width() * 0.94 - 24.0).clamp(300.0, 488.0);
-    // The complete Font content scrolls independently below fixed tabs;
-    // its immediate-apply Close footer never scrolls out of reach.
-    let body_height = (view.height() * 0.96 - 154.0).clamp(180.0, 420.0);
-    let receipt = office::font_dialog_shell(ui, i18n::t("Font"), &mut open, width, dismiss_id, |ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            let _ = office::dialog_tab(ui, tokens, i18n::t("Font"), true, true);
-            let advanced = office::dialog_tab(ui, tokens, i18n::t("Advanced"), false, false);
-            let _ = office::disabled_tip(
-                advanced,
-                i18n::t("Advanced character spacing and typography options are not exposed by pinned LibreOfficeKit."),
-            );
-        });
-        ui.separator();
-        egui::ScrollArea::vertical().id_salt("pho-docs-font-body").max_height(body_height).auto_shrink([false, true]).show(ui, |ui| {
-            ui.add_space(theme::spacing::XS);
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(204.0);
-                    ui.label(RichText::new(i18n::t("Font:")).color(tokens.text_primary));
-                    egui::Frame::new().fill(tokens.raised).stroke(egui::Stroke::new(1.0, tokens.border)).show(ui, |ui| {
-                        ui.set_width(200.0);
-                        egui::ScrollArea::vertical().id_salt("pho-docs-font-family-list").max_height(110.0).auto_shrink([false, false]).show(
-                            ui,
-                            |ui| {
-                                ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-                                for font in FONT_FAMILIES {
-                                    if office::font_list_choice(ui, tokens, font, font_name == font).clicked() {
-                                        pending.push(ToolbarAction::FontName(font));
-                                    }
-                                }
-                            },
-                        );
-                    });
-                });
-                ui.vertical(|ui| {
-                    ui.set_width(116.0);
-                    ui.label(RichText::new(i18n::t("Font style:")).color(tokens.text_primary));
-                    egui::Frame::new().fill(tokens.raised).stroke(egui::Stroke::new(1.0, tokens.border)).show(ui, |ui| {
-                        ui.set_width(112.0);
-                        ui.set_min_height(110.0);
-                        ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-                        for (label, want_bold, want_italic) in [
-                            (i18n::t("Regular"), false, false),
-                            (i18n::t("Italic"), false, true),
-                            (i18n::t("Bold"), true, false),
-                            (i18n::t("Bold Italic"), true, true),
-                        ] {
-                            let selected = bold == want_bold && italic == want_italic;
-                            if office::font_list_choice(ui, tokens, label, selected).clicked() && !selected {
-                                if bold != want_bold {
-                                    pending.push(ToolbarAction::Bold);
-                                }
-                                if italic != want_italic {
-                                    pending.push(ToolbarAction::Italic);
-                                }
-                            }
-                        }
-                    });
-                });
-                ui.vertical(|ui| {
-                    ui.set_width(112.0);
-                    ui.label(RichText::new(i18n::t("Size:")).color(tokens.text_primary));
-                    ui.add_space(theme::spacing::XS);
-                    let size_value = match font_size {
-                        crate::document::FontSizeState::Points(value) => {
-                            format!("{} pt", font_size_text(crate::document::FontSizeState::Points(value)))
-                        }
-                        crate::document::FontSizeState::Default => i18n::t("Default").to_owned(),
-                        crate::document::FontSizeState::Mixed => i18n::t("Mixed").to_owned(),
-                        crate::document::FontSizeState::Unavailable => "—".to_owned(),
-                    };
-                    let disabled_size = format!("{size_value} ({})", i18n::t("Grow/Shrink only"));
-                    let size_blocked = ui.add_enabled(
-                        false,
-                        egui::Button::new(RichText::new(disabled_size).size(theme::font::LABEL).color(tokens.text_secondary))
-                            .min_size(egui::vec2(110.0, 24.0)),
-                    );
-                    let _ = office::disabled_tip(
-                        size_blocked,
-                        i18n::t("Absolute font sizes are unavailable with pinned LibreOfficeKit; use Grow Font and Shrink Font."),
-                    );
-                });
-            });
-            ui.add_space(theme::spacing::XS);
+    let width = (view.width() * 0.94 - 24.0).clamp(300.0, FONT_DIALOG_BODY_WIDTH);
+    let receipt = office::font_dialog_shell(
+        ui,
+        i18n::t("Font"),
+        &mut open,
+        width,
+        dismiss_id,
+        |ui, body_rect| {
+            // Tabs are deliberately outside the scroll area, as is the genuine Craft footer.
+            ui.spacing_mut().item_spacing = egui::vec2(2.0, 0.0);
             ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(i18n::t("Font color:")).strong().color(tokens.text_primary));
-                    egui::ComboBox::from_id_salt("pho-docs-font-color").selected_text(text_color).show_ui(ui, |ui| {
-                        for (label, value) in TEXT_COLORS {
-                            if ui.selectable_label(text_color == label, label).clicked() && text_color != label {
-                                pending.push(ToolbarAction::FontColor(label, value));
-                            }
-                        }
-                    });
-                });
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(i18n::t("Underline style:")).strong().color(tokens.text_primary));
-                    let selected = if underline { i18n::t("Single") } else { i18n::t("None") };
-                    egui::ComboBox::from_id_salt("pho-docs-font-underline").selected_text(selected).show_ui(ui, |ui| {
-                        for (label, value) in [(i18n::t("None"), false), (i18n::t("Single"), true)] {
-                            if ui.selectable_label(underline == value, label).clicked() && underline != value {
-                                pending.push(ToolbarAction::Underline);
-                            }
-                        }
-                    });
-                });
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let _ = office::dialog_tab(ui, tokens, i18n::t("Font"), true, true);
+                let advanced = office::dialog_tab(ui, tokens, i18n::t("Advanced"), false, false);
+                let _ = office::disabled_tip(
+                    advanced,
+                    i18n::t("Advanced character spacing and typography options are not exposed by pinned LibreOfficeKit."),
+                );
             });
-            ui.add_space(theme::spacing::XS);
-            ui.separator();
-            ui.add_space(theme::spacing::XS);
-            ui.label(RichText::new(i18n::t("Effects")).strong().color(tokens.text_primary));
-            let effect_box = |ui: &mut Ui, label: &'static str, checked: bool, enabled: bool, id_salt: &'static str| -> bool {
-                let shown = ui.add_enabled_ui(enabled, |ui| {
-                    pho_ui::choice::Checkbox::new(Bind::given(checked)).label(i18n::t(label)).id_salt(id_salt).size(ControlSize::Sm).show(ui)
-                });
-                if !enabled {
-                    let _ = office::disabled_tip(shown.response, effect_reason);
-                }
-                let next = shown.inner.value().copied().unwrap_or(checked);
-                enabled && next != checked
-            };
-            egui::Grid::new("pho-docs-font-effects").num_columns(3).spacing([8.0, 2.0]).show(ui, |ui| {
-                if effect_box(ui, "Strikethrough", strikeout, true, "pho-docs-font-strike") {
-                    pending.push(ToolbarAction::Strikeout);
-                }
-                let _ = effect_box(ui, "Shadow", false, false, "pho-docs-font-shadow");
-                let _ = effect_box(ui, "Small caps", false, false, "pho-docs-font-smallcaps");
-                ui.end_row();
-                let _ = effect_box(ui, "Double strikethrough", false, false, "pho-docs-font-double-strike");
-                let _ = effect_box(ui, "Outline", false, false, "pho-docs-font-outline");
-                let _ = effect_box(ui, "All caps", false, false, "pho-docs-font-allcaps");
-                ui.end_row();
-                if effect_box(ui, "Superscript", superscript, true, "pho-docs-font-super") {
-                    pending.push(ToolbarAction::SuperScript);
-                }
-                let _ = effect_box(ui, "Emboss", false, false, "pho-docs-font-emboss");
-                let _ = effect_box(ui, "Hidden", false, false, "pho-docs-font-hidden");
-                ui.end_row();
-                if effect_box(ui, "Subscript", subscript, true, "pho-docs-font-sub") {
-                    pending.push(ToolbarAction::SubScript);
-                }
-                let _ = effect_box(ui, "Engrave", false, false, "pho-docs-font-engrave");
-                ui.end_row();
-            });
-            ui.add_space(theme::spacing::XS);
-            ui.label(RichText::new(i18n::t("Preview")).strong().color(tokens.text_primary));
+            let horizontal_pad = if ui.available_width() < 450.0 { 12 } else { 24 };
+            // A spacious viewport has room for the full target dialog at Craft's capped
+            // overlay size. Preserve the proven compact body layout and scroll behavior.
+            // Use logical viewport height so sizing and live passes choose the same density.
+            let spacious = ui.ctx().input(|input| input.viewport_rect().height()) >= FONT_DIALOG_SPACIOUS_MIN_VIEWPORT;
+            let mut margin = egui::Margin::symmetric(horizontal_pad, 8);
+            if spacious {
+                // Newer main keeps 22pt list hit rows; reclaim only non-control spacing.
+                margin.top += 2;
+                margin.bottom = 6;
+            }
             egui::Frame::new()
                 .fill(tokens.sunken)
                 .stroke(egui::Stroke::new(1.0, tokens.border))
-                .corner_radius(theme::radius::SM)
-                .inner_margin(egui::Margin::symmetric(theme::spacing::SM as i8, 4))
+                // Only the local form inset varies with the available height.
+                .inner_margin(margin)
                 .show(ui, |ui| {
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(ui.available_width(), 26.0),
-                        Layout::centered_and_justified(egui::Direction::LeftToRight),
-                        |ui| {
-                            ui.label(
-                                RichText::new(i18n::tf("Preview: {font}", &[("font", font_name)]))
-                                    .strong()
-                                    .size(theme::font::TITLE)
-                                    .color(tokens.text_primary),
-                            );
-                        },
-                    );
+                    let height = font_dialog_form_height(ui, body_rect, spacious);
+                    egui::ScrollArea::vertical()
+                        .id_salt("pho-docs-font-form-scroll")
+                        .max_height(height)
+                        .min_scrolled_height(0.0)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing = egui::vec2(FONT_DIALOG_COLUMN_GAP, if spacious { 1.0 } else { 4.0 });
+                            let family = |ui: &mut Ui, width: f32, pending: &mut Vec<ToolbarAction>| {
+                                ui.vertical(|ui| {
+                                    ui.set_width(width);
+                                    ui.label(RichText::new(i18n::t("Font:")).size(theme::font::LABEL).color(tokens.text_primary));
+                                    ui.push_id("pho-docs-font-family-list", |ui| {
+                                        font_dialog_list(ui, tokens, |ui| {
+                                            // Every supported family fits in this list; the whole form scrolls when compact.
+                                            for font in FONT_FAMILIES {
+                                                if office::font_list_choice(ui, tokens, font, font_name == font).clicked() {
+                                                    pending.push(ToolbarAction::FontName(font));
+                                                }
+                                            }
+                                        });
+                                    });
+                                });
+                            };
+                            let style = |ui: &mut Ui, width: f32, pending: &mut Vec<ToolbarAction>| {
+                                ui.vertical(|ui| {
+                                    ui.set_width(width);
+                                    ui.label(RichText::new(i18n::t("Font style:")).size(theme::font::LABEL).color(tokens.text_primary));
+                                    font_dialog_list(ui, tokens, |ui| {
+                                        for (label, want_bold, want_italic) in [
+                                            (i18n::t("Regular"), false, false),
+                                            (i18n::t("Italic"), false, true),
+                                            (i18n::t("Bold"), true, false),
+                                            (i18n::t("Bold Italic"), true, true),
+                                        ] {
+                                            let selected = bold == want_bold && italic == want_italic;
+                                            if office::font_list_choice(ui, tokens, label, selected).clicked() && !selected {
+                                                if bold != want_bold {
+                                                    pending.push(ToolbarAction::Bold);
+                                                }
+                                                if italic != want_italic {
+                                                    pending.push(ToolbarAction::Italic);
+                                                }
+                                            }
+                                        }
+                                    });
+                                });
+                            };
+                            let size = |ui: &mut Ui, width: f32| {
+                                ui.vertical(|ui| {
+                                    ui.set_width(width);
+                                    ui.label(RichText::new(i18n::t("Size:")).size(theme::font::LABEL).color(tokens.text_primary));
+                                    font_dialog_list(ui, tokens, |ui| {
+                                        let size_value = match font_size {
+                                            crate::document::FontSizeState::Points(value) => {
+                                                format!("{} pt", font_size_text(crate::document::FontSizeState::Points(value)))
+                                            }
+                                            crate::document::FontSizeState::Default => i18n::t("Default").to_owned(),
+                                            crate::document::FontSizeState::Mixed => i18n::t("Mixed").to_owned(),
+                                            crate::document::FontSizeState::Unavailable => "—".to_owned(),
+                                        };
+                                        let disabled_size = format!("{size_value} ({})", i18n::t("Grow/Shrink only"));
+                                        let size_blocked = ui.add_enabled(
+                                            false,
+                                            egui::Button::new(RichText::new(disabled_size).size(theme::font::LABEL).color(tokens.text_secondary))
+                                                .small()
+                                                .wrap()
+                                                .min_size(egui::vec2(ui.available_width().max(0.0), 22.0)),
+                                        );
+                                        let _ = office::disabled_tip(
+                                            size_blocked,
+                                            i18n::t("Absolute font sizes are unavailable with pinned LibreOfficeKit; use Grow Font and Shrink Font."),
+                                        );
+                                    });
+                                });
+                            };
+                            if let Some([family_w, style_w, size_w]) = font_dialog_columns(ui, tokens) {
+                                ui.horizontal_top(|ui| {
+                                    family(ui, family_w, &mut pending);
+                                    style(ui, style_w, &mut pending);
+                                    size(ui, size_w);
+                                });
+                            } else {
+                                // At extremely narrow geometry, retain every real control in the same body scroll.
+                                let width = ui.available_width().max(0.0);
+                                family(ui, width, &mut pending);
+                                style(ui, width, &mut pending);
+                                size(ui, width);
+                            }
+                            ui.add_space(if spacious { 0.0 } else { theme::spacing::XS });
+                            // Tighten just the color/effects/preview section gaps in spacious
+                            // layout, not the font lists or any control's hit dimensions.
+                            if spacious {
+                                ui.spacing_mut().item_spacing.y = 0.0;
+                            }
+                            let color = |ui: &mut Ui, width: f32, pending: &mut Vec<ToolbarAction>| {
+                                ui.vertical(|ui| {
+                                    ui.set_width(width);
+                                    if spacious {
+                                        ui.spacing_mut().interact_size.y = 22.0;
+                                    }
+                                    ui.label(RichText::new(i18n::t("Font color:")).size(theme::font::LABEL).color(tokens.text_primary));
+                                    egui::ComboBox::from_id_salt("pho-docs-font-color").width(width).selected_text(text_color).show_ui(ui, |ui| {
+                                        for (label, value) in TEXT_COLORS {
+                                            if ui.selectable_label(text_color == label, label).clicked() && text_color != label {
+                                                pending.push(ToolbarAction::FontColor(label, value));
+                                            }
+                                        }
+                                    });
+                                });
+                            };
+                            let underline_style = |ui: &mut Ui, width: f32, pending: &mut Vec<ToolbarAction>| {
+                                ui.vertical(|ui| {
+                                    ui.set_width(width);
+                                    if spacious {
+                                        ui.spacing_mut().interact_size.y = 22.0;
+                                    }
+                                    ui.label(RichText::new(i18n::t("Underline style:")).size(theme::font::LABEL).color(tokens.text_primary));
+                                    let selected = if underline { i18n::t("Single") } else { i18n::t("None") };
+                                    egui::ComboBox::from_id_salt("pho-docs-font-underline").width(width).selected_text(selected).show_ui(ui, |ui| {
+                                        for (label, value) in [(i18n::t("None"), false), (i18n::t("Single"), true)] {
+                                            if ui.selectable_label(underline == value, label).clicked() && underline != value {
+                                                pending.push(ToolbarAction::Underline);
+                                            }
+                                        }
+                                    });
+                                });
+                            };
+                            let room = ui.available_width().max(0.0);
+                            if room >= 260.0 {
+                                let first = 214.0_f32.min((room - FONT_DIALOG_COLUMN_GAP) * 0.55);
+                                let second = (room - FONT_DIALOG_COLUMN_GAP - first).max(0.0);
+                                ui.horizontal_top(|ui| {
+                                    color(ui, first, &mut pending);
+                                    underline_style(ui, second, &mut pending);
+                                });
+                            } else {
+                                color(ui, room, &mut pending);
+                                underline_style(ui, room, &mut pending);
+                            }
+                            ui.add_space(if spacious { 0.0 } else { theme::spacing::XS });
+                            if spacious {
+                                // Keep the original visible line/stroke, with less
+                                // vertical slack between the combo row and Effects.
+                                ui.add(egui::Separator::default().spacing(1.0));
+                            } else {
+                                ui.separator();
+                            }
+                            ui.label(RichText::new(i18n::t("Effects")).strong().color(tokens.text_primary));
+                            let effects = [
+                                ("Strikethrough", strikeout, Some(ToolbarAction::Strikeout), "pho-docs-font-strike"),
+                                ("Shadow", false, None, "pho-docs-font-shadow"),
+                                ("Small caps", false, None, "pho-docs-font-smallcaps"),
+                                ("Double strikethrough", false, None, "pho-docs-font-double-strike"),
+                                ("Outline", false, None, "pho-docs-font-outline"),
+                                ("All caps", false, None, "pho-docs-font-allcaps"),
+                                ("Superscript", superscript, Some(ToolbarAction::SuperScript), "pho-docs-font-super"),
+                                ("Emboss", false, None, "pho-docs-font-emboss"),
+                                ("Hidden", false, None, "pho-docs-font-hidden"),
+                                ("Subscript", subscript, Some(ToolbarAction::SubScript), "pho-docs-font-sub"),
+                                ("Engrave", false, None, "pho-docs-font-engrave"),
+                            ];
+                            let fits = |columns: usize| {
+                                let mut widths = vec![0.0_f32; columns];
+                                for (index, (label, _, _, _)) in effects.iter().enumerate() {
+                                    let width = font_dialog_text_width(ui, tokens, i18n::t(label)) + 26.0;
+                                    let column = index % columns;
+                                    widths[column] = widths[column].max(width);
+                                }
+                                widths.iter().sum::<f32>() + (columns - 1) as f32 * FONT_DIALOG_COLUMN_GAP <= ui.available_width()
+                            };
+                            let columns = if fits(3) {
+                                3
+                            } else if fits(2) {
+                                2
+                            } else {
+                                1
+                            };
+                            // The generic grid inherits a 28 pt minimum row although the actual
+                            // small checkbox is 20 pt. Remove only that redundant local cell
+                            // height; retain the widget size, labels, IDs and enabled actions.
+                            let row_height = if spacious { 20.0 } else { ui.spacing().interact_size.y };
+                            egui::Grid::new("pho-docs-font-effects")
+                                .num_columns(columns)
+                                .min_row_height(row_height)
+                                .spacing([FONT_DIALOG_COLUMN_GAP, if spacious { 0.0 } else { 1.0 }])
+                                .show(ui, |ui| {
+                                    for (index, (label, checked, action, id_salt)) in effects.into_iter().enumerate() {
+                                        let shown = ui.add_enabled_ui(action.is_some(), |ui| {
+                                            pho_ui::choice::Checkbox::new(Bind::given(checked))
+                                                .label(i18n::t(label))
+                                                .size(ControlSize::Sm)
+                                                .id_salt(id_salt)
+                                                .show(ui)
+                                        });
+                                        if action.is_none() {
+                                            let _ = office::disabled_tip(shown.response, effect_reason);
+                                        }
+                                        let next = shown.inner.value().copied().unwrap_or(checked);
+                                        if let Some(action) = action
+                                            && next != checked
+                                        {
+                                            pending.push(action);
+                                        }
+                                        if (index + 1).is_multiple_of(columns) {
+                                            ui.end_row();
+                                        }
+                                    }
+                                });
+                            ui.add_space(if spacious { 0.0 } else { theme::spacing::XS });
+                            ui.label(RichText::new(i18n::t("Preview")).strong().color(tokens.text_primary));
+                            if spacious {
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                            }
+                            egui::Frame::new()
+                                .fill(tokens.raised)
+                                .stroke(egui::Stroke::new(1.0, tokens.border))
+                                .inner_margin(egui::Margin::symmetric(theme::spacing::SM as i8, 4))
+                                .show(ui, |ui| {
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(ui.available_width(), if spacious { 48.0 } else { 54.0 }),
+                                        Layout::centered_and_justified(egui::Direction::LeftToRight),
+                                        |ui| {
+                                            ui.label(
+                                                RichText::new(i18n::tf("Preview: {font}", &[("font", font_name)]))
+                                                    .strong()
+                                                    .size(theme::font::TITLE)
+                                                    .color(tokens.text_primary),
+                                            );
+                                        },
+                                    );
+                                });
+                        });
                 });
-            ui.add_space(theme::spacing::XS);
-        });
-        ui.separator();
-        ui.horizontal(|ui| {
-            let set_default = office::dialog_action_button(ui, tokens, i18n::t("Set As Default"), 86.0, false, false);
-            let _ = office::disabled_tip(set_default, i18n::t("Changing the document default font is not implemented in this prototype."));
-            let text_effects = office::dialog_action_button(ui, tokens, i18n::t("Text Effects..."), 86.0, false, false);
-            let _ = office::disabled_tip(text_effects, effect_reason);
+        },
+        |ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(theme::spacing::SM, 2.0);
+            // Reserve Close first so local unavailable actions cannot push it out of view.
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if office::dialog_action_button(ui, tokens, i18n::t("Close"), 74.0, true, true).clicked() {
-                    close = true;
-                }
-            });
-        });
-    });
-    if close || !open || receipt.closed {
+                let close = office::dialog_action_button(ui, tokens, i18n::t("Close"), 74.0, true, true).clicked();
+                ui.with_layout(Layout::left_to_right(Align::Center).with_main_wrap(true), |ui| {
+                    let set_default = office::dialog_action_button(ui, tokens, i18n::t("Set As Default"), 86.0, false, false);
+                    let _ = office::disabled_tip(set_default, i18n::t("Changing the document default font is not implemented in this prototype."));
+                    let text_effects = office::dialog_action_button(ui, tokens, i18n::t("Text Effects..."), 86.0, false, false);
+                    let _ = office::disabled_tip(text_effects, effect_reason);
+                });
+                close
+            })
+            .inner
+        },
+    );
+    if !open || receipt.closed {
         document.font_dialog = false;
         FontModalPointerRoute::note_shown(document, ui.ctx(), None);
         // Dismissal wins this pass even if a prior AT request activated a
@@ -15743,6 +15893,7 @@ mod tests {
     include!("font_modal_input_tests.rs");
     include!("root_ribbon_paste_tests.rs");
     include!("font_modal_escape_tests.rs");
+    include!("font_dialog_layout_tests.rs");
 
     fn status_input_trace_config(dir: &TestDir) -> (EngineConfig, PathBuf) {
         let config = dir.config();
