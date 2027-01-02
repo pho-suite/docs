@@ -638,6 +638,110 @@
           ]
         }
       }
+    },
+    {
+      "fixture_id": "unicode-font-fallback",
+      "format": "docx",
+      "path": "unicode-font-fallback.docx",
+      "constructs": [
+        "unicode-vietnamese-greek-cyrillic-controls",
+        "bundled-font-fallback-symbols",
+        "pdf-glyph-font-span-evidence"
+      ],
+      "license": "MIT OR Apache-2.0 (original PHO Docs fixture; no Microsoft template/asset)",
+      "sha256": "fdb3be81bbb415bedd75d75009b40b118f06782f311fe4a3db21ecd3964a8b71",
+      "expected": {
+        "status": "pass",
+        "text_markers": [
+          "Latin/Việt: Ắ. Greek: Ω. Cyrillic: Ж.",
+          "Symbols: Gear ⚙, Arrow ➔, Circled ten ⑩.",
+          "End marker."
+        ],
+        "structure_tokens": {},
+        "known_loss": [],
+        "golden": {
+          "pages": 1,
+          "files": {
+            "unicode-font-fallback-docx-p1.png": "fd6479b7403125ce8b3d1f164c87429c1189fe24fa3a02e980942409446400c0"
+          }
+        },
+        "semantics": {
+          "paragraphs": [
+            {
+              "text": "Latin/Việt: Ắ. Greek: Ω. Cyrillic: Ж.",
+              "normalization": "exact"
+            },
+            {
+              "text": "Symbols: Gear ⚙, Arrow ➔, Circled ten ⑩.",
+              "normalization": "exact"
+            },
+            {
+              "text": "End marker.",
+              "normalization": "exact"
+            }
+          ]
+        },
+        "pdf_glyph_fonts": {
+          "Ắ": "NotoSans-Regular",
+          "Ω": "NotoSans-Regular",
+          "Ж": "NotoSans-Regular",
+          "⚙": "NotoSansSymbols-Regular",
+          "➔": "NotoSansSymbols2-Regular",
+          "⑩": "NotoSansSymbols-Regular"
+        }
+      }
+    },
+    {
+      "fixture_id": "unicode-font-fallback",
+      "format": "odt",
+      "path": "unicode-font-fallback.odt",
+      "constructs": [
+        "unicode-vietnamese-greek-cyrillic-controls",
+        "bundled-font-fallback-symbols",
+        "pdf-glyph-font-span-evidence"
+      ],
+      "license": "MIT OR Apache-2.0 (original PHO Docs fixture; no Microsoft template/asset)",
+      "sha256": "11f9175db71d9846c54fb053321903a01f1076460074219507f7d1a55dc1f5ef",
+      "expected": {
+        "status": "pass",
+        "text_markers": [
+          "Latin/Việt: Ắ. Greek: Ω. Cyrillic: Ж.",
+          "Symbols: Gear ⚙, Arrow ➔, Circled ten ⑩.",
+          "End marker."
+        ],
+        "structure_tokens": {},
+        "known_loss": [],
+        "golden": {
+          "pages": 1,
+          "files": {
+            "unicode-font-fallback-odt-p1.png": "fd6479b7403125ce8b3d1f164c87429c1189fe24fa3a02e980942409446400c0"
+          }
+        },
+        "semantics": {
+          "paragraphs": [
+            {
+              "text": "Latin/Việt: Ắ. Greek: Ω. Cyrillic: Ж.",
+              "normalization": "exact"
+            },
+            {
+              "text": "Symbols: Gear ⚙, Arrow ➔, Circled ten ⑩.",
+              "normalization": "exact"
+            },
+            {
+              "text": "End marker.",
+              "normalization": "exact"
+            }
+          ]
+        },
+        "pdf_glyph_fonts": {
+          "Ắ": "NotoSans-Regular",
+          "Ω": "NotoSans-Regular",
+          "Ж": "NotoSans-Regular",
+          "⚙": "NotoSansSymbols-Regular",
+          "➔": "NotoSansSymbols2-Regular",
+          "⑩": "NotoSansSymbols-Regular"
+        }
+      }
     }
   ]
 }

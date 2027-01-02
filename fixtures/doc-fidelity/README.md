@@ -106,3 +106,30 @@ The subsequent normal strict gate passed all 14 fixtures with 18 golden
 pages. This is not a live Microsoft Word/Windows comparison and does not
 claim bidi visual ordering, font fallback, joined Arabic shaping, or Hebrew
 coverage.
+
+## P1-A2a Bundled font fallback corpus (native-verified 2027-01-02)
+
+The original deterministic `unicode-font-fallback.docx` and `.odt`
+fixtures request only Noto Sans in the source. Vietnamese, Greek and
+Cyrillic control characters are accompanied by three symbols whose audited
+bundled CMAPs have exactly one candidate family each: ⚙ and ⑩ in Noto Sans
+Symbols, ➔ in Noto Sans Symbols 2; none is covered by Noto Sans. The optional
+`expected.pdf_glyph_fonts` check requires exact Unicode characters in actual
+positive-size PDF text spans with the corresponding embedded, Unicode-mapped,
+audited font families, at both baseline and fresh reopen. It uses the existing
+Poppler tools, fails when evidence is unavailable, and does not infer rendered
+font identity from source XML or a document-wide font list alone. The existing
+semantic checks still require exact logical text through source/edit/Undo/Redo
+and reopen.
+
+**Verified with the pinned native Linux/LOK 26.8.3.1 renderer.** Both new
+fixtures passed all 68 checks (34 per format), including 24 exact glyph/font
+observations across baseline and fresh reopen: Ắ/Ω/Ж in Noto Sans, ⚙/⑩
+in Noto Sans Symbols, and ➔ in Noto Sans Symbols 2. The raw PDF spans
+confirmed those families and the PDF embedded only these three audited
+Unicode-mapped fonts. Only the two visually inspected new golden pages and
+their hashes were added; the original 14 fixture entries and 18 goldens are
+unchanged. The subsequent normal strict gate passed 16/16 fixtures with
+20 golden pages. This is not a claim of bidi visual ordering, joined Arabic
+shaping, Hebrew/CJK/emoji coverage, arbitrary font substitution, or
+Microsoft Word/Windows parity.

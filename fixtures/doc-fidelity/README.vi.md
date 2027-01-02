@@ -95,3 +95,28 @@ Sau đó, cổng kiểm tra strict ở chế độ thường đạt 14/14 fixtur
 golden. Đây không phải đối chiếu trực tiếp Microsoft Word/Windows, cũng
 không tuyên bố hỗ trợ trật tự hiển thị bidi, fallback phông chữ, ghép chữ
 Ả Rập hay tiếng Hebrew.
+
+## P1-A2a Bộ kiểm tra fallback phông chữ đi kèm (kiểm chứng native 2027-01-02)
+
+Hai fixture gốc tái lập `unicode-font-fallback.docx` và `.odt` chỉ yêu cầu
+Noto Sans trong nguồn. Các ký tự đối chứng tiếng Việt, Hy Lạp, Cyrillic đi kèm
+ba ký hiệu có đúng một họ phông ứng viên theo CMAP đi kèm đã kiểm toán:
+⚙ và ⑩ trong Noto Sans Symbols, ➔ trong Noto Sans Symbols 2; Noto Sans không
+chứa ba ký hiệu này. Kiểm tra tùy chọn `expected.pdf_glyph_fonts` yêu cầu
+ký tự Unicode chính xác trong các span văn bản PDF có kích thước dương, ứng
+với họ phông đã kiểm toán được nhúng và có ánh xạ Unicode, ở cả bản gốc và
+bản mở lại từ lõi mới. Dùng công cụ Poppler hiện có, thất bại nếu thiếu bằng
+chứng, không suy luận phông render chỉ từ XML nguồn hoặc danh sách phông
+của toàn PDF. Các kiểm tra ngữ nghĩa hiện có tiếp tục yêu cầu nội dung logic
+chính xác qua nguồn/sửa/hoàn tác/làm lại/mở lại.
+
+**Đã kiểm chứng bằng renderer native Linux/LOK 26.8.3.1 được ghim.** Hai
+fixture mới vượt qua toàn bộ 68 kiểm tra (34 mỗi định dạng), gồm 24 quan sát
+ký tự/phông chữ chính xác ở bản gốc và bản mở lại từ lõi mới: Ắ/Ω/Ж dùng
+Noto Sans, ⚙/⑩ dùng Noto Sans Symbols và ➔ dùng Noto Sans Symbols 2.
+Các span PDF thô xác nhận đúng họ phông; PDF chỉ nhúng ba phông đã kiểm
+toán này với ánh xạ Unicode. Chỉ bổ sung hai trang golden mới đã kiểm tra
+trực quan cùng hash; giữ nguyên 14 entry fixture và 18 golden cũ. Cổng
+strict ở chế độ thường sau đó đạt 16/16 fixture với 20 trang golden.
+Không tuyên bố trật tự hiển thị bidi, ghép chữ Ả Rập, độ phủ Hebrew/CJK/emoji,
+thay thế phông tùy ý hoặc tương đương Microsoft Word/Windows trong phạm vi này.
