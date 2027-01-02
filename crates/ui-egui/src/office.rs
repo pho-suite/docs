@@ -1503,18 +1503,16 @@ pub(crate) fn chip(ui: &mut Ui, tokens: theme::Tokens, label: &str, active: bool
     clicked
 }
 
-/// Exact-width file search with actual stable TextEdit identity and visible
-/// focus/hover border; the icon is only a visual affordance, not a fake action.
-pub(crate) fn search_field(ui: &mut Ui, tokens: theme::Tokens, query: &mut String, hint: &str, width: f32, id: egui::Id) -> egui::Response {
-    search_field_role(ui, tokens, query, hint, width, id, false)
+/// Opt-in for existing fixed-height Office text roles. The native TextEdit
+/// aligns actual text, placeholder and caret together; IDs, frame, margins,
+/// width, input and dispatch ownership remain with the caller.
+pub(crate) fn centered_singleline(text: &mut dyn egui::TextBuffer) -> egui::TextEdit<'_> {
+    egui::TextEdit::singleline(text).align(egui::Align2::LEFT_CENTER)
 }
 
-/// Dashboard-only centered text in the existing 32pt file-search role.
+/// Dashboard-only exact-width centered file search with stable TextEdit
+/// identity and visible focus/hover border. Its icon is passive.
 pub(crate) fn dashboard_search_field(ui: &mut Ui, tokens: theme::Tokens, query: &mut String, hint: &str, width: f32, id: egui::Id) -> egui::Response {
-    search_field_role(ui, tokens, query, hint, width, id, true)
-}
-
-fn search_field_role(ui: &mut Ui, tokens: theme::Tokens, query: &mut String, hint: &str, width: f32, id: egui::Id, centered: bool) -> egui::Response {
     let (rect, outer) = ui.allocate_exact_size(egui::vec2(width, 32.0), egui::Sense::click());
     ui.painter().rect_filled(rect, 4.0, tokens.raised);
     let icon_rect = egui::Rect::from_center_size(egui::pos2(rect.left() + 16.0, rect.center().y), egui::vec2(18.0, 18.0));
@@ -1525,7 +1523,7 @@ fn search_field_role(ui: &mut Ui, tokens: theme::Tokens, query: &mut String, hin
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(field).layout(Layout::top_down(Align::Min)));
     child.set_clip_rect(field.intersect(ui.clip_rect()));
     let edit = egui::TextEdit::singleline(query).id(id).frame(egui::Frame::NONE).desired_width(field.width()).hint_text(hint);
-    let response = child.add_sized(field.size(), if centered { edit.align(egui::Align2::LEFT_CENTER) } else { edit });
+    let response = child.add_sized(field.size(), edit.align(egui::Align2::LEFT_CENTER));
     if outer.clicked() {
         response.request_focus();
     }
@@ -1538,6 +1536,53 @@ fn search_field_role(ui: &mut Ui, tokens: theme::Tokens, query: &mut String, hin
         tokens.border
     };
     ui.painter().rect_stroke(rect.shrink(0.5), 4.0, egui::Stroke::new(if response.has_focus() { 2.0 } else { 1.0 }, edge), egui::StrokeKind::Inside);
+    response
+}
+
+/// Navigation search field: measured 24-point rectangular editing role,
+/// with the existing actual TextEdit identity and passive right search glyph.
+/// File search retains its larger leading-glyph treatment.
+pub(crate) fn navigation_search_field(
+    ui: &mut Ui,
+    tokens: theme::Tokens,
+    query: &mut String,
+    hint: &str,
+    width: f32,
+    id: egui::Id,
+) -> egui::Response {
+    let (rect, outer) = ui.allocate_exact_size(egui::vec2(width, 24.0), egui::Sense::click());
+    ui.painter().rect_filled(rect, 0.0, tokens.raised);
+    let icon_rect = egui::Rect::from_center_size(egui::pos2(rect.right() - 12.0, rect.center().y), egui::vec2(16.0, 16.0));
+    let mut glyph = ui.new_child(egui::UiBuilder::new().max_rect(icon_rect).layout(Layout::centered_and_justified(egui::Direction::LeftToRight)));
+    glyph.set_clip_rect(icon_rect.intersect(ui.clip_rect()));
+    let _ = Icon::new(crate::icons::spec(UiIcon::Search)).size(ControlSize::Sm).show(&mut glyph);
+    let field = egui::Rect::from_min_max(rect.min + egui::vec2(5.0, 2.0), rect.max - egui::vec2(24.0, 2.0));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(field).layout(Layout::top_down(Align::Min)));
+    child.set_clip_rect(field.intersect(ui.clip_rect()));
+    child.spacing_mut().interact_size.y = 20.0;
+    let response = child.add_sized(
+        field.size(),
+        egui::TextEdit::singleline(query)
+            .id(id)
+            .frame(egui::Frame::NONE)
+            .font(egui::FontId::proportional(theme::font::LABEL))
+            .desired_width(field.width())
+            .margin(egui::Margin::symmetric(0, 1))
+            .align(egui::Align2::LEFT_CENTER)
+            .hint_text(hint),
+    );
+    if ui.is_enabled() && outer.clicked() {
+        response.request_focus();
+    }
+    let _ = ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(hint.to_owned()));
+    let edge = if response.has_focus() {
+        tokens.focus_ring
+    } else if outer.hovered() || response.hovered() {
+        tokens.accent_border
+    } else {
+        tokens.options_edge
+    };
+    ui.painter().rect_stroke(rect.shrink(0.5), 0.0, egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
     response
 }
 
