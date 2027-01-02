@@ -435,6 +435,350 @@ fn autosave_invalid_package_preserves_previous_valid_recovery() {
     assert!(session.is_dirty());
 }
 
+// A well-formed Saved reply is not sufficient authority to publish bytes
+// for a different request or a different staged length.
+#[test]
+fn export_receipt_faults_never_publish_or_change_authority() {
+    #[derive(Clone, Copy, Debug)]
+    enum Route {
+        Save,
+        SaveAsNew,
+        SaveAsExisting,
+        ExportNew,
+        ExportExisting,
+        Preview,
+        Autosave,
+    }
+    const REPLACEMENT: &[u8] = include_bytes!("../../../fixtures/doc-fidelity/basic-text.odt");
+    const PDF: &[u8] = b"%PDF-1.4\nreplacement receipt fixture\n";
+    const FOREIGN: &[u8] = b"unrelated outside receipt path";
+    const LIVE_SELECTION: &str = "exact live receipt fixture";
+    let mut violations = Vec::new();
+    for route in [Route::Save, Route::SaveAsNew, Route::SaveAsExisting, Route::ExportNew, Route::ExportExisting, Route::Preview, Route::Autosave] {
+        for fault in [
+            "name",
+            "traversal",
+            "format",
+            "format-case",
+            "size-short",
+            "size-long",
+            "size-zero",
+            "size-over-cap",
+            "variant-accepted",
+            "variant-state",
+            "variant-opened",
+        ] {
+            let dir = TestDir::new("export-receipt");
+            let config = dir.config();
+            let fixture = dir.path().join("fake_bridge.py");
+            let script = fs::read_to_string(&fixture).unwrap_or_else(|e| panic!("fixture: {e}"));
+            let receipt = "        send({\"type\": \"saved\", \"name\": name, \"format\": fmt, \"bytes\": (session_dir / name).stat().st_size})";
+            assert_eq!(script.matches(receipt).count(), 1);
+            let injected = r#"        control = Path(__file__).parent
+        replacement = control / 'replacement.odt'
+        if replacement.is_file():
+            if fmt == 'odt':
+                shutil.copyfile(replacement, session_dir / name)
+            elif fmt == 'pdf':
+                (session_dir / name).write_bytes(b'%PDF-1.4\nreplacement receipt fixture\n')
+        if (control / 'fault').is_file():
+            fault = (control / 'fault').read_text()
+            reply = {'type': 'saved', 'name': name, 'format': fmt, 'bytes': (session_dir / name).stat().st_size}
+            if fault == 'name':
+                reply['name'] = 'unrelated-receipt.odt'
+            elif fault == 'traversal':
+                reply['name'] = str(control / 'outside-receipt.odt')
+            elif fault == 'format':
+                reply['format'] = 'txt'
+            elif fault == 'format-case':
+                reply['format'] = fmt.upper()
+            elif fault == 'size-short':
+                reply['bytes'] -= 1
+            elif fault == 'size-long':
+                reply['bytes'] += 1
+            elif fault == 'size-zero':
+                reply['bytes'] = 0
+            elif fault == 'size-over-cap':
+                reply['bytes'] = 18446744073709551615
+            elif fault == 'variant-accepted':
+                reply = {'type': 'accepted', 'operation': 'save'}
+            elif fault == 'variant-state':
+                reply = {'type': 'state', 'selection': 'unexpected', 'truncated': False}
+            elif fault == 'variant-opened':
+                reply = {'type': 'document_opened', 'width_twips': 12808, 'height_twips': 16408, 'tile_mode': 1}
+            else:
+                raise RuntimeError('unexpected test fault')
+            send(reply)
+            continue
+"#;
+            fs::write(&fixture, script.replace(receipt, &format!("{injected}{receipt}"))).unwrap_or_else(|e| panic!("fixture injection: {e}"));
+            let source = dir.user_doc("source.odt", recovery_source_bytes());
+            let foreign = dir.user_doc("outside-receipt.odt", FOREIGN);
+            let target = match route {
+                Route::Save => source.clone(),
+                Route::SaveAsExisting => dir.user_doc("existing.odt", recovery_source_bytes()),
+                Route::SaveAsNew => dir.path().join("new.odt"),
+                Route::ExportExisting => dir.user_doc("existing.pdf", b"%PDF-previous"),
+                Route::ExportNew => dir.path().join("new.pdf"),
+                Route::Preview | Route::Autosave => dir.path().join("no-user-publication"),
+            };
+            let target_before = fs::read(&target).ok();
+            let mut session = Session::open(config, "export-receipt", &source).unwrap_or_else(|e| panic!("open: {e}"));
+            session.mark_dirty();
+            assert!(session.autosave().unwrap_or_else(|e| panic!("prior valid draft: {e}")));
+            let key = session.recovery_key().to_owned();
+            let draft = session.recovery().draft_path(&key).unwrap_or_else(|| panic!("draft path"));
+            let private_source = session.session_dir().join("source.odt");
+            let unrelated = session.session_dir().join("unrelated-receipt.odt");
+            fs::write(&unrelated, FOREIGN).unwrap_or_else(|e| panic!("private unrelated file: {e}"));
+            assert_eq!(fs::read(&draft).unwrap_or_default(), recovery_source_bytes());
+            assert_eq!(fs::read(&private_source).unwrap_or_default(), recovery_source_bytes());
+            fs::write(dir.path().join("replacement.odt"), REPLACEMENT).unwrap_or_else(|e| panic!("replacement: {e}"));
+            let confirmation = match route {
+                Route::SaveAsExisting => match session.save_as(&target) {
+                    Err(EngineError::OverwriteRequired(value)) => Some(value),
+                    result => panic!("expected Save As confirmation: {result:?}"),
+                },
+                Route::ExportExisting => match session.export_pdf(&target) {
+                    Err(EngineError::OverwriteRequired(value)) => Some(value),
+                    result => panic!("expected PDF confirmation: {result:?}"),
+                },
+                _ => None,
+            };
+            let reply = session.forward(BridgeRequest::Command {
+                command: ".uno:ExecuteSearch".into(),
+                args: Some(format!(r#"{{"SearchItem.SearchString":{{"type":"string","value":"{LIVE_SELECTION}"}},"SearchItem.Command":{{"type":"long","value":"0"}}}}"#)),
+            }).unwrap_or_else(|e| panic!("live marker: {e}"));
+            assert!(matches!(reply.response, BridgeResponse::Accepted { .. }));
+            fs::write(dir.path().join("fault"), fault).unwrap_or_else(|e| panic!("arm fault: {e}"));
+            let mut preview = None;
+            let attempt = match route {
+                Route::Save => session.save().map(|_| ()),
+                Route::SaveAsNew | Route::SaveAsExisting => session.save_as_checked(&target, confirmation.as_deref()).map(|_| ()),
+                Route::ExportNew | Route::ExportExisting => session.export_pdf_checked(&target, confirmation.as_deref()).map(|_| ()),
+                Route::Preview => session.generate_print_preview().map(|owned| preview = Some(owned)),
+                Route::Autosave => session.autosave().map(|saved| assert!(saved)),
+            };
+            let source_ok = fs::read(&source).ok().as_deref() == Some(recovery_source_bytes());
+            let private_ok = fs::read(&private_source).ok().as_deref() == Some(recovery_source_bytes());
+            let draft_ok = fs::read(&draft).ok().as_deref() == Some(recovery_source_bytes());
+            let dest_ok = fs::read(&target).ok() == target_before;
+            let authority_ok = session.destination() == source.as_path()
+                && session.recovery_key() == key
+                && session.destination_baseline_verified()
+                && session.source_cache_current()
+                && session.recovery_ownership_verified()
+                && !session.publication_durability_unconfirmed();
+            let dirty = session.is_dirty();
+            let foreign_ok = fs::read(&foreign).ok().as_deref() == Some(FOREIGN) && fs::read(&unrelated).ok().as_deref() == Some(FOREIGN);
+            let (format, expected_stage) =
+                if matches!(route, Route::ExportNew | Route::ExportExisting | Route::Preview) { ("pdf", PDF) } else { ("odt", REPLACEMENT) };
+            let staged = session.session_dir().join(format!("pho-docs-export-1.{format}"));
+            let staged_preserved = fs::read(&staged).ok().as_deref() == Some(expected_stage);
+            println!(
+                "EXPORT_RECEIPT route={route:?} fault={fault} result={attempt:?} source={source_ok} private={private_ok} draft={draft_ok} destination={dest_ok} authority={authority_ok} dirty={dirty} foreign={foreign_ok} staged_preserved={staged_preserved} preview={}",
+                preview.is_some()
+            );
+            if !matches!(attempt, Err(EngineError::InvalidExportReceipt(_)))
+                || !(source_ok && private_ok && draft_ok && dest_ok && authority_ok && dirty && foreign_ok && staged_preserved)
+                || preview.is_some()
+            {
+                violations.push(format!("{route:?}/{fault}"));
+                continue;
+            }
+            // No crash/restart is needed to handle a semantic mismatch.
+            let live = session.forward(BridgeRequest::State).unwrap_or_else(|e| panic!("live core after refusal: {e}"));
+            assert!(matches!(live.response, BridgeResponse::State { selection, .. } if selection == LIVE_SELECTION));
+            fs::remove_file(dir.path().join("fault")).unwrap_or_else(|e| panic!("disarm fault: {e}"));
+            // Each existing destination still has the same confirmed baseline.
+            match route {
+                Route::Save => {
+                    assert_eq!(session.save().unwrap_or_else(|e| panic!("retry: {e}")), source);
+                    assert_eq!(fs::read(&source).unwrap_or_default(), REPLACEMENT);
+                    assert!(!session.is_dirty() && !draft.exists());
+                }
+                Route::SaveAsNew | Route::SaveAsExisting => {
+                    assert_eq!(session.save_as_checked(&target, confirmation.as_deref()).unwrap_or_else(|e| panic!("retry: {e}")), target);
+                    assert_eq!(fs::read(&target).unwrap_or_default(), REPLACEMENT);
+                    assert_eq!(fs::read(&source).unwrap_or_default(), recovery_source_bytes());
+                    assert!(!session.is_dirty() && !draft.exists());
+                }
+                Route::ExportNew | Route::ExportExisting => {
+                    assert_eq!(session.export_pdf_checked(&target, confirmation.as_deref()).unwrap_or_else(|e| panic!("retry PDF: {e}")), target);
+                    assert_eq!(fs::read(&target).unwrap_or_default(), PDF);
+                    assert!(session.is_dirty() && draft.exists());
+                }
+                Route::Preview => {
+                    let preview = session.generate_print_preview().unwrap_or_else(|e| panic!("retry preview: {e}"));
+                    assert_eq!(fs::read(preview.path()).unwrap_or_default(), PDF);
+                    assert!(session.is_dirty() && draft.exists());
+                }
+                Route::Autosave => {
+                    assert!(session.autosave().unwrap_or_else(|e| panic!("retry draft: {e}")));
+                    assert_eq!(fs::read(&draft).unwrap_or_default(), REPLACEMENT);
+                    assert!(session.is_dirty());
+                }
+            }
+            assert_eq!(fs::read(&staged).unwrap_or_default(), expected_stage, "later successful retry never removes uncertain prior stage");
+            assert!(
+                fs::symlink_metadata(session.session_dir().join(format!("pho-docs-export-2.{format}"))).is_err(),
+                "exact good receipt cleans its own staged path"
+            );
+        }
+    }
+    assert!(violations.is_empty(), "invalid export receipts must refuse publication: {violations:?}");
+}
+
+#[test]
+fn export_receipt_missing_unsafe_and_colliding_managed_paths_preserve_authority() {
+    const ORIGINAL: &[u8] = include_bytes!("../../../sample/p0/hello.odt");
+    const REPLACEMENT: &[u8] = include_bytes!("../../../fixtures/doc-fidelity/basic-text.odt");
+    const SENTINEL: &[u8] = b"unrelated occupant";
+    for fault in [
+        "missing",
+        "symlink",
+        "fifo",
+        "oversize",
+        "preexisting",
+        "late-collision",
+        "bridge-error",
+        "wrong-name-late-occupant",
+        "wrong-format-late-occupant",
+        "wrong-count-late-occupant",
+        "wrong-variant-late-occupant",
+    ] {
+        let dir = TestDir::new("export-receipt-path");
+        let mut config = dir.config();
+        config.max_document_bytes = 16 * 1024;
+        let fixture = dir.path().join("fake_bridge.py");
+        let script = fs::read_to_string(&fixture).unwrap_or_else(|e| panic!("fixture: {e}"));
+        let receipt = "        send({\"type\": \"saved\", \"name\": name, \"format\": fmt, \"bytes\": (session_dir / name).stat().st_size})";
+        assert_eq!(script.matches(receipt).count(), 1);
+        let injected = r#"        control = Path(__file__).parent
+        staged = session_dir / name
+        if (control / 'replacement.odt').is_file():
+            shutil.copyfile(control / 'replacement.odt', staged)
+        if (control / 'fault').is_file():
+            fault = (control / 'fault').read_text()
+            count = staged.stat().st_size
+            if fault == 'missing':
+                staged.unlink()
+            elif fault == 'symlink':
+                staged.unlink()
+                staged.symlink_to(control / 'outside.odt')
+            elif fault == 'fifo':
+                staged.unlink()
+                __import__('os').mkfifo(staged)
+            elif fault == 'oversize':
+                staged.write_bytes(b'X' * 16385)
+            elif fault == 'late-collision':
+                staged.write_bytes(b'unrelated occupant')
+                send({'type': 'error', 'code': 'file_exists', 'message': 'synthetic late collision'})
+                continue
+            elif fault == 'bridge-error':
+                staged.unlink()
+                send({'type': 'error', 'code': 'save_failed', 'message': 'synthetic bridge refusal'})
+                continue
+            elif fault.endswith('-late-occupant'):
+                staged.write_bytes(b'unrelated occupant')
+                if fault == 'wrong-name-late-occupant':
+                    send({'type': 'saved', 'name': str(control / 'outside.odt'), 'format': fmt, 'bytes': count})
+                elif fault == 'wrong-format-late-occupant':
+                    send({'type': 'saved', 'name': name, 'format': 'pdf', 'bytes': count})
+                elif fault == 'wrong-count-late-occupant':
+                    send({'type': 'saved', 'name': name, 'format': fmt, 'bytes': count})
+                elif fault == 'wrong-variant-late-occupant':
+                    send({'type': 'accepted', 'operation': 'save'})
+                else:
+                    raise RuntimeError('unexpected test fault')
+                continue
+            else:
+                raise RuntimeError('preexisting requested path should never reach bridge')
+            send({'type': 'saved', 'name': name, 'format': fmt, 'bytes': count})
+            continue
+"#;
+        fs::write(&fixture, script.replace(receipt, &format!("{injected}{receipt}"))).unwrap_or_else(|e| panic!("inject: {e}"));
+        let source = dir.user_doc("source.odt", ORIGINAL);
+        let outside = dir.user_doc("outside.odt", SENTINEL);
+        let mut session = Session::open(config, "export-receipt-path", &source).unwrap_or_else(|e| panic!("open: {e}"));
+        session.mark_dirty();
+        assert!(session.autosave().unwrap_or_else(|e| panic!("prior draft: {e}")));
+        let key = session.recovery_key().to_owned();
+        let draft = session.recovery().draft_path(&key).unwrap_or_else(|| panic!("draft"));
+        let private = session.session_dir().join("source.odt");
+        let requested = session.session_dir().join("pho-docs-export-1.odt");
+        let keep_occupant = matches!(fault, "preexisting" | "late-collision") || fault.ends_with("-late-occupant");
+        if fault == "preexisting" {
+            fs::write(&requested, SENTINEL).unwrap_or_else(|e| panic!("managed path occupant: {e}"));
+        }
+        fs::write(dir.path().join("replacement.odt"), REPLACEMENT).unwrap_or_else(|e| panic!("replacement: {e}"));
+        fs::write(dir.path().join("fault"), fault).unwrap_or_else(|e| panic!("fault: {e}"));
+        let result = session.save();
+        match fault {
+            "preexisting" | "late-collision" => assert!(matches!(result, Err(EngineError::Bridge { code, .. }) if code == "file_exists")),
+            "bridge-error" => assert!(
+                matches!(result, Err(EngineError::Bridge { code, message }) if code == "save_failed" && message == "synthetic bridge refusal")
+            ),
+            fault if fault.ends_with("-late-occupant") => assert!(matches!(result, Err(EngineError::InvalidExportReceipt(_)))),
+            _ => assert!(matches!(result, Err(EngineError::Io(_))), "{fault}: {result:?}"),
+        }
+        assert!(
+            session.is_dirty() && session.destination_baseline_verified() && session.source_cache_current() && session.recovery_ownership_verified()
+        );
+        assert_eq!(session.destination(), source.as_path());
+        assert_eq!(session.recovery_key(), key);
+        assert_eq!(fs::read(&source).unwrap_or_default(), ORIGINAL);
+        assert_eq!(fs::read(&private).unwrap_or_default(), ORIGINAL);
+        assert_eq!(fs::read(&draft).unwrap_or_default(), ORIGINAL);
+        assert_eq!(fs::read(&outside).unwrap_or_default(), SENTINEL);
+        let verify_unsafe_stage = || match fault {
+            "symlink" => assert_eq!(fs::read_link(&requested).unwrap_or_else(|e| panic!("retained symlink: {e}")), outside),
+            "fifo" => {
+                use std::os::unix::fs::FileTypeExt;
+                assert!(fs::symlink_metadata(&requested).unwrap_or_else(|e| panic!("retained FIFO: {e}")).file_type().is_fifo());
+            }
+            "oversize" => assert_eq!(fs::read(&requested).unwrap_or_default(), vec![b'X'; 16385]),
+            _ if keep_occupant => assert_eq!(fs::read(&requested).unwrap_or_default(), SENTINEL),
+            _ => assert!(fs::symlink_metadata(&requested).is_err(), "no staged path was created or retained"),
+        };
+        verify_unsafe_stage();
+        assert!(matches!(
+            session.forward(BridgeRequest::State).unwrap_or_else(|e| panic!("live session: {e}")).response,
+            BridgeResponse::State { .. }
+        ));
+        fs::remove_file(dir.path().join("fault")).unwrap_or_else(|e| panic!("clear fault: {e}"));
+        assert_eq!(session.save().unwrap_or_else(|e| panic!("retry: {e}")), source);
+        assert_eq!(fs::read(&source).unwrap_or_default(), REPLACEMENT);
+        assert!(!session.is_dirty() && !draft.exists());
+        verify_unsafe_stage();
+        assert!(fs::symlink_metadata(session.session_dir().join("pho-docs-export-2.odt")).is_err());
+        assert_eq!(fs::read(&outside).unwrap_or_default(), SENTINEL);
+        let private_dir = session.session_dir().to_owned();
+        session.close().unwrap_or_else(|e| panic!("normal teardown: {e}"));
+        assert!(!private_dir.exists());
+        assert_eq!(fs::read(&outside).unwrap_or_default(), SENTINEL, "private teardown must not follow a retained staged symlink");
+    }
+}
+
+#[test]
+fn export_receipt_exact_zero_byte_txt_is_valid() {
+    let dir = TestDir::new("export-receipt-empty-txt");
+    let config = dir.config();
+    let fixture = dir.path().join("fake_bridge.py");
+    let script = fs::read_to_string(&fixture).unwrap_or_else(|e| panic!("fixture: {e}"));
+    let receipt = "        send({\"type\": \"saved\", \"name\": name, \"format\": fmt, \"bytes\": (session_dir / name).stat().st_size})";
+    assert_eq!(script.matches(receipt).count(), 1);
+    let injected = format!("        if fmt == 'txt':\n            (session_dir / name).write_bytes(b'')\n{receipt}");
+    fs::write(&fixture, script.replace(receipt, &injected)).unwrap_or_else(|e| panic!("inject: {e}"));
+    let source = dir.user_doc("source.txt", b"synthetic nonempty text");
+    let mut session = Session::open(config, "export-receipt-empty-txt", &source).unwrap_or_else(|e| panic!("open: {e}"));
+    session.mark_dirty();
+    assert_eq!(session.save().unwrap_or_else(|e| panic!("save empty TXT: {e}")), source);
+    assert!(fs::read(&source).unwrap_or_else(|e| panic!("empty TXT: {e}")).is_empty());
+    assert!(fs::read(session.session_dir().join("source.txt")).unwrap_or_else(|e| panic!("empty private TXT: {e}")).is_empty());
+    assert!(!session.is_dirty() && session.destination_baseline_verified() && session.source_cache_current());
+}
+
 #[test]
 fn stale_private_source_never_restarts_or_replaces_recovery_after_durable_save() {
     use pho_docs_engine::RecoveryStore;

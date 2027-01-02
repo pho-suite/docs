@@ -242,6 +242,7 @@ pub enum EngineError {
     SourceChanged,
     OverwriteRequired(Box<Overwrite>),
     InvalidReply(String),
+    InvalidExportReceipt(&'static str),
     Recovery(RecoveryError),
     OrderedCommandCompletionUncertain,
     DestinationBaselineUnverified,
@@ -267,6 +268,7 @@ impl std::fmt::Display for EngineError {
             Self::OverwriteRequired(_) => write!(f, "destination exists; confirm replacement"),
             Self::SourceChanged => write!(f, "source file changed; overwrite refused"),
             Self::InvalidReply(message) => write!(f, "invalid bridge reply: {message}"),
+            Self::InvalidExportReceipt(reason) => write!(f, "invalid export receipt: {reason}"),
             Self::Recovery(error) => write!(f, "recovery error: {error}"),
             Self::PublicationDurabilityUnconfirmed { cause, .. } => {
                 f.write_str(
@@ -849,15 +851,43 @@ impl Session {
     fn bridge_export(&mut self, format: &str) -> Result<Vec<u8>, EngineError> {
         self.require_known_command_completion()?;
         let name = self.next_export_name(format);
-        let reply = self.bridge_request(BridgeRequest::Save { name: name.clone(), format: format.to_string() })?;
-        match reply.response {
-            BridgeResponse::Saved { .. } => {}
-            other => return Err(EngineError::InvalidReply(format!("unexpected save reply: {other:?}"))),
-        }
         let path = self.session_dir.join(&name);
-        let bytes = read_small_regular(&path, self.config.max_document_bytes);
+        // A generated name is not authority to unlink an existing occupant.
+        // The bridge independently rejects a collision at publication time.
+        match fs::symlink_metadata(&path) {
+            Ok(_) => return Err(EngineError::Bridge { code: "file_exists".into(), message: "generated session export path already exists".into() }),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(EngineError::Io(error)),
+        }
+        let reply = self.bridge_request(BridgeRequest::Save { name: name.clone(), format: format.to_string() })?;
+        let BridgeResponse::Saved { name: saved_name, format: saved_format, bytes: saved_bytes } = reply.response else {
+            // The well-formed reply has already been drained. It does not
+            // authorize publication, but is not a transport failure either.
+            return Err(EngineError::InvalidExportReceipt("unexpected export response type"));
+        };
+        // A well-formed response for another request is not publication
+        // authority. Never open or unlink a path supplied by the receipt.
+        // Semantic verification failure is not a transport failure: keep
+        // the live session/unsaved work and allow an explicit fresh retry.
+        if saved_name != name {
+            return Err(EngineError::InvalidExportReceipt("generated name does not match request"));
+        }
+        if saved_format != format {
+            return Err(EngineError::InvalidExportReceipt("generated format does not match request"));
+        }
+        if saved_bytes > self.config.max_document_bytes {
+            return Err(EngineError::InvalidExportReceipt("reported byte count exceeds document size cap"));
+        }
+        let bytes = read_small_regular(&path, self.config.max_document_bytes)?;
+        if u64::try_from(bytes.len()).ok() != Some(saved_bytes) {
+            return Err(EngineError::InvalidExportReceipt("reported byte count does not match generated file"));
+        }
+        // Only an exact receipt and successful bounded regular-file read
+        // authorize cleanup of the requested managed path. Retain uncertain
+        // private staged entries until normal session teardown, never unlink
+        // a late occupant or follow an unsafe path after a failed check.
         let _ = fs::remove_file(&path);
-        bytes.map_err(EngineError::Io)
+        Ok(bytes)
     }
 
     fn derive_format(&self) -> Result<&'static str, EngineError> {
