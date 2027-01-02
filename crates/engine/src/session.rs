@@ -704,6 +704,7 @@ impl Session {
                         | ".uno:CenterPara"
                         | ".uno:RightPara"
                         | ".uno:JustifyPara"
+                        | ".uno:StyleApply"
                 ) =>
             {
                 Some(command.as_str())

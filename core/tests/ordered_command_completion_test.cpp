@@ -234,6 +234,27 @@ int main() {
         require(!alignment_completion.observe(receipt(now_micros(), name)));
         require(!alignment_completion.begin(command));
     }
+    // All six allowlisted typed style pairs use one exact command name.
+    const auto parsed_style = ordered_receipt(receipt(12, ".uno:StyleApply"));
+    require(parsed_style && parsed_style->command == OrderedCommand::StyleApply && parsed_style->stamp == 12);
+    require(!pho::ordered_command(".uno:StyleApplyExtra"));
+    require(!pho::ordered_command(".uno:styleApply"));
+    pho::OrderedCommandCompletion style_completion;
+    const auto stale_style = receipt(now_micros() - 1, ".uno:StyleApply");
+    require(style_completion.begin(OrderedCommand::StyleApply));
+    require(!style_completion.begin(OrderedCommand::StyleApply));
+    require(!style_completion.observe(stale_style));
+    require(!style_completion.observe(receipt(now_micros(), ".uno:LeftPara")));
+    require(!style_completion.observe(receipt(now_micros() + 1000000, ".uno:StyleApply")));
+    const auto style_done = receipt(now_micros(), ".uno:StyleApply");
+    require(style_completion.observe(style_done));
+    require(!style_completion.observe(style_done));
+    require(style_completion.wait_for(1ms));
+    require(style_completion.begin(OrderedCommand::StyleApply));
+    require(!style_completion.observe(style_done));
+    require(!style_completion.wait_for(1ms));
+    require(!style_completion.observe(receipt(now_micros(), ".uno:StyleApply")));
+    require(!style_completion.begin(OrderedCommand::StyleApply));
     using Guard = pho::SelectionCollapseGuard;
     using Text = Guard::TextEvent;
     Guard guard;

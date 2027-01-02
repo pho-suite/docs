@@ -225,14 +225,14 @@ class Bridge:
             if kind != 1:
                 raise RuntimeError(f"unexpected frame kind {kind}")
             reply = json.loads(body)
-            ordered = {".uno:ExecuteSearch", ".uno:SelectAll", ".uno:Undo", ".uno:Redo", ".uno:CharBackColor", ".uno:AttributePageSize", ".uno:Orientation", ".uno:DefaultBullet", ".uno:InsertPagebreak", ".uno:InsertTable", ".uno:SpacePara1", ".uno:SpacePara115", ".uno:SpacePara15", ".uno:SpacePara2", ".uno:LeftPara", ".uno:CenterPara", ".uno:RightPara", ".uno:JustifyPara"}
+            ordered = {".uno:ExecuteSearch", ".uno:SelectAll", ".uno:Undo", ".uno:Redo", ".uno:CharBackColor", ".uno:AttributePageSize", ".uno:Orientation", ".uno:DefaultBullet", ".uno:InsertPagebreak", ".uno:InsertTable", ".uno:SpacePara1", ".uno:SpacePara115", ".uno:SpacePara15", ".uno:SpacePara2", ".uno:LeftPara", ".uno:CenterPara", ".uno:RightPara", ".uno:JustifyPara", ".uno:StyleApply"}
             command = message.get("command")
             if message.get("type") == "command" and command in ordered and reply.get("type") == "accepted":
                 matching = [json.loads(event["payload"]) for event in events if event.get("kind") == "LOK_CALLBACK_UNO_COMMAND_RESULT"]
                 matching = [receipt for receipt in matching if receipt.get("commandName") == command]
                 if len(matching) != 1:
                     raise RuntimeError(f"{command} did not complete before its accepted acknowledgement: {matching}")
-                if command in (".uno:DefaultBullet", ".uno:InsertPagebreak", ".uno:InsertTable", ".uno:SpacePara1", ".uno:SpacePara115", ".uno:SpacePara15", ".uno:SpacePara2", ".uno:LeftPara", ".uno:CenterPara", ".uno:RightPara", ".uno:JustifyPara") and reply.get("operation") != command:
+                if command in (".uno:DefaultBullet", ".uno:InsertPagebreak", ".uno:InsertTable", ".uno:SpacePara1", ".uno:SpacePara115", ".uno:SpacePara15", ".uno:SpacePara2", ".uno:LeftPara", ".uno:CenterPara", ".uno:RightPara", ".uno:JustifyPara", ".uno:StyleApply") and reply.get("operation") != command:
                     raise RuntimeError(f"{command} accepted operation did not match its unique completion receipt")
                 stamp = matching[0].get("startUnixTimeMics")
                 if type(stamp) is not int or stamp <= self.last_ordered_stamp:
@@ -1677,8 +1677,13 @@ def main():
                             "--repo", str(repo), "--bridge", str(bridge_bin.resolve()),
                             "--lo-program", str(lo_program.resolve()), "--output", str(tmp / "align4"),
                             "--expect-completion"], check=True)
+            # All six exact typed pairs, including repeated numbered selection.
+            subprocess.run([sys.executable, "-I", str(repo / "scripts/check-bridge-styleapply.py"),
+                            "--repo", str(repo), "--bridge", str(bridge_bin.resolve()),
+                            "--lo-program", str(lo_program.resolve()), "--output", str(tmp / "styleapply"),
+                            "--expect-completion"], check=True)
             print(
-                f"BRIDGE LOK SMOKE PASS: opened/edited/saved/reopened {opened} formats + actual pointer text/caret/graphic + selected Right and explicit selection replacement + find/replace + authoritative mixed page geometry + blank seed/page break + P4b1 table/picture/layout/home gaps + ALIGN4 exact completion/persistence, tile/command/input/save-negative checks passed"
+                f"BRIDGE LOK SMOKE PASS: opened/edited/saved/reopened {opened} formats + actual pointer text/caret/graphic + selected Right and explicit selection replacement + find/replace + authoritative mixed page geometry + blank seed/page break + P4b1 table/picture/layout/home gaps + ALIGN4 + StyleApply exact completion/persistence, tile/command/input/save-negative checks passed"
             )
             return 0
         except Exception as error:
