@@ -1806,3 +1806,512 @@ fn wide_clipboard_input_fallback_excludes_paste_preserves_other_group_guard() {
     let mut existing = StatusCanvasInput { keyboard: true, clipboard_keyboard: true, ..Default::default() };
     assert!(existing.owns(&paste), "existing other-group Paste fallback remains unchanged");
 }
+
+#[test]
+fn writer_graphic_accepted_potential_dirty_is_scoped_and_survives_boundaries() {
+    use pho_docs_protocol::{KeyEventKind, MouseEventKind};
+    let dir = TestDir::new("writer-graphic-dirty");
+    let (mut config, trace) = partial_input_trace_config(&dir, "none", 0);
+    let script = fs::read_to_string(&config.bridge).unwrap_or_else(|error| panic!("private fixture: {error}"));
+    let setup = "session_dir = None\n";
+    let command = "        command = message.get(\"command\")\n";
+    let mouse = "    elif mtype == \"mouse\":\n";
+    for marker in [setup, command, mouse] {
+        assert_eq!(script.matches(marker).count(), 1);
+    }
+    let script = script
+        .replace(setup, &format!("{setup}replace_graphic_on_down = False\n"))
+        .replace(
+            command,
+            &format!(r#"{command}        if command.startswith(".uno:TestWriterGraphic"):
+            mode = command.removeprefix(".uno:TestWriterGraphic")
+            receipt = {{
+                "Valid": '4604, 1418, 3599, 1799, 0, {{"id":"123","isWriterGraphic":true}}',
+                "ReplaceOnDown": '4604, 1418, 3599, 1799, 0, {{"id":"123","isWriterGraphic":true}}',
+                "Malformed": '4604, 1418, 3599, 1799, 0, {{"isWriterGraphic":true}}',
+                "NonWriter": '4604, 1418, 3599, 1799, 0, {{"id":"123","isWriterGraphic":false}}',
+                "Empty": "EMPTY",
+            }}[mode]
+            replace_graphic_on_down = mode == "ReplaceOnDown"
+            send({{"type":"callback","kind":"LOK_CALLBACK_GRAPHIC_SELECTION","payload":receipt}}, kind=2)
+            send({{"type":"accepted","operation":"command"}})
+            continue
+"#),
+        )
+        .replace(
+            mouse,
+            &format!(r#"{mouse}        if replace_graphic_on_down and message.get("event") == "button_down":
+            replace_graphic_on_down = False
+            send({{"type":"callback","kind":"LOK_CALLBACK_GRAPHIC_SELECTION","payload":'4604, 1418, 3599, 1799, 0, {{"id":"456","isWriterGraphic":true}}'}}, kind=2)
+"#),
+        );
+    let input = dir.path().join("graphic-receipt.input");
+    let bridge = dir.path().join("graphic-receipt.py");
+    fs::write(&input, script).unwrap_or_else(|error| panic!("fixture input: {error}"));
+    fs::set_permissions(&input, fs::Permissions::from_mode(0o600)).unwrap_or_else(|error| panic!("input mode: {error}"));
+    assert!(std::process::Command::new("/bin/cp").args(["-T","--"]).arg(&input).arg(&bridge).status().unwrap_or_else(|error| panic!("fixture copy: {error}")).success());
+    fs::set_permissions(&bridge, fs::Permissions::from_mode(0o700)).unwrap_or_else(|error| panic!("script mode: {error}"));
+    fs::remove_file(input).unwrap_or_else(|error| panic!("remove staging: {error}"));
+    config.bridge=bridge;
+
+    let original=include_bytes!("../../../sample/p0/hello.odt");
+    for mode in ["arrow","text-arrow","malformed","non-writer","empty","competing-key","outside","same-position","release-only","replacement","drag","cancel","immediate-save"] {
+        let source=dir.user_doc(&format!("{mode}.odt"),original);
+        let mut ws=Workspace::new(None,Some(config.clone()));
+        let id=ws.open_path_from_root(&source).unwrap_or_else(|error| panic!("open {mode}: {error}"));
+        let doc=ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        let receipt=match mode {"text-arrow"=>None,"malformed"=>Some("Malformed"),"non-writer"=>Some("NonWriter"),"empty"=>Some("Empty"),"replacement"=>Some("ReplaceOnDown"),_=>Some("Valid")};
+        if let Some(receipt)=receipt {
+            doc.send_command(&format!(".uno:TestWriterGraphic{receipt}"),None).unwrap_or_else(|error| panic!("receipt: {error}"));
+        }
+        assert!(!doc.is_dirty()&&doc.last_edit.is_none(),"callback alone never edits");
+        if matches!(mode,"arrow"|"text-arrow"|"malformed"|"non-writer"|"empty"|"competing-key") {
+            if mode=="competing-key" {
+                doc.send_key(KeyEventKind::KeyInput,0x0501,false,0).unwrap_or_else(|error| panic!("Escape: {error}"));
+                doc.send_key(KeyEventKind::KeyUp,0x0501,false,0).unwrap_or_else(|error| panic!("Escape up: {error}"));
+            }
+            doc.send_key(KeyEventKind::KeyInput,0x0403,false,0).unwrap_or_else(|error| panic!("arrow: {error}"));
+            let first=doc.last_edit;
+            doc.send_key(KeyEventKind::KeyUp,0x0403,false,0).unwrap_or_else(|error| panic!("arrow up: {error}"));
+            assert_eq!(doc.last_edit,first,"release alone does not edit");
+            assert_eq!(doc.is_dirty(),mode=="arrow","{mode}");
+            if mode=="arrow" {
+                assert!(first.is_some());
+                doc.last_edit=Some(Instant::now()-AUTOSAVE_DELAY);
+                let first=doc.last_edit;
+                doc.send_key(KeyEventKind::KeyInput,0x0403,false,0).unwrap_or_else(|error| panic!("repeat: {error}"));
+                assert!(doc.last_edit>first,"repeat resets recovery timer");
+                doc.send_key(KeyEventKind::KeyUp,0x0403,false,0).unwrap_or_else(|error| panic!("repeat up: {error}"));
+                doc.save().unwrap_or_else(|error| panic!("save: {error}"));
+                assert!(!doc.is_dirty()&&doc.last_edit.is_none());
+                doc.send_command(".uno:TestWriterGraphicValid",None).unwrap_or_else(|error| panic!("late receipt: {error}"));
+                assert!(!doc.is_dirty(),"late native graphic receipt alone never re-dirties");
+            }
+        } else {
+            // Unmatched events and a new press outside the old selected rect
+            // cannot inherit its graphic authority.
+            doc.send_canvas_primary(MouseEventKind::Move,6405,2325,0).unwrap_or_else(|error| panic!("unmatched move: {error}"));
+            doc.send_canvas_primary(MouseEventKind::ButtonUp,6405,2325,0).unwrap_or_else(|error| panic!("unmatched up: {error}"));
+            assert!(!doc.is_dirty());
+            let start=if mode=="outside"{(100,100)}else{(6405,2325)};
+            doc.send_canvas_primary(MouseEventKind::ButtonDown,start.0,start.1,0).unwrap_or_else(|error| panic!("down: {error}"));
+            doc.send_canvas_primary(MouseEventKind::Move,start.0,start.1,0).unwrap_or_else(|error| panic!("same move: {error}"));
+            assert!(!doc.is_dirty(),"same-position Move is not editing");
+            if !matches!(mode,"same-position"|"release-only") {
+                doc.send_canvas_primary(MouseEventKind::Move,start.0+450,start.1+225,0).unwrap_or_else(|error| panic!("changed move: {error}"));
+            }
+            let moved=matches!(mode,"drag"|"cancel"|"immediate-save");
+            assert_eq!(doc.is_dirty(),moved,"{mode}");
+            assert_eq!(doc.graphic_drag_held(),moved,"{mode}");
+            if moved {
+                assert!(doc.last_edit.is_some());
+                assert!(!doc.autosave_if_due(Instant::now()+AUTOSAVE_DELAY).unwrap_or_else(|error| panic!("held autosave: {error}")));
+                assert!(doc.is_dirty()&&doc.graphic_drag_held());
+            }
+            let before=status_input_trace(&trace).len();
+            if mode=="cancel" {
+                doc.cancel_canvas_primary().unwrap_or_else(|error| panic!("cancel: {error}"));
+                doc.cancel_canvas_primary().unwrap_or_else(|error| panic!("duplicate cancel: {error}"));
+            } else if mode=="immediate-save" {
+                let destination=dir.path().join("graphic-immediate-save.odt");
+                doc.save_as(&destination,None).unwrap_or_else(|error| panic!("save while moved: {error}"));
+                assert!(!doc.is_dirty()&&doc.last_edit.is_none());
+                doc.send_canvas_primary(MouseEventKind::ButtonUp,start.0+450,start.1+225,0).unwrap_or_else(|error| panic!("late actual up: {error}"));
+            } else {
+                let end=if mode=="same-position"{start}else{(start.0+450,start.1+225)};
+                doc.send_canvas_primary(MouseEventKind::ButtonUp,end.0,end.1,0).unwrap_or_else(|error| panic!("up: {error}"));
+            }
+            let rows=status_input_trace(&trace);
+            assert_eq!(rows[before..].iter().filter(|row|row.starts_with("mouse|button_up|")).count(),1,"exact one terminal up {mode}");
+            assert!(!doc.graphic_drag_held()&&!doc.canvas_primary_active());
+            if mode!="immediate-save" {
+                assert_eq!(doc.is_dirty(),moved,"{mode} terminal");
+            }
+        }
+        assert_eq!(fs::read(&source).unwrap_or_else(|error| panic!("source: {error}")),original);
+    }
+}
+
+// Native dirty-state regression: use the same actual canvas/tile-driven picture selection
+// harness as the existing native refusal test. Each operation opens a fresh
+// saved image, records dirty BEFORE explicit Save As, and retains raw output
+// for independent ODT geometry/media comparison.
+#[test]
+#[ignore = "Requires pinned native LibreOffice and a disposable magenta PNG"]
+fn native_writer_graphic_edits_keep_dirty_and_recovery() {
+    use egui::accesskit::Action;
+    let dir = TestDir::new("graphic-dirty-native");
+    let bridge = std::env::var("PHO_LEGACY_CORE").unwrap_or_else(|e| panic!("{e}"));
+    let program = std::env::var("PHO_LEGACY_LO").unwrap_or_else(|e| panic!("{e}"));
+    let output = PathBuf::from(std::env::var("PHO_GRAPHIC_NATIVE_OUTPUT").unwrap_or_else(|e| panic!("{e}")));
+    let image = PathBuf::from(std::env::var("PHO_GRAPHIC_NATIVE_PNG").unwrap_or_else(|e| panic!("{e}")));
+    assert!(output.is_dir());
+    let baseline = output.join("graphic-before.odt");
+    assert!(!baseline.exists());
+    let bytes = include_bytes!("../../../sample/p0/hello.odt");
+    let source = dir.user_doc("synthetic-base.odt", bytes);
+    let config = EngineConfig::new(dir.path().join("state"), bridge, program);
+    let mut creation = Workspace::new(None, Some(config.clone()));
+    let id = creation.open_path(&source).unwrap_or_else(|e| panic!("open synthetic source: {e}"));
+    let doc = creation.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+    doc.insert_picture(&image).unwrap_or_else(|e| panic!("native picture insertion: {e}"));
+    doc.save_as(&baseline, None).unwrap_or_else(|e| panic!("save synthetic graphic fixture: {e}"));
+    assert_eq!(fs::read(&source).unwrap_or_else(|e| panic!("{e}")), bytes);
+    drop(creation);
+    let original = fs::read(&baseline).unwrap_or_else(|e| panic!("{e}"));
+    assert!(i18n::set_language("en"));
+
+    for mode in [
+        "select-only",
+        "arrow-right",
+        "arrow-repeat",
+        "drag",
+        "release-only",
+        "text-navigation",
+        "graphic-to-text",
+        "graphic-focus-loss",
+    ] {
+        println!("GRAPHIC_CASE_BEGIN mode={mode}");
+        let input = if mode == "text-navigation" { &source } else { &baseline };
+        let saved = output.join(format!("{mode}.odt"));
+        assert!(!saved.exists());
+        let mut ws = Workspace::new(None, Some(config.clone()));
+        let id = ws.open_path_from_root(input).unwrap_or_else(|e| panic!("native open: {e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(!doc.is_dirty() && doc.last_edit.is_none());
+        let ctx = dux1a_context();
+        theme::apply_preference(&ctx, Some("white"), true);
+        doc.zoom = 1.0;
+        doc.zoom_preset = None;
+        let mut receipt = ClipboardProbeReceipt::default();
+        let mut time = 0.;
+        let out = clipboard_probe_drain(&ctx, doc, &menu, &mut time, 1920., &mut receipt);
+        let (page, clip) = clipboard_probe_geometry(&out, doc);
+
+        if mode == "text-navigation" {
+            let tree = dux1a_tree(out);
+            let canvas = tree.nodes.iter().find(|(_, node)| node.label() == Some("Document canvas")).unwrap_or_else(|| panic!("actual canvas")).0;
+            let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920., vec![dux1a_at(canvas, Action::Focus)], &mut receipt);
+            let tree = dux1a_tree(clipboard_probe_drain(&ctx, doc, &menu, &mut time, 1920., &mut receipt));
+            assert_eq!(tree.focus, canvas);
+            println!("GRAPHIC_ACTION_BEGIN mode={mode}");
+            doc.send_command(".uno:SelectAll", None).unwrap_or_else(|e| panic!("actual SelectAll: {e}"));
+            let selected = doc.selected_text().unwrap_or_else(|e| panic!("{e}"));
+            assert!(selected.as_ref().is_some_and(|text| text.contains("PHO Docs P0 sample")));
+            let _ = clipboard_probe_frame(
+                &ctx,
+                doc,
+                &menu,
+                &mut time,
+                1920.,
+                vec![status_input_key(egui::Key::ArrowRight, true, egui::Modifiers::NONE)],
+                &mut receipt,
+            );
+            let _ = clipboard_probe_frame(
+                &ctx,
+                doc,
+                &menu,
+                &mut time,
+                1920.,
+                vec![status_input_key(egui::Key::ArrowRight, false, egui::Modifiers::NONE)],
+                &mut receipt,
+            );
+            let _ = clipboard_probe_drain(&ctx, doc, &menu, &mut time, 1920., &mut receipt);
+            assert!(doc.selected_text().unwrap_or_else(|e| panic!("{e}")).is_none());
+            println!("GRAPHIC_DIAGNOSTIC mode={mode} dirty={} last_edit={} native_selection=collapsed", doc.is_dirty(), doc.last_edit.is_some());
+        } else {
+            let mut marker = egui::Rect::NOTHING;
+            let mut pixels = 0;
+            for tile in &doc.tiles {
+                for (index, pixel) in tile.pixels.as_chunks::<4>().0.iter().enumerate() {
+                    if pixel[0] >= 240 && pixel[1] <= 20 && pixel[2] >= 240 && pixel[3] >= 220 {
+                        let x = tile.x_px + index as u32 % tile.width;
+                        let y = tile.y_px + index as u32 / tile.width;
+                        let p = egui::pos2(x as f32, y as f32);
+                        marker = marker.union(egui::Rect::from_min_size(p, egui::vec2(1., 1.)));
+                        pixels += 1;
+                    }
+                }
+            }
+            assert!(pixels > 1000 && marker.width() > 20. && marker.height() > 20., "native graphic visible {marker:?} {pixels}");
+            let point = page.min + marker.center().to_vec2();
+            assert!(page.intersect(clip).contains(point));
+            doc.test_graphic_selection_payload = None;
+            let _ = clipboard_probe_frame(
+                &ctx,
+                doc,
+                &menu,
+                &mut time,
+                1920.,
+                vec![egui::Event::PointerMoved(point), status_input_button(point, true)],
+                &mut receipt,
+            );
+            let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920., vec![status_input_button(point, false)], &mut receipt);
+            let tree = dux1a_tree(clipboard_probe_drain(&ctx, doc, &menu, &mut time, 1920., &mut receipt));
+            assert_eq!(doc.selected_text().unwrap_or_else(|e| panic!("actual plaintext selection: {e}")), None);
+            let before = doc.test_graphic_selection_payload.clone().unwrap_or_else(|| panic!("genuine Writer selection"));
+            assert!(before.contains("isWriterGraphic"), "actual selection {before:?}");
+            assert!(!doc.is_dirty() && doc.last_edit.is_none());
+            let canvas = tree.nodes.iter().find(|(_, node)| node.label() == Some("Document canvas")).unwrap_or_else(|| panic!("actual canvas")).0;
+            println!("GRAPHIC_SELECTED mode={mode} canvas_focus={} native={before:?}", tree.focus == canvas);
+            println!("GRAPHIC_ACTION_BEGIN mode={mode}");
+            if matches!(mode, "arrow-right" | "arrow-repeat") {
+                assert_eq!(tree.focus, canvas, "real pointer must focus actual canvas before raw key");
+                for step in 0..if mode == "arrow-repeat" { 2 } else { 1 } {
+                    println!("GRAPHIC_ARROW_STEP mode={mode} step={step}");
+                    let previous_edit = doc.last_edit;
+                    let _ = clipboard_probe_frame(
+                        &ctx,
+                        doc,
+                        &menu,
+                        &mut time,
+                        1920.,
+                        vec![status_input_key(egui::Key::ArrowRight, true, egui::Modifiers::NONE)],
+                        &mut receipt,
+                    );
+                    let _ = clipboard_probe_frame(
+                        &ctx,
+                        doc,
+                        &menu,
+                        &mut time,
+                        1920.,
+                        vec![status_input_key(egui::Key::ArrowRight, false, egui::Modifiers::NONE)],
+                        &mut receipt,
+                    );
+                    let _ = clipboard_probe_drain(&ctx, doc, &menu, &mut time, 1920., &mut receipt);
+                    assert!(doc.is_dirty() && doc.last_edit.is_some() && doc.last_edit > previous_edit);
+                }
+            } else if mode == "graphic-to-text" {
+                // Click actual dark text in the painted page, well to the left
+                // of the selected graphic. Do not infer a caret from a blank
+                // page click or from a synthetic selection setter.
+                let mut text_pixel = None;
+                for tile in &doc.tiles {
+                    for (index, pixel) in tile.pixels.as_chunks::<4>().0.iter().enumerate() {
+                        let x = tile.x_px + index as u32 % tile.width;
+                        let y = tile.y_px + index as u32 / tile.width;
+                        let rendered = egui::pos2(x as f32, y as f32);
+                        if x >= 64 && y >= 50 && x < 250 && y < 300
+                            && rendered.x + 20. < marker.min.x
+                            && pixel[0] < 70 && pixel[1] < 70 && pixel[2] < 70 && pixel[3] >= 220
+                            && page.intersect(clip).contains(page.min + rendered.to_vec2())
+                        {
+                            text_pixel = Some(page.min + rendered.to_vec2());
+                            break;
+                        }
+                    }
+                    if text_pixel.is_some() {
+                        break;
+                    }
+                }
+                let text = text_pixel.unwrap_or_else(|| panic!("actual painted text outside graphic"));
+                println!("GRAPHIC_TO_TEXT point={text:?}");
+                let _ = clipboard_probe_frame(
+                    &ctx, doc, &menu, &mut time, 1920.,
+                    vec![egui::Event::PointerMoved(text), status_input_button(text, true)], &mut receipt,
+                );
+                let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920., vec![status_input_button(text, false)], &mut receipt);
+                let tree = dux1a_tree(clipboard_probe_drain(&ctx, doc, &menu, &mut time, 1920., &mut receipt));
+                assert_eq!(tree.focus, canvas);
+                assert_eq!(doc.test_graphic_selection_payload.as_deref(), Some("EMPTY"), "native selection retired");
+                assert!(doc.caret_position.is_some(), "actual native caret receipt");
+                assert!(doc.selected_text().unwrap_or_else(|e| panic!("{e}")).is_none());
+                let _ = clipboard_probe_frame(
+                    &ctx, doc, &menu, &mut time, 1920.,
+                    vec![status_input_key(egui::Key::ArrowRight, true, egui::Modifiers::NONE)], &mut receipt,
+                );
+                let _ = clipboard_probe_frame(
+                    &ctx, doc, &menu, &mut time, 1920.,
+                    vec![status_input_key(egui::Key::ArrowRight, false, egui::Modifiers::NONE)], &mut receipt,
+                );
+                assert!(!doc.is_dirty() && doc.last_edit.is_none());
+            } else if mode == "graphic-focus-loss" {
+                time += 0.045;
+                let mut lost = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920., 1032.))),
+                        time: Some(time),
+                        focused: false,
+                        events: vec![egui::Event::PointerGone, egui::Event::WindowFocused(false)],
+                        ..Default::default()
+                    },
+                    |ui| {
+                        assert!(!ui.input(|input| input.focused));
+                        let _ = show_document(doc, ui, &menu);
+                    },
+                );
+                lost.textures_delta.clear();
+                assert!(!doc.is_dirty() && doc.last_edit.is_none());
+                let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920., vec![egui::Event::WindowFocused(true)], &mut receipt);
+                assert!(!doc.is_dirty() && doc.last_edit.is_none());
+            } else if matches!(mode, "drag" | "release-only") {
+                let end = point + egui::vec2(80., 40.);
+                assert!(page.intersect(clip).contains(end));
+                let _ = clipboard_probe_frame(
+                    &ctx,
+                    doc,
+                    &menu,
+                    &mut time,
+                    1920.,
+                    vec![egui::Event::PointerMoved(point), status_input_button(point, true)],
+                    &mut receipt,
+                );
+                assert!(doc.canvas_primary_active(), "actual primary down accepted");
+                assert!(!doc.is_dirty(), "initial same-position Move stays clean");
+                if mode == "drag" {
+                    let _ = clipboard_probe_frame(
+                        &ctx,
+                        doc,
+                        &menu,
+                        &mut time,
+                        1920.,
+                        vec![egui::Event::PointerMoved(point + egui::vec2(30., 15.))],
+                        &mut receipt,
+                    );
+                    let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920., vec![egui::Event::PointerMoved(end)], &mut receipt);
+                }
+                if mode == "drag" {
+                    assert!(doc.is_dirty() && doc.graphic_drag_held());
+                    assert!(!doc.autosave_if_due(Instant::now() + AUTOSAVE_DELAY).unwrap_or_else(|e| panic!("{e}")));
+                }
+                let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920., vec![status_input_button(end, false)], &mut receipt);
+                assert!(!doc.canvas_primary_active(), "actual primary up retired");
+            }
+            let _ = clipboard_probe_drain(&ctx, doc, &menu, &mut time, 1920., &mut receipt);
+            let after = doc.test_graphic_selection_payload.clone();
+            if matches!(mode, "graphic-to-text" | "graphic-focus-loss") {
+                // The final persisted frame is independently checked against the
+                // original frame; focus loss may legitimately clear selection.
+                if mode == "graphic-to-text" {
+                    assert_eq!(after.as_deref(), Some("EMPTY"));
+                }
+            } else {
+                let before_rect = pho_docs_protocol::parse_writer_graphic_selection(&before).unwrap_or_else(|| panic!("before receipt")).rect;
+                let after_rect = after.as_ref().and_then(|payload| pho_docs_protocol::parse_writer_graphic_selection(payload)).unwrap_or_else(|| panic!("after receipt")).rect;
+                let delta = match mode { "arrow-right" => (189,0), "arrow-repeat" => (378,0), "drag" => (1200,600), _ => (0,0) };
+                assert_eq!(after_rect,[before_rect[0]+delta.0,before_rect[1]+delta.1,before_rect[2],before_rect[3]],"actual Writer geometry {mode}");
+            }
+            println!(
+                "GRAPHIC_DIAGNOSTIC mode={mode} dirty={} last_edit={} native_before={before:?} native_after={after:?}",
+                doc.is_dirty(),
+                doc.last_edit.is_some()
+            );
+        }
+        let expected_dirty = matches!(mode, "arrow-right" | "arrow-repeat" | "drag");
+        assert_eq!(doc.is_dirty(), expected_dirty, "{mode}");
+        assert_eq!(doc.last_edit.is_some(), expected_dirty, "{mode} recovery timer");
+        println!("GRAPHIC_ACTION_END mode={mode}");
+        assert!(!doc.core_crashed && doc.dialog.is_none());
+        doc.save_as(&saved, None).unwrap_or_else(|e| panic!("persist diagnostic {mode}: {e}"));
+        assert!(!doc.is_dirty() && doc.last_edit.is_none());
+        assert_eq!(fs::read(&baseline).unwrap_or_else(|e| panic!("{e}")), original);
+        assert_eq!(fs::read(&source).unwrap_or_else(|e| panic!("{e}")), bytes);
+        println!("GRAPHIC_SAVED mode={mode} bytes={}", fs::metadata(saved).unwrap_or_else(|e| panic!("{e}")).len());
+    }
+}
+
+// Native ordering diagnostic: the initial selection uses real tile-backed
+// pointer input. After that, relay the actual native raw pair/generation
+// directly, so no show_document/paint/state occurs before immediate Save.
+#[test]
+#[ignore = "Requires pinned LibreOffice and a disposable synthetic Writer graphic fixture"]
+fn native_writer_graphic_immediate_save_ordering() {
+    fn select_graphic(doc: &mut DocumentWindow, menu: &WindowMenu) -> (i32, i32, String) {
+        let ctx = dux1a_context();
+        theme::apply_preference(&ctx, Some("white"), true);
+        doc.zoom = 1.0;
+        doc.zoom_preset = None;
+        let mut receipt = ClipboardProbeReceipt::default();
+        let mut time = 0.;
+        let out = clipboard_probe_drain(&ctx, doc, menu, &mut time, 1920., &mut receipt);
+        let (page, clip) = clipboard_probe_geometry(&out, doc);
+        let mut marker = egui::Rect::NOTHING;
+        let mut pixels = 0;
+        for tile in &doc.tiles {
+            for (index,pixel) in tile.pixels.as_chunks::<4>().0.iter().enumerate() {
+                if pixel[0]>=240 && pixel[1]<=20 && pixel[2]>=240 && pixel[3]>=220 {
+                    let x=tile.x_px+index as u32%tile.width;
+                    let y=tile.y_px+index as u32/tile.width;
+                    marker=marker.union(egui::Rect::from_min_size(egui::pos2(x as f32,y as f32),egui::vec2(1.,1.)));
+                    pixels+=1;
+                }
+            }
+        }
+        assert!(pixels>1000 && marker.width()>20. && marker.height()>20.);
+        let point=page.min+marker.center().to_vec2();
+        assert!(page.intersect(clip).contains(point));
+        doc.test_graphic_selection_payload=None;
+        let _=clipboard_probe_frame(&ctx,doc,menu,&mut time,1920.,vec![egui::Event::PointerMoved(point),status_input_button(point,true)],&mut receipt);
+        let _=clipboard_probe_frame(&ctx,doc,menu,&mut time,1920.,vec![status_input_button(point,false)],&mut receipt);
+        let tree=dux1a_tree(clipboard_probe_drain(&ctx,doc,menu,&mut time,1920.,&mut receipt));
+        assert_eq!(doc.selected_text().unwrap_or_else(|e|panic!("{e}")),None);
+        let native=doc.test_graphic_selection_payload.clone().unwrap_or_else(||panic!("genuine Writer selection"));
+        assert!(native.contains("isWriterGraphic"));
+        let canvas=tree.nodes.iter().find(|(_,node)|node.label()==Some("Document canvas")).unwrap_or_else(||panic!("actual canvas")).0;
+        assert_eq!(tree.focus,canvas);
+        let (x,y)=twips_from_pos(page.min,point,doc.zoom);
+        (x,y,native)
+    }
+
+    let dir=TestDir::new("graphic-immediate-save");
+    let bridge=std::env::var("PHO_LEGACY_CORE").unwrap_or_else(|e|panic!("{e}"));
+    let program=std::env::var("PHO_LEGACY_LO").unwrap_or_else(|e|panic!("{e}"));
+    let output=PathBuf::from(std::env::var("PHO_GRAPHIC_NATIVE_OUTPUT").unwrap_or_else(|e|panic!("{e}")));
+    let fixture=PathBuf::from(std::env::var("PHO_GRAPHIC_NATIVE_FIXTURE").unwrap_or_else(|e|panic!("{e}")));
+    let fixture_bytes=fs::read(&fixture).unwrap_or_else(|e|panic!("{e}"));
+    let original=output.join("graphic-before.odt");
+    assert!(!original.exists());
+    fs::write(&original,&fixture_bytes).unwrap_or_else(|e|panic!("{e}"));
+    let config=EngineConfig::new(dir.path().join("state"),bridge,program);
+    assert!(i18n::set_language("en"));
+    for (mode,nudges,same_path) in [("arrow-save",1,true),("arrow-save-as",1,false),("arrow-repeat-save-as",2,false),("drag-save",0,true),("drag-save-as",0,false)] {
+        println!("GRAPHIC_IMMEDIATE_CASE mode={mode}");
+        let destination=output.join(format!("{mode}.odt"));
+        let source=if same_path {destination.clone()} else {output.join(format!("source-{mode}.odt"))};
+        assert!(!source.exists());
+        fs::write(&source,&fixture_bytes).unwrap_or_else(|e|panic!("{e}"));
+        let mut ws=Workspace::new(None,Some(config.clone()));
+        let id=ws.open_path_from_root(&source).unwrap_or_else(|e|panic!("native open {mode}: {e}"));
+        let menu=ws.window_menu();
+        let doc=ws.windows.get_mut(id).unwrap_or_else(||panic!("document"));
+        let (x,y,before)=select_graphic(doc,&menu);
+        assert!(!doc.is_dirty()&&doc.last_edit.is_none());
+        println!("GRAPHIC_IMMEDIATE_ACTION_BEGIN mode={mode} x={x} y={y} before={before:?}");
+        if nudges>0 {
+            for step in 0..nudges {
+                println!("GRAPHIC_IMMEDIATE_ARROW mode={mode} step={step}");
+                doc.send_key(KeyEventKind::KeyInput,0x0403,false,0).unwrap_or_else(|e|panic!("raw key down: {e}"));
+                doc.send_key(KeyEventKind::KeyUp,0x0403,false,0).unwrap_or_else(|e|panic!("raw key up: {e}"));
+            }
+        } else {
+            doc.send_canvas_primary(MouseEventKind::ButtonDown,x,y,0).unwrap_or_else(|e|panic!("raw drag down: {e}"));
+            doc.send_canvas_primary(MouseEventKind::Move,x+450,y+225,0).unwrap_or_else(|e|panic!("raw drag move: {e}"));
+            doc.send_canvas_primary(MouseEventKind::Move,x+1200,y+600,0).unwrap_or_else(|e|panic!("raw drag move: {e}"));
+            doc.send_canvas_primary(MouseEventKind::ButtonUp,x+1200,y+600,0).unwrap_or_else(|e|panic!("raw drag up: {e}"));
+            assert!(!doc.canvas_primary_active());
+        }
+        assert!(doc.is_dirty() && doc.last_edit.is_some());
+        // No state, render, tile pump, wait, retry or selection query here.
+        println!("GRAPHIC_IMMEDIATE_SAVE_BEGIN mode={mode} dirty={} last_edit={}",doc.is_dirty(),doc.last_edit.is_some());
+        let saved=if same_path {doc.save()} else {doc.save_as(&destination,None)}.unwrap_or_else(|e|panic!("immediate save {mode}: {e}"));
+        assert_eq!(saved,destination);
+        println!("GRAPHIC_IMMEDIATE_SAVE_END mode={mode} dirty={} bytes={}",doc.is_dirty(),fs::metadata(&saved).unwrap_or_else(|e|panic!("{e}")).len());
+        assert!(!doc.is_dirty());
+        if !same_path {assert_eq!(fs::read(&source).unwrap_or_else(|e|panic!("{e}")),fixture_bytes);}
+        drop(ws);
+        let mut fresh=Workspace::new(None,Some(config.clone()));
+        let id=fresh.open_path_from_root(&destination).unwrap_or_else(|e|panic!("fresh reopen {mode}: {e}"));
+        let menu=fresh.window_menu();
+        let doc=fresh.windows.get_mut(id).unwrap_or_else(||panic!("document"));
+        let (_x,_y,after)=select_graphic(doc,&menu);
+        let before_rect=pho_docs_protocol::parse_writer_graphic_selection(&before).unwrap_or_else(|| panic!("before receipt")).rect;
+        let after_rect=pho_docs_protocol::parse_writer_graphic_selection(&after).unwrap_or_else(|| panic!("reopen receipt")).rect;
+        let delta=if nudges>0 {(189*nudges,0)} else {(1200,600)};
+        assert_eq!(after_rect,[before_rect[0]+delta.0,before_rect[1]+delta.1,before_rect[2],before_rect[3]],"fresh native reopen geometry {mode}");
+        println!("GRAPHIC_IMMEDIATE_REOPEN mode={mode} native={after:?}");
+        assert!(!doc.is_dirty());
+        assert_eq!(fs::read(&original).unwrap_or_else(|e|panic!("{e}")),fixture_bytes);
+        assert_eq!(fs::read(&fixture).unwrap_or_else(|e|panic!("{e}")),fixture_bytes);
+    }
+}

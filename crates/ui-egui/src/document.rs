@@ -10,7 +10,7 @@ use pho_docs_engine::{
 };
 use pho_docs_protocol::{
     BridgeEvent, BridgeRequest, BridgeResponse, ExtTextInputKind, KeyEventKind, MAX_EXT_TEXT_BYTES, MAX_SELECTION_BYTES, MouseEventKind,
-    PageGeometry, PageRect,
+    PageGeometry, PageRect, WriterGraphicSelection, parse_writer_graphic_selection,
 };
 
 use crate::commands::SelectionContext;
@@ -770,6 +770,17 @@ struct CanvasPrimaryPoint {
     modifiers: i32,
 }
 
+/// A primary gesture starts on a positively selected Writer graphic. An
+/// actual accepted changed Move may already have modified the document;
+/// retain that possibility through the matching release/cancellation.
+#[derive(Clone, Copy)]
+struct GraphicPrimaryDrag {
+    object: u64,
+    start: (i32, i32),
+    eligible: bool,
+    moved: bool,
+}
+
 /// UI-only mini-toolbar provenance, never clipboard or editing authority.
 /// LOK callback batches are untagged: these are bounded presentation receipts,
 /// not proof of native causality (an overlapping stale selection is possible).
@@ -1077,6 +1088,8 @@ pub(crate) struct DocumentWindow {
     pub(crate) selection_rectangles: Vec<[i32; 4]>,
     mini_selection: MiniSelectionOrigin,
     canvas_primary: Option<CanvasPrimaryPoint>,
+    writer_graphic: Option<WriterGraphicSelection>,
+    graphic_primary: Option<GraphicPrimaryDrag>,
     #[cfg(test)]
     pub(crate) test_graphic_selection_payload: Option<String>,
     pub(crate) zoom_preset: Option<ZoomPreset>,
@@ -1261,6 +1274,8 @@ impl DocumentWindow {
             selection_rectangles: Vec::new(),
             mini_selection: MiniSelectionOrigin::default(),
             canvas_primary: None,
+            writer_graphic: None,
+            graphic_primary: None,
             #[cfg(test)]
             test_graphic_selection_payload: None,
             zoom_preset: None,
@@ -1620,6 +1635,12 @@ impl DocumentWindow {
                 self.caret_position = Some((x, y));
             }
             if kind == "LOK_CALLBACK_GRAPHIC_SELECTION" {
+                self.writer_graphic = parse_writer_graphic_selection(&payload);
+                if let Some(gesture) = self.graphic_primary.as_mut()
+                    && self.writer_graphic.is_none_or(|receipt| receipt.id != gesture.object)
+                {
+                    gesture.eligible = false;
+                }
                 // Even EMPTY is an ambiguous object transition for mini
                 // provenance; ordinary clipboard/geometry behavior is unchanged.
                 self.mini_selection.fence();
@@ -1722,6 +1743,25 @@ impl DocumentWindow {
         }
     }
 
+    fn retire_writer_graphic(&mut self) {
+        self.writer_graphic = None;
+        if let Some(gesture) = self.graphic_primary.as_mut() {
+            gesture.eligible = false;
+        }
+    }
+
+    /// A moved graphic generation may still commit at its matching release.
+    pub(crate) fn graphic_drag_held(&self) -> bool {
+        self.canvas_primary.is_some() && self.graphic_primary.is_some_and(|gesture| gesture.moved)
+    }
+
+    fn finish_moved_graphic_drag(&mut self) -> Result<(), EngineError> {
+        if self.graphic_drag_held() {
+            self.cancel_canvas_primary()?;
+        }
+        Ok(())
+    }
+
     fn retire_selection_geometry(&mut self) {
         self.mini_selection.clear();
         if !self.selection_rectangles.is_empty() {
@@ -1755,6 +1795,8 @@ impl DocumentWindow {
         }
         // A partially accepted multi-chunk insert must not leave a preview
         // marked current just because a subsequent request failed.
+        self.finish_moved_graphic_drag()?;
+        self.retire_writer_graphic();
         self.invalidate_print_preview();
         self.prepare_layout_edit();
         let mut accepted_input = false;
@@ -1782,12 +1824,21 @@ impl DocumentWindow {
     pub(crate) fn send_key(&mut self, event: KeyEventKind, key_code: u32, edits: bool, modifiers: u32) -> Result<(), EngineError> {
         self.mini_selection.fence();
         if event == KeyEventKind::KeyInput {
+            self.finish_moved_graphic_drag()?;
+        }
+        let graphic_arrow =
+            event == KeyEventKind::KeyInput && modifiers == 0 && (0x0400..=0x0403).contains(&key_code) && self.writer_graphic.is_some();
+        if event == KeyEventKind::KeyInput {
+            if !graphic_arrow {
+                self.retire_writer_graphic();
+            }
             self.retire_selection_geometry();
         }
         // Raw input can move a selected drawing object (even an arrow),
         // and the bridge may apply a mutation before reporting an error.
         // We cannot prove a forwarded key or its release is paint-neutral.
-        // This affects preview freshness only, not the existing dirty policy.
+        // Ordinary raw events affect preview freshness only. A plain arrow
+        // on a positively selected Writer graphic is a scoped potential edit.
         self.invalidate_print_preview();
         if edits && event == KeyEventKind::KeyInput {
             self.prepare_layout_edit();
@@ -1795,7 +1846,10 @@ impl DocumentWindow {
         let reply = self.session.forward(BridgeRequest::Key { event, char_code: 0, key_code, modifiers })?;
         let events = expect_accepted(reply)?;
         self.apply_events(events);
-        if edits && event == KeyEventKind::KeyInput {
+        if graphic_arrow || (edits && event == KeyEventKind::KeyInput) {
+            // Native geometry/ModifiedStatus may arrive on a later read, and
+            // repeated nudges do not repeat ModifiedStatus. A selected no-op
+            // arrow may conservatively mark dirty; ordinary text nav does not.
             self.mark_edited();
         } else {
             self.needs_paint = true;
@@ -1805,6 +1859,10 @@ impl DocumentWindow {
 
     pub(crate) fn send_mouse(&mut self, event: MouseEventKind, x: i32, y: i32, count: i32, button: i32, modifiers: i32) -> Result<(), EngineError> {
         self.mini_selection.fence();
+        if event == MouseEventKind::ButtonDown {
+            self.finish_moved_graphic_drag()?;
+            self.retire_writer_graphic();
+        }
         self.send_mouse_from(BridgeRequest::Mouse { event, x, y, count, button, modifiers }, false)
     }
 
@@ -1838,6 +1896,10 @@ impl DocumentWindow {
         let result = self.send_canvas_primary_inner(event, x, y, modifiers);
         if result.is_err() {
             self.mini_selection.fence();
+            self.retire_writer_graphic();
+            if self.canvas_primary.is_none() {
+                self.graphic_primary = None;
+            }
         }
         result
     }
@@ -1846,6 +1908,13 @@ impl DocumentWindow {
         match event {
             MouseEventKind::ButtonDown => {
                 self.cancel_canvas_primary()?;
+                self.graphic_primary = self
+                    .writer_graphic
+                    .filter(|receipt| modifiers == 0 && receipt.contains(x, y))
+                    .map(|receipt| GraphicPrimaryDrag { object: receipt.id, start: (x, y), eligible: true, moved: false });
+                if self.graphic_primary.is_none() {
+                    self.retire_writer_graphic();
+                }
                 self.retire_selection_geometry();
                 self.mini_selection.begin((x, y), self.clipboard_selection);
                 self.send_mouse_from(BridgeRequest::Mouse { event, x, y, count: 1, button: 0, modifiers }, true)?;
@@ -1853,14 +1922,31 @@ impl DocumentWindow {
             }
             MouseEventKind::Move => {
                 if self.canvas_primary.is_some() {
+                    if modifiers != 0 {
+                        self.retire_writer_graphic();
+                    }
+                    let potential_edit =
+                        self.graphic_primary.is_some_and(|gesture| gesture.eligible && !gesture.moved && modifiers == 0 && gesture.start != (x, y));
                     self.send_mouse_from(BridgeRequest::Mouse { event, x, y, count: 1, button: 0, modifiers }, true)?;
                     self.canvas_primary = Some(CanvasPrimaryPoint { x, y, modifiers });
+                    if potential_edit {
+                        if let Some(gesture) = self.graphic_primary.as_mut() {
+                            gesture.moved = true;
+                        }
+                        // Close reads dirty before paint, and LOK can commit
+                        // only at Up. Keep recovery authority while held.
+                        self.mark_edited();
+                    }
                 }
             }
             MouseEventKind::ButtonUp => {
                 if self.canvas_primary.take().is_some() {
+                    let moved = self.graphic_primary.take().is_some_and(|gesture| gesture.moved);
                     self.send_mouse_from(BridgeRequest::Mouse { event, x, y, count: 1, button: 0, modifiers }, true)?;
                     self.mini_selection.finish((x, y), !self.selection_rectangles.is_empty(), self.clipboard_selection);
+                    if moved {
+                        self.mark_edited();
+                    }
                 }
             }
         }
@@ -1893,15 +1979,23 @@ impl DocumentWindow {
     /// (focus loss, pointer disappearance, or a canvas hidden by a modal).
     pub(crate) fn cancel_canvas_primary(&mut self) -> Result<(), EngineError> {
         self.mini_selection.interrupt();
+        let moved = self.graphic_primary.take().is_some_and(|gesture| gesture.moved);
         if let Some(point) = self.canvas_primary.take() {
             self.mini_selection.fence();
             self.send_mouse(MouseEventKind::ButtonUp, point.x, point.y, 1, 0, point.modifiers)?;
+            if moved {
+                self.mark_edited();
+            }
         }
         Ok(())
     }
 
     /// Relays one allowlisted `.uno:*` command (Copy/Cut/Undo/Redo/SelectAll/Bold/Italic/Underline).
     pub(crate) fn send_command(&mut self, command: &str, args: Option<String>) -> Result<(), EngineError> {
+        self.finish_moved_graphic_drag()?;
+        if command != ".uno:Copy" {
+            self.retire_writer_graphic();
+        }
         if command == ".uno:Copy" {
             self.mini_selection.interrupt();
         } else {
@@ -1953,6 +2047,9 @@ impl DocumentWindow {
     }
 
     fn set_clipboard_selection(&mut self, visual: ClipboardSelectionVisual) {
+        if visual != ClipboardSelectionVisual::Graphic {
+            self.retire_writer_graphic();
+        }
         if visual != ClipboardSelectionVisual::Text {
             self.selection_rectangles.clear();
         }
@@ -2009,6 +2106,7 @@ impl DocumentWindow {
 
     /// Explicitly restores the recovery draft into the editor (core reopened from the draft).
     pub(crate) fn restore_recovery_draft(&mut self) -> Result<(), EngineError> {
+        self.finish_moved_graphic_drag()?;
         self.require_publication_durability()?;
         self.invalidate_print_preview();
         self.mini_selection.fence();
@@ -2018,6 +2116,7 @@ impl DocumentWindow {
         // The old core generation no longer exists after restoration.
         self.clear_tracked_page_format();
         self.canvas_primary = None;
+        self.graphic_primary = None;
         self.set_clipboard_selection(ClipboardSelectionVisual::Unknown);
         self.recovery_dialog = false;
         self.recovery_draft_present = true;
@@ -2030,6 +2129,7 @@ impl DocumentWindow {
     }
 
     pub(crate) fn discard_recovery_draft(&mut self) -> Result<(), EngineError> {
+        self.finish_moved_graphic_drag()?;
         self.require_publication_durability()?;
         self.mini_selection.fence();
         self.session.discard_draft()?;
@@ -2737,6 +2837,7 @@ impl DocumentWindow {
     }
 
     pub(crate) fn save(&mut self) -> Result<PathBuf, EngineError> {
+        self.finish_moved_graphic_drag()?;
         self.require_publication_durability()?;
         if self.is_untitled() {
             return Err(EngineError::InvalidDocument("a new document needs a Save As destination".into()));
@@ -2753,6 +2854,7 @@ impl DocumentWindow {
     }
 
     pub(crate) fn save_as(&mut self, path: &Path, confirmed: Option<&Overwrite>) -> Result<PathBuf, EngineError> {
+        self.finish_moved_graphic_drag()?;
         self.require_publication_durability()?;
         self.mini_selection.fence();
         let saved = self.session.save_as_checked(path, confirmed).map_err(|error| self.observe_save_error(error))?;
@@ -2865,6 +2967,7 @@ impl DocumentWindow {
     }
 
     pub(crate) fn export_pdf(&mut self, path: &Path, confirmed: Option<&Overwrite>) -> Result<PathBuf, EngineError> {
+        self.finish_moved_graphic_drag()?;
         self.mini_selection.fence();
         let saved = self.session.export_pdf_checked(path, confirmed)?;
         self.action_panel = None;
@@ -2876,7 +2979,7 @@ impl DocumentWindow {
     pub(crate) fn autosave_if_due(&mut self, now: Instant) -> Result<bool, EngineError> {
         let autosave = self.autosave_enabled();
         self.session.set_autosave(autosave);
-        if !autosave {
+        if !autosave || self.graphic_drag_held() {
             return Ok(false);
         }
         self.require_publication_durability()?;
@@ -2905,6 +3008,7 @@ impl DocumentWindow {
     }
 
     pub(crate) fn discard_draft(&mut self) -> Result<(), EngineError> {
+        self.finish_moved_graphic_drag()?;
         self.require_publication_durability()?;
         self.mini_selection.fence();
         let result = self.session.discard_draft();
@@ -2960,6 +3064,7 @@ impl DocumentWindow {
             EngineError::Core(_) | EngineError::Protocol(_) | EngineError::InvalidReply(_) => {
                 self.clear_tracked_page_format();
                 self.canvas_primary = None;
+                self.graphic_primary = None;
                 self.set_clipboard_selection(ClipboardSelectionVisual::Unknown);
                 // A stopped/restarted bridge cannot own old key releases.
                 self.command_search_canvas_keys.clear();
@@ -3022,6 +3127,9 @@ impl DocumentWindow {
             }
             EngineError::OrderedCommandCompletionUncertain => {
                 self.clear_tracked_page_format();
+                self.canvas_primary = None;
+                self.graphic_primary = None;
+                self.retire_writer_graphic();
                 self.invalidate_print_preview();
                 self.core_crashed = true;
                 self.command_search_canvas_keys.clear(); // engine already stopped
@@ -3041,6 +3149,7 @@ impl DocumentWindow {
             EngineError::TextInputCompletionUncertain => {
                 self.clear_tracked_page_format();
                 self.canvas_primary = None;
+                self.graphic_primary = None;
                 self.set_clipboard_selection(ClipboardSelectionVisual::Unknown);
                 self.invalidate_print_preview();
                 self.core_crashed = true;
@@ -3113,6 +3222,7 @@ impl DocumentWindow {
     }
 
     pub(crate) fn close(&mut self) {
+        let _ = self.finish_moved_graphic_drag();
         self.mini_selection.fence();
         let _ = self.session.execute(Command::Close);
         self.release_untitled_seed();
@@ -3182,6 +3292,7 @@ impl DocumentWindow {
     /// never accept an arbitrary
     /// preview/cleanup destination. A failed export keeps the preceding file.
     pub(crate) fn generate_print_preview(&mut self) -> Result<PathBuf, EngineError> {
+        self.finish_moved_graphic_drag()?;
         self.mini_selection.fence();
         let receipt = self.session.generate_print_preview()?;
         let path = receipt.path().to_owned();
