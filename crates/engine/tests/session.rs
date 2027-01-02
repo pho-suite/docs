@@ -759,6 +759,7 @@ fn ordered_command_completion_uncertain_blocks_further_writes_and_preserves_reco
         ".uno:Orientation",
         ".uno:DefaultBullet",
         ".uno:InsertPagebreak",
+        ".uno:InsertTable",
     ] {
         for code in ["ordered_completion_timeout", "ordered_completion_unavailable", "disconnect"] {
             let dir = TestDir::new(&format!("{code}-{command}"));
@@ -791,6 +792,7 @@ fn ordered_command_completion_uncertain_blocks_further_writes_and_preserves_reco
                 ".uno:CharBackColor" => Some(r#"{"CharBackColor":{"type":"long","value":"-1"}}"#.to_owned()),
                 ".uno:AttributePageSize" => Some(r#"{"PaperFormat":{"type":"long","value":"5"}}"#.to_owned()),
                 ".uno:Orientation" => Some(r#"{"isLandscape":{"type":"boolean","value":"true"}}"#.to_owned()),
+                ".uno:InsertTable" => Some(r#"{"Columns":{"type":"long","value":"3"},"Rows":{"type":"long","value":"2"}}"#.to_owned()),
                 _ => None,
             },
         }).expect_err("command completion must be uncertain");

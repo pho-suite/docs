@@ -53,6 +53,11 @@ int main() {
     require(!pho::ordered_command(".uno:InsertPageBreak"));
     require(!ordered_receipt(R"({"commandName":".uno:InsertPagebreak","startUnixTimeMics":12,"success":"false"})"));
     require(!ordered_receipt(R"({"commandName":".uno:InsertPagebreak","startUnixTimeMics":12,"startUnixTimeMics":13})"));
+    const auto table = ordered_receipt(receipt(12, ".uno:InsertTable"));
+    require(table && table->command == pho::OrderedCommand::InsertTable && table->stamp == 12);
+    require(!pho::ordered_command(".uno:InsertTABLE"));
+    require(!ordered_receipt(R"({"commandName":".uno:InsertTable","startUnixTimeMics":12,"success":"false"})"));
+    require(!ordered_receipt(R"({"commandName":".uno:InsertTable","startUnixTimeMics":12,"startUnixTimeMics":13})"));
     std::map<std::string, pho::JsonScalar> flat;
     require(!pho::JsonParser(R"({"command":"search","result":{"type":"void"}})").parse_flat_object(flat));
 
@@ -146,6 +151,23 @@ int main() {
     require(!pagebreak_completion.wait_for(1ms));
     require(!pagebreak_completion.observe(receipt(now_micros(), ".uno:InsertPagebreak")));
     require(!pagebreak_completion.begin(OrderedCommand::InsertPagebreak));
+    // InsertTable shares the exact-command fence, not a generic dispatch wait.
+    pho::OrderedCommandCompletion table_completion;
+    const auto stale_table = receipt(now_micros() - 1, ".uno:InsertTable");
+    require(table_completion.begin(OrderedCommand::InsertTable));
+    require(!table_completion.begin(OrderedCommand::InsertTable));
+    require(!table_completion.observe(stale_table));
+    require(!table_completion.observe(receipt(now_micros(), ".uno:InsertPagebreak")));
+    require(!table_completion.observe(receipt(now_micros() + 1000000, ".uno:InsertTable")));
+    const auto table_done = receipt(now_micros(), ".uno:InsertTable");
+    require(table_completion.observe(table_done));
+    require(!table_completion.observe(table_done));
+    require(table_completion.wait_for(1ms));
+    require(table_completion.begin(OrderedCommand::InsertTable));
+    require(!table_completion.observe(table_done));
+    require(!table_completion.wait_for(1ms));
+    require(!table_completion.observe(receipt(now_micros(), ".uno:InsertTable")));
+    require(!table_completion.begin(OrderedCommand::InsertTable));
     using Guard = pho::SelectionCollapseGuard;
     using Text = Guard::TextEvent;
     Guard guard;

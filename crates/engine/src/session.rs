@@ -586,7 +586,7 @@ impl Session {
 
     fn bridge_request(&mut self, request: BridgeRequest) -> Result<BridgeReply, EngineError> {
         self.require_known_command_completion()?;
-        let ordered = matches!(&request, BridgeRequest::Command { command, .. } if matches!(command.as_str(), ".uno:ExecuteSearch" | ".uno:SelectAll" | ".uno:Undo" | ".uno:Redo" | ".uno:CharBackColor" | ".uno:AttributePageSize" | ".uno:Orientation" | ".uno:DefaultBullet" | ".uno:InsertPagebreak"));
+        let ordered = matches!(&request, BridgeRequest::Command { command, .. } if matches!(command.as_str(), ".uno:ExecuteSearch" | ".uno:SelectAll" | ".uno:Undo" | ".uno:Redo" | ".uno:CharBackColor" | ".uno:AttributePageSize" | ".uno:Orientation" | ".uno:DefaultBullet" | ".uno:InsertPagebreak" | ".uno:InsertTable"));
         let result = self.bridge_request_inner(request);
         let transport_failure = matches!(&result, Err(EngineError::Core(_)) | Err(EngineError::Protocol(_)) | Err(EngineError::InvalidReply(_)));
         let receipt_failure = matches!(&result, Err(EngineError::Bridge { code, .. }) if code == "ordered_completion_timeout" || code == "ordered_completion_unavailable");
@@ -1541,6 +1541,11 @@ mod publication_uncertainty_tests {
         assert_clean_ordered_command_quarantine(".uno:InsertPagebreak");
     }
 
+    #[test]
+    fn insert_table_uncertain_completion_quarantines_source_and_recovery() {
+        assert_clean_ordered_command_quarantine(".uno:InsertTable");
+    }
+
     fn assert_clean_ordered_command_quarantine(command: &str) {
         for failure in ["ordered_completion_timeout", "ordered_completion_unavailable", "transport"] {
             let fixture = Fixture::new(failure);
@@ -1569,7 +1574,11 @@ mod publication_uncertainty_tests {
             assert!(session.supervisor.session_mut().is_some());
             assert!(
                 matches!(
-                    session.forward(BridgeRequest::Command { command: command.to_owned(), args: None }),
+                    session.forward(BridgeRequest::Command {
+                        command: command.to_owned(),
+                        args: (command == ".uno:InsertTable")
+                            .then(|| r#"{"Columns":{"type":"long","value":"3"},"Rows":{"type":"long","value":"2"}}"#.to_owned()),
+                    }),
                     Err(EngineError::OrderedCommandCompletionUncertain)
                 ),
                 "{failure}"

@@ -225,14 +225,14 @@ class Bridge:
             if kind != 1:
                 raise RuntimeError(f"unexpected frame kind {kind}")
             reply = json.loads(body)
-            ordered = {".uno:ExecuteSearch", ".uno:SelectAll", ".uno:Undo", ".uno:Redo", ".uno:CharBackColor", ".uno:AttributePageSize", ".uno:Orientation", ".uno:DefaultBullet", ".uno:InsertPagebreak"}
+            ordered = {".uno:ExecuteSearch", ".uno:SelectAll", ".uno:Undo", ".uno:Redo", ".uno:CharBackColor", ".uno:AttributePageSize", ".uno:Orientation", ".uno:DefaultBullet", ".uno:InsertPagebreak", ".uno:InsertTable"}
             command = message.get("command")
             if message.get("type") == "command" and command in ordered and reply.get("type") == "accepted":
                 matching = [json.loads(event["payload"]) for event in events if event.get("kind") == "LOK_CALLBACK_UNO_COMMAND_RESULT"]
                 matching = [receipt for receipt in matching if receipt.get("commandName") == command]
                 if len(matching) != 1:
                     raise RuntimeError(f"{command} did not complete before its accepted acknowledgement: {matching}")
-                if command in (".uno:DefaultBullet", ".uno:InsertPagebreak") and reply.get("operation") != command:
+                if command in (".uno:DefaultBullet", ".uno:InsertPagebreak", ".uno:InsertTable") and reply.get("operation") != command:
                     raise RuntimeError(f"{command} accepted operation did not match its unique completion receipt")
                 stamp = matching[0].get("startUnixTimeMics")
                 if type(stamp) is not int or stamp <= self.last_ordered_stamp:
@@ -739,6 +739,140 @@ def run_pagebreak_persistence_test(bridge_bin, lo_program, session, tmp):
                 raise RuntimeError("pagebreak verification modified saved artifact")
         if source.read_bytes() != original:
             raise RuntimeError("pagebreak modified original source")
+
+
+def insert_table_witness(path, extension):
+    # Fixture-specific table structure witness; accept repeated ODT rows/cells
+    # only by their actual logical counts, never a style declaration alone.
+    with zipfile.ZipFile(path) as package:
+        if extension == "odt":
+            office = "{urn:oasis:names:tc:opendocument:xmlns:office:1.0}"
+            text = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
+            tab = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}"
+            root = ET.fromstring(package.read("content.xml")).find(office + "body/" + office + "text")
+            table_tag = tab + "table"
+            paragraph_tags = (text + "p", text + "h")
+            tables = list(root.iter(table_tag))
+            rows = []
+            for table in tables:
+                sizes = []
+                for row in table.iter(tab + "table-row"):
+                    if any(cell.tag == tab + "covered-table-cell" for cell in row):
+                        raise RuntimeError("unexpected merged ODT cells in simple synthetic table")
+                    cells = list(row.findall(tab + "table-cell"))
+                    if any("".join(cell.itertext()).strip() or cell.get(tab + "number-columns-spanned", "1") != "1"
+                           or cell.get(tab + "number-rows-spanned", "1") != "1" for cell in cells):
+                        raise RuntimeError("synthetic table unexpectedly contains text or spans")
+                    size = sum(int(cell.get(tab + "number-columns-repeated", "1")) for cell in cells)
+                    repeat = int(row.get(tab + "number-rows-repeated", "1"))
+                    if not 0 <= size <= 64 or not 1 <= repeat <= 64:
+                        raise RuntimeError("unexpected synthetic table repetition")
+                    sizes.extend([size] * repeat)
+                rows.append(sizes)
+            paragraph_text = lambda node: "".join(node.itertext())
+        else:
+            word = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+            root = ET.fromstring(package.read("word/document.xml")).find(word + "body")
+            table_tag = word + "tbl"
+            paragraph_tags = (word + "p",)
+            tables = list(root.iter(table_tag))
+            rows = []
+            for table in tables:
+                grid = table.find(word + "tblGrid")
+                if grid is None or len(grid.findall(word + "gridCol")) != 3:
+                    raise RuntimeError("DOCX persisted table grid is not exactly three columns")
+                sizes = []
+                for row in table.findall(word + "tr"):
+                    cells = row.findall(word + "tc")
+                    if any(any((node.text or "") for node in c.iter(word + "t")) or
+                           any(node.get(word + "val", "1") != "1" for node in c.iter(word + "gridSpan")) or
+                           any(True for _ in c.iter(word + "vMerge")) for c in cells):
+                        raise RuntimeError("synthetic DOCX cells unexpectedly contain text/spans")
+                    sizes.append(len(cells))
+                rows.append(sizes)
+            paragraph_text = lambda node: "".join(t.text or "" for t in node.iter(word + "t"))
+        if root is None:
+            raise RuntimeError("document body missing")
+        # No nonempty original text may be lost, duplicated, or moved into
+        # the newly inserted blank table. Empty paragraph allocations are
+        # implementation details of these two Writer serializers.
+        def outside(node):
+            if node.tag == table_tag:
+                return []
+            if node.tag in paragraph_tags:
+                value = paragraph_text(node)
+                return [(node.tag, value)] if value else []
+            return [entry for child in node for entry in outside(child)]
+        return {"tables": rows, "outside_nonempty_paragraphs": outside(root)}
+
+
+def run_insert_table_persistence_test(bridge_bin, lo_program, session, tmp):
+    # Independent fresh Writer source per format. The ordered receipt is
+    # verified by Bridge.request before any subsequent Save can be sent.
+    def open_document(bridge, name):
+        reply, _, _ = bridge.request({"type": "hello", "protocol": 1, "client": "pho-docs-insert-table-persistence"})
+        if reply.get("type") != "hello":
+            raise RuntimeError(f"table hello failed: {reply}")
+        reply, _, _ = bridge.request({"type": "open", "name": name})
+        if reply.get("type") != "document_opened":
+            raise RuntimeError(f"table open {name} failed: {reply}")
+
+    def save(bridge, name, extension):
+        reply, _, _ = bridge.request({"type": "save", "name": name, "format": extension})
+        if reply.get("type") != "saved" or reply.get("bytes", 0) <= 0:
+            raise RuntimeError(f"table save {name} failed: {reply}")
+
+    def compare(path, extension, baseline, tables):
+        actual = insert_table_witness(path, extension)
+        if actual["tables"] != tables or actual["outside_nonempty_paragraphs"] != baseline["outside_nonempty_paragraphs"]:
+            raise RuntimeError(f"table persisted structure/content mismatch: {path.name}, {actual['tables']}, expected {tables}")
+
+    for extension in ("odt", "docx"):
+        source = session / f"source.{extension}"
+        original = source.read_bytes()
+        baseline = insert_table_witness(source, extension)
+        if baseline["tables"] or not baseline["outside_nonempty_paragraphs"]:
+            raise RuntimeError(f"unexpected synthetic table baseline: {extension}")
+        inserted = session / f"ordered-table.{extension}"
+        undone = session / f"ordered-table-undone.{extension}"
+        bridge = Bridge(bridge_bin, lo_program, session, tmp / f"profile-insert-table-{extension}")
+        try:
+            open_document(bridge, source.name)
+            state, _, _ = bridge.request({"type": "state"})
+            if state.get("type") != "state" or state.get("selection") != "" or state.get("truncated") is not False:
+                raise RuntimeError("fresh native table source not at an empty-text selection")
+            reply, _, _ = bridge.request({"type": "command", "command": ".uno:InsertTable",
+                                         "args": '{"Columns":{"type":"long","value":"3"},"Rows":{"type":"long","value":"2"}}'})
+            if reply.get("type") != "accepted" or reply.get("operation") != ".uno:InsertTable":
+                raise RuntimeError(f"InsertTable refused: {reply}")
+            save(bridge, inserted.name, extension)  # no query/pump before immediate save
+            compare(inserted, extension, baseline, [[3, 3]])
+            reply, _, _ = bridge.request({"type": "command", "command": ".uno:Undo"})
+            if reply.get("type") != "accepted" or reply.get("operation") != ".uno:Undo":
+                raise RuntimeError(f"table Undo refused: {reply}")
+            save(bridge, undone.name, extension)
+            compare(undone, extension, baseline, [])
+            bridge.shutdown()
+        finally:
+            bridge.close()
+        for path, tables in ((inserted, [[3, 3]]), (undone, [])):
+            persisted = path.read_bytes()
+            reopened = session / f"reopened-{path.name}"
+            verify = Bridge(bridge_bin, lo_program, session, tmp / f"profile-reopen-{path.name}")
+            try:
+                open_document(verify, path.name)
+                reply, _, pixels = verify.request({"type": "paint_tile", "width": 64, "height": 64, "x_twips": 0, "y_twips": 0})
+                if reply.get("type") != "tile" or not pixels or len(pixels) != reply.get("byte_len"):
+                    raise RuntimeError("actual reopened table/undo tile unavailable")
+                save(verify, reopened.name, extension)
+                verify.shutdown()
+            finally:
+                verify.close()
+            compare(reopened, extension, baseline, tables)
+            if path.read_bytes() != persisted:
+                raise RuntimeError("table reopen modified retained persisted artifact")
+        if source.read_bytes() != original:
+            raise RuntimeError("InsertTable modified original source")
 
 
 def run_document_and_negative_tests(bridge, session):
@@ -1423,6 +1557,7 @@ def main():
             run_selected_right_test(bridge_bin, lo_program, session, tmp)
             run_page_geometry_test(bridge_bin, lo_program, session, tmp)
             run_pagebreak_persistence_test(bridge_bin, lo_program, session, tmp)
+            run_insert_table_persistence_test(bridge_bin, lo_program, session, tmp)
             other = Bridge(bridge_bin, lo_program, session, tmp / "profile-edit")
             try:
                 run_document_and_negative_tests(other, session)
