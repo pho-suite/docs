@@ -447,14 +447,21 @@ pub(crate) fn backstage_rail_separator(ui: &mut Ui, tokens: theme::Tokens, heigh
 /// Bounded legacy Office modal for local immediate-action forms. It uses
 /// the existing Craft modal trap and light legacy role;
 /// only the sizing/backdrop change for callers with a pinned footer.
-pub(crate) fn bounded_dialog_shell<R>(
+pub(crate) fn bounded_dialog_shell<R>(ui: &mut Ui, title: &'static str, open: &mut bool, width: f32, body: impl FnMut(&mut Ui) -> R) -> Option<R> {
+    bounded_dialog_shell_receipt(ui, title, open, width, body).0
+}
+
+/// Actual live, non-measuring dialog body receipt for a caller-specific input
+/// owner. Existing unobserved callers keep exactly the same modal shell.
+pub(crate) fn bounded_dialog_shell_receipt<R>(
     ui: &mut Ui,
     title: &'static str,
     open: &mut bool,
     width: f32,
     mut body: impl FnMut(&mut Ui) -> R,
-) -> Option<R> {
+) -> (Option<R>, Option<egui::Id>) {
     let mut result = None;
+    let mut live = None;
     let previous = theme::begin_dialog_theme(ui.ctx());
     pho_ui::layout_components::Stack::new().theme(ThemeScope::new().theme(theme::dialog_theme())).show(ui, |ui, _cx| {
         let mut ambient_style = ui.style().as_ref().clone();
@@ -462,14 +469,17 @@ pub(crate) fn bounded_dialog_shell<R>(
         ui.set_style(ambient_style);
         let dialog = Dialog::new(title);
         let dialog = if width < 300.0 { dialog.least_width(pho_ui::contract::LeastWidth::Popup) } else { dialog };
-        dialog
+        let shown = dialog
             .pad(Pad::Control)
             .backdrop(pho_ui::runtime::overlay::Backdrop::None)
             .overlay(|overlay| {
                 overlay.fit(pho_ui::contract::overlay::OverlayFit::ContentCapped(pho_ui::contract::overlay::ViewportShare::new(0.94, 0.96)))
             })
             .opened(Bind::bound(open))
-            .show(ui, |ui, _cx| {
+            .show(ui, |ui, cx| {
+                if !pho_ui::runtime::measure::active(ui.ctx()) && !ui.is_sizing_pass() && cx.is_open() && !cx.is_exiting() {
+                    live = Some(cx.resolved.id);
+                }
                 let mut style = ui.style().as_ref().clone();
                 style.visuals = egui::Visuals::light();
                 ui.set_style(style);
@@ -478,9 +488,12 @@ pub(crate) fn bounded_dialog_shell<R>(
                 result = Some(body(ui));
                 let _ = ui.allocate_space(egui::vec2(1.0, theme::spacing::SM));
             });
+        if shown.closed.is_some() || !*open || live != Some(shown.response.id) {
+            live = None;
+        }
     });
     theme::end_dialog_theme(ui.ctx(), previous);
-    result
+    (result, live)
 }
 
 /// Preserve Craft's true AlertDialog role and close/default behavior, with
