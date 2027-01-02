@@ -509,6 +509,17 @@ pub(crate) fn zoom_dialog_shell(
     title: &'static str,
     open: &mut bool,
     dismiss_id: Option<egui::Id>,
+    body: impl FnMut(&mut Ui, bool),
+) -> ZoomDialogShellReceipt {
+    local_modal_shell(ui, title, open, 284.0, dismiss_id, body)
+}
+
+pub(crate) fn local_modal_shell(
+    ui: &mut Ui,
+    title: &'static str,
+    open: &mut bool,
+    width: f32,
+    dismiss_id: Option<egui::Id>,
     mut body: impl FnMut(&mut Ui, bool),
 ) -> ZoomDialogShellReceipt {
     let mut live = None;
@@ -518,8 +529,9 @@ pub(crate) fn zoom_dialog_shell(
         let mut ambient = ui.style().as_ref().clone();
         ambient.visuals = egui::Visuals::light();
         ui.set_style(ambient);
-        let shown = Dialog::new(title)
-            .least_width(pho_ui::contract::LeastWidth::Popup)
+        let dialog = Dialog::new(title);
+        let dialog = if width < 300.0 { dialog.least_width(pho_ui::contract::LeastWidth::Popup) } else { dialog };
+        let shown = dialog
             .pad(Pad::Control)
             .backdrop(pho_ui::runtime::overlay::Backdrop::None)
             .overlay(|overlay| {
@@ -530,8 +542,8 @@ pub(crate) fn zoom_dialog_shell(
                 let mut style = ui.style().as_ref().clone();
                 style.visuals = egui::Visuals::light();
                 ui.set_style(style);
-                ui.set_min_width(284.0);
-                ui.set_max_width(284.0);
+                ui.set_min_width(width);
+                ui.set_max_width(width);
                 let actual = !pho_ui::runtime::measure::active(ui.ctx()) && !ui.is_sizing_pass() && cx.is_open() && !cx.is_exiting();
                 if actual {
                     live = Some(cx.resolved.id);
