@@ -217,14 +217,69 @@ def accepted(bridge, request):
 
 
 def key(bridge, key_code, modifiers=0):
+    receipts = []
     for event in ("key_input", "key_up"):
-        accepted(bridge, {"type": "key", "event": event, "char_code": 0, "key_code": key_code, "modifiers": modifiers})
+        reply, events = accepted(bridge, {"type": "key", "event": event, "char_code": 0, "key_code": key_code, "modifiers": modifiers})
+        require(reply.get("operation") == "key", f"wrong key acknowledgement {reply!r}")
+        receipts.append({"edge": event, "events": events})
+    return receipts
+
+
+def selection_with_events(bridge):
+    reply, events, _ = bridge.request({"type": "state"})
+    require(reply.get("type") == "state" and reply.get("truncated") is False and isinstance(reply.get("selection"), str),
+            f"invalid selection state {reply!r}")
+    return reply, events
 
 
 def selection(bridge):
-    reply, _, _ = bridge.request({"type": "state"})
-    require(reply.get("type") == "state" and reply.get("truncated") is False, f"invalid selection state {reply!r}")
-    return reply.get("selection")
+    reply, _ = selection_with_events(bridge)
+    return reply["selection"]
+
+
+def caret_paint(bridge):
+    tile, events, pixels = bridge.request({"type": "paint_tile", "width": 64, "height": 64, "x_twips": 0, "y_twips": 0})
+    require(tile.get("type") == "tile" and tile.get("width") == 64 and tile.get("height") == 64
+            and tile.get("byte_len") == 64 * 64 * 4 and pixels is not None and len(pixels) == tile["byte_len"],
+            f"caret precondition paint failed: {tile!r}")
+    return events
+
+
+def observe_left_collapse(bridge, first_line, left_receipts, *, report=True):
+    # The exact Left pair has already been posted once. Do not repeat keys,
+    # insert text, or issue formatting while observing the native selection.
+    # Use only post-Left receipts; earlier Ctrl+Home/Shift+End callbacks cannot
+    # establish this collapse. A subsequent non-empty selection retires the
+    # earlier empty witness. The first phase always preserves the old single
+    # paint+state observation, even if Left itself already emitted the event.
+    require([edge["edge"] for edge in left_receipts] == ["key_input", "key_up"], "expected one exact Left pair")
+    latest = None
+    observations = []
+
+    def update(events):
+        nonlocal latest
+        for event in events:
+            if event.get("kind") == "LOK_CALLBACK_TEXT_SELECTION":
+                latest = event.get("payload")
+
+    for edge in left_receipts:
+        update(edge["events"])
+    for phase in range(3):
+        paint_events = caret_paint(bridge)
+        state, state_events = selection_with_events(bridge)
+        update(paint_events)
+        update(state_events)
+        actual = state["selection"]
+        old_first_pass = actual == "" if phase == 0 else None
+        observation = {"phase": phase + 1, "paint_events": paint_events, "state_events": state_events,
+                       "state": state, "latest_empty_selection_callback": latest == "", "old_first_pass": old_first_pass}
+        observations.append(observation)
+        if report:
+            log("caret-collapse-observation", left_receipts=left_receipts if phase == 0 else [], **observation)
+        require(actual in (first_line, ""), f"unexpected different text after Left: {actual!r}")
+        if actual == "" and latest == "":
+            return observations
+    raise RuntimeError(f"fixture precondition: collapsed first-paragraph selection unconfirmed after three read-only phases: {observations!r}")
 
 
 def position(bridge, scope):
@@ -235,14 +290,60 @@ def position(bridge, scope):
     # A genuine first-line selection is required to prove caret location, not
     # simply an empty state after an asynchronous raw-key pair. Paint only in
     # this pre-dispatch setup; never between alignment and its Save.
-    key(bridge, 0x0404, 2)  # Ctrl+Home
-    bridge.request({"type": "paint_tile", "width": 64, "height": 64, "x_twips": 0, "y_twips": 0})
-    key(bridge, 0x0405, 1)  # Shift+End
-    bridge.request({"type": "paint_tile", "width": 64, "height": 64, "x_twips": 0, "y_twips": 0})
-    require(selection(bridge) == PARAGRAPHS[0], "fixture precondition: exact first-line selection")
-    key(bridge, 0x0402)  # Left: collapse inside first paragraph
-    bridge.request({"type": "paint_tile", "width": 64, "height": 64, "x_twips": 0, "y_twips": 0})
-    require(selection(bridge) == "", "fixture precondition: collapsed first-paragraph selection")
+    home = key(bridge, 0x0404, 2)  # Ctrl+Home
+    home_paint = caret_paint(bridge)
+    select_line = key(bridge, 0x0405, 1)  # Shift+End
+    select_paint = caret_paint(bridge)
+    state, state_events = selection_with_events(bridge)
+    log("caret-first-line", home_receipts=home, home_paint_events=home_paint, select_receipts=select_line,
+        select_paint_events=select_paint, state_events=state_events, state=state)
+    require(state["selection"] == PARAGRAPHS[0], "fixture precondition: exact first-line selection")
+    left = key(bridge, 0x0402)  # exactly one Left Down/Up
+    observe_left_collapse(bridge, PARAGRAPHS[0], left)
+
+
+def caret_collapse_selftests():
+    empty = {"kind": "LOK_CALLBACK_TEXT_SELECTION", "payload": ""}
+    nonempty = {"kind": "LOK_CALLBACK_TEXT_SELECTION", "payload": "10, 10, 30, 10"}
+    first = PARAGRAPHS[0]
+
+    class Mock:
+        def __init__(self, phases):
+            self.phases = phases
+            self.requests = []
+        def request(self, message):
+            self.requests.append(message["type"])
+            i = (len(self.requests) - 1) // 2
+            require(i < len(self.phases), "unbounded extra read-only phase")
+            text, paint_events, state_events = self.phases[i]
+            if message["type"] == "paint_tile":
+                return {"type": "tile", "width": 64, "height": 64, "byte_len": 16384}, paint_events, bytes(16384)
+            require(message["type"] == "state", "unexpected repeated input/command")
+            return {"type": "state", "selection": text, "truncated": False}, state_events, None
+
+    def test(phases, key_events, error_prefix, count):
+        mock = Mock(phases)
+        receipts = [{"edge": "key_input", "events": key_events}, {"edge": "key_up", "events": []}]
+        # Synthetic callback rows must never appear as actual native
+        # observations in the combined smoke log.
+        try:
+            rows = observe_left_collapse(mock, first, receipts, report=False)
+        except RuntimeError as error:
+            require(error_prefix is not None and str(error).startswith(error_prefix),
+                    f"unexpected mock failure: {error}")
+        else:
+            require(error_prefix is None and len(rows) == count, "mock collapse unexpectedly accepted")
+        require(mock.requests == ["paint_tile", "state"] * count, "mock phase count/input replay mismatch")
+
+    cap_error = "fixture precondition: collapsed first-paragraph selection unconfirmed after three read-only phases:"
+    test([("", [], [empty])], [], None, 1)
+    test([(first, [], []), ("", [empty], [])], [], None, 2)
+    test([("", [], [])], [empty], None, 1)
+    test([("", [], [])] * 3, [], cap_error, 3)  # empty text alone not proof
+    test([(first, [], [])] * 3, [empty], cap_error, 3)  # stale nonempty state
+    test([("unexpected", [], [empty])], [], "unexpected different text after Left:", 1)
+    test([("", [], [nonempty]), ("", [], []), ("", [], [])], [empty], cap_error, 3)  # later nonempty invalidates
+    log("caret-collapse-selftests", passed=7, synthetic=True)
 
 
 def run_case(args, Bridge, ext, scope, name, wanted):
@@ -325,6 +426,7 @@ def main():
     parser.add_argument("--scope", choices=("all", "caret"), action="append")
     parser.add_argument("--command", choices=COMMANDS, action="append")
     args = parser.parse_args()
+    caret_collapse_selftests()  # once in this normal ALIGN4 process, never on imports
     args.repo = args.repo.resolve(strict=True)
     args.bridge = args.bridge.resolve(strict=True)
     args.lo_program = args.lo_program.resolve(strict=True)
