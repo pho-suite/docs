@@ -153,6 +153,10 @@ fn create_seed_document(state_root: &Path, serial: u64, seed: &[u8]) -> Result<P
     let dir = state_root.join("pho-docs-new");
     ensure_private_dir(&dir)?;
     let path = dir.join(format!("Untitled-{serial}.rtf"));
+    let recovery = RecoveryStore::new(&state_root, RecoveryLimits::default());
+    if !recovery.draft_absence_verified(&RecoveryStore::key_for_path(&path))? {
+        return Err(EngineError::Io(io::Error::new(io::ErrorKind::AlreadyExists, "untitled recovery identity is reserved")));
+    }
     let mut file = create_private_file(&path)?;
     let write_result = (|| -> io::Result<()> {
         file.write_all(seed)?;
@@ -568,6 +572,33 @@ impl Session {
     pub fn bridge_info(&self) -> &BridgeInfo {
         &self.bridge_info
     }
+    /// Release only the exact original private seed, and only if its original
+    /// recovery key is positively absent. A named Save As may have changed
+    /// this session's destination and recovery key, so do not use either here.
+    pub fn cleanup_untitled_seed(&self, seed: &Path, original: &Baseline) {
+        let state = &self.config.state_root;
+        let dir = state.join("pho-docs-new");
+        if seed.parent() != Some(dir.as_path())
+            || !seed.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
+                name.strip_prefix("Untitled-")
+                    .and_then(|name| name.strip_suffix(".rtf"))
+                    .and_then(|serial| serial.parse::<u64>().ok())
+                    .is_some_and(|serial| name == format!("Untitled-{serial}.rtf"))
+            })
+            || !fs::symlink_metadata(state).is_ok_and(|meta| meta.is_dir())
+            || !fs::symlink_metadata(&dir).is_ok_and(|meta| meta.is_dir())
+        {
+            return;
+        }
+        let key = RecoveryStore::key_for_path(seed);
+        // The seed is a direct engine-generated file in the private state
+        // directory. As with preview cleanup, same-user concurrent namespace
+        // changes between the last check and unlink are not atomic.
+        if self.recovery.draft_absence_verified(&key).unwrap_or(false) && verify_baseline(seed, original, original.identity.len).unwrap_or(false) {
+            let _ = fs::remove_file(seed);
+        }
+    }
+
     pub fn recovery(&self) -> &RecoveryStore {
         &self.recovery
     }

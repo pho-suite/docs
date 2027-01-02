@@ -205,6 +205,36 @@ impl RecoveryStore {
         }
     }
 
+    /// A missing regular draft is not evidence that its identity is free. Only
+    /// positively absent directory entries authorize seed reuse or cleanup.
+    /// Uncertain per-key occupants reserve the key; a malformed shared root
+    /// or an I/O error fails closed instead of making New skip forever.
+    pub fn draft_absence_verified(&self, key: &str) -> Result<bool, RecoveryError> {
+        let path = self.draft_path(key).ok_or(RecoveryError::InvalidKey)?;
+        let base = self.root.parent().ok_or(RecoveryError::InvalidKey)?;
+        let state = base.parent().ok_or(RecoveryError::InvalidKey)?;
+        for dir in [state, base, self.root.as_path()] {
+            match fs::symlink_metadata(dir) {
+                Ok(metadata) if metadata.is_dir() => {}
+                Ok(_) => return Err(io::Error::new(io::ErrorKind::InvalidInput, "recovery root is not a plain directory").into()),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
+                Err(error) => return Err(error.into()),
+            }
+        }
+        let key_dir = path.parent().ok_or(RecoveryError::InvalidKey)?;
+        match fs::symlink_metadata(key_dir) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => return Ok(false),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
+            Err(error) => return Err(error.into()),
+        }
+        match fs::symlink_metadata(path) {
+            Ok(_) => Ok(false),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     pub fn draft_exists(&self, key: &str) -> bool {
         self.draft_path(key).is_some_and(|path| fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file() && !meta.file_type().is_symlink()))
     }

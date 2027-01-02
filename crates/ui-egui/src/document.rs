@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use egui::{Color32, ColorImage, TextureHandle, TextureId, TextureOptions};
-use pho_docs_engine::{BridgeReply, Command, CommandResult, EngineConfig, EngineError, Overwrite, OwnedPrintPreview, Session, TileData};
+use pho_docs_engine::{Baseline, BridgeReply, Command, CommandResult, EngineConfig, EngineError, Overwrite, OwnedPrintPreview, Session, TileData};
 use pho_docs_protocol::{
     BridgeEvent, BridgeRequest, BridgeResponse, ExtTextInputKind, KeyEventKind, MAX_EXT_TEXT_BYTES, MAX_SELECTION_BYTES, MouseEventKind,
     PageGeometry, PageRect,
@@ -1043,6 +1043,7 @@ pub(crate) struct DocumentWindow {
     pub(crate) draft_truncated: bool,
     pub(crate) print_preview: Option<PrintPreviewFile>,
     pub(crate) untitled_seed: Option<PathBuf>,
+    untitled_seed_baseline: Option<Baseline>,
     pub(crate) prefs: Arc<Mutex<UiPreferences>>,
     pub(crate) file_root: Option<PathBuf>,
     pub(crate) options_page: OptionsPage,
@@ -1216,6 +1217,7 @@ impl DocumentWindow {
             draft_truncated: false,
             print_preview: None,
             untitled_seed: None,
+            untitled_seed_baseline: None,
             prefs,
             file_root,
             options_page: OptionsPage::General,
@@ -2740,10 +2742,8 @@ impl DocumentWindow {
         self.invalidate_print_preview();
         self.path = saved.clone();
         self.name = saved.file_name().and_then(|name| name.to_str()).unwrap_or("Untitled").to_owned();
-        if self.untitled_seed.as_deref() != Some(saved.as_path())
-            && let Some(seed) = self.untitled_seed.take()
-        {
-            let _ = std::fs::remove_file(seed);
+        if self.untitled_seed.as_deref() != Some(saved.as_path()) {
+            self.release_untitled_seed();
         }
         self.after_save(&saved);
         self.record_verified_save(&saved);
@@ -3098,15 +3098,22 @@ impl DocumentWindow {
     pub(crate) fn close(&mut self) {
         self.mini_selection.fence();
         let _ = self.session.execute(Command::Close);
-        if let Some(seed) = self.untitled_seed.take() {
-            let _ = std::fs::remove_file(seed);
-        }
+        self.release_untitled_seed();
         if let Some(preview) = self.print_preview.take() {
             preview.cleanup();
         }
     }
 
+    fn release_untitled_seed(&mut self) {
+        let seed = self.untitled_seed.take();
+        let original = self.untitled_seed_baseline.take();
+        if let (Some(seed), Some(original)) = (seed, original) {
+            self.session.cleanup_untitled_seed(&seed, &original);
+        }
+    }
+
     pub(crate) fn mark_untitled(&mut self, seed: PathBuf, serial: u64) {
+        self.untitled_seed_baseline = Some(self.session.baseline().clone());
         self.untitled_seed = Some(seed);
         self.name = format!("Untitled-{serial}");
         self.status = Some(i18n::t("New blank document").to_owned());

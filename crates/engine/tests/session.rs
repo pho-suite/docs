@@ -2071,3 +2071,68 @@ fn ext_text_input_transport_and_identity_uncertainty_fences_publication() {
     println!("P03D_SUMMARY controls={controls} violations={}", violations.len());
     assert!(violations.is_empty(), "uncertain text input must fence publication: {violations:?}");
 }
+
+#[test]
+fn untitled_seed_allocator_never_reuses_orphan_or_uncertain_recovery_identity() {
+    use pho_docs_engine::RecoveryStore;
+    let dir = TestDir::new("orphan-seed-identity");
+    let config = dir.config();
+    let state = &config.state_root;
+    let recovery = RecoveryStore::new(state, config.recovery_limits);
+    let seed_dir = state.join("pho-docs-new");
+    let prior = include_bytes!("../../../fixtures/doc-fidelity/basic-text.odt");
+    let sentinel = dir.user_doc("unrelated", b"unrelated sentinel");
+    fs::create_dir_all(&seed_dir).expect("seed directory");
+    let mut violations = Vec::new();
+    for (serial, fault) in [(1, "draft"), (2, "draft-link"), (3, "key-file"), (4, "key-link")] {
+        let seed = seed_dir.join(format!("Untitled-{serial}.rtf"));
+        let key = RecoveryStore::key_for_path(&seed);
+        let draft = recovery.draft_path(&key).expect("key");
+        let parent = draft.parent().expect("key directory");
+        match fault {
+            "draft" => {
+                assert_eq!(recovery.write_draft(&key, prior, true).expect("legacy prior"), draft);
+            }
+            "draft-link" => {
+                fs::create_dir_all(parent).expect("key directory");
+                symlink(&sentinel, &draft).expect("uncertain draft link");
+            }
+            "key-file" => fs::write(parent, b"not a recovery directory").expect("uncertain key entry"),
+            "key-link" => {
+                let elsewhere = dir.path().join("unrelated-dir");
+                fs::create_dir_all(&elsewhere).expect("unrelated directory");
+                symlink(elsewhere, parent).expect("uncertain key link");
+            }
+            _ => panic!("fault"),
+        }
+        assert!(!seed.exists());
+        let result = if serial % 2 == 0 {
+            pho_docs_engine::create_template_document(state, serial, "calendar")
+        } else {
+            pho_docs_engine::create_blank_document(state, serial)
+        };
+        let refused = matches!(&result, Err(EngineError::Io(error)) if error.kind() == std::io::ErrorKind::AlreadyExists) && !seed.exists();
+        println!("P03E_ALLOCATOR fault={fault} result={result:?} seed_exists={} refused={refused}", seed.exists());
+        if !refused {
+            violations.push(fault);
+        }
+        match fault {
+            "draft" => assert_eq!(fs::read(&draft).expect("prior kept"), prior),
+            "draft-link" => assert_eq!(fs::read_link(&draft).expect("link kept"), sentinel),
+            "key-file" => assert_eq!(fs::read(parent).expect("key entry kept"), b"not a recovery directory"),
+            "key-link" => assert!(fs::symlink_metadata(parent).expect("link kept").file_type().is_symlink()),
+            _ => panic!("fault"),
+        }
+        assert_eq!(fs::read(&sentinel).expect("unrelated bytes"), b"unrelated sentinel");
+    }
+    let fresh = pho_docs_engine::create_blank_document(state, 5).expect("fresh identity control");
+    assert_eq!(fresh, seed_dir.join("Untitled-5.rtf"));
+    let fresh_bytes = fs::read(&fresh).expect("fresh seed");
+    assert!(fresh_bytes.starts_with(b"{\\rtf1"));
+    assert!(
+        matches!(pho_docs_engine::create_blank_document(state, 5), Err(EngineError::Io(error)) if error.kind() == std::io::ErrorKind::AlreadyExists)
+    );
+    assert_eq!(fs::read(&fresh).expect("existing seed control"), fresh_bytes);
+    println!("P03E_ALLOCATOR_SUMMARY controls=2 violations={}", violations.len());
+    assert!(violations.is_empty(), "new untitled identity must not collide with recovery history: {violations:?}");
+}
