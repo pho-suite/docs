@@ -19883,6 +19883,249 @@ mod tests {
         drop(workspace);
     }
 
+    // Private fixture for untitled identity tests. Only the awaited child
+    // writes the later executable; existing real engine fixture semantics stay.
+    fn untitled_recovery_identity_config(dir: &TestDir, mode: &str) -> EngineConfig {
+        let (mut config, _) = partial_input_trace_config(dir, "none", 0);
+        if mode == "ordinary" {
+            return config;
+        }
+        let script = fs::read_to_string(&config.bridge).unwrap_or_else(|error| panic!("private fixture: {error}"));
+        let script = if mode == "ordered" {
+            let marker = "        command = message.get(\"command\")\n";
+            assert_eq!(script.matches(marker).count(), 1);
+            script.replace(
+                marker,
+                &format!(
+                    r#"{marker}        if command == ".uno:SelectAll":
+            send({{"type":"error","code":"ordered_completion_timeout","message":"synthetic uncertain ordered command"}})
+            break
+"#
+                ),
+            )
+        } else if mode == "save-warning" {
+            let receipt = "        send({\"type\": \"saved\", \"name\": name, \"format\": fmt, \"bytes\": (session_dir / name).stat().st_size})";
+            assert_eq!(script.matches(receipt).count(), 1);
+            script.replace(receipt, &format!("        if fmt == 'odt' and (Path(__file__).parent / 'arm-seed-warning').is_file():\n            session_dir.chmod(0o500)\n{receipt}"))
+        } else {
+            panic!("unknown private fixture mode");
+        };
+        let input = dir.path().join("seed-identity.input");
+        let bridge = dir.path().join("seed-identity.py");
+        fs::write(&input, script).unwrap_or_else(|error| panic!("nonexecutable input: {error}"));
+        fs::set_permissions(&input, fs::Permissions::from_mode(0o600)).unwrap_or_else(|error| panic!("private input: {error}"));
+        assert!(
+            std::process::Command::new("/bin/cp")
+                .args(["-T", "--"])
+                .arg(&input)
+                .arg(&bridge)
+                .status()
+                .unwrap_or_else(|error| panic!("fixture copy: {error}"))
+                .success()
+        );
+        fs::set_permissions(&bridge, fs::Permissions::from_mode(0o700)).unwrap_or_else(|error| panic!("executable: {error}"));
+        fs::remove_file(input).unwrap_or_else(|error| panic!("remove staging: {error}"));
+        config.bridge = bridge;
+        config
+    }
+
+    #[test]
+    fn untitled_recovery_identity_close_keep_and_save_as_preserve_owned_seed() {
+        let mut violations = Vec::new();
+        const PRIOR: &[u8] = include_bytes!("../../../fixtures/doc-fidelity/basic-text.odt");
+        for mode in [
+            "uncertain-close",
+            "keep-close",
+            "verified-discard",
+            "verified-save-as",
+            "warning-save-as",
+            "uncertain-metadata-close",
+            "replaced-seed-close",
+            "replaced-seed-save-as",
+            "clean-no-draft",
+        ] {
+            let dir = TestDir::new("untitled-recovery-identity");
+            let fixture = match mode {
+                "uncertain-close" => "ordered",
+                "warning-save-as" => "save-warning",
+                _ => "ordinary",
+            };
+            let config = untitled_recovery_identity_config(&dir, fixture);
+            let state = config.state_root.clone();
+            let recovery = pho_docs_engine::RecoveryStore::new(&state, config.recovery_limits);
+            let mut ws = Workspace::new(None, Some(config.clone()));
+            // The retained seed path has no ordinary Open route. For the
+            // simulated prior-crash Keep/Discard controls, use the exact internal
+            // open_seed endpoint on the engine-created private seed.
+            let id = if matches!(mode, "keep-close" | "verified-discard") {
+                let seed = pho_docs_engine::create_blank_document(&state, 1).expect("prior private seed");
+                let key = pho_docs_engine::RecoveryStore::key_for_path(&seed);
+                recovery.write_draft(&key, PRIOR, true).expect("prior recovery");
+                let mut doc =
+                    DocumentWindow::open_seed(config.clone(), "retained-seed".into(), &seed, 1, Arc::clone(&ws.prefs), None).expect("internal seed");
+                doc.viewport_id = egui::ViewportId::ROOT;
+                ws.windows.open(doc)
+            } else {
+                ws.open_blank().expect("new blank")
+            };
+            let menu = ws.window_menu();
+            let doc = ws.windows.get_mut(id).expect("document");
+            let seed = doc.untitled_seed.clone().expect("owned seed");
+            let seed_bytes = fs::read(&seed).expect("seed bytes");
+            let key = pho_docs_engine::RecoveryStore::key_for_path(&seed);
+            let draft = recovery.draft_path(&key).expect("old recovery key");
+            assert!(doc.is_untitled() && !doc.is_dirty());
+            assert!(i18n::set_language("en"));
+            if matches!(mode, "uncertain-close" | "verified-save-as" | "warning-save-as") {
+                doc.insert_text("synthetic earlier edit").expect("edit");
+                doc.last_edit = Some(Instant::now() - AUTOSAVE_DELAY);
+                assert!(doc.autosave_if_due(Instant::now()).expect("actual prior autosave"));
+                assert!(doc.recovery_draft_exists() && draft.is_file());
+                // Isolate the explicit close/SaveAs decision from unrelated
+                // real-world timer elapsed time after the proven autosave.
+                doc.prefs.lock().unwrap_or_else(|e| e.into_inner()).autosave = false;
+            }
+            let saved_prior = fs::read(&draft).ok();
+            let replaced = if matches!(mode, "replaced-seed-close" | "replaced-seed-save-as") {
+                let original_elsewhere = dir.path().join("original-owned-seed");
+                fs::rename(&seed, &original_elsewhere).expect("move private synthetic owned seed");
+                fs::write(&seed, b"foreign occupant, never remove").expect("new unrelated inode");
+                Some(original_elsewhere)
+            } else {
+                None
+            };
+            let expected_seed_kept = match mode {
+                "uncertain-close" => {
+                    let error = doc.send_command(".uno:SelectAll", None).expect_err("ordered uncertainty");
+                    assert!(matches!(error, EngineError::OrderedCommandCompletionUncertain));
+                    doc.handle_error(error);
+                    assert!(doc.save_authority_warning() && doc.core_crashed && doc.is_dirty());
+                    doc.dialog = None;
+                    doc.close_dialog = true;
+                    assert_eq!(click_unsaved_dialog(doc, &menu, "Don't Save"), Some(DocAction::Close));
+                    assert_eq!(fs::read(&draft).ok(), saved_prior);
+                    doc.close();
+                    true
+                }
+                "keep-close" | "verified-discard" => {
+                    assert!(doc.recovery_dialog && doc.recovery_draft_exists());
+                    let ctx = dux1a_context();
+                    let mut time = 0.;
+                    let tree = dux1b_settled_tree(&ctx, doc, &menu, 1100., &mut time);
+                    let button = confirmation_actual_buttons(&tree, true)[if mode == "keep-close" { 2 } else { 1 }].0;
+                    let _ = dux1b_frame(&ctx, doc, &menu, 1100., &mut time, vec![dux1a_at(button, egui::accesskit::Action::Click)]);
+                    assert!(!doc.recovery_dialog && !doc.is_dirty());
+                    if mode == "keep-close" {
+                        assert_eq!(fs::read(&draft).expect("kept draft"), PRIOR);
+                    } else {
+                        assert!(!draft.exists(), "explicit discard removes its draft");
+                    }
+                    doc.close();
+                    mode == "keep-close"
+                }
+                "verified-save-as" | "warning-save-as" => {
+                    if mode == "warning-save-as" {
+                        fs::write(dir.path().join("arm-seed-warning"), b"").expect("arm private fault");
+                    }
+                    let target = dir.path().join("published.odt");
+                    assert_eq!(doc.save_as(&target, None).expect("actual Save As"), target);
+                    if mode == "warning-save-as" {
+                        let session = state.join("pho-docs/session").join(&doc.session_id);
+                        fs::set_permissions(session, fs::Permissions::from_mode(0o700)).expect("restore private directory");
+                        assert!(doc.save_authority_warning(), "durable destination with cache refresh failure");
+                        assert_eq!(fs::read(&draft).ok(), saved_prior);
+                    } else {
+                        assert!(!doc.save_authority_warning() && !draft.exists());
+                    }
+                    assert!(!doc.is_untitled() && !doc.is_dirty() && target.is_file());
+                    assert!(fs::read(&target).expect("actual target").starts_with(b"PK\x03\x04"));
+                    doc.close();
+                    mode == "warning-save-as"
+                }
+                "uncertain-metadata-close" => {
+                    let unrelated = dir.user_doc("unrelated", b"unrelated sentinel");
+                    fs::create_dir_all(draft.parent().expect("key directory")).expect("key directory");
+                    std::os::unix::fs::symlink(&unrelated, &draft).expect("uncertain draft metadata");
+                    doc.close();
+                    assert_eq!(fs::read_link(&draft).expect("unrelated link kept"), unrelated);
+                    assert_eq!(fs::read(&unrelated).expect("sentinel"), b"unrelated sentinel");
+                    true
+                }
+                "replaced-seed-close" => {
+                    assert!(!draft.exists());
+                    doc.close();
+                    true
+                }
+                "replaced-seed-save-as" => {
+                    assert!(!draft.exists());
+                    doc.insert_text("synthetic accepted edit").expect("edit old live document");
+                    let target = dir.path().join("published.odt");
+                    assert_eq!(doc.save_as(&target, None).expect("Save As separate target"), target);
+                    assert!(!doc.is_untitled() && !doc.is_dirty() && !doc.save_authority_warning());
+                    assert!(fs::read(&target).expect("separate target").starts_with(b"PK\x03\x04"));
+                    doc.close();
+                    true
+                }
+                "clean-no-draft" => {
+                    assert!(!draft.exists());
+                    doc.close();
+                    false
+                }
+                _ => panic!("mode"),
+            };
+            let seed_ok = if let Some(original_elsewhere) = replaced {
+                assert_eq!(fs::read(original_elsewhere).expect("original moved seed kept"), seed_bytes);
+                fs::read(&seed).ok().as_deref() == Some(b"foreign occupant, never remove")
+            } else if expected_seed_kept {
+                fs::read(&seed).ok().as_deref() == Some(seed_bytes.as_slice())
+            } else {
+                !seed.exists()
+            };
+            if matches!(mode, "uncertain-close" | "keep-close" | "warning-save-as") {
+                assert_eq!(fs::read(&draft).ok(), saved_prior, "previous recovery history retained");
+            }
+            println!("P03E_LIFECYCLE mode={mode} expected_seed_kept={expected_seed_kept} actual_seed_exists={} seed_ok={seed_ok}", seed.exists());
+            if !seed_ok {
+                violations.push(mode);
+            }
+        }
+        println!("P03E_LIFECYCLE_SUMMARY cases=9 violations={}", violations.len());
+        assert!(violations.is_empty(), "original untitled seed ownership must survive retained draft: {violations:?}");
+    }
+
+    #[test]
+    fn untitled_new_skips_orphan_recovery_without_automatically_associating_it() {
+        let dir = TestDir::new("untitled-orphan-new");
+        let config = untitled_recovery_identity_config(&dir, "ordinary");
+        let state = config.state_root.clone();
+        let recovery = pho_docs_engine::RecoveryStore::new(&state, config.recovery_limits);
+        let seed_dir = state.join("pho-docs-new");
+        let old_seed = seed_dir.join("Untitled-1.rtf");
+        let old_key = pho_docs_engine::RecoveryStore::key_for_path(&old_seed);
+        let prior = include_bytes!("../../../fixtures/doc-fidelity/basic-text.odt");
+        let old_draft = recovery.write_draft(&old_key, prior, true).expect("orphan recovery");
+        let uncertain_seed = seed_dir.join("Untitled-2.rtf");
+        let uncertain_key = pho_docs_engine::RecoveryStore::key_for_path(&uncertain_seed);
+        let uncertain_draft = recovery.draft_path(&uncertain_key).expect("key");
+        fs::create_dir_all(uncertain_draft.parent().expect("key directory")).expect("key directory");
+        let unrelated = dir.user_doc("unrelated", b"unrelated sentinel");
+        std::os::unix::fs::symlink(&unrelated, &uncertain_draft).expect("uncertain metadata");
+        let existing = pho_docs_engine::create_blank_document(&state, 3).expect("existing seed");
+        let existing_before = fs::read(&existing).expect("existing seed");
+        assert!(!old_seed.exists() && !uncertain_seed.exists());
+        let mut ws = Workspace::new(None, Some(config));
+        let id = ws.open_blank().expect("fresh new");
+        let doc = ws.windows.get(id).expect("document");
+        let actual = doc.untitled_seed.clone().expect("seed");
+        let fresh = actual == seed_dir.join("Untitled-4.rtf") && !doc.recovery_dialog && !doc.recovery_draft_exists() && !doc.is_dirty();
+        println!("P03E_NEW actual={actual:?} recovery_dialog={} recovery_exists={} fresh={fresh}", doc.recovery_dialog, doc.recovery_draft_exists());
+        assert_eq!(fs::read(&old_draft).expect("orphan retained"), prior);
+        assert_eq!(fs::read_link(&uncertain_draft).expect("unknown retained"), unrelated);
+        assert_eq!(fs::read(&unrelated).expect("unrelated retained"), b"unrelated sentinel");
+        assert_eq!(fs::read(&existing).expect("existing retained"), existing_before);
+        assert!(fresh, "fresh New must not claim an old orphan or uncertain recovery key");
+    }
+
     #[test]
     fn blank_new_scan_skips_existing_seeds_and_cleans_up_on_open_error() {
         let dir = TestDir::new("new-scan");
