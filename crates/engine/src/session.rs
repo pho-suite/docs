@@ -15,7 +15,7 @@ use crate::fs_safe::{
 };
 use crate::recovery::{CrashBreaker, RecoveryError, RecoveryLimits, RecoveryStore};
 
-/// A temporary PDF with a checked header and verified publication identity
+/// A temporary PDF with a checked completion envelope and verified publication identity
 /// in the existing private engine state
 /// directory. Keep the exact publisher's descriptor alive, rather than
 /// adopting metadata from whichever file later occupies the path.
@@ -1063,8 +1063,11 @@ impl Session {
         if format == "txt" && std::str::from_utf8(bytes).is_err() {
             return Err(EngineError::InvalidDocument("TXT export is not valid UTF-8".into()));
         }
-        if format == "pdf" && !bytes.starts_with(b"%PDF-") {
-            return Err(EngineError::InvalidDocument("PDF export has no valid header".into()));
+        if format == "pdf" {
+            crate::pdf_validation::validate(bytes, self.config.max_document_bytes).map_err(|error| match error {
+                crate::validation_error::ValidationError::Invalid(reason) => EngineError::InvalidExportPackage(reason),
+                crate::validation_error::ValidationError::Limit(reason) => EngineError::ExportValidationLimit(reason),
+            })?;
         }
         Ok(())
     }
@@ -2060,7 +2063,7 @@ mod publication_uncertainty_tests {
         let receipt = publish_file(temp, dest, overwrite, mode)?;
         assert!(matches!(receipt, DirectorySync::Confirmed));
         let replacement = dest.with_extension("replacement");
-        fs::write(&replacement, b"%PDF-1.4\nfake\n")?;
+        fs::write(&replacement, include_bytes!("../tests/fixtures/fake-simple.pdf"))?;
         fs::rename(replacement, dest)?;
         Ok(receipt)
     }
@@ -2141,7 +2144,7 @@ mod publication_uncertainty_tests {
                 .filter(|path| path != &prior_path && path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("print-preview-")))
                 .collect();
             assert_eq!(other.len(), 1, "do not remove or adopt an unverifiable published name");
-            assert_eq!(read(&other[0]), b"%PDF-1.4\nfake\n");
+            assert_eq!(read(&other[0]), include_bytes!("../tests/fixtures/fake-simple.pdf"));
             prior.cleanup();
             assert!(!prior_path.exists() && other[0].exists());
             assert_eq!(session.destination(), source.as_path());

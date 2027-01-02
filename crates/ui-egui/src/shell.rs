@@ -24756,10 +24756,10 @@ mod tests {
                 "{trace_marker}        if message.get('type') == 'save': print('save-format|', message.get('format', ''), sep='', file=trace)\n"
             ),
         );
-        let valid = r#"b"%PDF-1.4\nfake\n""#;
+        let valid = "(session_dir / name).write_bytes(FAKE_PDF)";
         assert_eq!(script.matches(valid).count(), 1);
         let script = script.replace("fail_insert_graphic = False", "fail_insert_graphic = False\nfail_pdf = False")
-            .replace(valid, &format!("(b'bad preview' if fail_pdf else {valid})"))
+            .replace(valid, "(session_dir / name).write_bytes(FAKE_PDF[:8] if fail_pdf else FAKE_PDF)")
             .replace("        if command == \".uno:TestFailInsertGraphic\":", "        if command == '.uno:TestBadPdf':\n            fail_pdf=True\n        if command == '.uno:TestGoodPdf':\n            fail_pdf=False\n        if command == \".uno:TestFailInsertGraphic\":");
         fs::write(&bridge, script).unwrap_or_else(|e| panic!("fixture: {e}"));
         let mut ws = Workspace::new(None, Some(config));
@@ -24812,7 +24812,7 @@ mod tests {
         let first_path = first.path().to_owned();
         assert_eq!(first_path.parent(), Some(state.join("pho-docs").as_path()));
         assert!(first_path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("print-preview-")));
-        assert_eq!(first.current_bytes(), Some(b"%PDF-1.4\nfake\n".len() as u64));
+        assert_eq!(first.current_bytes(), Some(include_bytes!("../../engine/tests/fixtures/fake-simple.pdf").len() as u64));
         assert!(!first.stale && !doc.is_dirty());
         let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
         let copy = dux1b_named_node(&tree, "Copy PDF preview path").unwrap_or_else(|| panic!("ready copy")).0;
@@ -24858,9 +24858,11 @@ mod tests {
         let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
         let regen = dux1b_named_node(&tree, "Regenerate PDF preview").unwrap_or_else(|| panic!("regen")).0;
         let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(regen, egui::accesskit::Action::Click)]);
-        assert!(doc.dialog.is_some());
+        assert_eq!(doc.dialog.as_ref().map(|notice| notice.title.as_str()), Some("Export verification failed"));
         assert_eq!(doc.print_preview.as_ref().map(|file| file.path()), Some(second_path.as_path()));
-        assert!(second_path.is_file());
+        assert!(doc.print_preview.as_ref().is_some_and(|file| file.is_current()));
+        assert_eq!(fs::read(&second_path).unwrap_or_default(), include_bytes!("../../engine/tests/fixtures/fake-simple.pdf"));
+        assert!(!doc.core_crashed);
         let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(regen, egui::accesskit::Action::Click)]);
         assert_eq!(doc.print_preview.as_ref().map(|file| file.path()), Some(second_path.as_path()));
         doc.dialog = None;
@@ -34707,7 +34709,7 @@ mod tests {
         let replace = destination_actual_button(&tree, "Replace file").0;
         let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(replace, egui::accesskit::Action::Click)]);
         assert!(doc.backstage.is_none() && doc.is_dirty());
-        assert_eq!(fs::read(&existing).unwrap_or_default(), b"%PDF-1.4\nfake\n");
+        assert_eq!(fs::read(&existing).unwrap_or_default(), include_bytes!("../../engine/tests/fixtures/fake-simple.pdf"));
         doc.open_backstage(BackstagePage::ExportPdf);
         destination_actual_type(&ctx, doc, &menu, &mut time, &output.to_string_lossy());
         destination_actual_enter(&ctx, doc, &menu, &mut time);

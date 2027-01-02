@@ -14,6 +14,7 @@ mod executable_fixture;
 use executable_fixture::{copy_executable, write_executable};
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
+const FAKE_PDF: &[u8] = include_bytes!("fixtures/fake-simple.pdf");
 
 struct TestDir(PathBuf);
 
@@ -79,7 +80,7 @@ fn owned_print_preview_only_removes_the_unchanged_published_file() {
     assert_eq!(first_path.parent(), Some(parent.as_path()));
     assert_eq!(fs::metadata(&parent).unwrap_or_else(|e| panic!("parent: {e}")).permissions().mode() & 0o777, 0o700);
     assert_eq!(fs::metadata(&first_path).unwrap_or_else(|e| panic!("preview: {e}")).permissions().mode() & 0o777, 0o600);
-    assert_eq!(first.current_bytes(), Some(b"%PDF-1.4\nfake\n".len() as u64));
+    assert_eq!(first.current_bytes(), Some(FAKE_PDF.len() as u64));
     assert!(first.is_current());
     // Public paths cannot overwrite the generated protected preview.
     assert!(matches!(session.export_pdf(&first_path), Err(EngineError::UnsafePath(_))));
@@ -90,10 +91,10 @@ fn owned_print_preview_only_removes_the_unchanged_published_file() {
     let second_path = second.path().to_owned();
     assert_ne!(first_path, second_path);
     fs::remove_file(&second_path).unwrap_or_else(|e| panic!("remove: {e}"));
-    fs::write(&second_path, b"%PDF-1.4\nfake\n").unwrap_or_else(|e| panic!("replace: {e}"));
+    fs::write(&second_path, FAKE_PDF).unwrap_or_else(|e| panic!("replace: {e}"));
     assert!(second.current_bytes().is_none() && !second.is_current());
     second.cleanup();
-    assert_eq!(fs::read(&second_path).unwrap_or_else(|e| panic!("replacement: {e}")), b"%PDF-1.4\nfake\n");
+    assert_eq!(fs::read(&second_path).unwrap_or_else(|e| panic!("replacement: {e}")), FAKE_PDF);
 
     let third = session.generate_print_preview().unwrap_or_else(|e| panic!("third preview: {e}"));
     let third_path = third.path().to_owned();
@@ -123,15 +124,16 @@ fn invalid_pdf_export_never_publishes_or_replaces_a_destination() {
     let config = dir.config();
     let bridge = dir.path().join("fake_bridge.py");
     let script = fs::read_to_string(&bridge).unwrap_or_else(|e| panic!("fixture: {e}"));
-    let valid = r#"b"%PDF-1.4\nfake\n""#;
+    let valid = "(session_dir / name).write_bytes(FAKE_PDF)";
     assert_eq!(script.matches(valid).count(), 1);
-    write_executable(&bridge, script.replace(valid, r#"b"invalid exported bytes""#)).unwrap_or_else(|e| panic!("fixture: {e}"));
+    write_executable(&bridge, script.replace(valid, r#"(session_dir / name).write_bytes(b"invalid exported bytes")"#))
+        .unwrap_or_else(|e| panic!("fixture: {e}"));
     let source = dir.user_doc("source.odt", source_bytes());
     let mut session = Session::open(config, "bad-pdf", &source).unwrap_or_else(|e| panic!("open: {e}"));
     let fresh = dir.path().join("fresh.pdf");
-    assert!(matches!(session.export_pdf(&fresh), Err(EngineError::InvalidDocument(_))));
+    assert!(matches!(session.export_pdf(&fresh), Err(EngineError::InvalidExportPackage(_))));
     assert!(!fresh.exists());
-    assert!(matches!(session.generate_print_preview(), Err(EngineError::InvalidDocument(_))));
+    assert!(matches!(session.generate_print_preview(), Err(EngineError::InvalidExportPackage(_))));
     let leaked = fs::read_dir(session.state_root().join("pho-docs"))
         .unwrap_or_else(|e| panic!("state: {e}"))
         .filter_map(Result::ok)
@@ -139,7 +141,7 @@ fn invalid_pdf_export_never_publishes_or_replaces_a_destination() {
     assert!(!leaked, "invalid PDF bytes must not be published as a preview");
     let existing = dir.user_doc("existing.pdf", b"%PDF-existing");
     let Err(EngineError::OverwriteRequired(overwrite)) = session.export_pdf(&existing) else { panic!("must first confirm") };
-    assert!(matches!(session.export_pdf_checked(&existing, Some(&overwrite)), Err(EngineError::InvalidDocument(_))));
+    assert!(matches!(session.export_pdf_checked(&existing, Some(&overwrite)), Err(EngineError::InvalidExportPackage(_))));
     assert_eq!(fs::read(&existing).unwrap_or_else(|e| panic!("existing: {e}")), b"%PDF-existing");
     assert_eq!(fs::read(&source).unwrap_or_else(|e| panic!("source: {e}")), source_bytes());
 }
@@ -190,7 +192,7 @@ fn open_save_save_as_export_pdf_and_tile_relay() {
     let pdf = dir.path().join("out.pdf");
     let exported = session.execute(Command::ExportPdf(pdf.clone())).unwrap_or_else(|error| panic!("pdf: {error}"));
     assert_eq!(exported, CommandResult::Exported(pdf.clone()));
-    assert_eq!(fs::read(&pdf).unwrap_or_default(), b"%PDF-1.4\nfake\n");
+    assert_eq!(fs::read(&pdf).unwrap_or_default(), FAKE_PDF);
 
     // existing PDF overwrite requires its own fresh baseline and succeeds when unchanged
     fs::write(&pdf, b"%PDF-old").unwrap_or_else(|e| panic!("write old pdf: {e}"));
@@ -201,7 +203,7 @@ fn open_save_save_as_export_pdf_and_tile_relay() {
     assert_eq!(fs::read(&pdf).unwrap_or_default(), b"%PDF-new");
     let Err(EngineError::OverwriteRequired(current)) = session.export_pdf(&pdf) else { panic!("must confirm new PDF") };
     session.export_pdf_checked(&pdf, Some(&current)).unwrap_or_else(|error| panic!("pdf overwrite: {error}"));
-    assert_eq!(fs::read(&pdf).unwrap_or_default(), b"%PDF-1.4\nfake\n");
+    assert_eq!(fs::read(&pdf).unwrap_or_default(), FAKE_PDF);
 
     let Err(EngineError::OverwriteRequired(copy)) = session.save_as(&destination) else { panic!("must confirm document replacement") };
     assert!(matches!(session.save_as_checked(&new_doc, Some(&copy)), Err(EngineError::SourceChanged)));
@@ -453,7 +455,7 @@ fn export_receipt_faults_never_publish_or_change_authority() {
         Autosave,
     }
     const REPLACEMENT: &[u8] = include_bytes!("../../../fixtures/doc-fidelity/basic-text.odt");
-    const PDF: &[u8] = b"%PDF-1.4\nreplacement receipt fixture\n";
+    const PDF: &[u8] = include_bytes!("fixtures/native-simple.pdf");
     const FOREIGN: &[u8] = b"unrelated outside receipt path";
     const LIVE_SELECTION: &str = "exact live receipt fixture";
     let mut violations = Vec::new();
@@ -483,7 +485,7 @@ fn export_receipt_faults_never_publish_or_change_authority() {
             if fmt == 'odt':
                 shutil.copyfile(replacement, session_dir / name)
             elif fmt == 'pdf':
-                (session_dir / name).write_bytes(b'%PDF-1.4\nreplacement receipt fixture\n')
+                shutil.copyfile(control / 'replacement.pdf', session_dir / name)
         if (control / 'fault').is_file():
             fault = (control / 'fault').read_text()
             reply = {'type': 'saved', 'name': name, 'format': fmt, 'bytes': (session_dir / name).stat().st_size}
@@ -537,6 +539,7 @@ fn export_receipt_faults_never_publish_or_change_authority() {
             assert_eq!(fs::read(&draft).unwrap_or_default(), recovery_source_bytes());
             assert_eq!(fs::read(&private_source).unwrap_or_default(), recovery_source_bytes());
             fs::write(dir.path().join("replacement.odt"), REPLACEMENT).unwrap_or_else(|e| panic!("replacement: {e}"));
+            fs::write(dir.path().join("replacement.pdf"), PDF).unwrap_or_else(|e| panic!("replacement PDF: {e}"));
             let confirmation = match route {
                 Route::SaveAsExisting => match session.save_as(&target) {
                     Err(EngineError::OverwriteRequired(value)) => Some(value),
@@ -2176,4 +2179,137 @@ fn fresh_seed_receipt_refuses_replaced_or_reserved_identity_before_open() {
     session.close().unwrap_or_else(|error| panic!("close: {error}"));
     seed.cleanup();
     assert!(!seed.path().exists());
+}
+
+#[test]
+fn incomplete_pdf_export_is_refused_without_publishing_or_losing_prior_preview() {
+    // Repo-original basic-text.odt exported by pinned Writer during the
+    // verified P0.3d strict fidelity gate (new local evidence identity).
+    const VALID: &[u8] = include_bytes!("fixtures/native-simple.pdf");
+    const PRIOR: &[u8] = include_bytes!("../../../fixtures/doc-fidelity/basic-text.odt");
+    const LIVE: &str = "pdf-completion-live-marker";
+    assert!(VALID.starts_with(b"%PDF-") && VALID.ends_with(b"%%EOF\n"));
+    let mut violations = Vec::new();
+    let mut controls = 0;
+    for route in ["export-new", "export-existing", "preview"] {
+        for dirty in [false, true] {
+            for fault in ["header-only", "body-truncated", "tail-truncated", "no-header", "valid"] {
+                let dir = TestDir::new("pdf-completion");
+                let config = dir.config();
+                let next = dir.user_doc("next-pdf", VALID);
+                let script = fs::read_to_string(&config.bridge).expect("fixture");
+                let original_pdf = "            (session_dir / name).write_bytes(FAKE_PDF)\n";
+                assert_eq!(script.matches(original_pdf).count(), 1);
+                let new_pdf = format!("            (session_dir / name).write_bytes(Path({:?}).read_bytes())\n", next.to_string_lossy());
+                let command = "        command = message.get(\"command\")\n";
+                let live = format!(
+                    r#"{command}        if command == ".uno:TestPdfCompletionLive":
+            selected_text = "{LIVE}"
+            send({{"type":"accepted","operation":"command"}})
+            continue
+"#
+                );
+                assert_eq!(script.matches(command).count(), 1);
+                write_executable(&config.bridge, script.replace(original_pdf, &new_pdf).replace(command, &live)).expect("synthetic executable");
+                let source = dir.user_doc("source.odt", recovery_source_bytes());
+                let target = dir.path().join("target.pdf");
+                if route == "export-existing" {
+                    fs::write(&target, VALID).expect("existing private PDF");
+                }
+                let mut session = Session::open(config, "pdf-completion", &source).expect("open");
+                session.forward(BridgeRequest::Command { command: ".uno:TestPdfCompletionLive".to_owned(), args: None }).expect("arm live marker");
+                if dirty {
+                    session.mark_dirty();
+                }
+                let key = session.recovery_key().to_owned();
+                let draft = session.recovery().write_draft(&key, PRIOR, true).expect("prior recovery");
+                let previous = session.generate_print_preview().expect("valid prior preview");
+                assert!(previous.is_current());
+                let previous_path = previous.path().to_owned();
+                let private = session.session_dir().join(session.source_name());
+                let baseline = session.baseline().clone();
+                let before_target = fs::read(&target).ok();
+                let confirmation = if route == "export-existing" {
+                    let Err(EngineError::OverwriteRequired(value)) = session.export_pdf(&target) else { panic!("confirm existing") };
+                    Some(value)
+                } else {
+                    None
+                };
+                let invalid_bytes = match fault {
+                    "header-only" => &VALID[..8],
+                    "body-truncated" => &VALID[..VALID.len() / 2],
+                    "tail-truncated" => &VALID[..VALID.len() - 6],
+                    "no-header" => b"ordinary incomplete file".as_slice(),
+                    "valid" => VALID,
+                    _ => panic!("unknown ordinary fixture case"),
+                };
+                fs::write(&next, invalid_bytes).expect("ordinary next export bytes");
+                let result = if route == "preview" {
+                    session.generate_print_preview().map(|preview| preview.path().to_owned())
+                } else {
+                    session.export_pdf_checked(&target, confirmation.as_deref())
+                };
+                assert_eq!(fs::read(&source).expect("original"), recovery_source_bytes());
+                assert_eq!(fs::read(&private).expect("cache"), recovery_source_bytes());
+                assert_eq!(fs::read(&draft).expect("prior recovery"), PRIOR);
+                assert_eq!(fs::read(&previous_path).expect("prior preview bytes"), VALID);
+                assert!(previous.is_current());
+                assert_eq!(session.selection_text().expect("same live core").0, LIVE);
+                assert!(
+                    session.destination() == source.as_path()
+                        && session.recovery_key() == key
+                        && session.baseline() == &baseline
+                        && session.destination_baseline_verified()
+                        && session.source_cache_current()
+                        && session.recovery_ownership_verified()
+                        && !session.publication_durability_unconfirmed()
+                        && !session.ordered_command_completion_uncertain()
+                        && !session.text_input_completion_uncertain()
+                        && session.is_dirty() == dirty
+                );
+                if fault == "valid" {
+                    let path = result.expect("complete native PDF accepted");
+                    assert_eq!(fs::read(&path).expect("valid output"), VALID);
+                    assert_eq!(path == target, route != "preview");
+                    controls += 1;
+                    continue;
+                }
+                let target_unchanged = fs::read(&target).ok() == before_target;
+                let preview_count = fs::read_dir(previous_path.parent().expect("preview parent"))
+                    .expect("private state")
+                    .filter_map(Result::ok)
+                    .filter(|entry| entry.file_name().to_string_lossy().starts_with("print-preview-"))
+                    .count();
+                let rejected = matches!(&result, Err(EngineError::InvalidExportPackage(_))) && target_unchanged && preview_count == 1;
+                println!(
+                    "PDF_COMPLETION_FAULT route={route} dirty={dirty} fault={fault} result={result:?} target_unchanged={target_unchanged} previews={preview_count} prior/source/cache/draft/live/authority=true refused={rejected}"
+                );
+                if !rejected {
+                    if let Ok(path) = &result {
+                        assert_eq!(fs::read(path).expect("incorrectly published bytes"), invalid_bytes);
+                    }
+                    violations.push(format!("{route}/{dirty}/{fault}"));
+                    continue;
+                }
+                // On any properly refused export, the same live document can
+                // retry exact complete bytes; no restart or draft loss.
+                fs::write(&next, VALID).expect("complete retry");
+                let retry = if route == "preview" {
+                    let preview = session.generate_print_preview().expect("valid preview retry");
+                    assert!(preview.is_current() && preview.path() != previous_path);
+                    preview.path().to_owned()
+                } else {
+                    session.export_pdf_checked(&target, confirmation.as_deref()).expect("valid export retry")
+                };
+                assert_eq!(fs::read(retry).expect("retry output"), VALID);
+                assert_eq!(fs::read(&draft).expect("prior recovery after retry"), PRIOR);
+                assert!(previous.is_current());
+                assert_eq!(session.is_dirty(), dirty);
+                assert_eq!(session.selection_text().expect("same live core after retry").0, LIVE);
+            }
+        }
+    }
+    assert_eq!(controls, 6);
+    println!("PDF_COMPLETION_SUMMARY controls={controls} violations={}", violations.len());
+    assert!(violations.is_empty(), "ordinary incomplete PDF must not publish: {violations:?}");
 }

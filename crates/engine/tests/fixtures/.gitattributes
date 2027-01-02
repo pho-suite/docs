@@ -1,0 +1,2 @@
+# PDF classic xref rows include required fixed-width whitespace.
+*.pdf binary

@@ -13,6 +13,7 @@ mod fs_safe;
 mod handoff;
 mod hash;
 mod odt_validation;
+mod pdf_validation;
 mod recovery;
 mod rtf_validation;
 mod session;
