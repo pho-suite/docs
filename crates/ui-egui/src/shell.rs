@@ -359,15 +359,29 @@ impl Workspace {
             self.next_untitled = serial.checked_add(1).ok_or_else(|| EngineError::InvalidDocument("new-document serial overflow".into()))?;
             let template = template.filter(|key| *key != "blank");
             let created = match template {
-                Some(key) => pho_docs_engine::create_template_document(&state, serial, key),
-                None => pho_docs_engine::create_blank_document(&state, serial),
+                Some(key) => pho_docs_engine::create_owned_template_document(&state, serial, key),
+                None => pho_docs_engine::create_owned_blank_document(&state, serial),
             };
             match created {
                 Ok(seed) => {
                     let session_id = self.next_session_id();
-                    match DocumentWindow::open_seed(config.clone(), session_id, &seed, serial, Arc::clone(&self.prefs), self.file_root.clone()) {
+                    match DocumentWindow::open_created_seed(
+                        config.clone(),
+                        session_id,
+                        &seed,
+                        serial,
+                        Arc::clone(&self.prefs),
+                        self.file_root.clone(),
+                    ) {
                         Ok(mut document) => {
                             document.apply_default_preferences();
+                            // Includes the initial paint and default preference work;
+                            // refuse a replaced seed or newly reserved key before the
+                            // document becomes visible in the workspace.
+                            if !seed.is_current() {
+                                document.close();
+                                return Err(EngineError::SourceChanged);
+                            }
                             if root_hosted {
                                 document.viewport_id = egui::ViewportId::ROOT;
                             }
@@ -385,7 +399,7 @@ impl Workspace {
                             return Ok(id);
                         }
                         Err(error) => {
-                            let _ = std::fs::remove_file(&seed);
+                            seed.cleanup();
                             return Err(error);
                         }
                     }
@@ -20124,6 +20138,156 @@ mod tests {
         assert_eq!(fs::read(&unrelated).expect("unrelated retained"), b"unrelated sentinel");
         assert_eq!(fs::read(&existing).expect("existing retained"), existing_before);
         assert!(fresh, "fresh New must not claim an old orphan or uncertain recovery key");
+    }
+
+    #[test]
+    fn untitled_failed_open_preserves_foreign_seed_and_newly_arrived_recovery() {
+        use pho_docs_engine::RecoveryStore;
+        const FOREIGN: &[u8] = b"foreign occupant, not our blank seed";
+        const PRIOR: &[u8] = include_bytes!("../../../fixtures/doc-fidelity/basic-text.odt");
+        let mut violations = Vec::new();
+        for mode in ["plain-failure", "replacement", "draft-arrival"] {
+            let dir = TestDir::new(mode);
+            let (mut config, _) = partial_input_trace_config(&dir, "none", 0);
+            let seed = config.state_root.join("pho-docs-new/Untitled-1.rtf");
+            let key = RecoveryStore::key_for_path(&seed);
+            let draft = RecoveryStore::new(&config.state_root, config.recovery_limits).draft_path(&key).unwrap_or_else(|| panic!("draft"));
+            let prior_input = dir.user_doc("prior.odt", PRIOR);
+            let foreign_input = dir.user_doc("foreign.rtf", FOREIGN);
+            let marker = "    elif mtype == \"open\":\n";
+            let script = fs::read_to_string(&config.bridge).unwrap_or_else(|error| panic!("private fixture: {error}"));
+            assert_eq!(script.matches(marker).count(), 1);
+            let replacement = format!(
+                r#"{marker}        seed = Path({seed:?})
+        assert seed.is_file()
+        if {mode:?} == "replacement":
+            Path({foreign_input:?}).replace(seed)
+        elif {mode:?} == "draft-arrival":
+            draft = Path({draft:?})
+            draft.parent.mkdir(parents=True, exist_ok=True)
+            draft.write_bytes(Path({prior_input:?}).read_bytes())
+        send({{"type":"error","code":"load_failed","message":"synthetic failure after real private seed creation"}})
+        continue
+"#,
+                seed = seed.to_string_lossy(),
+                foreign_input = foreign_input.to_string_lossy(),
+                draft = draft.to_string_lossy(),
+                prior_input = prior_input.to_string_lossy(),
+            );
+            let script = script.replace(marker, &replacement);
+            let input = dir.path().join("failed-open.input");
+            let bridge = dir.path().join("failed-open.py");
+            fs::write(&input, script).unwrap_or_else(|error| panic!("private fixture input: {error}"));
+            fs::set_permissions(&input, fs::Permissions::from_mode(0o600)).unwrap_or_else(|error| panic!("private input: {error}"));
+            assert!(
+                std::process::Command::new("/bin/cp")
+                    .args(["-T", "--"])
+                    .arg(&input)
+                    .arg(&bridge)
+                    .status()
+                    .unwrap_or_else(|error| panic!("fixture copy: {error}"))
+                    .success()
+            );
+            fs::set_permissions(&bridge, fs::Permissions::from_mode(0o700)).unwrap_or_else(|error| panic!("executable: {error}"));
+            fs::remove_file(input).unwrap_or_else(|error| panic!("remove staging: {error}"));
+            config.bridge = bridge;
+            let mut workspace = Workspace::new(None, Some(config));
+            let result = workspace.open_blank();
+            assert!(result.is_err(), "actual bridge Open must fail: {result:?}");
+            assert_eq!(workspace.windows.len(), 0, "failed Open must not expose a document");
+            let seed_ok = match mode {
+                "plain-failure" => !seed.exists(),
+                "replacement" => fs::read(&seed).is_ok_and(|bytes| bytes == FOREIGN),
+                "draft-arrival" => fs::read(&seed).is_ok_and(|bytes| bytes.starts_with(b"{\\rtf1")),
+                _ => unreachable!(),
+            };
+            let draft_ok = if mode == "draft-arrival" { fs::read(&draft).is_ok_and(|bytes| bytes == PRIOR) } else { !draft.exists() };
+            println!("P03E_FAILED_OPEN mode={mode} seed_exists={} seed_ok={seed_ok} draft_ok={draft_ok}", seed.exists());
+            if !seed_ok || !draft_ok {
+                violations.push(mode);
+            }
+        }
+        assert!(violations.is_empty(), "failed Open deleted foreign or recovery-owned seed: {violations:?}");
+    }
+
+    #[test]
+    fn untitled_successful_open_refuses_changed_seed_before_exposing_window_and_new_can_retry() {
+        use pho_docs_engine::RecoveryStore;
+        const FOREIGN: &[u8] = b"foreign same-name seed";
+        const PRIOR: &[u8] = include_bytes!("../../../fixtures/doc-fidelity/basic-text.odt");
+        for mode in ["replacement", "draft-arrival"] {
+            let dir = TestDir::new(mode);
+            let (mut config, _) = partial_input_trace_config(&dir, "none", 0);
+            let seed = config.state_root.join("pho-docs-new/Untitled-1.rtf");
+            let next_seed = config.state_root.join("pho-docs-new/Untitled-2.rtf");
+            let key = RecoveryStore::key_for_path(&seed);
+            let draft = RecoveryStore::new(&config.state_root, config.recovery_limits).draft_path(&key).unwrap_or_else(|| panic!("draft"));
+            let prior_input = dir.user_doc("prior.odt", PRIOR);
+            let foreign_input = dir.user_doc("foreign.rtf", FOREIGN);
+            let marker = "    elif mtype == \"open\":\n";
+            let script = fs::read_to_string(&config.bridge).unwrap_or_else(|error| panic!("private fixture: {error}"));
+            assert_eq!(script.matches(marker).count(), 1);
+            // The real fake bridge would report successful Open. Mutate the
+            // original pathname only on the first Open, then let the original
+            // handler report its normal DocumentOpened receipt.
+            let replacement = format!(
+                r#"{marker}        trigger = Path(__file__).parent / "first-open-receipt"
+        if not trigger.exists():
+            trigger.write_bytes(b"actual opened")
+            seed = Path({seed:?})
+            assert seed.is_file()
+            if {mode:?} == "replacement":
+                Path({foreign_input:?}).replace(seed)
+            else:
+                draft = Path({draft:?})
+                draft.parent.mkdir(parents=True, exist_ok=True)
+                draft.write_bytes(Path({prior_input:?}).read_bytes())
+"#,
+                seed = seed.to_string_lossy(),
+                foreign_input = foreign_input.to_string_lossy(),
+                draft = draft.to_string_lossy(),
+                prior_input = prior_input.to_string_lossy(),
+            );
+            let script = script.replace(marker, &replacement);
+            let input = dir.path().join("changed-open.input");
+            let bridge = dir.path().join("changed-open.py");
+            fs::write(&input, script).unwrap_or_else(|error| panic!("private fixture input: {error}"));
+            fs::set_permissions(&input, fs::Permissions::from_mode(0o600)).unwrap_or_else(|error| panic!("private input: {error}"));
+            assert!(
+                std::process::Command::new("/bin/cp")
+                    .args(["-T", "--"])
+                    .arg(&input)
+                    .arg(&bridge)
+                    .status()
+                    .unwrap_or_else(|error| panic!("fixture copy: {error}"))
+                    .success()
+            );
+            fs::set_permissions(&bridge, fs::Permissions::from_mode(0o700)).unwrap_or_else(|error| panic!("executable: {error}"));
+            fs::remove_file(input).unwrap_or_else(|error| panic!("remove staging: {error}"));
+            config.bridge = bridge;
+            let mut workspace = Workspace::new(None, Some(config));
+            assert!(matches!(workspace.open_blank(), Err(EngineError::SourceChanged)), "changed fresh seed must be refused");
+            assert_eq!(workspace.windows.len(), 0);
+            assert!(dir.path().join("first-open-receipt").is_file(), "actual Open reached");
+            let retained = fs::read(&seed).unwrap_or_else(|error| panic!("original pathname retained: {error}"));
+            if mode == "replacement" {
+                assert_eq!(retained, FOREIGN);
+                assert!(!draft.exists());
+            } else {
+                assert!(retained.starts_with(b"{\\rtf1"));
+                assert_eq!(fs::read(&draft).unwrap_or_else(|error| panic!("draft retained: {error}")), PRIOR);
+            }
+            let id = workspace.open_blank().unwrap_or_else(|error| panic!("next fresh New: {error}"));
+            let document = workspace.windows.get(id).unwrap_or_else(|| panic!("new document"));
+            assert_eq!(document.untitled_seed.as_deref(), Some(next_seed.as_path()));
+            assert!(!document.recovery_dialog && !document.is_dirty());
+            drop(workspace);
+            assert!(!next_seed.exists(), "normal fresh close removes exact owned seed");
+            assert_eq!(fs::read(&seed).unwrap_or_else(|error| panic!("old seed remains: {error}")), retained);
+            if mode == "draft-arrival" {
+                assert_eq!(fs::read(&draft).unwrap_or_else(|error| panic!("old draft remains: {error}")), PRIOR);
+            }
+        }
     }
 
     #[test]

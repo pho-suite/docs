@@ -5,7 +5,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use egui::{Color32, ColorImage, TextureHandle, TextureId, TextureOptions};
-use pho_docs_engine::{Baseline, BridgeReply, Command, CommandResult, EngineConfig, EngineError, Overwrite, OwnedPrintPreview, Session, TileData};
+use pho_docs_engine::{
+    Baseline, BridgeReply, Command, CommandResult, EngineConfig, EngineError, Overwrite, OwnedPrintPreview, OwnedUntitledSeed, Session, TileData,
+};
 use pho_docs_protocol::{
     BridgeEvent, BridgeRequest, BridgeResponse, ExtTextInputKind, KeyEventKind, MAX_EXT_TEXT_BYTES, MAX_SELECTION_BYTES, MouseEventKind,
     PageGeometry, PageRect,
@@ -1117,6 +1119,7 @@ impl DocumentWindow {
     }
 
     /// Opens an engine-created New blank seed as an untitled document.
+    #[cfg(test)]
     pub(crate) fn open_seed(
         config: EngineConfig,
         session_id: String,
@@ -1128,6 +1131,20 @@ impl DocumentWindow {
         let session = Session::open_seed(config, session_id.clone(), seed)?;
         let mut document = Self::from_session(session, session_id, prefs, file_root)?;
         document.mark_untitled(seed.to_path_buf(), serial);
+        Ok(document)
+    }
+
+    pub(crate) fn open_created_seed(
+        config: EngineConfig,
+        session_id: String,
+        seed: &OwnedUntitledSeed,
+        serial: u64,
+        prefs: Arc<Mutex<UiPreferences>>,
+        file_root: Option<PathBuf>,
+    ) -> Result<Self, EngineError> {
+        let session = Session::open_created_seed(config, session_id.clone(), seed)?;
+        let mut document = Self::from_session(session, session_id, prefs, file_root)?;
+        document.mark_untitled(seed.path().to_path_buf(), serial);
         Ok(document)
     }
 

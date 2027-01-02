@@ -118,15 +118,49 @@ fn is_protected_state_path(path: &Path, state_root: &Path) -> bool {
     ["pho-docs", "pho-docs-new"].iter().any(|name| parent.starts_with(state.join(name)))
 }
 
+/// Receipt for the exact private file produced by one successful create-new
+/// operation. Never infer ownership from whichever inode later has this name.
+#[derive(Debug)]
+pub struct OwnedUntitledSeed {
+    state_root: PathBuf,
+    path: PathBuf,
+    baseline: Baseline,
+}
+
+impl OwnedUntitledSeed {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// A fresh New may not adopt a changed seed or a newly arrived recovery.
+    pub fn is_current(&self) -> bool {
+        seed_cleanup_authorized(&self.state_root, &self.path, &self.baseline)
+    }
+
+    pub fn cleanup(&self) {
+        if self.is_current() {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
 /// Minimal RTF seed for **New blank document**. It is written into a private state directory
 /// (`<state>/pho-docs-new/Untitled-N.rtf`, create-new 0600) so the engine can open/copy it like
 /// any user document; the UI treats it as untitled and requires Save As before publishing.
 pub fn create_blank_document(state_root: &Path, serial: u64) -> Result<PathBuf, EngineError> {
+    create_owned_blank_document(state_root, serial).map(|seed| seed.path)
+}
+
+pub fn create_owned_blank_document(state_root: &Path, serial: u64) -> Result<OwnedUntitledSeed, EngineError> {
     create_seed_document(state_root, serial, b"{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Noto Sans;}}\\f0\\fs24 }")
 }
 
 /// Original local template seeds (no external/Microsoft template assets).
 pub fn create_template_document(state_root: &Path, serial: u64, template: &str) -> Result<PathBuf, EngineError> {
+    create_owned_template_document(state_root, serial, template).map(|seed| seed.path)
+}
+
+pub fn create_owned_template_document(state_root: &Path, serial: u64, template: &str) -> Result<OwnedUntitledSeed, EngineError> {
     let seed: &[u8] = match template {
         "welcome" => b"{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Noto Sans;}}\\f0\\fs24 {\\b Welcome to PHO Docs}\\par\\par This local guide introduces the Home ribbon, the Quick Access Toolbar and local-first editing.\\par Use Save As to choose where a new document lives; nothing is sent to a network.\\par}",
         "spaced" => b"{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Noto Sans;}}\\f0\\fs24\\par\\par\\par }",
@@ -140,7 +174,7 @@ pub fn create_template_document(state_root: &Path, serial: u64, template: &str) 
     create_seed_document(state_root, serial, seed)
 }
 
-fn create_seed_document(state_root: &Path, serial: u64, seed: &[u8]) -> Result<PathBuf, EngineError> {
+fn create_seed_document(state_root: &Path, serial: u64, seed: &[u8]) -> Result<OwnedUntitledSeed, EngineError> {
     let state_root = resolve_state_root(state_root)?;
     match fs::symlink_metadata(&state_root) {
         Ok(metadata) if metadata.file_type().is_dir() && !metadata.file_type().is_symlink() => {}
@@ -164,12 +198,21 @@ fn create_seed_document(state_root: &Path, serial: u64, seed: &[u8]) -> Result<P
         sync_parent_dir(&dir)?;
         Ok(())
     })();
+    // Use the held create-new descriptor and exact requested bytes; do not
+    // adopt metadata from the path after creation. On interrupted writes only
+    // a fully verified original seed can ever be removed.
+    let baseline = verified_published_baseline(&path, &file, seed, seed.len() as u64);
     if let Err(error) = write_result {
-        drop(file);
-        let _ = fs::remove_file(&path);
+        if let Ok(baseline) = baseline {
+            OwnedUntitledSeed { state_root, path, baseline }.cleanup();
+        }
         return Err(EngineError::Io(error));
     }
-    Ok(path)
+    let owned = OwnedUntitledSeed { state_root, path, baseline: baseline.map_err(|_| EngineError::SourceChanged)? };
+    if !owned.is_current() {
+        return Err(EngineError::SourceChanged);
+    }
+    Ok(owned)
 }
 
 #[derive(Clone, Debug)]
@@ -400,6 +443,21 @@ impl Session {
         Self::open_resolved(config, session_id, destination)
     }
 
+    /// Open only the exact freshly created seed, not a replacement or a key
+    /// that became reserved while the core was opening. Explicit recovery
+    /// continues to use the separate internal seed-open path.
+    pub fn open_created_seed(config: EngineConfig, session_id: impl Into<String>, seed: &OwnedUntitledSeed) -> Result<Self, EngineError> {
+        if resolve_state_root(&config.state_root)? != seed.state_root || !seed.is_current() {
+            return Err(EngineError::SourceChanged);
+        }
+        let mut session = Self::open_seed(config, session_id, seed.path())?;
+        if session.baseline() != &seed.baseline || !seed.is_current() {
+            let _ = session.close();
+            return Err(EngineError::SourceChanged);
+        }
+        Ok(session)
+    }
+
     fn open_resolved(config: EngineConfig, session_id: String, destination: PathBuf) -> Result<Self, EngineError> {
         let extension = allowed_open_extension(&destination)?;
         let mut source = open_nofollow(&destination).map_err(|error| EngineError::UnsafePath(format!("{}: {error}", destination.display())))?;
@@ -576,25 +634,7 @@ impl Session {
     /// recovery key is positively absent. A named Save As may have changed
     /// this session's destination and recovery key, so do not use either here.
     pub fn cleanup_untitled_seed(&self, seed: &Path, original: &Baseline) {
-        let state = &self.config.state_root;
-        let dir = state.join("pho-docs-new");
-        if seed.parent() != Some(dir.as_path())
-            || !seed.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
-                name.strip_prefix("Untitled-")
-                    .and_then(|name| name.strip_suffix(".rtf"))
-                    .and_then(|serial| serial.parse::<u64>().ok())
-                    .is_some_and(|serial| name == format!("Untitled-{serial}.rtf"))
-            })
-            || !fs::symlink_metadata(state).is_ok_and(|meta| meta.is_dir())
-            || !fs::symlink_metadata(&dir).is_ok_and(|meta| meta.is_dir())
-        {
-            return;
-        }
-        let key = RecoveryStore::key_for_path(seed);
-        // The seed is a direct engine-generated file in the private state
-        // directory. As with preview cleanup, same-user concurrent namespace
-        // changes between the last check and unlink are not atomic.
-        if self.recovery.draft_absence_verified(&key).unwrap_or(false) && verify_baseline(seed, original, original.identity.len).unwrap_or(false) {
+        if seed_cleanup_authorized(&self.config.state_root, seed, original) {
             let _ = fs::remove_file(seed);
         }
     }
@@ -1398,6 +1438,28 @@ fn validate_user_path(path: &Path, state_root: &Path) -> Result<PathBuf, EngineE
         return Err(EngineError::UnsafePath("path is inside the engine state directory".into()));
     }
     Ok(clean)
+}
+
+fn seed_cleanup_authorized(state: &Path, seed: &Path, original: &Baseline) -> bool {
+    let dir = state.join("pho-docs-new");
+    if seed.parent() != Some(dir.as_path())
+        || !seed.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
+            name.strip_prefix("Untitled-")
+                .and_then(|name| name.strip_suffix(".rtf"))
+                .and_then(|serial| serial.parse::<u64>().ok())
+                .is_some_and(|serial| name == format!("Untitled-{serial}.rtf"))
+        })
+        || !fs::symlink_metadata(state).is_ok_and(|meta| meta.is_dir())
+        || !fs::symlink_metadata(&dir).is_ok_and(|meta| meta.is_dir())
+    {
+        return false;
+    }
+    let key = RecoveryStore::key_for_path(seed);
+    // The seed is a direct engine-generated file in the private state
+    // directory. As with preview cleanup, same-user concurrent namespace
+    // changes between the last check and unlink are not atomic.
+    RecoveryStore::new(state, RecoveryLimits::default()).draft_absence_verified(&key).unwrap_or(false)
+        && verify_baseline(seed, original, original.identity.len).unwrap_or(false)
 }
 
 fn validate_seed_path(path: &Path, state_root: &Path) -> Result<PathBuf, EngineError> {
