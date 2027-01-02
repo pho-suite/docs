@@ -519,7 +519,9 @@
         "known_loss": [],
         "golden": {
           "pages": 1,
-          "files": {}
+          "files": {
+            "unicode-vi-paragraph-docx-p1.png": "bcdabf1135fb2fa72d7de814d0eee4b537661f7526f7178748bb3aae53e3d47d"
+          }
         },
         "semantics": {
           "paragraphs": [
@@ -593,7 +595,9 @@
         "known_loss": [],
         "golden": {
           "pages": 1,
-          "files": {}
+          "files": {
+            "unicode-vi-paragraph-odt-p1.png": "f296484e2337c53fc8fd90df82f6628c3b736390848a34583e6b4dd4104b7a9a"
+          }
         },
         "semantics": {
           "paragraphs": [

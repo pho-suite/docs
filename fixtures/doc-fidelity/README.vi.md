@@ -74,7 +74,7 @@ Yêu cầu và gate:
   `unsupported_constructs` và phải giữ disabled trung thực trong UI. Nối CI để sau vì đổi workflow là R3.
 
 
-## P1-A1 Ngữ nghĩa đoạn văn tiếng Việt Unicode (chuẩn bị nguồn)
+## P1-A1 Ngữ nghĩa đoạn văn tiếng Việt Unicode (kiểm chứng native 2027-01-02)
 
 Hai fixture gốc `unicode-vi-paragraph.docx` và `.odt` được tạo tái lập bởi
 `scripts/build-fidelity-vi-fixtures.py`. Nội dung gồm nhiều dấu tiếng Việt,
@@ -87,8 +87,11 @@ lựa chọn văn bản khi mở lại cho phép tương đương Unicode và ch
 cùng một dấu xuống dòng cuối. Không bỏ dấu, không đổi hoa/thường, không gộp
 khoảng trắng. Không thay đổi 12 fixture/golden cũ.
 
-**Chưa kiểm chứng bằng lõi native trong giai đoạn chuẩn bị này.** Bảng hash
-golden mới đang trống có chủ ý; kiểm tra thường phải thất bại cho đến khi
-bản renderer ghim tạo và xác minh các trang mới. Không cập nhật golden cũ,
+**Đã kiểm chứng bằng renderer native Linux/LOK 26.8.3.1 được ghim.** Hai
+fixture mới vượt qua toàn bộ 64 kiểm tra riêng lẻ (32 mỗi định dạng) trong
+lần chạy native cô lập. Chỉ bổ sung hai PNG golden đã kiểm tra trực quan
+và hash tương ứng; giữ nguyên 12 entry manifest và 16 trang golden cũ.
+Sau đó, cổng kiểm tra strict ở chế độ thường đạt 14/14 fixture với 18 trang
+golden. Đây không phải đối chiếu trực tiếp Microsoft Word/Windows, cũng
 không tuyên bố hỗ trợ trật tự hiển thị bidi, fallback phông chữ, ghép chữ
-Ả Rập hoặc tiếng Hebrew trong phạm vi này.
+Ả Rập hay tiếng Hebrew.
