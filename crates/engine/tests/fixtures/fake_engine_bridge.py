@@ -6,6 +6,9 @@ import sys
 import zipfile
 from pathlib import Path
 
+# Deterministic original one-page classic PDF; bytes match fake-simple.pdf.
+FAKE_PDF = b'%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> /Contents 4 0 R >>\nendobj\n4 0 obj\n<< /Length 0 >>\nstream\n\nendstream\nendobj\nxref\n0 5\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n0000000219 00000 n \ntrailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n268\n%%EOF\n'
+
 session_dir = None
 truncated_state = False
 selected_text = "fake"
@@ -79,7 +82,7 @@ while True:
             send({"type": "error", "code": "save_failed", "message": "missing source"})
             continue
         if fmt == "pdf":
-            (session_dir / name).write_bytes(b"%PDF-1.4\nfake\n")
+            (session_dir / name).write_bytes(FAKE_PDF)
         elif fmt == "docx" and source.suffix != ".docx":
             # Cross-format fake only; keep same-format malformed bytes unchanged.
             with zipfile.ZipFile(session_dir / name, "w") as package:

@@ -3178,7 +3178,7 @@ impl DocumentWindow {
         }
     }
 
-    /// Generate a local temporary PDF with checked header and published identity;
+    /// Generate a local temporary PDF with checked completion envelope and published identity;
     /// never accept an arbitrary
     /// preview/cleanup destination. A failed export keeps the preceding file.
     pub(crate) fn generate_print_preview(&mut self) -> Result<PathBuf, EngineError> {
