@@ -1735,11 +1735,18 @@ impl DocumentWindow {
         // marked current just because a subsequent request failed.
         self.invalidate_print_preview();
         self.prepare_layout_edit();
+        let mut accepted_input = false;
         for chunk in utf8_chunks(text, MAX_EXT_TEXT_BYTES.min(4000)) {
             self.retire_selection_geometry();
             let reply = self.session.forward(BridgeRequest::ExtTextInput { event: ExtTextInputKind::Input, text: chunk.to_owned() })?;
             let events = expect_accepted(reply)?;
             self.apply_events(events);
+            // Once the core accepts Input, a later End or chunk failure cannot
+            // make the preceding edit clean. Arm recovery before either can fail.
+            if !accepted_input {
+                self.mark_edited();
+                accepted_input = true;
+            }
             self.retire_selection_geometry();
             let reply = self.session.forward(BridgeRequest::ExtTextInput { event: ExtTextInputKind::End, text: String::new() })?;
             let events = expect_accepted(reply)?;
