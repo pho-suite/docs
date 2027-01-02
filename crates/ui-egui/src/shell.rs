@@ -18940,6 +18940,97 @@ mod tests {
     }
 
     #[test]
+    fn legacy_recovery_actual_restore_modal_refuses_without_replacing_live_document() {
+        const LIVE: &str = "synthetic live recovery marker";
+        let original = include_bytes!("../../../sample/p0/hello.odt");
+        for (lang, width, invalid, expanded) in [
+            ("en", 1100., b"PK\x03\x04legacy-invalid-recovery".as_slice(), false),
+            ("vi", 640., include_bytes!("../../../fixtures/doc-fidelity/basic-text.odt").as_slice(), true),
+        ] {
+            let dir = TestDir::new("legacy-recovery-modal");
+            // Reuse the private awaited-copy fixture; no raw Input is sent.
+            let (mut config, trace) = partial_input_trace_config(&dir, "none", 0);
+            if expanded {
+                config.max_document_bytes = 16 * 1024;
+            }
+            let state = config.state_root.clone();
+            let store = pho_docs_engine::RecoveryStore::new(&state, config.recovery_limits);
+            let path = dir.user_doc("original.odt", original);
+            let key = pho_docs_engine::RecoveryStore::key_for_path(&path);
+            let draft = store.write_draft(&key, invalid, true).unwrap_or_else(|e| panic!("legacy draft: {e}"));
+            let mut ws = Workspace::new(None, Some(config));
+            let id = ws.open_path_from_root(&path).unwrap_or_else(|e| panic!("open: {e}"));
+            let menu = ws.window_menu();
+            let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+            assert!(i18n::set_language(lang));
+            let private = state.join("pho-docs/session").join(&doc.session_id).join("source.odt");
+            let opens = || fs::read_to_string(&trace).unwrap_or_default().lines().filter(|line| line.starts_with("open|")).count();
+            assert!(doc.recovery_dialog && doc.recovery_draft_exists() && !doc.is_dirty() && doc.last_edit.is_none());
+            doc.send_command(".uno:ExecuteSearch", Some(crate::document::search_args(LIVE, false))).unwrap_or_else(|e| panic!("live selection: {e}"));
+            assert_eq!(doc.selected_text().unwrap_or_else(|e| panic!("live: {e}")).as_deref(), Some(LIVE));
+            let before = opens();
+            assert_eq!(before, 1);
+            let ctx = dux1a_context();
+            let mut time = 0.;
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let restore = confirmation_actual_buttons(&tree, true)[0].0;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(restore, egui::accesskit::Action::Click)]);
+            let notice = doc.dialog.as_ref().unwrap_or_else(|| panic!("actual recovery notice"));
+            assert_eq!(notice.title, i18n::t("Recovery draft could not be restored"));
+            assert_eq!(
+                notice.body,
+                i18n::t("The recovery draft is invalid or exceeds safe validation limits. It was kept. Your original document was not changed.")
+            );
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert!(
+                tree.nodes
+                    .iter()
+                    .any(|(_, n)| n.label().or(n.value()).is_some_and(|text| text.contains(i18n::t("Recovery draft could not be restored"))))
+            );
+            assert!(doc.recovery_dialog && doc.recovery_draft_exists() && !doc.core_crashed && !doc.is_dirty() && doc.last_edit.is_none());
+            assert_eq!(doc.destination_path(), path.as_path());
+            assert_eq!(doc.selected_text().unwrap_or_else(|e| panic!("same live core: {e}")).as_deref(), Some(LIVE));
+            assert_eq!(opens(), before, "no replacement core after refused restore");
+            assert_eq!(fs::read(&path).unwrap_or_default(), original);
+            assert_eq!(fs::read(&private).unwrap_or_default(), original);
+            assert_eq!(fs::read(&draft).unwrap_or_default(), invalid);
+        }
+        assert!(i18n::set_language("en"));
+    }
+
+    #[test]
+    fn legacy_recovery_crash_restart_refuses_invalid_draft_and_keeps_original() {
+        let original = include_bytes!("../../../sample/p0/hello.odt");
+        let invalid = b"PK\x03\x04legacy-invalid-recovery";
+        let dir = TestDir::new("legacy-recovery-crash");
+        let (config, trace) = partial_input_trace_config(&dir, "none", 0);
+        let state = config.state_root.clone();
+        let store = pho_docs_engine::RecoveryStore::new(&state, config.recovery_limits);
+        let path = dir.user_doc("original.odt", original);
+        let key = pho_docs_engine::RecoveryStore::key_for_path(&path);
+        let draft = store.write_draft(&key, invalid, true).unwrap_or_else(|e| panic!("legacy draft: {e}"));
+        let mut ws = Workspace::new(None, Some(config));
+        let id = ws.open_path_from_root(&path).unwrap_or_else(|e| panic!("open: {e}"));
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("window"));
+        doc.recovery_dialog = false; // Keep existing draft; then the actual support core exits.
+        doc.mark_edited();
+        let private = state.join("pho-docs/session").join(&doc.session_id).join("source.odt");
+        let opens = || fs::read_to_string(&trace).unwrap_or_default().lines().filter(|line| line.starts_with("open|")).count();
+        let before = opens();
+        assert_eq!(before, 1);
+        assert!(i18n::set_language("en"));
+        let error = doc.send_command(".uno:TestCrash", None).expect_err("the fake core must actually exit");
+        let notice = doc.handle_error(error);
+        assert_eq!(notice.title, "Document core stopped");
+        assert!(notice.body.contains("invalid recovery draft for restore") && notice.body.contains("recovery draft is kept"));
+        assert!(doc.core_crashed && doc.is_dirty() && doc.recovery_draft_exists());
+        assert_eq!(opens(), before, "invalid recovery must not launch a replacement core");
+        assert_eq!(fs::read(&path).unwrap_or_default(), original);
+        assert_eq!(fs::read(&private).unwrap_or_default(), original);
+        assert_eq!(fs::read(&draft).unwrap_or_default(), invalid);
+    }
+
+    #[test]
     fn crash_restart_breaker_and_recovery_dialog_restore_discard() {
         let dir = TestDir::new("recovery");
         let config = dir.config();

@@ -254,6 +254,8 @@ pub enum EngineError {
     RecoverySourceStale,
     InvalidRecoveryPackage(&'static str),
     RecoveryValidationLimit(&'static str),
+    InvalidRecoveryRestorePackage(&'static str),
+    RecoveryRestoreValidationLimit(&'static str),
 }
 
 impl std::fmt::Display for EngineError {
@@ -293,6 +295,8 @@ impl std::fmt::Display for EngineError {
             Self::RecoverySourceStale => write!(f, "private source cache is stale; reopen the saved document"),
             Self::InvalidRecoveryPackage(reason) => write!(f, "invalid recovery package: {reason}"),
             Self::RecoveryValidationLimit(reason) => write!(f, "recovery validation limit: {reason}"),
+            Self::InvalidRecoveryRestorePackage(reason) => write!(f, "invalid recovery draft for restore: {reason}"),
+            Self::RecoveryRestoreValidationLimit(reason) => write!(f, "recovery restore validation limit: {reason}"),
             Self::DestinationBaselineUnverified => write!(f, "saved destination could not be verified; reopen before further saving or recovery"),
         }
     }
@@ -828,9 +832,14 @@ impl Session {
     fn load_draft_source(&mut self, max_bytes: u64) -> Result<bool, EngineError> {
         let key = self.recovery_key.clone();
         let Some(bytes) = self.recovery.read_draft(&key, max_bytes)? else { return Ok(false) };
-        if bytes.len() < 4 || &bytes[..4] != b"PK\x03\x04" {
-            return Err(EngineError::InvalidDocument("recovery draft is not an ODT package".into()));
-        }
+        // Historical or externally changed drafts did not necessarily pass
+        // today's export validation. Refuse before replacing the private
+        // source cache or stopping/reopening a live core.
+        crate::odt_validation::validate(&bytes, self.config.recovery_limits.per_draft, max_bytes).map_err(|error| match error {
+            EngineError::InvalidRecoveryPackage(reason) => EngineError::InvalidRecoveryRestorePackage(reason),
+            EngineError::RecoveryValidationLimit(reason) => EngineError::RecoveryRestoreValidationLimit(reason),
+            other => other,
+        })?;
         self.store_session_source("odt", &bytes)?;
         Ok(true)
     }

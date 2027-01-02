@@ -1067,7 +1067,7 @@ fn restore_draft_loads_draft_and_keeps_it_until_save_or_discard() {
     let draft_path = session.recovery().draft_path(session.recovery_key()).unwrap_or_else(|| panic!("draft path"));
     fs::write(&draft_path, b"not-an-odt").unwrap_or_else(|error| panic!("write bad draft: {error}"));
     let error = session.restore_draft().err().unwrap_or_else(|| panic!("bad draft restore must fail"));
-    assert!(matches!(error, EngineError::InvalidDocument(_)), "{error}");
+    assert!(matches!(error, EngineError::InvalidRecoveryRestorePackage(_)), "{error}");
     assert!(draft_path.is_file());
 }
 
@@ -1079,7 +1079,7 @@ fn restart_core_recovers_dirty_draft_and_discard_clears_it() {
     session.mark_dirty();
     assert!(session.autosave().unwrap_or_else(|error| panic!("autosave: {error}")));
     let draft_path = session.recovery().draft_path(session.recovery_key()).unwrap_or_else(|| panic!("draft path"));
-    let recovered = b"PK\x03\x04restart-draft";
+    let recovered = include_bytes!("../../../fixtures/doc-fidelity/basic-text.odt");
     fs::write(&draft_path, recovered).unwrap_or_else(|error| panic!("write draft: {error}"));
     let restored = session.restart_core().unwrap_or_else(|error| panic!("restart: {error}"));
     assert!(restored);
@@ -1776,4 +1776,156 @@ fn ordered_response_identity_wrong_complete_replies_quarantine_before_publicatio
     assert_eq!(controls, 84);
     println!("P03B_SUMMARY controls={controls} violations={}", violations.len());
     assert!(violations.is_empty(), "ordered responses must be exact: {violations:?}");
+}
+
+#[test]
+fn recovery_restore_refuses_invalid_legacy_packages_before_cache_or_core_changes() {
+    const VALID: &[u8] = include_bytes!("../../../fixtures/doc-fidelity/basic-text.odt");
+    const LIVE: &str = "recovery-restore-live-marker";
+    fn wrong_xml() -> Vec<u8> {
+        use std::io::{Cursor, Write};
+        use zip::{ZipWriter, write::SimpleFileOptions};
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        for (name, content) in [
+            ("mimetype", b"application/vnd.oasis.opendocument.text".as_slice()),
+            ("content.xml", b"<not-an-odt/>".as_slice()),
+            ("META-INF/manifest.xml", br#"<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>"#.as_slice()),
+        ] {
+            zip.start_file(name, opts).unwrap_or_else(|e| panic!("entry: {e}"));
+            zip.write_all(content).unwrap_or_else(|e| panic!("write: {e}"));
+        }
+        zip.finish().unwrap_or_else(|e| panic!("ZIP: {e}")).into_inner()
+    }
+
+    let mut violations = Vec::new();
+    let mut controls = 0;
+    for format in ["odt", "txt"] {
+        for route in ["restore-clean", "restore-dirty", "restart-crashed"] {
+            for fault in ["pk-only", "truncated", "local-header", "wrong-xml", "expanded-limit", "compressed-read-cap", "valid", "absent"] {
+                let dir = TestDir::new("legacy-recovery");
+                let mut config = dir.config();
+                if fault == "expanded-limit" {
+                    config.max_document_bytes = 16 * 1024; // valid native fixture is 12,196 compressed and 40,004 expanded bytes.
+                }
+                if fault == "compressed-read-cap" {
+                    config.recovery_limits = RecoveryLimits { per_draft: 2048, total: 64 * 1024 };
+                }
+                let original = if format == "odt" { recovery_source_bytes() } else { b"Original synthetic text\n" };
+                let source = dir.user_doc(&format!("source.{format}"), original);
+                let trace = dir.path().join("restore-trace.log");
+                let script = fs::read_to_string(&config.bridge).unwrap_or_else(|e| panic!("fixture: {e}"));
+                let log_marker = "    mtype = message.get(\"type\")\n";
+                let log = format!(
+                    "{log_marker}    with open({:?}, 'a', encoding='utf-8') as trace:\n        print(mtype, message.get('name',''), sep='|', file=trace)\n",
+                    trace.to_string_lossy()
+                );
+                let command_marker = "        command = message.get(\"command\")\n";
+                let live = format!(
+                    r#"{command_marker}        if command == ".uno:TestRestoreLive":
+            selected_text = "{LIVE}"
+            send({{"type":"accepted","operation":"command"}})
+            continue
+"#
+                );
+                assert_eq!(script.matches(log_marker).count(), 1);
+                assert_eq!(script.matches(command_marker).count(), 1);
+                write_executable(&config.bridge, script.replace(log_marker, &log).replace(command_marker, &live))
+                    .unwrap_or_else(|e| panic!("fixture: {e}"));
+                let mut session = Session::open(config, "legacy-recovery", &source).unwrap_or_else(|e| panic!("open: {e}"));
+                session.forward(BridgeRequest::Command { command: ".uno:TestRestoreLive".into(), args: None }).unwrap_or_else(|e| panic!("arm: {e}"));
+                let started_dirty = route != "restore-clean";
+                if started_dirty {
+                    session.mark_dirty();
+                }
+                let key = session.recovery_key().to_owned();
+                let old_name = session.source_name().to_owned();
+                let old_private = session.session_dir().join(&old_name);
+                let odt_private = session.session_dir().join("source.odt");
+                let draft = session.recovery().draft_path(&key).unwrap_or_else(|| panic!("draft"));
+                let mut bad = match fault {
+                    "pk-only" => b"PK\x03\x04legacy-invalid-recovery".to_vec(),
+                    "truncated" => VALID[..VALID.len() - 22].to_vec(),
+                    "wrong-xml" => wrong_xml(),
+                    "compressed-read-cap" => vec![b'x'; 3000],
+                    _ => VALID.to_vec(),
+                };
+                if fault == "local-header" {
+                    assert_eq!(&bad[30..38], b"mimetype");
+                    bad[30] = b'x';
+                }
+                if fault != "absent" {
+                    // Simulate a historical draft left by an older writer; the
+                    // current write quota must not prevent the legacy fixture.
+                    session.recovery().write_draft(&key, recovery_source_bytes(), true).unwrap_or_else(|e| panic!("seed draft: {e}"));
+                    fs::write(&draft, &bad).unwrap_or_else(|e| panic!("legacy draft: {e}"));
+                }
+                if route == "restart-crashed" {
+                    assert!(session.forward(BridgeRequest::Command { command: ".uno:TestCrash".into(), args: None }).is_err());
+                }
+                let before = fs::read_to_string(&trace).unwrap_or_else(|e| panic!("trace: {e}"));
+                let result = if route == "restart-crashed" { session.restart_core() } else { session.restore_draft() };
+                let after = fs::read_to_string(&trace).unwrap_or_else(|e| panic!("trace: {e}"));
+                let original_ok = fs::read(&source).ok().as_deref() == Some(original);
+                let old_cache_ok = fs::read(&old_private).ok().as_deref() == Some(original)
+                    && session.source_name() == old_name
+                    && (format == "odt" || !odt_private.exists());
+                let draft_ok = if fault == "absent" { !draft.exists() } else { fs::read(&draft).ok().as_deref() == Some(bad.as_slice()) };
+                let authority_ok = session.destination() == source.as_path()
+                    && session.recovery_key() == key
+                    && session.destination_baseline_verified()
+                    && session.source_cache_current()
+                    && session.recovery_ownership_verified()
+                    && !session.publication_durability_unconfirmed()
+                    && !session.ordered_command_completion_uncertain();
+                assert!(original_ok && draft_ok && authority_ok);
+                if fault == "valid" {
+                    assert!(matches!(result, Ok(true)) && session.is_dirty());
+                    assert_eq!(session.source_name(), "source.odt");
+                    assert_eq!(fs::read(&odt_private).unwrap_or_default(), VALID);
+                    assert!(format == "odt" || !old_private.exists());
+                    assert!(after[before.len()..].contains("open|source.odt\n"));
+                    let state = session.selection_text().unwrap_or_else(|e| panic!("fresh state: {e}"));
+                    assert_eq!(state.0, "fake");
+                    controls += 1;
+                } else if fault == "absent" {
+                    assert!(matches!(result, Ok(false)) && old_cache_ok);
+                    assert_eq!(session.is_dirty(), route == "restore-dirty");
+                    if route == "restart-crashed" {
+                        assert!(after[before.len()..].contains(&format!("open|{old_name}\n")));
+                    } else {
+                        assert_eq!(after, before);
+                        assert_eq!(session.selection_text().unwrap_or_else(|e| panic!("live: {e}")).0, LIVE);
+                    }
+                    controls += 1;
+                } else {
+                    let typed = match fault {
+                        "compressed-read-cap" => {
+                            matches!(&result, Err(EngineError::Recovery(pho_docs_engine::RecoveryError::Io(error))) if error.kind() == std::io::ErrorKind::InvalidData)
+                        }
+                        "expanded-limit" => matches!(&result, Err(EngineError::RecoveryRestoreValidationLimit(_))),
+                        _ => matches!(&result, Err(EngineError::InvalidRecoveryRestorePackage(_))),
+                    };
+                    let refused = typed && old_cache_ok && after == before && session.is_dirty() == started_dirty;
+                    println!(
+                        "P03C_FAULT format={format} route={route} fault={fault} result={result:?} cache={old_cache_ok} trace_unchanged={} dirty={}",
+                        after == before,
+                        session.is_dirty()
+                    );
+                    if !refused {
+                        violations.push(format!("{format}/{route}/{fault}"));
+                        continue;
+                    }
+                    if route != "restart-crashed" {
+                        assert_eq!(session.selection_text().unwrap_or_else(|e| panic!("same live core: {e}")).0, LIVE);
+                    }
+                    assert_eq!(fs::read(&draft).unwrap_or_default(), bad);
+                    assert_eq!(fs::read(&old_private).unwrap_or_default(), original);
+                }
+            }
+        }
+    }
+    assert_eq!(controls, 12);
+    println!("P03C_SUMMARY controls={controls} violations={}", violations.len());
+    assert!(violations.is_empty(), "invalid old drafts must refuse restoration before cache/core changes: {violations:?}");
 }

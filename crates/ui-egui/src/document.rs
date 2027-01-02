@@ -3041,6 +3041,10 @@ impl DocumentWindow {
                 title: i18n::t("Recovery draft not updated").to_owned(),
                 body: i18n::t("The new recovery package is invalid or exceeds validation limits. Any previous recovery draft was kept. Your original document is unchanged by AutoSave.").to_owned(),
             },
+            EngineError::InvalidRecoveryRestorePackage(_) | EngineError::RecoveryRestoreValidationLimit(_) => Notice {
+                title: i18n::t("Recovery draft could not be restored").to_owned(),
+                body: i18n::t("The recovery draft is invalid or exceeds safe validation limits. It was kept. Your original document was not changed.").to_owned(),
+            },
             EngineError::RecoveryOwnershipUnverified => Notice {
                 title: i18n::t("Destination recovery ownership unavailable").to_owned(),
                 body: i18n::t("Saving and recovery are paused because a distinct destination's recovery draft may belong to another session. Close and reopen the destination, then resolve its recovery draft explicitly. Any previous recovery drafts were kept.").to_owned(),
