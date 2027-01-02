@@ -736,6 +736,8 @@ impl Session {
                         | ".uno:RightPara"
                         | ".uno:JustifyPara"
                         | ".uno:StyleApply"
+                        | ".uno:ParaspaceIncrease"
+                        | ".uno:ParaspaceDecrease"
                 ) =>
             {
                 Some(command.as_str())

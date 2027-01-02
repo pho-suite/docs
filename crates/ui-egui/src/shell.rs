@@ -18720,6 +18720,90 @@ mod tests {
     }
 
     #[test]
+    fn paragraph_spacing_toolbar_pair_requires_exact_ordered_receipt() {
+        use pho_docs_engine::RecoveryStore;
+        const PRIOR: &[u8] = include_bytes!("../../../fixtures/doc-fidelity/basic-text.odt");
+        assert!(i18n::set_language("en"));
+        for (name, sibling, action) in [
+            (".uno:ParaspaceIncrease", ".uno:ParaspaceDecrease", ToolbarAction::ParagraphSpacingIncrease),
+            (".uno:ParaspaceDecrease", ".uno:ParaspaceIncrease", ToolbarAction::ParagraphSpacingDecrease),
+        ] {
+            for operation in [name, "command", sibling] {
+                let dir = TestDir::new("paraspace-receipt");
+                let (mut config, trace) = partial_input_trace_config(&dir, "none", 0);
+                let marker = "        command = message.get(\"command\")\n";
+                let script = fs::read_to_string(&config.bridge).unwrap_or_else(|error| panic!("fixture: {error}"));
+                assert_eq!(script.matches(marker).count(), 1);
+                let wrong = operation != name;
+                let py_wrong = if wrong { "True" } else { "False" };
+                let injected = format!(
+                    r#"{marker}        if command == "{name}":
+            (Path(__file__).parent / "paraspace-args-present").write_text(str("args" in message))
+            if {py_wrong}:
+                send({{"type":"callback","kind":"LOK_CALLBACK_STATE_CHANGED","payload":".uno:StyleApply=Title"}},kind=2)
+                send({{"type":"accepted","operation":"{operation}"}})
+                continue
+"#,
+                );
+                let input = dir.path().join("paraspace-fixture.input");
+                let bridge = dir.path().join("paraspace-fixture.py");
+                fs::write(&input, script.replace(marker, &injected)).unwrap_or_else(|error| panic!("fixture input: {error}"));
+                fs::set_permissions(&input, fs::Permissions::from_mode(0o600)).unwrap_or_else(|error| panic!("private input: {error}"));
+                assert!(
+                    std::process::Command::new("/bin/cp")
+                        .args(["-T", "--"])
+                        .arg(&input)
+                        .arg(&bridge)
+                        .status()
+                        .unwrap_or_else(|error| panic!("fixture copy: {error}"))
+                        .success()
+                );
+                fs::set_permissions(&bridge, fs::Permissions::from_mode(0o700)).unwrap_or_else(|error| panic!("executable: {error}"));
+                fs::remove_file(input).unwrap_or_else(|error| panic!("staging cleanup: {error}"));
+                config.bridge = bridge;
+                let source = dir.user_doc("source.odt", source_bytes());
+                let recovery = RecoveryStore::new(&config.state_root, config.recovery_limits);
+                let draft =
+                    recovery.write_draft(&RecoveryStore::key_for_path(&source), PRIOR, true).unwrap_or_else(|error| panic!("prior draft: {error}"));
+                let mut workspace = Workspace::new(None, Some(config));
+                let id = workspace.open_path(&source).unwrap_or_else(|error| panic!("open: {error}"));
+                let doc = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+                doc.recovery_dialog = false;
+                assert!(!doc.is_dirty() && doc.last_edit.is_none());
+                let style = doc.format.style;
+                assert_ne!(style, ParagraphStyle::Title, "fixture must distinguish unrelated callback");
+                let before = status_input_trace(&trace);
+                let _ = apply_toolbar_action(doc, action, &egui::Context::default());
+                let after = status_input_trace(&trace);
+                assert_eq!(
+                    after[before.len()..].iter().filter(|row| row.starts_with("command|")).cloned().collect::<Vec<_>>(),
+                    [format!("command||{name}|||||")]
+                );
+                assert_eq!(fs::read_to_string(dir.path().join("paraspace-args-present")).unwrap_or_default(), "False", "exact no-arg route");
+                assert_eq!(doc.format.style, style, "wrong receipt cannot apply its unrelated formatting callback");
+                println!(
+                    "PARASPACE_UI name={name} operation={operation} dirty={} uncertain={} crashed={}",
+                    doc.is_dirty(),
+                    doc.ordered_command_completion_uncertain(),
+                    doc.core_crashed
+                );
+                if wrong {
+                    assert_eq!(doc.dialog.as_ref().map(|notice| notice.title.as_str()), Some("Command completion uncertain"));
+                    assert!(doc.core_crashed && doc.ordered_command_completion_uncertain() && doc.is_dirty());
+                    assert!(doc.last_edit.is_none() && !doc.can_create_snapshot());
+                    assert!(matches!(doc.save(), Err(EngineError::OrderedCommandCompletionUncertain)));
+                    assert!(matches!(doc.restore_recovery_draft(), Err(EngineError::OrderedCommandCompletionUncertain)));
+                    assert!(matches!(doc.discard_draft(), Err(EngineError::OrderedCommandCompletionUncertain)));
+                } else {
+                    assert!(doc.is_dirty() && doc.last_edit.is_some() && !doc.core_crashed && !doc.ordered_command_completion_uncertain());
+                }
+                assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+                assert_eq!(fs::read(&draft).unwrap_or_default(), PRIOR);
+            }
+        }
+    }
+
+    #[test]
     fn publication_uncertainty_receipt_updates_ui_and_preserves_drafts_on_explicit_close() {
         use pho_docs_engine::RecoveryStore;
 
