@@ -263,6 +263,7 @@
 	Inspect Document	Kiểm tra tài liệu
 	Interface language	Ngôn ngữ giao diện
 	Quick Access Toolbar	Thanh công cụ truy cập nhanh
+	Customize the Quick Access Toolbar.	Tùy chỉnh thanh công cụ truy cập nhanh.
 	Local sample gallery (bundled sample/p0 files only)	Thư viện mẫu cục bộ (chỉ tệp sample/p0 đi kèm)
 	Local state directory: {path}	Thư mục trạng thái cục bộ: {path}
 	Local-first prototype: document processing runs through the bundled LibreOfficeKit core; no network access, accounts or automatic macros.	Bản thử nghiệm ưu tiên cục bộ: xử lý tài liệu chạy qua lõi LibreOfficeKit đi kèm; không truy cập mạng, tài khoản hay macro tự động.
@@ -314,6 +315,7 @@
 	Focus mode	Chế độ Tiêu điểm
 	Footnote and endnote insertion is disabled: pinned LibreOfficeKit exposes interactive-dialog-only commands with no non-interactive schema (P4c1 probe).	Chèn chú thích cuối trang/cuối tài liệu bị tắt: LibreOfficeKit được ghim chỉ có lệnh dialog tương tác, không có schema phi tương tác (thăm dò P4c1).
 	Home stays visible; tab changes apply to open document windows and are saved locally.	Tab Home luôn hiện; thay đổi tab áp dụng cho các cửa sổ tài liệu đang mở và được lưu cục bộ.
+	Home stays visible; tab changes apply when Options is accepted.	Home luôn hiển thị; thay đổi tab có hiệu lực khi chấp nhận Tùy chọn.
 	Local proofing is unavailable: no offline dictionary engine is wired and network proofing is never used.	Kiểm tra chính tả cục bộ không khả dụng: chưa nối engine từ điển ngoại tuyến và không bao giờ dùng kiểm tra qua mạng.
 	Local recovery-draft autosave (no cloud AutoSave)	Tự lưu bản nháp khôi phục cục bộ (không phải AutoSave đám mây)
 	Local security model	Mô hình bảo mật cục bộ

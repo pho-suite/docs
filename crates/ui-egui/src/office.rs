@@ -792,10 +792,9 @@ pub(crate) fn options_dialog(
                 ui.set_max_width(width);
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 12.0;
-                    egui::Frame::new()
-                        .fill(if ui.visuals().dark_mode { tokens.raised } else { tokens.frame })
-                        .stroke(egui::Stroke::new(1.0, tokens.border))
-                        .show(ui, |ui| {
+                    egui::Frame::new().fill(tokens.options_inset).stroke(egui::Stroke::new(1.0, tokens.options_edge)).corner_radius(2.0).show(
+                        ui,
+                        |ui| {
                             ui.set_width(rail_width);
                             ui.set_max_width(rail_width);
                             egui::ScrollArea::vertical()
@@ -818,7 +817,8 @@ pub(crate) fn options_dialog(
                                         }
                                     });
                                 });
-                        });
+                        },
+                    );
                     let content_width = (width - rail_width - 16.0).max(100.0);
                     ui.vertical(|ui| {
                         ui.set_width(content_width);
@@ -852,11 +852,13 @@ pub(crate) fn options_dialog(
     if let Some(index) = chosen_nav {
         let _ = on_nav(index);
     }
-    if accepted {
-        return OptionsDialogOutcome::Accepted;
-    }
+    // The local draft must never be published by a competing footer
+    // acceptance in the same pass as a genuine dismissal.
     if cancel_pressed || !*open {
         return OptionsDialogOutcome::Cancelled;
+    }
+    if accepted {
+        return OptionsDialogOutcome::Accepted;
     }
     OptionsDialogOutcome::Open
 }
@@ -864,20 +866,21 @@ pub(crate) fn options_dialog(
 fn options_category(ui: &mut Ui, tokens: theme::Tokens, label: &str, selected: bool, enabled: bool, tooltip: &str) -> egui::Response {
     let response = ui
         .add_enabled_ui(enabled, |ui| {
-            let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 29.0), egui::Sense::click());
+            let (rect, response) =
+                ui.allocate_exact_size(egui::vec2(ui.available_width(), 29.0), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
             response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, label));
             let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-            let ink = if enabled { tokens.text_primary } else { tokens.text_secondary.gamma_multiply(0.65) };
+            let ink = if enabled { tokens.text_primary } else { tokens.options_disabled_ink };
             if enabled && (response.hovered() || response.is_pointer_button_down_on()) {
                 painter.rect_filled(rect, 0.0, if response.is_pointer_button_down_on() { tokens.pressed } else { tokens.hover });
             } else if selected {
-                painter.rect_filled(rect, 0.0, if ui.visuals().dark_mode { tokens.hover } else { tokens.raised });
+                painter.rect_filled(rect, 0.0, tokens.raised);
             }
             if selected {
-                painter.rect_stroke(rect.shrink(0.5), 1.0, egui::Stroke::new(1.0, tokens.text_secondary), egui::StrokeKind::Inside);
+                painter.rect_stroke(rect.shrink(0.5), 1.0, egui::Stroke::new(1.0, tokens.options_edge), egui::StrokeKind::Inside);
             }
             if enabled && response.has_focus() {
-                painter.rect_stroke(rect.shrink(1.0), 1.0, egui::Stroke::new(2.0, tokens.focus_ring), egui::StrokeKind::Inside);
+                painter.rect_stroke(rect.shrink(1.0), 1.0, egui::Stroke::new(2.0, tokens.options_focus), egui::StrokeKind::Inside);
             }
             // Labels use the exact full accessibility name and tooltip even at
             // small widths; text is allowed two lines for translated categories.
@@ -895,7 +898,46 @@ fn options_category(ui: &mut Ui, tokens: theme::Tokens, label: &str, selected: b
 /// The ordinary/default dialog roles are both outlined and text-only in
 /// Word's Options footer. Neutral rest, distinct hover/press and focus.
 fn options_footer_button(ui: &mut Ui, tokens: theme::Tokens, label: &str, default: bool) -> egui::Response {
-    dialog_action_button(ui, tokens, label, 74.0, true, default)
+    options_action_button(ui, tokens, label, 74.0, true, default)
+}
+
+/// Word's settings-local control roles are neutral bordered even in Black.
+/// Other legacy dialogs retain their separate existing button palette.
+pub(crate) fn options_action_button(ui: &mut Ui, tokens: theme::Tokens, label: &str, width: f32, enabled: bool, default: bool) -> egui::Response {
+    ui.add_enabled_ui(enabled, |ui| {
+        let font = egui::FontId::proportional(theme::font::LABEL);
+        let needed = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), tokens.text_primary).size().x + 14.0;
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(width.max(needed), 24.0), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+        let fill = if !enabled {
+            tokens.options_inset
+        } else if response.is_pointer_button_down_on() {
+            tokens.pressed
+        } else if response.hovered() {
+            tokens.hover
+        } else {
+            tokens.raised
+        };
+        let emphasized = enabled && (response.has_focus() || default);
+        let edge = if !enabled {
+            tokens.border
+        } else if emphasized {
+            tokens.options_focus
+        } else {
+            tokens.options_edge
+        };
+        ui.painter().rect(rect.shrink(0.5), 3.0, fill, egui::Stroke::new(if emphasized { 2.0 } else { 1.0 }, edge), egui::StrokeKind::Inside);
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            font,
+            if enabled { tokens.text_primary } else { tokens.options_disabled_ink },
+        );
+        response
+    })
+    .inner
 }
 
 /// A text-only rectangular Office dialog action. The width is a minimum
@@ -1949,7 +1991,9 @@ mod tests {
 
     #[test]
     fn options_footer_actual_painted_button_role_states() {
-        for choice in [theme::ThemeChoice::White, theme::ThemeChoice::Black] {
+        for (choice, default) in
+            [theme::ThemeChoice::White, theme::ThemeChoice::Black].into_iter().flat_map(|choice| [true, false].map(|default| (choice, default)))
+        {
             let ctx = egui::Context::default();
             let tokens = theme::Tokens::from_theme(choice, true, false);
             let mut time = 0.0;
@@ -1959,7 +2003,7 @@ mod tests {
                 let mut id = egui::Id::NULL;
                 let mut clicked = false;
                 let mut output = run(&ctx, events, time, |ui| {
-                    let response = options_footer_button(ui, tokens, "OK", true);
+                    let response = options_footer_button(ui, tokens, if default { "OK" } else { "Cancel" }, default);
                     rect = response.rect;
                     id = response.id;
                     clicked = response.clicked();
@@ -1987,7 +2031,7 @@ mod tests {
             assert!(!clicked);
             assert_eq!(normal.corner_radius, egui::CornerRadius::same(3));
             assert_eq!(normal.fill, tokens.raised);
-            assert_eq!(normal.stroke, egui::Stroke::new(1., tokens.text_secondary));
+            assert_eq!(normal.stroke, if default { egui::Stroke::new(2., tokens.options_focus) } else { egui::Stroke::new(1., tokens.options_edge) });
             let (_, _, hover, _) = frame(vec![Event::PointerMoved(rect.center())], false);
             assert_eq!(hover.fill, tokens.hover);
             let (_, _, pressed, activated) = frame(vec![pointer(rect.center(), true)], false);
@@ -1997,7 +2041,7 @@ mod tests {
             assert!(clicked);
             let _ = frame(vec![Event::PointerGone], true);
             let (_, _, focus, _) = frame(vec![], false);
-            assert_eq!(focus.stroke, egui::Stroke::new(2., tokens.focus_ring));
+            assert_eq!(focus.stroke, egui::Stroke::new(2., tokens.options_focus));
         }
     }
 
