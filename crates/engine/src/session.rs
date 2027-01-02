@@ -1354,7 +1354,12 @@ fn ensure_private_dir(path: &Path) -> io::Result<()> {
 }
 
 #[cfg(all(test, target_os = "linux"))]
+#[path = "../tests/fixtures/executable.rs"]
+mod executable_fixture;
+
+#[cfg(all(test, target_os = "linux"))]
 mod publication_uncertainty_tests {
+    use super::executable_fixture::write_executable;
     use super::*;
     use crate::fs_safe::publish_file_with_failed_dir_sync;
     use std::os::unix::fs::PermissionsExt;
@@ -1382,8 +1387,7 @@ mod publication_uncertainty_tests {
             assert_eq!(source.matches(receipt).count(), 1);
             let injected =
                 format!("        if fmt == 'txt':\n            (session_dir / name).write_bytes(b'NEW synthetic edited text\\n')\n{receipt}");
-            fs::write(&fixture, source.replace(receipt, &injected)).unwrap_or_else(|error| panic!("fixture script: {error}"));
-            fs::set_permissions(&fixture, fs::Permissions::from_mode(0o700)).unwrap_or_else(|error| panic!("fixture script mode: {error}"));
+            write_executable(&fixture, source.replace(receipt, &injected)).unwrap_or_else(|error| panic!("fixture script: {error}"));
             let lo = self.0.join("lo");
             fs::create_dir_all(lo.join("program")).unwrap_or_else(|error| panic!("program: {error}"));
             fs::create_dir_all(lo.join("share/fonts")).unwrap_or_else(|error| panic!("fonts: {error}"));
@@ -1443,7 +1447,7 @@ mod publication_uncertainty_tests {
         let injected = format!(
             "        if fmt == 'odt' and (Path(__file__).parent / 'fault').is_file():\n            (session_dir / name).write_bytes(b'broken')\n{receipt}"
         );
-        fs::write(&config.bridge, script.replace(receipt, &injected)).unwrap_or_else(|e| panic!("inject: {e}"));
+        write_executable(&config.bridge, script.replace(receipt, &injected)).unwrap_or_else(|e| panic!("inject: {e}"));
         let mut session = Session::open(config, "odt-publisher", &source).unwrap_or_else(|e| panic!("open: {e}"));
         session.mark_dirty();
         assert!(session.autosave().unwrap_or_else(|e| panic!("prior draft: {e}")));
@@ -1489,7 +1493,7 @@ mod publication_uncertainty_tests {
             let injection = format!(
                 "        if fmt == 'docx' and (Path(__file__).parent / 'fault').is_file():\n            shutil.copyfile(Path(__file__).parent / 'fault', session_dir / name)\n{receipt}"
             );
-            fs::write(&config.bridge, script.replace(receipt, &injection)).unwrap_or_else(|e| panic!("inject: {e}"));
+            write_executable(&config.bridge, script.replace(receipt, &injection)).unwrap_or_else(|e| panic!("inject: {e}"));
             let mut session = Session::open(config, "docx-publisher", &source).unwrap_or_else(|e| panic!("open: {e}"));
             session.mark_dirty();
             let key = session.recovery_key().to_owned();
@@ -1539,7 +1543,7 @@ mod publication_uncertainty_tests {
             let injected = format!(
                 "        if fmt == 'rtf' and (Path(__file__).parent / 'fault').is_file():\n            shutil.copyfile(Path(__file__).parent / 'fault', session_dir / name)\n{receipt}"
             );
-            fs::write(&config.bridge, script.replace(receipt, &injected)).unwrap_or_else(|e| panic!("inject: {e}"));
+            write_executable(&config.bridge, script.replace(receipt, &injected)).unwrap_or_else(|e| panic!("inject: {e}"));
             let mut session = Session::open(config, "rtf-publisher", &source).unwrap_or_else(|e| panic!("open: {e}"));
             let key = session.recovery_key().to_owned();
             let prior = include_bytes!("../../../sample/p0/hello.odt");
@@ -1702,7 +1706,7 @@ mod publication_uncertainty_tests {
         let injected = format!(
             "{marker}        if command == \".uno:Undo\":\n            send({{\"type\":\"error\",\"code\":\"ordered_completion_timeout\",\"message\":\"uncertain command\"}})\n            break\n"
         );
-        fs::write(&config.bridge, script.replace(marker, &injected)).unwrap_or_else(|error| panic!("fixture: {error}"));
+        write_executable(&config.bridge, script.replace(marker, &injected)).unwrap_or_else(|error| panic!("fixture: {error}"));
         let source = fixture.0.join("source.txt");
         let target = fixture.0.join("target.txt");
         let unused = fixture.0.join("unused.txt");
@@ -1771,7 +1775,7 @@ mod publication_uncertainty_tests {
                 format!("            send({{\"type\":\"error\",\"code\":\"{failure}\",\"message\":\"uncertain command\"}})\n            continue\n")
             };
             let injected = format!("{marker}        if command == \"{command}\":\n{response}");
-            fs::write(&config.bridge, script.replace(marker, &injected)).unwrap_or_else(|error| panic!("fixture: {error}"));
+            write_executable(&config.bridge, script.replace(marker, &injected)).unwrap_or_else(|error| panic!("fixture: {error}"));
             let source = fixture.0.join("source.txt");
             let target = fixture.0.join("unused.txt");
             let pdf = fixture.0.join("unused.pdf");
@@ -2021,7 +2025,7 @@ mod publication_uncertainty_tests {
             assert_eq!(script.matches(inserted).count(), 1);
             let injected = "            (session_dir / name).write_bytes(b'NEW durable synthetic bytes\\n' + b'x' * (32*1024*1024))";
             let injected = if stale_cache { format!("{injected}\n            session_dir.chmod(0o500)") } else { injected.to_owned() };
-            fs::write(&fixture, script.replace(inserted, &injected)).unwrap_or_else(|error| panic!("inject synthetic export: {error}"));
+            write_executable(&fixture, script.replace(inserted, &injected)).unwrap_or_else(|error| panic!("inject synthetic export: {error}"));
             // These per-case files are read only by the test-only publisher.
             fs::write(dir.0.join("confirmed-fault"), format!("{fault} {late_kind}")).unwrap_or_else(|error| panic!("fault plan: {error}"));
             let mut session = Session::open(config.clone(), "published-baseline", &source).unwrap_or_else(|error| panic!("open: {error}"));

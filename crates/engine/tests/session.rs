@@ -9,6 +9,10 @@ use std::time::SystemTime;
 use pho_docs_engine::{Command, CommandResult, EngineConfig, EngineError, RecoveryLimits, Session};
 use pho_docs_protocol::{BridgeRequest, BridgeResponse};
 
+#[path = "fixtures/executable.rs"]
+mod executable_fixture;
+use executable_fixture::{copy_executable, write_executable};
+
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 struct TestDir(PathBuf);
@@ -30,8 +34,7 @@ impl TestDir {
     fn config(&self) -> EngineConfig {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_engine_bridge.py");
         let bridge = self.0.join("fake_bridge.py");
-        fs::copy(fixture, &bridge).unwrap_or_else(|e| panic!("copy fixture: {e}"));
-        fs::set_permissions(&bridge, fs::Permissions::from_mode(0o700)).unwrap_or_else(|e| panic!("chmod fixture: {e}"));
+        copy_executable(&fixture, &bridge).unwrap_or_else(|e| panic!("copy fixture: {e}"));
         let lo = self.0.join("lo");
         fs::create_dir_all(lo.join("program")).unwrap_or_else(|e| panic!("lo program: {e}"));
         fs::create_dir_all(lo.join("share/fonts")).unwrap_or_else(|e| panic!("lo fonts: {e}"));
@@ -122,7 +125,7 @@ fn invalid_pdf_export_never_publishes_or_replaces_a_destination() {
     let script = fs::read_to_string(&bridge).unwrap_or_else(|e| panic!("fixture: {e}"));
     let valid = r#"b"%PDF-1.4\nfake\n""#;
     assert_eq!(script.matches(valid).count(), 1);
-    fs::write(&bridge, script.replace(valid, r#"b"invalid exported bytes""#)).unwrap_or_else(|e| panic!("fixture: {e}"));
+    write_executable(&bridge, script.replace(valid, r#"b"invalid exported bytes""#)).unwrap_or_else(|e| panic!("fixture: {e}"));
     let source = dir.user_doc("source.odt", source_bytes());
     let mut session = Session::open(config, "bad-pdf", &source).unwrap_or_else(|e| panic!("open: {e}"));
     let fresh = dir.path().join("fresh.pdf");
@@ -338,7 +341,7 @@ fn save_as_blocks_recovery_created_during_export_before_publication() {
     let injected = format!(
         "        if (Path(__file__).parent / 'create-late-draft').is_file():\n            late = Path(__file__).parent / 'state' / 'pho-docs' / 'recovery' / '{destination_key}' / 'draft'\n            late.parent.mkdir(parents=True, exist_ok=True)\n            late.write_bytes(b'late independent recovery')\n{before_receipt}"
     );
-    fs::write(&fixture, script.replace(before_receipt, &injected)).unwrap_or_else(|error| panic!("inject synthetic late draft: {error}"));
+    write_executable(&fixture, script.replace(before_receipt, &injected)).unwrap_or_else(|error| panic!("inject synthetic late draft: {error}"));
     let mut session = Session::open(config, "sess-save-as-late", &source).unwrap_or_else(|error| panic!("open: {error}"));
     session.mark_dirty();
     assert!(session.autosave().unwrap_or_else(|error| panic!("autosave: {error}")));
@@ -415,7 +418,7 @@ fn autosave_invalid_package_preserves_previous_valid_recovery() {
     let injected = format!(
         "        if (Path(__file__).parent / 'invalid-next-export').is_file() and fmt == 'odt':\n            (session_dir / name).write_bytes(b'PK\\x03\\x04invalid ODT package')\n        if (Path(__file__).parent / 'limit-next-export').is_file() and fmt == 'odt':\n            (session_dir / name).write_bytes(b'0' * 3000)\n{receipt}"
     );
-    fs::write(&fixture, script.replace(receipt, &injected)).unwrap_or_else(|error| panic!("inject invalid export: {error}"));
+    write_executable(&fixture, script.replace(receipt, &injected)).unwrap_or_else(|error| panic!("inject invalid export: {error}"));
     let mut session = Session::open(config, "invalid-autosave", &source).unwrap_or_else(|error| panic!("open: {error}"));
     session.mark_dirty();
     assert!(session.autosave().unwrap_or_else(|error| panic!("first autosave: {error}")));
@@ -511,7 +514,7 @@ fn export_receipt_faults_never_publish_or_change_authority() {
             send(reply)
             continue
 "#;
-            fs::write(&fixture, script.replace(receipt, &format!("{injected}{receipt}"))).unwrap_or_else(|e| panic!("fixture injection: {e}"));
+            write_executable(&fixture, script.replace(receipt, &format!("{injected}{receipt}"))).unwrap_or_else(|e| panic!("fixture injection: {e}"));
             let source = dir.user_doc("source.odt", recovery_source_bytes());
             let foreign = dir.user_doc("outside-receipt.odt", FOREIGN);
             let target = match route {
@@ -697,7 +700,7 @@ fn export_receipt_missing_unsafe_and_colliding_managed_paths_preserve_authority(
             send({'type': 'saved', 'name': name, 'format': fmt, 'bytes': count})
             continue
 "#;
-        fs::write(&fixture, script.replace(receipt, &format!("{injected}{receipt}"))).unwrap_or_else(|e| panic!("inject: {e}"));
+        write_executable(&fixture, script.replace(receipt, &format!("{injected}{receipt}"))).unwrap_or_else(|e| panic!("inject: {e}"));
         let source = dir.user_doc("source.odt", ORIGINAL);
         let outside = dir.user_doc("outside.odt", SENTINEL);
         let mut session = Session::open(config, "export-receipt-path", &source).unwrap_or_else(|e| panic!("open: {e}"));
@@ -769,7 +772,7 @@ fn export_receipt_exact_zero_byte_txt_is_valid() {
     let receipt = "        send({\"type\": \"saved\", \"name\": name, \"format\": fmt, \"bytes\": (session_dir / name).stat().st_size})";
     assert_eq!(script.matches(receipt).count(), 1);
     let injected = format!("        if fmt == 'txt':\n            (session_dir / name).write_bytes(b'')\n{receipt}");
-    fs::write(&fixture, script.replace(receipt, &injected)).unwrap_or_else(|e| panic!("inject: {e}"));
+    write_executable(&fixture, script.replace(receipt, &injected)).unwrap_or_else(|e| panic!("inject: {e}"));
     let source = dir.user_doc("source.txt", b"synthetic nonempty text");
     let mut session = Session::open(config, "export-receipt-empty-txt", &source).unwrap_or_else(|e| panic!("open: {e}"));
     session.mark_dirty();
@@ -800,7 +803,7 @@ fn stale_private_source_never_restarts_or_replaces_recovery_after_durable_save()
         let injected = format!(
             "        if fmt == 'txt':\n            if (Path(__file__).parent / 'fail-refresh').is_file():\n                live_text = b'NEW saved text\\n'\n            (session_dir / name).write_bytes(live_text)\n            if (Path(__file__).parent / 'fail-refresh').is_file():\n                session_dir.chmod(0o500)\n{receipt}"
         );
-        fs::write(&fixture, script.replace(receipt, &injected)).unwrap_or_else(|error| panic!("inject synthetic failure: {error}"));
+        write_executable(&fixture, script.replace(receipt, &injected)).unwrap_or_else(|error| panic!("inject synthetic failure: {error}"));
         let mut session = Session::open(config, "stale-cache", &source).unwrap_or_else(|error| panic!("open: {error}"));
         let key = session.recovery_key().to_owned();
         let target_key = RecoveryStore::key_for_path(&target);
@@ -1117,7 +1120,7 @@ fn ordered_command_completion_uncertain_blocks_further_writes_and_preserves_reco
             } else {
                 format!("            send({{\"type\":\"error\",\"code\":\"{code}\",\"message\":\"uncertain command\"}})\n            break\n")
             };
-            fs::write(&bridge, script.replace(marker, &format!("{marker}        if command == \"{command}\":\n{fault}")))
+            write_executable(&bridge, script.replace(marker, &format!("{marker}        if command == \"{command}\":\n{fault}")))
                 .unwrap_or_else(|e| panic!("fault fixture: {e}"));
             let source = dir.user_doc("source.odt", recovery_source_bytes());
             let destination = dir.path().join("new.odt");
@@ -1182,7 +1185,7 @@ fn explicit_odt_package_faults_never_publish_or_change_authority() {
         if fmt == 'odt' and control.is_file():
             shutil.copyfile(control, session_dir / name)
 "#;
-            fs::write(&fixture, script.replace(receipt, &format!("{injection}{receipt}"))).unwrap_or_else(|e| panic!("inject: {e}"));
+            write_executable(&fixture, script.replace(receipt, &format!("{injection}{receipt}"))).unwrap_or_else(|e| panic!("inject: {e}"));
             let source = dir.user_doc("source.odt", recovery_source_bytes());
             let target = match route {
                 "save" | "save-clean" | "save-as-same" => source.clone(),
@@ -1337,7 +1340,8 @@ fn p01c_docx_malformed_exports_never_publish_or_change_authority() {
         if fmt == 'docx' and control.is_file():
             shutil.copyfile(control, session_dir / name)
 "#;
-                    fs::write(&config.bridge, script.replace(receipt, &format!("{injection}{receipt}"))).unwrap_or_else(|e| panic!("inject: {e}"));
+                    write_executable(&config.bridge, script.replace(receipt, &format!("{injection}{receipt}")))
+                        .unwrap_or_else(|e| panic!("inject: {e}"));
                     let source = dir.user_doc(&format!("source.{format}"), original);
                     let target = match route {
                         "save" => source.clone(),
@@ -1450,7 +1454,8 @@ fn rtf_malformed_export_never_publishes() {
         if fmt == 'rtf' and control.is_file():
             shutil.copyfile(control, session_dir / name)
 "#;
-                    fs::write(&config.bridge, script.replace(receipt, &format!("{injection}{receipt}"))).unwrap_or_else(|e| panic!("inject: {e}"));
+                    write_executable(&config.bridge, script.replace(receipt, &format!("{injection}{receipt}")))
+                        .unwrap_or_else(|e| panic!("inject: {e}"));
                     let source = dir.user_doc(&format!("source.{format}"), original);
                     let target = match route {
                         "save" => source.clone(),
