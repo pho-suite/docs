@@ -80,6 +80,12 @@ while True:
             continue
         if fmt == "pdf":
             (session_dir / name).write_bytes(b"%PDF-1.4\nfake\n")
+        elif fmt == "docx" and source.suffix != ".docx":
+            # Cross-format fake only; keep same-format malformed bytes unchanged.
+            with zipfile.ZipFile(session_dir / name, "w") as package:
+                package.writestr(zipfile.ZipInfo("[Content_Types].xml"), b'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+                package.writestr(zipfile.ZipInfo("_rels/.rels"), b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+                package.writestr(zipfile.ZipInfo("word/document.xml"), b'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Converted synthetic text</w:t></w:r></w:p></w:body></w:document>')
         elif fmt == "odt" and source.suffix != ".odt":
             # Cross-format fake export; same-format intentionally preserves all input
             # bytes so malformed-input tests are not silently healed.

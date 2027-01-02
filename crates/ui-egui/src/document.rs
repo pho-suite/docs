@@ -3027,8 +3027,8 @@ impl DocumentWindow {
                 body: i18n::t("The generated export could not be verified. No file or recovery draft was published. Your live document and any previous recovery draft were kept. Retry the operation.").to_owned(),
             },
             EngineError::ExportValidationLimit(_) => Notice {
-                title: i18n::t("ODT export exceeds validation limits").to_owned(),
-                body: i18n::t("The generated ODT exceeds safe validation limits. No file was published. Your live document and any previous recovery draft were kept. Reduce the document size or embedded resources, or use Save As to choose another suitable format.").to_owned(),
+                title: i18n::t("Document export exceeds validation limits").to_owned(),
+                body: i18n::t("The generated document exceeds safe validation limits. No file was published. Your live document and any previous recovery draft were kept. Reduce the document size or embedded resources, or use Save As to choose another suitable format.").to_owned(),
             },
             EngineError::InvalidRecoveryPackage(_) | EngineError::RecoveryValidationLimit(_) => Notice {
                 title: i18n::t("Recovery draft not updated").to_owned(),

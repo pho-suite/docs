@@ -18614,7 +18614,7 @@ mod tests {
     fn invalid_odt_package_actual_save_notice_keeps_live_document_and_recovery() {
         for (fault, expected_title) in [
             (b"broken ODT".as_slice(), "Export verification failed"),
-            (include_bytes!("../../../fixtures/doc-fidelity/basic-text.odt"), "ODT export exceeds validation limits"),
+            (include_bytes!("../../../fixtures/doc-fidelity/basic-text.odt"), "Document export exceeds validation limits"),
         ] {
             let dir = TestDir::new("invalid-odt-notice");
             let mut config = dir.config();
@@ -18652,7 +18652,7 @@ mod tests {
             let notice = doc.dialog.as_ref().unwrap_or_else(|| panic!("verification notice"));
             assert_eq!(notice.title, expected_title);
             assert!(notice.body.contains("live document"));
-            if expected_title == "ODT export exceeds validation limits" {
+            if expected_title == "Document export exceeds validation limits" {
                 assert!(notice.body.contains("Reduce the document size") && notice.body.contains("Save As"));
             } else {
                 assert!(notice.body.contains("Retry"));

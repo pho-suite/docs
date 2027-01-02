@@ -1,19 +1,17 @@
 //! Bounded read-only package validation for newly exported ODT packages.
 //! This is not general ODF import, extraction, or a guarantee of editing fidelity.
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{Cursor, Read};
 
+use crate::bounded_zip::{BoundedZip, canonical_name};
+use crate::validation_error::ValidationError;
 use roxmltree::{Document, ParsingOptions};
-use zip::read::{ArchiveOffset, Config};
-use zip::{CompressionMethod, ZipArchive};
+use zip::CompressionMethod;
 
 use crate::session::EngineError;
 
 const MIME: &[u8] = b"application/vnd.oasis.opendocument.text";
 const OFFICE: &str = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
 const MANIFEST: &str = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0";
-const MAX_ENTRIES: usize = 4096;
-const MAX_DIRECTORY: u64 = 4 * 1024 * 1024;
 const MAX_MANIFEST: u64 = 4 * 1024 * 1024;
 const MAX_CONTENT: u64 = 64 * 1024 * 1024;
 
@@ -22,61 +20,6 @@ fn invalid(reason: &'static str) -> EngineError {
 }
 fn limit(reason: &'static str) -> EngineError {
     EngineError::RecoveryValidationLimit(reason)
-}
-
-fn u16_at(bytes: &[u8], offset: usize) -> u16 {
-    u16::from_le_bytes([bytes[offset], bytes[offset + 1]])
-}
-fn u32_at(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes([bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]])
-}
-
-/// Restrict preallocation before handing the actual archive parsing to zip. Native ODT
-/// recovery exports use an ordinary single-disk non-ZIP64 archive.
-fn preflight(bytes: &[u8]) -> Result<(usize, u64), EngineError> {
-    if !bytes.starts_with(b"PK\x03\x04") || bytes.len() < 22 {
-        return Err(invalid("missing ZIP envelope"));
-    }
-    let min = bytes.len().saturating_sub(22 + usize::from(u16::MAX));
-    let mut eocd = None;
-    for pos in (min..=bytes.len() - 22).rev() {
-        if bytes[pos..].starts_with(b"PK\x05\x06") && pos + 22 + usize::from(u16_at(bytes, pos + 20)) == bytes.len() && eocd.replace(pos).is_some() {
-            return Err(invalid("ambiguous ZIP end record"));
-        }
-    }
-    let pos = eocd.ok_or_else(|| invalid("missing ZIP end record"))?;
-    let disk = u16_at(bytes, pos + 4);
-    let directory_disk = u16_at(bytes, pos + 6);
-    let disk_count = u16_at(bytes, pos + 8);
-    let count = u16_at(bytes, pos + 10);
-    let directory_size = u64::from(u32_at(bytes, pos + 12));
-    let directory_start = u64::from(u32_at(bytes, pos + 16));
-    if disk != 0
-        || directory_disk != 0
-        || disk_count != count
-        || count == u16::MAX
-        || directory_size == u64::from(u32::MAX)
-        || directory_start == u64::from(u32::MAX)
-    {
-        return Err(invalid("split or ZIP64 package is unsupported"));
-    }
-    if count == 0 || usize::from(count) > MAX_ENTRIES || directory_size > MAX_DIRECTORY {
-        return Err(limit("ZIP metadata limit"));
-    }
-    if directory_size < u64::from(count) * 46 || directory_start.checked_add(directory_size) != Some(pos as u64) {
-        return Err(invalid("inconsistent ZIP central directory"));
-    }
-    Ok((usize::from(count), directory_start))
-}
-
-fn canonical_name(name: &str, directory: bool) -> bool {
-    let path = if directory { name.strip_suffix('/').unwrap_or(name) } else { name };
-    !path.is_empty()
-        && !path.starts_with('/')
-        && !path.contains('\\')
-        && !path.contains(':')
-        && !path.chars().any(char::is_control)
-        && path.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
 fn parse_xml(bytes: &[u8], nodes_limit: u32) -> Result<Document<'_>, EngineError> {
@@ -135,107 +78,53 @@ fn check_manifest(bytes: &[u8], files: &BTreeSet<String>) -> Result<(), EngineEr
 }
 
 pub(crate) fn validate(bytes: &[u8], per_draft: u64, max_document: u64) -> Result<(), EngineError> {
-    if bytes.len() as u64 > per_draft.min(max_document) {
-        return Err(limit("compressed package limit"));
-    }
-    let (count, directory_start) = preflight(bytes)?;
-    let mut zip = ZipArchive::with_config(Config { archive_offset: ArchiveOffset::Known(0) }, Cursor::new(bytes))
-        .map_err(|_| invalid("unreadable ZIP package"))?;
-    if zip.len() != count
-        || zip.offset() != 0
-        || zip.central_directory_start() != directory_start
-        || zip.has_duplicate_names()
-        || zip.has_overlapping_entries().map_err(|_| invalid("invalid ZIP entry range"))?
-    {
-        return Err(invalid("inconsistent or overlapping ZIP entries"));
-    }
-    zip.validate_header_consistency().map_err(|_| invalid("inconsistent ZIP local and central headers"))?;
-    let mut files = BTreeSet::new();
-    let mut names = BTreeSet::new();
-    let mut total = 0_u64;
-    let mut content = None;
-    let mut manifest = None;
-    for index in 0..zip.len() {
-        let mut entry = zip.by_index(index).map_err(|_| invalid("unreadable or encrypted ZIP entry"))?;
-        let name = entry.name().map_err(|_| invalid("invalid ZIP entry name"))?.into_owned();
-        let directory = entry.is_dir();
-        let mode_kind = entry.unix_mode().unwrap_or(0) & 0o170000;
-        if !canonical_name(&name, directory)
-            || !names.insert(name.clone())
-            || entry.is_symlink()
-            || entry.encrypted()
-            || (mode_kind != 0 && mode_kind != if directory { 0o040000 } else { 0o100000 })
-            || !matches!(entry.compression(), CompressionMethod::Stored | CompressionMethod::Deflated)
-        {
-            return Err(invalid("unsupported ZIP entry"));
-        }
-        if !directory {
-            files.insert(name.clone());
-        }
-        let declared = entry.size();
-        if index == 0
-            && (name != "mimetype"
-                || directory
-                || entry.compression() != CompressionMethod::Stored
-                || entry.header_start() != 0
-                || entry.data_start() != Some(38)
-                || declared != MIME.len() as u64
-                || entry.extra_data().is_some())
-        {
-            return Err(invalid("ODT mimetype is not the first stored entry"));
-        }
-        if directory && declared != 0 {
-            return Err(invalid("nonempty ZIP directory entry"));
-        }
-        total = total.checked_add(declared).ok_or_else(|| limit("expanded package overflow"))?;
-        if total > max_document {
-            return Err(limit("expanded package limit"));
-        }
-        let collect_limit = match name.as_str() {
-            "mimetype" => Some(MIME.len() as u64),
-            "content.xml" => Some(MAX_CONTENT.min(per_draft).min(max_document)),
-            "META-INF/manifest.xml" => Some(MAX_MANIFEST.min(per_draft).min(max_document)),
-            _ => None,
-        };
-        if collect_limit.is_some_and(|cap| declared > cap) {
-            return Err(limit("ODT XML limit"));
-        }
-        let mut collected = Vec::new();
-        let mut actual = 0_u64;
-        let mut buffer = [0_u8; 8192];
-        loop {
-            let n = entry.read(&mut buffer).map_err(|_| invalid("ZIP member decompression or CRC failed"))?;
-            if n == 0 {
-                break;
-            } // EOF check is necessary for ZIP CRC verification.
-            actual = actual.checked_add(n as u64).ok_or_else(|| limit("expanded entry overflow"))?;
-            if actual > declared || actual > max_document || collect_limit.is_some_and(|cap| actual > cap) {
-                return Err(limit("expanded entry limit"));
+    let caps = BTreeMap::from([
+        ("mimetype", MIME.len() as u64),
+        ("content.xml", MAX_CONTENT.min(per_draft).min(max_document)),
+        ("META-INF/manifest.xml", MAX_MANIFEST.min(per_draft).min(max_document)),
+    ]);
+    let archive = BoundedZip::scan_with_collected_check(
+        bytes,
+        per_draft,
+        max_document,
+        &caps,
+        |entry| {
+            if entry.index == 0
+                && (entry.name != "mimetype"
+                    || entry.directory
+                    || entry.compression != CompressionMethod::Stored
+                    || entry.header_start != 0
+                    || entry.data_start != Some(38)
+                    || entry.declared != MIME.len() as u64
+                    || entry.has_extra_data)
+            {
+                return Err(ValidationError::Invalid("ODT mimetype is not the first stored entry"));
             }
-            if collect_limit.is_some() {
-                collected.extend_from_slice(&buffer[..n]);
+            Ok(())
+        },
+        |entry, data| {
+            if entry.name == "mimetype" && data != MIME {
+                return Err(ValidationError::Invalid("wrong ODT media type"));
             }
-        }
-        if actual != declared {
-            return Err(invalid("ZIP member length mismatch"));
-        }
-        match name.as_str() {
-            "mimetype" if collected != MIME => return Err(invalid("wrong ODT media type")),
-            "content.xml" if !directory => content = Some(collected),
-            "META-INF/manifest.xml" if !directory => manifest = Some(collected),
-            _ => {}
-        }
-    }
-    check_content(&content.ok_or_else(|| invalid("missing ODT content.xml"))?)?;
-    check_manifest(&manifest.ok_or_else(|| invalid("missing ODT manifest.xml"))?, &files)
+            Ok(())
+        },
+    )
+    .map_err(|error| match error {
+        ValidationError::Invalid(reason) => invalid(reason),
+        ValidationError::Limit("ZIP collected entry limit") => limit("ODT XML limit"),
+        ValidationError::Limit(reason) => limit(reason),
+    })?;
+    check_content(archive.collected("content.xml").ok_or_else(|| invalid("missing ODT content.xml"))?)?;
+    check_manifest(archive.collected("META-INF/manifest.xml").ok_or_else(|| invalid("missing ODT manifest.xml"))?, &archive.files)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
-    use zip::ZipWriter;
+    use crate::bounded_zip::{MAX_ENTRIES, preflight, u16_at};
+    use std::io::{Cursor, Write};
     use zip::write::SimpleFileOptions;
+    use zip::{ZipArchive, ZipWriter};
 
     const CONTENT: &[u8] = br#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"><office:body><office:text/></office:body></office:document-content>"#;
     const MANIFEST_XML: &[u8] = br#"<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="Pictures/" manifest:media-type=""/></manifest:manifest>"#;
@@ -287,7 +176,7 @@ mod tests {
     #[test]
     fn validates_native_data_descriptors_but_rejects_local_header_disagreement_and_unlisted_entries() {
         let native = include_bytes!("../../../fixtures/doc-fidelity/basic-text.odt");
-        let (_, central) = preflight(native).unwrap_or_else(|e| panic!("native envelope: {e}"));
+        let (_, central) = preflight(native).unwrap_or_else(|e| panic!("native envelope: {e:?}"));
         let archive = ZipArchive::new(Cursor::new(native)).unwrap_or_else(|e| panic!("native ZIP: {e}"));
         // LibreOffice emits actual bit-3 data descriptors on regular members.
         assert!(archive.file_names().any(|name| name.is_ok_and(|name| name == "styles.xml")));
@@ -311,7 +200,7 @@ mod tests {
 
         // Append a whole valid local mime header+stored data to the gap before
         // the central directory, without any matching central entry.
-        let (_, central) = preflight(&good).unwrap_or_else(|e| panic!("fixture envelope: {e}"));
+        let (_, central) = preflight(&good).unwrap_or_else(|e| panic!("fixture envelope: {e:?}"));
         let start = central as usize;
         let orphan = &good[..38 + MIME.len()];
         let mut unlisted = [&good[..start], orphan, &good[start..]].concat();
@@ -321,6 +210,39 @@ mod tests {
             validate(&unlisted, DRAFT, DOCUMENT),
             Err(EngineError::InvalidRecoveryPackage("inconsistent ZIP local and central headers"))
         ));
+    }
+
+    #[test]
+    fn shared_scan_preserves_odt_mimetype_error_order_and_asymmetric_limits() {
+        let native = include_bytes!("../../../fixtures/doc-fidelity/basic-text.odt");
+        validate(native, 64 * 1024, 64 * 1024).unwrap_or_else(|e| panic!("valid ODT: {e}"));
+        assert!(matches!(validate(native, 64 * 1024, 16 * 1024), Err(EngineError::RecoveryValidationLimit("expanded package limit"))));
+        assert!(matches!(validate(native, 2048, 64 * 1024), Err(EngineError::RecoveryValidationLimit("compressed package limit"))));
+        let mut long = CONTENT.to_vec();
+        long.extend(std::iter::repeat_n(b' ', 4096));
+        let larger = package(MIME, &long, MANIFEST_XML);
+        assert!(matches!(validate(&larger, 2048, 64 * 1024), Err(EngineError::RecoveryValidationLimit("ODT XML limit"))));
+        validate(&larger, 64 * 1024, 64 * 1024).unwrap_or_else(|e| panic!("valid large ODT: {e}"));
+
+        // Wrong exact MIME bytes, followed by an unrelated invalid member.
+        // The first member's verified payload must be checked before later entries.
+        let wrong = vec![b'x'; MIME.len()];
+        let bad = make_package(&[
+            ("mimetype", &wrong, CompressionMethod::Stored),
+            ("content.xml", CONTENT, CompressionMethod::Deflated),
+            ("META-INF/manifest.xml", MANIFEST_XML, CompressionMethod::Deflated),
+            ("../later", b"x", CompressionMethod::Stored),
+        ]);
+        assert!(matches!(validate(&bad, DRAFT, DOCUMENT), Err(EngineError::InvalidRecoveryPackage("wrong ODT media type"))));
+        let mut bad = make_package(&[
+            ("mimetype", &wrong, CompressionMethod::Stored),
+            ("content.xml", CONTENT, CompressionMethod::Deflated),
+            ("META-INF/manifest.xml", MANIFEST_XML, CompressionMethod::Deflated),
+            ("META-INF/extra", b"uniquepayload", CompressionMethod::Stored),
+        ]);
+        let pos = bad.windows(b"uniquepayload".len()).position(|w| w == b"uniquepayload").unwrap_or_else(|| panic!("stored payload"));
+        bad[pos] ^= 1;
+        assert!(matches!(validate(&bad, DRAFT, DOCUMENT), Err(EngineError::InvalidRecoveryPackage("wrong ODT media type"))));
     }
 
     #[test]
@@ -407,7 +329,7 @@ mod tests {
         }
         rejects(&duplicate);
         let mut overlap = good.clone();
-        let (_, central) = preflight(&overlap).unwrap_or_else(|error| panic!("fixture: {error}"));
+        let (_, central) = preflight(&overlap).unwrap_or_else(|error| panic!("fixture: {error:?}"));
         let first = central as usize;
         let second = first
             + 46

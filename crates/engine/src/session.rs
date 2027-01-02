@@ -913,6 +913,12 @@ impl Session {
                 other => other,
             })?;
         }
+        if format == "docx" {
+            crate::docx_package_validation::validate(bytes, self.config.max_document_bytes).map_err(|error| match error {
+                crate::validation_error::ValidationError::Invalid(reason) => EngineError::InvalidExportPackage(reason),
+                crate::validation_error::ValidationError::Limit(reason) => EngineError::ExportValidationLimit(reason),
+            })?;
+        }
         if format == "txt" && std::str::from_utf8(bytes).is_err() {
             return Err(EngineError::InvalidDocument("TXT export is not valid UTF-8".into()));
         }
@@ -1447,6 +1453,66 @@ mod publication_uncertainty_tests {
         assert_eq!(read(&source), original);
         assert_eq!(read(&target), original);
         assert!(session.is_dirty() && session.recovery_draft_exists());
+    }
+
+    #[test]
+    fn invalid_or_overexpanded_docx_never_reaches_any_publisher() {
+        use std::io::{Cursor, Write};
+        use zip::write::SimpleFileOptions;
+        use zip::{CompressionMethod, ZipWriter};
+        fn forbidden(_: &Path, _: &Path, _: bool, _: Option<&fs::Metadata>) -> io::Result<DirectorySync> {
+            panic!("invalid DOCX must never reach publisher")
+        }
+        let original = include_bytes!("../../../sample/p0/hello.docx");
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        zip.start_file("large.xml", SimpleFileOptions::default().compression_method(CompressionMethod::Deflated))
+            .unwrap_or_else(|e| panic!("ZIP: {e}"));
+        zip.write_all(&[0; 32768]).unwrap_or_else(|e| panic!("ZIP bytes: {e}"));
+        let over = zip.finish().unwrap_or_else(|e| panic!("ZIP finish: {e}")).into_inner();
+        assert!(over.len() < 16 * 1024);
+        for (bytes, limit) in [(b"broken DOCX".as_slice(), false), (over.as_slice(), true)] {
+            let fixture = Fixture::new("docx-prepublication");
+            let mut config = fixture.config();
+            config.max_document_bytes = 16 * 1024;
+            let source = fixture.0.join("source.docx");
+            let target = fixture.0.join("target.docx");
+            fs::write(&source, original).unwrap_or_else(|e| panic!("source: {e}"));
+            let script = fs::read_to_string(&config.bridge).unwrap_or_else(|e| panic!("fixture: {e}"));
+            let receipt = "        send({\"type\": \"saved\", \"name\": name, \"format\": fmt, \"bytes\": (session_dir / name).stat().st_size})";
+            assert_eq!(script.matches(receipt).count(), 1);
+            let injection = format!(
+                "        if fmt == 'docx' and (Path(__file__).parent / 'fault').is_file():\n            shutil.copyfile(Path(__file__).parent / 'fault', session_dir / name)\n{receipt}"
+            );
+            fs::write(&config.bridge, script.replace(receipt, &injection)).unwrap_or_else(|e| panic!("inject: {e}"));
+            let mut session = Session::open(config, "docx-publisher", &source).unwrap_or_else(|e| panic!("open: {e}"));
+            session.mark_dirty();
+            let key = session.recovery_key().to_owned();
+            let prior = include_bytes!("../../../sample/p0/hello.odt");
+            let draft = session.recovery().write_draft(&key, prior, true).unwrap_or_else(|e| panic!("draft: {e}"));
+            fs::write(fixture.0.join("fault"), bytes).unwrap_or_else(|e| panic!("fault: {e}"));
+            let typed = |error: &EngineError| {
+                if limit { matches!(error, EngineError::ExportValidationLimit(_)) } else { matches!(error, EngineError::InvalidExportPackage(_)) }
+            };
+            assert!(session.save_with_publisher(forbidden).is_err_and(|e| typed(&e)));
+            assert!(session.save_as_with_publisher(&target, None, forbidden).is_err_and(|e| typed(&e)));
+            assert!(!target.exists());
+            fs::write(&target, original).unwrap_or_else(|e| panic!("target: {e}"));
+            let confirmation = match session.save_as(&target) {
+                Err(EngineError::OverwriteRequired(value)) => value,
+                other => panic!("confirmation: {other:?}"),
+            };
+            assert!(session.save_as_with_publisher(&target, Some(&confirmation), forbidden).is_err_and(|e| typed(&e)));
+            assert_eq!(read(&source), original);
+            assert_eq!(read(&target), original);
+            assert_eq!(read(&draft), prior);
+            assert_eq!(read(&session.session_dir().join("source.docx")), original);
+            assert!(
+                session.is_dirty()
+                    && session.destination_baseline_verified()
+                    && session.source_cache_current()
+                    && session.recovery_ownership_verified()
+            );
+        }
     }
 
     #[test]
