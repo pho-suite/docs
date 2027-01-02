@@ -1107,6 +1107,10 @@ fn ordered_command_completion_uncertain_blocks_further_writes_and_preserves_reco
         ".uno:DefaultBullet",
         ".uno:InsertPagebreak",
         ".uno:InsertTable",
+        ".uno:SpacePara1",
+        ".uno:SpacePara115",
+        ".uno:SpacePara15",
+        ".uno:SpacePara2",
     ] {
         for code in ["ordered_completion_timeout", "ordered_completion_unavailable", "disconnect"] {
             let dir = TestDir::new(&format!("{code}-{command}"));
@@ -1148,6 +1152,7 @@ fn ordered_command_completion_uncertain_blocks_further_writes_and_preserves_reco
             assert!(matches!(session.save(), Err(EngineError::OrderedCommandCompletionUncertain)));
             assert!(matches!(session.save_as(&destination), Err(EngineError::OrderedCommandCompletionUncertain)));
             assert!(matches!(session.export_pdf(&pdf), Err(EngineError::OrderedCommandCompletionUncertain)));
+            assert!(matches!(session.generate_print_preview(), Err(EngineError::OrderedCommandCompletionUncertain)));
             assert!(matches!(session.autosave(), Err(EngineError::OrderedCommandCompletionUncertain)));
             assert!(matches!(session.restart_core(), Err(EngineError::OrderedCommandCompletionUncertain)));
             assert!(matches!(session.restore_draft(), Err(EngineError::OrderedCommandCompletionUncertain)));
@@ -1163,6 +1168,68 @@ fn ordered_command_completion_uncertain_blocks_further_writes_and_preserves_reco
             let reopened = Session::open(config, "search-reopened", &source).unwrap_or_else(|e| panic!("reopen: {e}"));
             assert!(!reopened.ordered_command_completion_uncertain());
             assert!(reopened.recovery_draft_exists());
+            println!("P02_DIRTY command={command} fault={code} quarantined=true");
+        }
+    }
+}
+
+#[test]
+fn ordered_spacing_clean_failure_is_quarantined_and_keeps_prior_draft() {
+    for command in [".uno:SpacePara1", ".uno:SpacePara115", ".uno:SpacePara15", ".uno:SpacePara2"] {
+        for code in ["ordered_completion_timeout", "ordered_completion_unavailable", "disconnect"] {
+            let dir = TestDir::new(&format!("clean-{code}-{command}"));
+            let config = dir.config();
+            let bridge = dir.path().join("fake_bridge.py");
+            let script = fs::read_to_string(&bridge).unwrap_or_else(|e| panic!("fixture: {e}"));
+            let marker = "        command = message.get(\"command\")\n";
+            assert_eq!(script.matches(marker).count(), 1);
+            let fault = if code == "disconnect" {
+                "            raise SystemExit(9)\n".to_owned()
+            } else {
+                format!("            send({{\"type\":\"error\",\"code\":\"{code}\",\"message\":\"uncertain command\"}})\n            break\n")
+            };
+            write_executable(&bridge, script.replace(marker, &format!("{marker}        if command == \"{command}\":\n{fault}")))
+                .unwrap_or_else(|e| panic!("fault fixture: {e}"));
+            let source = dir.user_doc("source.odt", recovery_source_bytes());
+            let destination = dir.path().join("new.odt");
+            let pdf = dir.path().join("new.pdf");
+            let mut session = Session::open(config.clone(), "spacing-clean-uncertain", &source).unwrap_or_else(|e| panic!("open: {e}"));
+            assert!(!session.is_dirty());
+            let key = session.recovery_key().to_owned();
+            let prior = include_bytes!("../../../fixtures/doc-fidelity/basic-text.odt");
+            let draft = session.recovery().write_draft(&key, prior, true).unwrap_or_else(|e| panic!("prior draft: {e}"));
+            let private = session.session_dir().join(session.source_name());
+            let original_private = fs::read(&private).unwrap_or_else(|e| panic!("private: {e}"));
+            assert_eq!(original_private, recovery_source_bytes());
+            assert!(!session.is_dirty() && session.recovery_draft_exists());
+            assert!(session.destination_baseline_verified() && session.recovery_ownership_verified() && session.source_cache_current());
+            let error =
+                session.forward(BridgeRequest::Command { command: command.to_owned(), args: None }).expect_err("spacing completion uncertain");
+            assert!(matches!(error, EngineError::OrderedCommandCompletionUncertain));
+            assert!(session.ordered_command_completion_uncertain() && session.is_dirty());
+            assert!(session.destination_baseline_verified() && session.recovery_ownership_verified() && session.source_cache_current());
+            assert_eq!(session.destination(), source.as_path());
+            assert_eq!(session.recovery_key(), key);
+            assert!(matches!(session.save(), Err(EngineError::OrderedCommandCompletionUncertain)));
+            assert!(matches!(session.save_as(&destination), Err(EngineError::OrderedCommandCompletionUncertain)));
+            assert!(matches!(session.export_pdf(&pdf), Err(EngineError::OrderedCommandCompletionUncertain)));
+            assert!(matches!(session.generate_print_preview(), Err(EngineError::OrderedCommandCompletionUncertain)));
+            assert!(matches!(session.autosave(), Err(EngineError::OrderedCommandCompletionUncertain)));
+            assert!(matches!(session.restart_core(), Err(EngineError::OrderedCommandCompletionUncertain)));
+            assert!(matches!(session.restore_draft(), Err(EngineError::OrderedCommandCompletionUncertain)));
+            assert!(matches!(session.discard_draft(), Err(EngineError::OrderedCommandCompletionUncertain)));
+            assert!(matches!(session.forward(BridgeRequest::State), Err(EngineError::OrderedCommandCompletionUncertain)));
+            assert!(matches!(session.forward(BridgeRequest::PageGeometry), Err(EngineError::OrderedCommandCompletionUncertain)));
+            assert!(!destination.exists() && !pdf.exists());
+            assert_eq!(fs::read(&source).unwrap_or_default(), recovery_source_bytes());
+            assert_eq!(fs::read(&private).unwrap_or_default(), original_private);
+            assert_eq!(fs::read(&draft).unwrap_or_default(), prior);
+            session.close().unwrap_or_else(|e| panic!("close: {e}"));
+            assert_eq!(fs::read(&draft).unwrap_or_default(), prior);
+            let reopened = Session::open(config, "spacing-clean-reopened", &source).unwrap_or_else(|e| panic!("reopen: {e}"));
+            assert!(!reopened.ordered_command_completion_uncertain());
+            assert!(reopened.recovery_draft_exists());
+            println!("P02_CLEAN command={command} fault={code} quarantined=true");
         }
     }
 }

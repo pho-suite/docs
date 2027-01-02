@@ -225,14 +225,14 @@ class Bridge:
             if kind != 1:
                 raise RuntimeError(f"unexpected frame kind {kind}")
             reply = json.loads(body)
-            ordered = {".uno:ExecuteSearch", ".uno:SelectAll", ".uno:Undo", ".uno:Redo", ".uno:CharBackColor", ".uno:AttributePageSize", ".uno:Orientation", ".uno:DefaultBullet", ".uno:InsertPagebreak", ".uno:InsertTable"}
+            ordered = {".uno:ExecuteSearch", ".uno:SelectAll", ".uno:Undo", ".uno:Redo", ".uno:CharBackColor", ".uno:AttributePageSize", ".uno:Orientation", ".uno:DefaultBullet", ".uno:InsertPagebreak", ".uno:InsertTable", ".uno:SpacePara1", ".uno:SpacePara115", ".uno:SpacePara15", ".uno:SpacePara2"}
             command = message.get("command")
             if message.get("type") == "command" and command in ordered and reply.get("type") == "accepted":
                 matching = [json.loads(event["payload"]) for event in events if event.get("kind") == "LOK_CALLBACK_UNO_COMMAND_RESULT"]
                 matching = [receipt for receipt in matching if receipt.get("commandName") == command]
                 if len(matching) != 1:
                     raise RuntimeError(f"{command} did not complete before its accepted acknowledgement: {matching}")
-                if command in (".uno:DefaultBullet", ".uno:InsertPagebreak", ".uno:InsertTable") and reply.get("operation") != command:
+                if command in (".uno:DefaultBullet", ".uno:InsertPagebreak", ".uno:InsertTable", ".uno:SpacePara1", ".uno:SpacePara115", ".uno:SpacePara15", ".uno:SpacePara2") and reply.get("operation") != command:
                     raise RuntimeError(f"{command} accepted operation did not match its unique completion receipt")
                 stamp = matching[0].get("startUnixTimeMics")
                 if type(stamp) is not int or stamp <= self.last_ordered_stamp:
@@ -1014,7 +1014,7 @@ def run_document_and_negative_tests(bridge, session):
         "invalid_args",
     )
     for no_arg in (".uno:RightPara", ".uno:ControlCodes", ".uno:IncrementIndent", ".uno:DecrementIndent", ".uno:HangingIndent",
-                   ".uno:ParaspaceIncrease", ".uno:ParaspaceDecrease", ".uno:SpacePara2", ".uno:SpacePara115", ".uno:SubScript",
+                   ".uno:ParaspaceIncrease", ".uno:ParaspaceDecrease", ".uno:SpacePara1", ".uno:SpacePara115", ".uno:SpacePara15", ".uno:SpacePara2", ".uno:SubScript",
                    ".uno:SuperScript", ".uno:ResetAttributes"):
         expect_error(bridge, {"type": "command", "command": no_arg, "args": "{}"}, "invalid_args")
     expect_error(bridge, {"type": "command", "command": ".uno:FontHeight", "args": "{}"}, "command_not_allowed")
@@ -1400,6 +1400,75 @@ P4B1_PNG = bytes([
     96, 130,
 ])
 
+def verify_p4b1_paragraph_spacing(path, paragraphs, wanted, expected_tags):
+    """Resolve the assigned paragraph style (not unused XML markers) in this text-only fixture."""
+    office = "{urn:oasis:names:tc:opendocument:xmlns:office:1.0}"
+    text = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
+    style = "{urn:oasis:names:tc:opendocument:xmlns:style:1.0}"
+    fo = "{urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0}"
+    table = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}"
+    draw = "{urn:oasis:names:tc:opendocument:xmlns:drawing:1.0}"
+    with zipfile.ZipFile(path) as odt:
+        if odt.testzip() is not None:
+            raise RuntimeError(f"{path.name}: invalid ZIP payload")
+        content = ET.fromstring(odt.read("content.xml"))
+        named = ET.fromstring(odt.read("styles.xml"))
+    styles = {}
+    default = None
+    for root in (named, content):
+        for node in root.iter(style + "style"):
+            if node.get(style + "family") == "paragraph":
+                name = node.get(style + "name")
+                if not name or name in styles:
+                    raise RuntimeError(f"{path.name}: ambiguous paragraph style {name!r}")
+                styles[name] = node
+        for node in root.iter(style + "default-style"):
+            if node.get(style + "family") == "paragraph":
+                if default is not None:
+                    raise RuntimeError(f"{path.name}: duplicate default paragraph style")
+                default = node
+
+    def line_height(node):
+        props = node.find(style + "paragraph-properties") if node is not None else None
+        if props is None:
+            return None
+        # This fixture uses percentage line height, not fixed/minimum spacing.
+        if props.get(style + "line-height-at-least") is not None or props.get(style + "line-spacing") is not None:
+            raise RuntimeError(f"{path.name}: unexpected alternate paragraph spacing")
+        return props.get(fo + "line-height")
+
+    def effective(name):
+        seen = set()
+        while name:
+            if name in seen or name not in styles:
+                raise RuntimeError(f"{path.name}: unknown or cyclic paragraph style {name!r}")
+            seen.add(name)
+            node = styles[name]
+            value = line_height(node)
+            if value is not None:
+                return value
+            name = node.get(style + "parent-style-name")
+        return line_height(default)
+
+    body = content.find(office + "body/" + office + "text")
+    if body is None:
+        raise RuntimeError(f"{path.name}: missing Writer body")
+    # P4b1 has not inserted its table or image yet. Keep exact paragraph
+    # text, order and structure, excluding style metadata outside this body.
+    if body.findall(".//" + table + "table") or body.findall(".//" + draw + "image"):
+        raise RuntimeError(f"{path.name}: unexpected table/image in spacing fixture")
+    direct = [node for node in body if node.tag in (text + "p", text + "h")]
+    all_paragraphs = [node for node in body.iter() if node.tag in (text + "p", text + "h")]
+    if direct != all_paragraphs or [node.tag for node in direct] != [text + tag for tag in expected_tags]:
+        raise RuntimeError(f"{path.name}: paragraph structure changed")
+    actual = ["".join(node.itertext()) for node in direct]
+    if actual != paragraphs:
+        raise RuntimeError(f"{path.name}: paragraph text/order changed: {actual!r}")
+    spacing = [effective(node.get(text + "style-name")) for node in direct]
+    if not spacing or any(value != wanted for value in spacing):
+        raise RuntimeError(f"{path.name}: effective paragraph spacing {spacing!r}, expected {wanted}")
+
+
 def run_p4b1_tests(bridge_bin, lo_program, session, tmp):
     """Insert table/picture, Layout size/orientation, Home gaps and callbacks against cached LO."""
     session = session.resolve()
@@ -1499,6 +1568,26 @@ def run_p4b1_tests(bridge_bin, lo_program, session, tmp):
         save("p4b1-double.odt", "odt")
         if 'fo:line-height="200%"' not in odt_text("p4b1-double.odt").lower():
             raise RuntimeError("Double line spacing was not applied")
+        paragraphs = ROUNDTRIP_SOURCE_PARAGRAPHS["odt"]
+        verify_p4b1_paragraph_spacing(session / "p4b1-double.odt", paragraphs, "200%", ("h", "p", "p"))
+        cmd(".uno:SelectAll")
+        cmd(".uno:SpacePara1")
+        save("p4b1-single.odt", "odt")
+        verify_p4b1_paragraph_spacing(session / "p4b1-single.odt", paragraphs, "100%", ("h", "p", "p"))
+        cmd(".uno:SelectAll")
+        cmd(".uno:SpacePara115")
+        save("p4b1-spacing115.odt", "odt")
+        verify_p4b1_paragraph_spacing(session / "p4b1-spacing115.odt", paragraphs, "115%", ("h", "p", "p"))
+        # Reapply the same value: unchanged formatting still needs an exact
+        # ordered completion before the immediately following independent save.
+        cmd(".uno:SelectAll")
+        cmd(".uno:SpacePara115")
+        save("p4b1-spacing115-again.odt", "odt")
+        verify_p4b1_paragraph_spacing(session / "p4b1-spacing115-again.odt", paragraphs, "115%", ("h", "p", "p"))
+        cmd(".uno:SelectAll")
+        cmd(".uno:SpacePara15")
+        save("p4b1-spacing150.odt", "odt")
+        verify_p4b1_paragraph_spacing(session / "p4b1-spacing150.odt", paragraphs, "150%", ("h", "p", "p"))
         cmd(".uno:SelectAll")
         cmd(".uno:ResetAttributes")
         save("p4b1-reset.odt", "odt")
