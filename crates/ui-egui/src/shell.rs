@@ -8486,7 +8486,8 @@ fn general_option_combo(
     .inner
 }
 
-fn general_option_text(ui: &mut Ui, tokens: theme::Tokens, value: &mut String, width: f32, label: egui::Id, hint: &str, limit: usize) {
+fn general_option_text(ui: &mut Ui, tokens: theme::Tokens, value: &mut String, width: f32, ids: (egui::Id, egui::Id), hint: &str, limit: usize) {
+    let (field, label) = ids;
     let width = width.min(ui.available_width().max(80.0));
     ui.scope(|ui| {
         general_option_input_style(ui, tokens);
@@ -8494,6 +8495,7 @@ fn general_option_text(ui: &mut Ui, tokens: theme::Tokens, value: &mut String, w
         ui.add_sized(
             [width, 22.0],
             egui::TextEdit::singleline(value)
+                .id(field)
                 .align(egui::Align2::LEFT_CENTER)
                 .desired_width(width)
                 .margin(egui::Margin::symmetric(4, 2))
@@ -8660,13 +8662,18 @@ fn render_local_identity_options(
     }
     let before_edit = draft.value.clone();
     let defaults = LocalDisplayIdentity::default();
+    // The status message above General can disappear on the first typed
+    // letter. Its persistent parent scope stays stable, while an automatic
+    // horizontal-child ID could move focus to the other field.
+    let name_field = ui.make_persistent_id(("pho-docs-local-identity", "name"));
+    let initials_field = ui.make_persistent_id(("pho-docs-local-identity", "initials"));
     ui.horizontal(|ui| {
         let label = general_option_label(ui, tokens, i18n::t("User name:"), label_width);
-        general_option_text(ui, tokens, &mut draft.value.name, 224.0, label.id, defaults.display_name(), 128);
+        general_option_text(ui, tokens, &mut draft.value.name, 224.0, (name_field, label.id), defaults.display_name(), 128);
     });
     ui.horizontal(|ui| {
         let label = general_option_label(ui, tokens, i18n::t("Initials:"), label_width);
-        general_option_text(ui, tokens, &mut draft.value.initials, 70.0, label.id, defaults.display_initials(), 16);
+        general_option_text(ui, tokens, &mut draft.value.initials, 70.0, (initials_field, label.id), defaults.display_initials(), 16);
     });
     ui.label(
         RichText::new(i18n::t("Local display only. This does not change document author metadata."))
@@ -21031,6 +21038,90 @@ mod tests {
         }
         assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
         assert_eq!(status_input_trace(&trace), before, "no native edits from profile publication");
+    }
+
+    #[test]
+    fn root_identity_actual_saved_status_disappears_without_switching_fields() {
+        use egui::accesskit::{Action, Role};
+        let dir = TestDir::new("identity-status-focus");
+        let (config, trace) = status_input_trace_config(&dir);
+        let state_root = config.state_root.clone();
+        state::save_preferences(&state_root, &UiPreferences::default()).unwrap_or_else(|e| panic!("{e}"));
+        let file = state_root.join("pho-docs/ui/preferences.txt");
+        let source = dir.user_doc("profile.odt", source_bytes());
+        let mut ws = Workspace::new(None, Some(config));
+        let _ = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let before = status_input_trace(&trace);
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        let width = 1920.;
+        ws.backstage_page = BackstagePage::Options;
+        ws.options_page = OptionsPage::General;
+        for (label, text) in [("User name:", "local fixture"), ("Initials:", "lf")] {
+            let tree = recent_root_tree(&ctx, &mut ws, width, &mut time);
+            let field = options_form_node(&tree, label, Role::TextInput).0;
+            let _ = recent_root_frame(&ctx, &mut ws, width, &mut time, vec![dux1a_at(field, Action::Focus)]);
+            let tree = recent_root_tree(&ctx, &mut ws, width, &mut time);
+            assert_eq!(tree.focus, field);
+            let _ = recent_root_frame(&ctx, &mut ws, width, &mut time, vec![egui::Event::Text(text.into())]);
+        }
+        let tree = recent_root_tree(&ctx, &mut ws, width, &mut time);
+        let apply = options_form_node(&tree, "Apply local profile", Role::Button).0;
+        let _ = recent_root_frame(&ctx, &mut ws, width, &mut time, vec![dux1a_at(apply, Action::Click)]);
+        let mut identity = LocalDisplayIdentity { name: "local fixture".into(), initials: "lf".into() };
+        assert_eq!(state::load_preferences(&state_root).identity, identity);
+        for (label, other_label, text, name_changed) in
+            [("User name:", "Initials:", "synthetic writer", true), ("Initials:", "User name:", "sw", false)]
+        {
+            let committed = fs::read(&file).unwrap_or_default();
+            assert_eq!(ws.root_status.as_deref(), Some(i18n::t("Local profile saved on this device.")));
+            let tree = recent_root_tree(&ctx, &mut ws, width, &mut time);
+            let (field, rect, _, _) = options_form_node(&tree, label, Role::TextInput);
+            let other = options_form_node(&tree, other_label, Role::TextInput).0;
+            assert_ne!(field, other);
+            let point = rect.center();
+            let _ = recent_root_frame(&ctx, &mut ws, width, &mut time, vec![egui::Event::PointerMoved(point), status_input_button(point, true)]);
+            let _ = recent_root_frame(&ctx, &mut ws, width, &mut time, vec![status_input_button(point, false)]);
+            let tree = recent_root_tree(&ctx, &mut ws, width, &mut time);
+            assert_eq!(tree.focus, field);
+            let mods = egui::Modifiers { ctrl: true, command: true, ..Default::default() };
+            let _ = recent_root_frame(&ctx, &mut ws, width, &mut time, vec![dux1a_key(egui::Key::A, mods)]);
+            let _ = recent_root_frame(&ctx, &mut ws, width, &mut time, vec![status_input_key(egui::Key::A, false, mods)]);
+            let mut expected = String::new();
+            for character in text.chars() {
+                expected.push(character);
+                let _ = recent_root_frame(&ctx, &mut ws, width, &mut time, vec![egui::Event::Text(character.to_string())]);
+                let tree = recent_root_tree(&ctx, &mut ws, width, &mut time);
+                assert_eq!(ws.root_status, None, "actual saved status disappears on draft edit");
+                let (current, current_rect, _, _) = options_form_node(&tree, label, Role::TextInput);
+                assert_eq!(current, field, "same real semantic field after status row retirement");
+                assert!(current_rect.top() < rect.top(), "verify actual layout moved after status disappears");
+                assert_eq!(options_form_node(&tree, other_label, Role::TextInput).0, other);
+                assert_eq!(tree.focus, field, "actual multi-frame typed focus must remain on selected field");
+                let draft = ctx.data(|data| data.get_temp::<RootIdentityDraft>(root_identity_draft_id())).unwrap_or_else(|| panic!("actual draft"));
+                if name_changed {
+                    assert_eq!(draft.value.name, expected);
+                    assert_eq!(draft.value.initials, identity.initials, "other field unchanged while typing");
+                } else {
+                    assert_eq!(draft.value.initials, expected);
+                    assert_eq!(draft.value.name, identity.name, "other field unchanged while typing");
+                }
+                assert_eq!(fs::read(&file).unwrap_or_default(), committed);
+                assert_eq!(ws.prefs.lock().unwrap_or_else(|e| e.into_inner()).identity, identity);
+            }
+            let tree = recent_root_tree(&ctx, &mut ws, width, &mut time);
+            let apply = options_form_node(&tree, "Apply local profile", Role::Button).0;
+            let _ = recent_root_frame(&ctx, &mut ws, width, &mut time, vec![dux1a_at(apply, Action::Click)]);
+            if name_changed {
+                identity.name = expected;
+            } else {
+                identity.initials = expected;
+            }
+            assert_eq!(state::load_preferences(&state_root).identity, identity);
+        }
+        assert_eq!(fs::read(source).unwrap_or_default(), source_bytes());
+        assert_eq!(status_input_trace(&trace), before);
     }
 
     #[test]
