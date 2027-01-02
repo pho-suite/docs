@@ -247,6 +247,7 @@ pub enum EngineError {
     ExportValidationLimit(&'static str),
     Recovery(RecoveryError),
     OrderedCommandCompletionUncertain,
+    TextInputCompletionUncertain,
     DestinationBaselineUnverified,
     PublicationDurabilityUnconfirmed { path: PathBuf, cause: Option<io::Error> },
     DestinationRecoveryExists,
@@ -287,6 +288,9 @@ impl std::fmt::Display for EngineError {
             }
             Self::OrderedCommandCompletionUncertain => {
                 write!(f, "command completion is uncertain; close and reopen before further editing, saving or recovery")
+            }
+            Self::TextInputCompletionUncertain => {
+                write!(f, "text input completion is uncertain; close and reopen before further editing, saving or recovery")
             }
             Self::DestinationRecoveryExists => write!(f, "save as destination has a recovery draft; choose another file"),
             Self::RecoveryOwnershipUnverified => {
@@ -356,6 +360,7 @@ pub struct Session {
     destination_baseline_verified: bool,
     publication_durability_unconfirmed: bool,
     ordered_command_completion_uncertain: bool,
+    text_input_completion_uncertain: bool,
     source_cache_current: bool,
     recovery_ownership_verified: bool,
     dirty: bool,
@@ -447,6 +452,7 @@ impl Session {
             destination_baseline_verified: true,
             publication_durability_unconfirmed: false,
             ordered_command_completion_uncertain: false,
+            text_input_completion_uncertain: false,
             source_cache_current: true,
             recovery_ownership_verified: true,
             dirty: false,
@@ -493,8 +499,17 @@ impl Session {
     pub fn ordered_command_completion_uncertain(&self) -> bool {
         self.ordered_command_completion_uncertain
     }
+    pub fn text_input_completion_uncertain(&self) -> bool {
+        self.text_input_completion_uncertain
+    }
     fn require_known_command_completion(&self) -> Result<(), EngineError> {
-        if self.ordered_command_completion_uncertain { Err(EngineError::OrderedCommandCompletionUncertain) } else { Ok(()) }
+        if self.ordered_command_completion_uncertain {
+            Err(EngineError::OrderedCommandCompletionUncertain)
+        } else if self.text_input_completion_uncertain {
+            Err(EngineError::TextInputCompletionUncertain)
+        } else {
+            Ok(())
+        }
     }
     fn require_publication_durability(&self) -> Result<(), EngineError> {
         if self.publication_durability_unconfirmed {
@@ -635,6 +650,18 @@ impl Session {
             self.dirty = true;
             let _ = self.supervisor.kill();
             return Err(EngineError::OrderedCommandCompletionUncertain);
+        }
+        // Input and End are both posted before their acknowledgment. A
+        // missing or foreign reply cannot certify that either did not mutate
+        // the live document. Do not reopen older saved/recovery bytes.
+        if matches!(&request, BridgeRequest::ExtTextInput { .. })
+            && (transport_failure
+                || matches!(&result, Ok(reply) if !matches!(&reply.response, BridgeResponse::Accepted { operation } if operation == "ext_text_input")))
+        {
+            self.text_input_completion_uncertain = true;
+            self.dirty = true;
+            let _ = self.supervisor.kill();
+            return Err(EngineError::TextInputCompletionUncertain);
         }
         if transport_failure {
             let _ = self.supervisor.kill();

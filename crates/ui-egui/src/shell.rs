@@ -11057,7 +11057,11 @@ fn render_backstage_path(document: &mut DocumentWindow, page: BackstagePage, ui:
 }
 
 fn run_autosave_if_due(document: &mut DocumentWindow, ui: &mut Ui) {
-    if !document.autosave_enabled() || document.publication_durability_unconfirmed() || document.ordered_command_completion_uncertain() {
+    if !document.autosave_enabled()
+        || document.publication_durability_unconfirmed()
+        || document.ordered_command_completion_uncertain()
+        || document.text_input_completion_uncertain()
+    {
         return;
     }
     if let Some(now) = document.last_edit {

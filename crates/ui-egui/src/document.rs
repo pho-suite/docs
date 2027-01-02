@@ -718,23 +718,26 @@ pub(crate) struct ConfirmedSaveAuthority {
 pub(crate) struct SaveAuthorityStatus {
     pub(crate) publication_unconfirmed: bool,
     pub(crate) ordered_command_uncertain: bool,
+    pub(crate) text_input_uncertain: bool,
     pub(crate) confirmed: ConfirmedSaveAuthority,
 }
 
 impl SaveAuthorityStatus {
-    fn warnings(self) -> [Option<&'static str>; 5] {
+    fn warnings(self) -> [Option<&'static str>; 6] {
         [
             self.publication_unconfirmed.then(|| i18n::t("Save publication uncertain")),
             self.ordered_command_uncertain.then(|| i18n::t("Command completion uncertain")),
             (!self.confirmed.baseline_verified).then(|| i18n::t("Destination verification unavailable")),
             (!self.confirmed.recovery_ownership_verified).then(|| i18n::t("Destination recovery ownership unavailable")),
             (!self.confirmed.source_cache_current).then(|| i18n::t("Recovery cache unavailable")),
+            self.text_input_uncertain.then(|| i18n::t("Text input completion uncertain")),
         ]
     }
 
     pub(crate) fn has_warning(self) -> bool {
         self.publication_unconfirmed
             || self.ordered_command_uncertain
+            || self.text_input_uncertain
             || !self.confirmed.baseline_verified
             || !self.confirmed.recovery_ownership_verified
             || !self.confirmed.source_cache_current
@@ -2674,6 +2677,10 @@ impl DocumentWindow {
         self.session.ordered_command_completion_uncertain()
     }
 
+    pub(crate) fn text_input_completion_uncertain(&self) -> bool {
+        self.session.text_input_completion_uncertain()
+    }
+
     pub(crate) fn publication_durability_unconfirmed(&self) -> bool {
         self.publication_uncertain || self.session.publication_durability_unconfirmed()
     }
@@ -2756,6 +2763,7 @@ impl DocumentWindow {
         SaveAuthorityStatus {
             publication_unconfirmed: self.publication_durability_unconfirmed(),
             ordered_command_uncertain: self.ordered_command_completion_uncertain(),
+            text_input_uncertain: self.text_input_completion_uncertain(),
             confirmed: ConfirmedSaveAuthority {
                 baseline_verified: self.session.destination_baseline_verified(),
                 recovery_ownership_verified: self.session.recovery_ownership_verified(),
@@ -3011,6 +3019,26 @@ impl DocumentWindow {
                     notice
                 } else {
                     Notice { title: i18n::t("Command completion uncertain").to_owned(), body: command_body.to_owned() }
+                }
+            }
+            EngineError::TextInputCompletionUncertain => {
+                self.clear_tracked_page_format();
+                self.canvas_primary = None;
+                self.set_clipboard_selection(ClipboardSelectionVisual::Unknown);
+                self.invalidate_print_preview();
+                self.core_crashed = true;
+                self.command_search_canvas_keys.clear(); // engine already stopped
+                self.last_edit = None;
+                self.recovery_draft_present |= self.session.recovery_draft_exists();
+                let text_body = i18n::t("The last text input may not have completed. The document core has been stopped. Recent typing and other unsaved edits may not be recoverable. Saving and automatic recovery are paused; any previous recovery drafts were kept. Close the document after checking recovery. If it was previously saved, reopen it to choose recovery. A new unsaved document may not be recoverable.");
+                if self.publication_durability_unconfirmed() {
+                    let path = self.path.clone();
+                    let mut notice = self.publication_uncertainty_notice(&path);
+                    notice.body.push(' ');
+                    notice.body.push_str(text_body);
+                    notice
+                } else {
+                    Notice { title: i18n::t("Text input completion uncertain").to_owned(), body: text_body.to_owned() }
                 }
             }
             EngineError::PublicationDurabilityUnconfirmed { path, .. } => self.publication_uncertainty_notice(path),
@@ -3332,10 +3360,11 @@ mod tests {
 
     #[test]
     fn save_authority_warning_projection_priority_and_snapshot_guard() {
-        for bits in 0_u8..32 {
+        for bits in 0_u8..64 {
             let status = SaveAuthorityStatus {
                 publication_unconfirmed: bits & 1 != 0,
                 ordered_command_uncertain: bits & 2 != 0,
+                text_input_uncertain: bits & 32 != 0,
                 confirmed: ConfirmedSaveAuthority {
                     baseline_verified: bits & 4 == 0,
                     recovery_ownership_verified: bits & 8 == 0,
@@ -3352,6 +3381,7 @@ mod tests {
                 "Destination verification unavailable",
                 "Destination recovery ownership unavailable",
                 "Recovery cache unavailable",
+                "Text input completion uncertain",
             ];
             let expected: Vec<_> =
                 names.into_iter().enumerate().filter(|(index, _)| bits & (1 << index) != 0).map(|(_, name)| i18n::t(name)).collect();
