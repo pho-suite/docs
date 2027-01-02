@@ -26063,7 +26063,7 @@ mod tests {
             send({{"type":"error","code":"unsupported","message":"synthetic failure"}})
             continue
         if command in (".uno:ExecuteSearch", ".uno:Copy"):
-            send({{"type":"accepted","operation":"command"}}, kind=1)
+            send({{"type":"accepted","operation":command if command == ".uno:ExecuteSearch" else "command"}}, kind=1)
             continue"#
         );
         fs::write(&bridge, script.replace(anchor, &hook)).unwrap_or_else(|e| panic!("{e}"));

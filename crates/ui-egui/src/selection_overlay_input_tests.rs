@@ -291,7 +291,7 @@ fn selection_overlay_historical_actual_find_and_keyboard_selection_never_promote
     let (config, trace) = selection_overlay_drag_config(&dir);
     let bridge = dir.path().join("fake_bridge.py");
     let script = fs::read_to_string(&bridge).unwrap_or_else(|e| panic!("{e}"));
-    let search = "            send({\"type\": \"accepted\", \"operation\": \"command\"})\n            continue";
+    let search = "            send({\"type\": \"accepted\", \"operation\": command})\n            continue";
     let key = "        send({\"type\": \"accepted\", \"operation\": \"key\"})";
     assert_eq!(script.matches(search).count(), 1);
     assert_eq!(script.matches(key).count(), 1);

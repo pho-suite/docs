@@ -592,11 +592,39 @@ impl Session {
 
     fn bridge_request(&mut self, request: BridgeRequest) -> Result<BridgeReply, EngineError> {
         self.require_known_command_completion()?;
-        let ordered = matches!(&request, BridgeRequest::Command { command, .. } if matches!(command.as_str(), ".uno:ExecuteSearch" | ".uno:SelectAll" | ".uno:Undo" | ".uno:Redo" | ".uno:CharBackColor" | ".uno:AttributePageSize" | ".uno:Orientation" | ".uno:DefaultBullet" | ".uno:InsertPagebreak" | ".uno:InsertTable" | ".uno:SpacePara1" | ".uno:SpacePara115" | ".uno:SpacePara15" | ".uno:SpacePara2"));
-        let result = self.bridge_request_inner(request);
+        let ordered = match &request {
+            BridgeRequest::Command { command, .. }
+                if matches!(
+                    command.as_str(),
+                    ".uno:ExecuteSearch"
+                        | ".uno:SelectAll"
+                        | ".uno:Undo"
+                        | ".uno:Redo"
+                        | ".uno:CharBackColor"
+                        | ".uno:AttributePageSize"
+                        | ".uno:Orientation"
+                        | ".uno:DefaultBullet"
+                        | ".uno:InsertPagebreak"
+                        | ".uno:InsertTable"
+                        | ".uno:SpacePara1"
+                        | ".uno:SpacePara115"
+                        | ".uno:SpacePara15"
+                        | ".uno:SpacePara2"
+                ) =>
+            {
+                Some(command.as_str())
+            }
+            _ => None,
+        };
+        let result = self.bridge_request_inner(&request);
         let transport_failure = matches!(&result, Err(EngineError::Core(_)) | Err(EngineError::Protocol(_)) | Err(EngineError::InvalidReply(_)));
         let receipt_failure = matches!(&result, Err(EngineError::Bridge { code, .. }) if code == "ordered_completion_timeout" || code == "ordered_completion_unavailable");
-        if ordered && (transport_failure || receipt_failure) {
+        // A complete reply can still belong to a different operation. The
+        // ordered fence is authoritative only for exact command acceptance.
+        let identity_failure = ordered.is_some_and(
+            |expected| matches!(&result, Ok(reply) if !matches!(&reply.response, BridgeResponse::Accepted { operation } if operation == expected)),
+        );
+        if ordered.is_some() && (transport_failure || receipt_failure || identity_failure) {
             // The dispatch may have already affected the live document. Never
             // restart or publish from an older private cache/draft automatically.
             self.ordered_command_completion_uncertain = true;
@@ -610,11 +638,11 @@ impl Session {
         result
     }
 
-    fn bridge_request_inner(&mut self, request: BridgeRequest) -> Result<BridgeReply, EngineError> {
+    fn bridge_request_inner(&mut self, request: &BridgeRequest) -> Result<BridgeReply, EngineError> {
         let timeout = self.config.bridge_timeout;
         let deadline = Instant::now() + timeout;
         let session = self.supervisor.session_mut().ok_or(EngineError::InvalidReply("bridge session is not running".into()))?;
-        session.send(&Frame::json(&request)?)?;
+        session.send(&Frame::json(request)?)?;
         let mut events = Vec::new();
         let mut event_bytes = 0_usize;
         loop {
