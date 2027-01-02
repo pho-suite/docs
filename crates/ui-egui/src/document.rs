@@ -3022,9 +3022,13 @@ impl DocumentWindow {
                 title: i18n::t("Recovery cache unavailable").to_owned(),
                 body: i18n::t("AutoSave and recovery restart are paused because the private source cache is stale. Save again if the document is still open, or close and reopen the saved document. Any previous recovery drafts were kept.").to_owned(),
             },
-            EngineError::InvalidExportReceipt(_) => Notice {
+            EngineError::InvalidExportReceipt(_) | EngineError::InvalidExportPackage(_) => Notice {
                 title: i18n::t("Export verification failed").to_owned(),
                 body: i18n::t("The generated export could not be verified. No file or recovery draft was published. Your live document and any previous recovery draft were kept. Retry the operation.").to_owned(),
+            },
+            EngineError::ExportValidationLimit(_) => Notice {
+                title: i18n::t("ODT export exceeds validation limits").to_owned(),
+                body: i18n::t("The generated ODT exceeds safe validation limits. No file was published. Your live document and any previous recovery draft were kept. Reduce the document size or embedded resources, or use Save As to choose another suitable format.").to_owned(),
             },
             EngineError::InvalidRecoveryPackage(_) | EngineError::RecoveryValidationLimit(_) => Notice {
                 title: i18n::t("Recovery draft not updated").to_owned(),

@@ -243,6 +243,8 @@ pub enum EngineError {
     OverwriteRequired(Box<Overwrite>),
     InvalidReply(String),
     InvalidExportReceipt(&'static str),
+    InvalidExportPackage(&'static str),
+    ExportValidationLimit(&'static str),
     Recovery(RecoveryError),
     OrderedCommandCompletionUncertain,
     DestinationBaselineUnverified,
@@ -269,6 +271,8 @@ impl std::fmt::Display for EngineError {
             Self::SourceChanged => write!(f, "source file changed; overwrite refused"),
             Self::InvalidReply(message) => write!(f, "invalid bridge reply: {message}"),
             Self::InvalidExportReceipt(reason) => write!(f, "invalid export receipt: {reason}"),
+            Self::InvalidExportPackage(reason) => write!(f, "invalid export package: {reason}"),
+            Self::ExportValidationLimit(reason) => write!(f, "export validation limit: {reason}"),
             Self::Recovery(error) => write!(f, "recovery error: {error}"),
             Self::PublicationDurabilityUnconfirmed { cause, .. } => {
                 f.write_str(
@@ -900,7 +904,15 @@ impl Session {
         }
     }
 
-    fn validate_export_bytes(format: &str, bytes: &[u8]) -> Result<(), EngineError> {
+    fn validate_export_bytes(&self, format: &str, bytes: &[u8]) -> Result<(), EngineError> {
+        if format == "odt" {
+            let cap = self.config.max_document_bytes;
+            crate::odt_validation::validate(bytes, cap, cap).map_err(|error| match error {
+                EngineError::InvalidRecoveryPackage(reason) => EngineError::InvalidExportPackage(reason),
+                EngineError::RecoveryValidationLimit(reason) => EngineError::ExportValidationLimit(reason),
+                other => other,
+            })?;
+        }
         if format == "txt" && std::str::from_utf8(bytes).is_err() {
             return Err(EngineError::InvalidDocument("TXT export is not valid UTF-8".into()));
         }
@@ -921,7 +933,7 @@ impl Session {
         }
         let format = self.derive_format()?;
         let bytes = self.bridge_export(format)?;
-        Self::validate_export_bytes(format, &bytes)?;
+        self.validate_export_bytes(format, &bytes)?;
         let destination = self.destination.clone();
         if !verify_baseline(&destination, &self.baseline, self.config.max_document_bytes)? {
             return Err(EngineError::SourceChanged);
@@ -998,7 +1010,7 @@ impl Session {
         self.check_destination_recovery(&destination_key)?;
         self.check_overwrite(&destination, confirmed)?;
         let bytes = self.bridge_export(format)?;
-        Self::validate_export_bytes(format, &bytes)?;
+        self.validate_export_bytes(format, &bytes)?;
         let published = self.write_destination(&destination, &bytes, confirmed.map(|c| &c.baseline), Some(&destination_key), publisher)?;
         if let DirectorySync::Unconfirmed(cause) = published.dir_sync {
             return Err(self.mark_publication_uncertain(&destination, cause));
@@ -1039,7 +1051,7 @@ impl Session {
         }
         self.check_overwrite(&destination, confirmed)?;
         let bytes = self.bridge_export("pdf")?;
-        Self::validate_export_bytes("pdf", &bytes)?;
+        self.validate_export_bytes("pdf", &bytes)?;
         let published = self.write_destination(&destination, &bytes, confirmed.map(|c| &c.baseline), None, publish_file)?;
         // Export PDF retains its previous error behavior and does not change
         // the document's destination or publication authority.
@@ -1065,7 +1077,7 @@ impl Session {
         // Do not read or fingerprint a conflicting occupant just to offer one.
         Self::require_preview_destination_absent(&destination)?;
         let bytes = self.bridge_export("pdf")?;
-        Self::validate_export_bytes("pdf", &bytes)?;
+        self.validate_export_bytes("pdf", &bytes)?;
         if !same_preview_parent(&preview_parent_identity(&parent)?, &parent_identity) {
             return Err(EngineError::UnsafePath("PDF preview parent changed before publication".into()));
         }
@@ -1400,6 +1412,41 @@ mod publication_uncertainty_tests {
         fs::create_dir_all(obstruction.parent().unwrap_or_else(|| panic!("late metadata root")))?;
         fs::write(obstruction, FOREIGN)?;
         Ok(receipt)
+    }
+
+    #[test]
+    fn malformed_odt_is_refused_before_any_publisher_call() {
+        fn forbidden(_: &Path, _: &Path, _: bool, _: Option<&fs::Metadata>) -> io::Result<DirectorySync> {
+            panic!("invalid ODT must never reach publisher")
+        }
+        let fixture = Fixture::new("odt-prepublication");
+        let config = fixture.config();
+        let original = include_bytes!("../../../sample/p0/hello.odt");
+        let source = fixture.0.join("source.odt");
+        let target = fixture.0.join("target.odt");
+        fs::write(&source, original).unwrap_or_else(|e| panic!("source: {e}"));
+        let script = fs::read_to_string(&config.bridge).unwrap_or_else(|e| panic!("fixture: {e}"));
+        let receipt = "        send({\"type\": \"saved\", \"name\": name, \"format\": fmt, \"bytes\": (session_dir / name).stat().st_size})";
+        assert_eq!(script.matches(receipt).count(), 1);
+        let injected = format!(
+            "        if fmt == 'odt' and (Path(__file__).parent / 'fault').is_file():\n            (session_dir / name).write_bytes(b'broken')\n{receipt}"
+        );
+        fs::write(&config.bridge, script.replace(receipt, &injected)).unwrap_or_else(|e| panic!("inject: {e}"));
+        let mut session = Session::open(config, "odt-publisher", &source).unwrap_or_else(|e| panic!("open: {e}"));
+        session.mark_dirty();
+        assert!(session.autosave().unwrap_or_else(|e| panic!("prior draft: {e}")));
+        fs::write(fixture.0.join("fault"), b"1").unwrap_or_else(|e| panic!("fault: {e}"));
+        assert!(matches!(session.save_with_publisher(forbidden), Err(EngineError::InvalidExportPackage(_))));
+        assert!(matches!(session.save_as_with_publisher(&target, None, forbidden), Err(EngineError::InvalidExportPackage(_))));
+        fs::write(&target, original).unwrap_or_else(|e| panic!("target: {e}"));
+        let confirmation = match session.save_as(&target) {
+            Err(EngineError::OverwriteRequired(value)) => value,
+            other => panic!("confirmation: {other:?}"),
+        };
+        assert!(matches!(session.save_as_with_publisher(&target, Some(&confirmation), forbidden), Err(EngineError::InvalidExportPackage(_))));
+        assert_eq!(read(&source), original);
+        assert_eq!(read(&target), original);
+        assert!(session.is_dirty() && session.recovery_draft_exists());
     }
 
     #[test]
