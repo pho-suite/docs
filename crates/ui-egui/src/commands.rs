@@ -105,6 +105,7 @@ pub(crate) enum CommandId {
     TextEffects,
     MultilevelList,
     Sort,
+    ZoomDialog,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -242,6 +243,7 @@ pub(crate) const COMMAND_SPECS: &[CommandSpec] = &[
     CommandSpec { id: CommandId::ZoomOut, label: "Zoom out", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
     CommandSpec { id: CommandId::ZoomIn, label: "Zoom in", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
     CommandSpec { id: CommandId::ZoomReset, label: "Reset zoom", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
+    CommandSpec { id: CommandId::ZoomDialog, label: "Zoom", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
     CommandSpec { id: CommandId::ZoomPageWidth, label: "Page Width", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
     CommandSpec { id: CommandId::ZoomPage, label: "Fit Page", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: false },
     CommandSpec { id: CommandId::DiscardDraft, label: "Discard recovery draft", shortcuts: NO_SHORTCUTS, implemented: true, requires_core: true },
@@ -349,6 +351,7 @@ pub(crate) fn command_actionable(id: CommandId) -> bool {
             | CommandId::ZoomOut
             | CommandId::ZoomIn
             | CommandId::ZoomReset
+            | CommandId::ZoomDialog
             | CommandId::ZoomPageWidth
             | CommandId::ZoomPage
             | CommandId::DiscardDraft
@@ -382,6 +385,7 @@ pub(crate) fn command_actionable(id: CommandId) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CommandState {
     pub(crate) core_crashed: bool,
+    pub(crate) zoom_dialog_available: bool,
     pub(crate) untitled: bool,
     pub(crate) has_recovery_draft: bool,
     pub(crate) clipboard_selection: ClipboardSelectionVisual,
@@ -392,6 +396,7 @@ impl CommandState {
     pub(crate) fn for_document(document: &DocumentWindow) -> Self {
         Self {
             core_crashed: document.core_crashed,
+            zoom_dialog_available: !document.outline_view && !document.draft_view && !document.text_fallback,
             untitled: document.untitled_seed.is_some(),
             has_recovery_draft: document.recovery_draft_exists(),
             clipboard_selection: document.clipboard_selection,
@@ -473,6 +478,9 @@ pub(crate) fn command_availability(id: CommandId, state: CommandState) -> Availa
             _ => i18n::t("This command is not implemented yet (planned for P4c3 or later)."),
         };
         return Availability::Disabled(reason);
+    }
+    if id == CommandId::ZoomDialog && !state.zoom_dialog_available {
+        return Availability::Disabled(i18n::t("Open Print Layout to use the Zoom dialog."));
     }
     if spec.requires_core && state.core_crashed {
         return Availability::Disabled(i18n::t("The document core is stopped; close or reopen the document before using this command."));
@@ -648,7 +656,14 @@ pub(crate) const RIBBON_GROUPS: &[RibbonGroup] = &[
     RibbonGroup {
         tab: RibbonTab::View,
         label: "Zoom",
-        commands: &[CommandId::ZoomReset, CommandId::ZoomPage, CommandId::ZoomPageWidth, CommandId::ZoomOut, CommandId::ZoomIn],
+        commands: &[
+            CommandId::ZoomDialog,
+            CommandId::ZoomReset,
+            CommandId::ZoomPage,
+            CommandId::ZoomPageWidth,
+            CommandId::ZoomOut,
+            CommandId::ZoomIn,
+        ],
     },
     RibbonGroup { tab: RibbonTab::View, label: "Window", commands: &[CommandId::SideBySideView, CommandId::SplitView] },
     RibbonGroup { tab: RibbonTab::View, label: "Page Navigation", commands: &[CommandId::GoToPage, CommandId::PageGaps] },
@@ -676,6 +691,7 @@ pub(crate) fn search_commands(query: &str) -> Vec<CommandId> {
             let shortcut = spec.shortcuts.iter().any(|shortcut| shortcut.label().to_lowercase().contains(&needle));
             let state = CommandState {
                 core_crashed: false,
+                zoom_dialog_available: true,
                 untitled: false,
                 has_recovery_draft: false,
                 clipboard_selection: ClipboardSelectionVisual::Unknown,
@@ -731,6 +747,7 @@ mod tests {
     fn state() -> CommandState {
         CommandState {
             core_crashed: false,
+            zoom_dialog_available: true,
             untitled: false,
             has_recovery_draft: false,
             clipboard_selection: ClipboardSelectionVisual::Unknown,
