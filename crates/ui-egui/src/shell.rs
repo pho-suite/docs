@@ -10260,10 +10260,111 @@ const LAYOUT_BREAK_COMMANDS: &[CommandId] = &[CommandId::InsertPagebreak];
 
 fn layout_choice_selected(document: &DocumentWindow, command: CommandId) -> bool {
     match toolbar_action_for_command(command) {
-        Some(ToolbarAction::Orientation(value)) => document.page_orientation == value,
+        Some(ToolbarAction::Orientation(value)) => document.page_orientation_known && document.page_orientation == value,
         Some(ToolbarAction::PageSize(value)) => document.page_size == Some(value),
         _ => false,
     }
+}
+
+/// Nominal standard paper dimensions, independent of current document geometry.
+/// The miniature paper is a literal size preview, not a guessed page/margin state.
+fn layout_gallery_paper(size: PageSize) -> (egui::Vec2, &'static str) {
+    match size {
+        PageSize::Letter => (egui::vec2(8.5, 11.0), "8.5\" x 11\""),
+        PageSize::Legal => (egui::vec2(8.5, 14.0), "8.5\" x 14\""),
+        PageSize::A4 => (egui::vec2(8.27, 11.69), "8.27\" x 11.69\""),
+        PageSize::A5 => (egui::vec2(5.83, 8.27), "5.83\" x 8.27\""),
+    }
+}
+
+fn layout_gallery_row(ui: &mut Ui, tokens: theme::Tokens, command: CommandId, width: f32, selected: bool, enabled: bool) -> egui::Response {
+    let label = i18n::t(command_spec(command).label);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 48.0), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
+    let enabled = enabled && response.enabled();
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, selected, label));
+    let painter = ui.painter_at(rect);
+    let fill = if enabled && response.is_pointer_button_down_on() {
+        Some(tokens.pressed)
+    } else if enabled && response.hovered() {
+        Some(tokens.hover)
+    } else if selected {
+        Some(tokens.sunken)
+    } else {
+        None
+    };
+    if let Some(fill) = fill {
+        painter.rect_filled(rect, 0.0, fill);
+    }
+    let preview = egui::Rect::from_center_size(egui::pos2(rect.left() + 22.0, rect.center().y), egui::vec2(40.0, 40.0));
+    let ink = if enabled { tokens.text_primary } else { tokens.text_secondary };
+    let font = egui::FontId::proportional(theme::font::LABEL);
+    if let Some(ToolbarAction::PageSize(size)) = toolbar_action_for_command(command) {
+        let (inches, dimension) = layout_gallery_paper(size);
+        let page = egui::Rect::from_center_size(preview.center(), inches * 2.0);
+        painter.rect(page, 0.0, tokens.raised, egui::Stroke::new(1.0, ink), egui::StrokeKind::Inside);
+        painter.text(egui::pos2(rect.left() + 48.0, rect.center().y - 8.0), egui::Align2::LEFT_CENTER, label, font.clone(), ink);
+        painter.text(
+            egui::pos2(rect.left() + 48.0, rect.center().y + 9.0),
+            egui::Align2::LEFT_CENTER,
+            dimension,
+            egui::FontId::proportional(theme::font::CAPTION),
+            ink,
+        );
+        if selected {
+            painter.text(
+                egui::pos2(rect.right() - 8.0, rect.center().y - 8.0),
+                egui::Align2::RIGHT_CENTER,
+                i18n::t("Last applied"),
+                egui::FontId::proportional(theme::font::CAPTION),
+                tokens.text_secondary,
+            );
+            response.describe_for_accessibility(&format!("{dimension}. {}", i18n::t("Last applied in this session; current page style may differ.")));
+        } else {
+            response.describe_for_accessibility(dimension);
+        }
+    } else if let Some(ToolbarAction::Orientation(orientation)) = toolbar_action_for_command(command) {
+        let portrait = orientation == PageOrientation::Portrait;
+        let page = egui::Rect::from_center_size(preview.center(), if portrait { egui::vec2(21.0, 28.0) } else { egui::vec2(28.0, 21.0) });
+        let fold = 7.0;
+        let points = if portrait {
+            vec![
+                page.left_top(),
+                page.right_top() - egui::vec2(fold, 0.0),
+                page.right_top() + egui::vec2(0.0, fold),
+                page.right_bottom(),
+                page.left_bottom(),
+            ]
+        } else {
+            vec![
+                page.left_top(),
+                page.right_top(),
+                page.right_bottom() - egui::vec2(0.0, fold),
+                page.right_bottom() - egui::vec2(fold, 0.0),
+                page.left_bottom(),
+            ]
+        };
+        let stroke = egui::Stroke::new(1.0, ink);
+        painter.add(egui::Shape::convex_polygon(points, tokens.raised, stroke));
+        let corner = if portrait { page.right_top() + egui::vec2(-fold, fold) } else { page.right_bottom() - egui::vec2(fold, fold) };
+        painter.line_segment([corner, corner + egui::vec2(fold, 0.0)], stroke);
+        painter.line_segment([corner, corner + egui::vec2(0.0, if portrait { -fold } else { fold })], stroke);
+        let y = if selected { rect.center().y - 8.0 } else { rect.center().y };
+        painter.text(egui::pos2(rect.left() + 48.0, y), egui::Align2::LEFT_CENTER, label, font, ink);
+        if selected {
+            painter.text(
+                egui::pos2(rect.left() + 48.0, rect.center().y + 9.0),
+                egui::Align2::LEFT_CENTER,
+                i18n::t("Last applied"),
+                egui::FontId::proportional(theme::font::CAPTION),
+                tokens.text_secondary,
+            );
+            response.describe_for_accessibility(i18n::t("Last applied in this session; current page style may differ."));
+        }
+    }
+    if enabled && response.has_focus() {
+        painter.rect_stroke(rect.shrink(0.5), 1.0, egui::Stroke::new(1.0, tokens.focus_ring), egui::StrokeKind::Inside);
+    }
+    response
 }
 
 fn render_layout_menu(
@@ -10305,18 +10406,115 @@ fn render_layout_menu(
         }
         return;
     }
+    let gallery_width = match label {
+        "Orientation" => Some(120.0),
+        "Size" => Some(232.0),
+        _ => None,
+    };
+    // Layout choices remain selections of the existing registered commands.
+    // A held native canvas generation must finish before changing page
+    // coordinates; an AT trigger in the same pass does not adopt that hold.
+    let was_open = egui::ComboBox::is_open(ui.ctx(), response.id);
+    let gallery = gallery_width.is_some();
+    let valid_owner = ui.is_enabled()
+        && ui.input(|input| input.focused && !input.viewport().close_requested())
+        && ui.ctx().viewport_id() == document.viewport_id
+        && !document.canvas_primary_active()
+        && document.command_search_canvas_keys.is_empty()
+        && !ui.input(|input| input.pointer.any_down());
+    let another_popup = !was_open && adaptive_ribbon_popup_open(document, ui.ctx());
+    let activated = activated && (!gallery || valid_owner && !another_popup && action.is_none());
+    let epoch_id = response.id.with("layout-gallery-epoch");
+    let epoch = ui.ctx().data_mut(|data| {
+        let previous = data.get_temp::<u64>(epoch_id).unwrap_or_default();
+        let epoch = previous.wrapping_add(u64::from(gallery && activated && !was_open));
+        data.insert_temp(epoch_id, epoch);
+        epoch
+    });
+    let at_batch = gallery.then(|| ActivationBatch::actual(document, ui.ctx())).flatten();
+    let escaped = gallery
+        && was_open
+        && (ui.input(|input| input.key_pressed(egui::Key::Escape))
+            || at_batch
+                .as_ref()
+                .is_some_and(|batch| batch.edges.iter().any(|edge| matches!(edge, ActivationEdge::PlainEscape { pressed: true, .. }))));
+    if escaped {
+        egui::Popup::close_id(ui.ctx(), response.id.with("popup"));
+        response.request_focus();
+        return;
+    }
+    let tokens = theme::tokens(ui);
+    let popup = egui::Popup::menu(&response).open_memory(activated.then_some(egui::SetOpenCommand::Toggle));
+    let popup = if let Some(width) = gallery_width {
+        popup.width(width).frame(
+            egui::Frame::new()
+                .fill(tokens.raised)
+                .stroke(egui::Stroke::new(1.0, tokens.border))
+                .corner_radius(3.0)
+                .inner_margin(egui::Margin::same(3)),
+        )
+    } else {
+        popup.width(150.0)
+    };
     let mut picked = false;
-    egui::Popup::menu(&response).open_memory(activated.then_some(egui::SetOpenCommand::Toggle)).width(150.0).show(|ui| {
-        for command in commands {
-            let available = matches!(command_availability(*command, state), Availability::Enabled);
-            let selected = layout_choice_selected(document, *command);
-            let item = ui.add_enabled_ui(available, |ui| ui.selectable_label(selected, i18n::t(command_spec(*command).label)));
-            if item.inner.clicked() && available {
-                *action = toolbar_action_for_command(*command);
-                picked = true;
-                ui.close();
+    popup.show(|ui| {
+        if let Some(width) = gallery_width {
+            ui.set_min_width(width);
+            ui.set_max_width(width);
+            ui.spacing_mut().item_spacing.y = 0.0;
+        }
+        let mut receipt = None;
+        let mut competing = false;
+        let mut rows = |ui: &mut Ui| {
+            for command in commands {
+                let available = matches!(command_availability(*command, state), Availability::Enabled);
+                let selected = layout_choice_selected(document, *command);
+                let item = if let Some(width) = gallery_width {
+                    layout_gallery_row(ui, tokens, *command, width, selected, available)
+                } else {
+                    ui.add_enabled_ui(available, |ui| ui.selectable_label(selected, i18n::t(command_spec(*command).label))).inner
+                };
+                if gallery && available {
+                    // Only a leaf rendered on the actual previous pass can
+                    // choose a paper. Old AT IDs do not survive reopen (epoch),
+                    // and changed geometry cannot gain a receipt.
+                    let prior = ui
+                        .ctx()
+                        .widget_rect_last_pass(item.id)
+                        .is_some_and(|hit| hit.enabled && hit.sense.interactive() && hit.rect == item.rect && hit.layer_id == item.layer_id);
+                    if was_open && valid_owner && prior && item.clicked() {
+                        competing |= receipt.is_some_and(|(old, _)| old != *command);
+                        receipt = Some((*command, item.id));
+                    }
+                } else if item.clicked() && available {
+                    *action = toolbar_action_for_command(*command);
+                    picked = true;
+                    ui.close();
+                }
+                let _ = office::tip(item, available, &command_tooltip(*command, state));
             }
-            let _ = office::tip(item.response, available, &command_tooltip(*command, state));
+        };
+        if gallery {
+            ui.push_id(("layout-gallery", epoch), rows);
+        } else {
+            rows(ui);
+        }
+        if let Some((command, id)) = receipt
+            && !competing
+            // A second actual, distinct AT Click in this batch cannot also
+            // own this gallery. This only vetoes the gallery, leaving existing
+            // outer toolbar/trigger arbitration intact. Duplicate same-row
+            // receipts are harmless; stale extra targets fail closed too.
+            && at_batch.as_ref().is_none_or(|batch| !batch.overflow && !batch.edges.iter().any(|edge| matches!(edge,
+                ActivationEdge::AtFocusOrClick { target, click: true } if *target != id.accesskit_id())))
+            && !ui.input(|input| input.events.iter().any(|event| matches!(event,
+                egui::Event::AccessKitActionRequest(request) if request.action == egui::accesskit::Action::Click
+                    && request.target_node != id.accesskit_id())))
+            && action.is_none()
+        {
+            *action = toolbar_action_for_command(command);
+            picked = true;
+            ui.close();
         }
     });
     if picked {
@@ -10332,8 +10530,8 @@ fn render_page_setup(document: &DocumentWindow, ui: &mut Ui, action: &mut Option
             // The disabled Margins affordance has the same labelled dropdown
             // treatment, with its existing truthful backend reason.
             render_layout_menu(document, ui, "Margins", UiIcon::PageMargins, Arrangement::Stacked, LAYOUT_MARGIN_COMMANDS, action);
-            // The menu's pictogram is stable across document state. A portrait
-            // page learned from document extent is selected in the menu itself.
+            // The trigger is stable; the gallery marks only an explicitly
+            // applied tracked orientation, not the initial atlas estimate.
             render_layout_menu(document, ui, "Orientation", UiIcon::Portrait, Arrangement::Stacked, LAYOUT_ORIENTATION_COMMANDS, action);
             render_layout_menu(document, ui, "Size", UiIcon::PageSize, Arrangement::Stacked, LAYOUT_SIZE_COMMANDS, action);
             render_layout_menu(document, ui, "Breaks", UiIcon::PageBreak, Arrangement::Inline, LAYOUT_BREAK_COMMANDS, action);
@@ -17546,8 +17744,10 @@ mod tests {
         let document = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
         document.page_size = None;
         assert!(!LAYOUT_SIZE_COMMANDS.iter().any(|id| layout_choice_selected(document, *id)), "no fabricated initial paper size");
+        assert!(!LAYOUT_ORIENTATION_COMMANDS.iter().any(|id| layout_choice_selected(document, *id)), "no fabricated initial orientation");
         document.page_size = Some(PageSize::Letter);
         document.page_orientation = PageOrientation::Landscape;
+        document.page_orientation_known = true;
         assert!(layout_choice_selected(document, CommandId::PageSizeLetter));
         assert!(layout_choice_selected(document, CommandId::OrientationLandscape));
         assert!(!layout_choice_selected(document, CommandId::InsertPagebreak));
@@ -19601,6 +19801,144 @@ mod tests {
     }
 
     #[test]
+    fn page_setup_gallery_actual_rows_dimensions_and_theme_matrix() {
+        use egui::accesskit::{Action, Toggled};
+        let dir = TestDir::new("layout-gallery");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("layout.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        doc.active_tab = RibbonTab::Layout;
+        doc.page_size = Some(PageSize::A4);
+        doc.page_orientation = PageOrientation::Portrait;
+        doc.page_orientation_known = true;
+        let before = dux1b_trace_counts(&trace);
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for theme_name in ["white", "black"] {
+                for dpi in [1., 1.25] {
+                    let ctx = dux1a_context();
+                    theme::apply_preference(&ctx, Some(theme_name), true);
+                    let mut time = 0.;
+                    for (width, height) in [(640., 480.), (1100., 800.), (1920., 1032.)] {
+                        let dims = egui::vec2(width, height);
+                        let settle = |doc: &mut DocumentWindow, time: &mut f64| {
+                            for _ in 0..2 {
+                                let _ = status_geometry_frame(&ctx, doc, &menu, dims, dpi, time, vec![]);
+                            }
+                            dux1a_tree(status_geometry_frame(&ctx, doc, &menu, dims, dpi, time, vec![]))
+                        };
+                        for (label, commands, row_width) in [("Orientation", LAYOUT_ORIENTATION_COMMANDS, 120.), ("Size", LAYOUT_SIZE_COMMANDS, 232.)]
+                        {
+                            let tree = settle(doc, &mut time);
+                            let (launch, _) = dux1b_named_node(&tree, i18n::t(label)).unwrap_or_else(|| panic!("{label}"));
+                            let _ = status_geometry_frame(&ctx, doc, &menu, dims, dpi, &mut time, vec![dux1a_at(launch, Action::Click)]);
+                            let _ = settle(doc, &mut time);
+                            let output = status_geometry_frame(&ctx, doc, &menu, dims, dpi, &mut time, vec![]);
+                            let shapes = output.shapes.clone();
+                            let tree = dux1a_tree(output);
+                            let mut rows = Vec::new();
+                            let mut active = 0;
+                            for command in commands {
+                                let name = i18n::t(command_spec(*command).label);
+                                let (nid, rect) = dux1b_named_node(&tree, name).unwrap_or_else(|| panic!("actual gallery {name}"));
+                                let node = &tree.nodes.iter().find(|(id, _)| *id == nid).unwrap_or_else(|| panic!("row")).1;
+                                assert!(!node.is_disabled() && node.supports_action(Action::Click));
+                                assert!((rect.width() - row_width).abs() < 1. && (rect.height() - 48.).abs() < 1.);
+                                assert!(
+                                    rect.left() >= 0. && rect.top() >= 0. && rect.right() <= width && rect.bottom() <= height,
+                                    "actual row in view {name}/{lang}/{theme_name}/{dpi}/{width}"
+                                );
+                                active += usize::from(node.toggled() == Some(Toggled::True));
+                                if let Some(ToolbarAction::PageSize(size)) = toolbar_action_for_command(*command) {
+                                    let (inches, dimension) = layout_gallery_paper(size);
+                                    let description = if layout_choice_selected(doc, *command) {
+                                        format!("{dimension}. {}", i18n::t("Last applied in this session; current page style may differ."))
+                                    } else {
+                                        dimension.to_owned()
+                                    };
+                                    assert_eq!(node.description(), Some(description.as_str()), "exact nominal dimensions and advisory accessible");
+                                    let center = egui::pos2(rect.left() + 22., rect.center().y);
+                                    assert!(
+                                        shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(paper)
+                                        if (paper.rect.center() - center).length() < 0.1
+                                            && (paper.rect.size() - inches * 2.).length() < 0.1
+                                            && paper.corner_radius == egui::CornerRadius::ZERO
+                                            && paper.stroke.width == 1.)),
+                                        "actual proportional sheet {name}"
+                                    );
+                                } else if let Some(ToolbarAction::Orientation(orientation)) = toolbar_action_for_command(*command) {
+                                    let center = egui::pos2(rect.left() + 22., rect.center().y);
+                                    let size = if orientation == PageOrientation::Portrait { egui::vec2(21., 28.) } else { egui::vec2(28., 21.) };
+                                    assert!(shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Path(paper)
+                                        if paper.points.len() == 5
+                                            && paper.points.iter().copied().all(|point| egui::Rect::from_center_size(center,size).expand(0.1).contains(point))
+                                            && paper.points.iter().any(|point| (*point - egui::Rect::from_center_size(center,size).left_top()).length() < 0.1)
+                                            && paper.points.iter().any(|point| (*point - egui::Rect::from_center_size(center,size).left_bottom()).length() < 0.1))),
+                                            "actual orientation folded paper {name}");
+                                }
+                                let last_applied = shapes.iter().any(|shape| {
+                                    matches!(&shape.shape, egui::Shape::Text(text)
+                                    if text.galley.text() == i18n::t("Last applied")
+                                        && rect.contains_rect(text.visual_bounding_rect())
+                                        && shape.clip_rect.contains_rect(text.visual_bounding_rect()))
+                                });
+                                assert_eq!(last_applied, layout_choice_selected(doc, *command), "visible bounded last-applied caption {name}");
+                                rows.push(rect);
+                            }
+                            assert_eq!(active, 1, "one actual last-applied row");
+                            assert!(rows.windows(2).all(|pair| pair[0].bottom() <= pair[1].top() + 0.5));
+                            let _ = status_geometry_frame(
+                                &ctx,
+                                doc,
+                                &menu,
+                                dims,
+                                dpi,
+                                &mut time,
+                                vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)],
+                            );
+                            let _ = status_geometry_frame(
+                                &ctx,
+                                doc,
+                                &menu,
+                                dims,
+                                dpi,
+                                &mut time,
+                                vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)],
+                            );
+                            let _ = settle(doc, &mut time);
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(dux1b_trace_counts(&trace), before, "gallery open/Escape zero canvas events");
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let (launch, _) = dux1b_named_node(&tree, "Size").unwrap_or_else(|| panic!("Size"));
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(launch, Action::Click)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let (a4, _) = dux1b_named_node(&tree, "A4").unwrap_or_else(|| panic!("A4"));
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![dux1a_at(a4, Action::Focus)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Tab, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Tab, false, egui::Modifiers::NONE)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640., &mut time);
+        let (a5, _) = dux1b_named_node(&tree, "A5").unwrap_or_else(|| panic!("A5"));
+        assert_eq!(tree.focus, a5, "real Tab advances to A5");
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Space, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, 640., &mut time, vec![status_input_key(egui::Key::Space, false, egui::Modifiers::NONE)]);
+        assert_eq!(doc.page_size, Some(PageSize::A5));
+        let after = dux1b_trace_counts(&trace);
+        assert_eq!(after[1] - before[1], 2, "only pre-existing selection-collapse raw key pair");
+        assert_eq!(after[2..4], before[2..4], "no raw text/mouse leak");
+        assert_eq!(fs::read(source).unwrap_or_default(), source_bytes());
+    }
+
+    #[test]
     fn page_setup_actual_menus_dispatch_and_dismiss_without_canvas_input() {
         let dir = TestDir::new("layout-menus");
         let (config, trace) = dux1b_traced_config(&dir);
@@ -19671,8 +20009,14 @@ mod tests {
             let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
             let (size_button, _) = dux1b_named_node(&tree, "Size").unwrap_or_else(|| panic!("Size"));
             let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(size_button, egui::accesskit::Action::Click)]);
-            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
-            let pos = egui::pos2(width / 2.0, 370.0);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let rows = LAYOUT_SIZE_COMMANDS
+                .iter()
+                .map(|command| dux1b_named_node(&tree, i18n::t(command_spec(*command).label)).unwrap_or_else(|| panic!("size row")).1)
+                .reduce(egui::Rect::union)
+                .unwrap_or_else(|| panic!("size gallery"));
+            let pos = egui::pos2(width - 30.0, 370.0);
+            assert!(!rows.expand(4.0).contains(pos), "actual canvas click is outside the wider size gallery: {rows:?}");
             let click = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
             let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(pos), click(true)]);
             let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![click(false)]);
@@ -19745,6 +20089,8 @@ mod tests {
     include!("page_sheet_tests.rs");
     include!("selection_overlay_input_tests.rs");
     include!("page_navigation_tests.rs");
+    include!("layout_gallery_tests.rs");
+    include!("orientation_dirty_tests.rs");
 
     fn status_input_trace_config(dir: &TestDir) -> (EngineConfig, PathBuf) {
         let config = dir.config();

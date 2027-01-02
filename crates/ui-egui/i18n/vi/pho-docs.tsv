@@ -211,6 +211,8 @@
 	Insert table: {columns} columns, {rows} rows	Chèn bảng: {columns} cột, {rows} hàng
 	Pictures	Ảnh
 	Landscape orientation applied	Đã áp dụng hướng ngang
+	Last applied	Đã áp dụng
+	Last applied in this session; current page style may differ.	Lựa chọn đã áp dụng trong phiên này; kiểu trang hiện tại có thể khác.
 	Local image path (PNG/JPEG/GIF/BMP, absolute, <=10 MiB)	Đường dẫn ảnh local (PNG/JPEG/GIF/BMP, tuyệt đối, <=10 MiB)
 	Page margins are disabled: pinned LibreOfficeKit exposes margin controls only through an interactive dialog.	Lề trang bị tắt: LibreOfficeKit ghim chỉ có điều khiển lề qua hộp thoại tương tác.
 	Page size set to {size}	Đã đặt cỡ trang {size}
