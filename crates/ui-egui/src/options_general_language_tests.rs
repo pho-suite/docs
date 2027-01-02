@@ -204,7 +204,7 @@ fn general_scroll_to_visible_appearance(
         if require_fixed_value_paint {
             for (index, (label, role, value)) in fixed_values.iter().enumerate() {
                 let field = options_form_node(tree, i18n::t(label), *role);
-                assert!(field.2, "fixed field must remain genuinely disabled: {label}");
+                assert_eq!(field.2, index == 0, "ScreenTip remains fixed; identity fields are now real local edits: {label}");
                 if body.expand(0.5).contains_rect(field.1) {
                     fixed_painted[index] |= options_form_text_shapes(&output, i18n::t(value)).iter().any(|(ink, galley, clip)| {
                         field.1.contains_rect(*ink)
@@ -289,7 +289,7 @@ fn general_options_actual_aligned_compact_roles_and_disabled_truth() {
                     let background = options_form_node(tree, i18n::t("Office Background:"), Role::ComboBox);
                     let theme = options_form_node(tree, i18n::t("Office Theme:"), Role::ComboBox);
                     let screen = options_form_node(tree, i18n::t("ScreenTip style:"), Role::ComboBox);
-                    assert!(name.2 && initials.2 && background.2 && screen.2 && !theme.2);
+                    assert!(!name.2 && !initials.2 && background.2 && screen.2 && !theme.2);
                     for (_, rect, _, _) in [name, initials, background, theme] {
                         assert!(
                             (rect.left() - name.1.left()).abs() <= 1.,
@@ -854,4 +854,265 @@ fn language_options_actual_start_and_modal_arrow_requires_prior_focus_and_unique
         }
         assert_eq!(fs::read(source).unwrap_or_default(), source_bytes());
     }
+}
+
+#[test]
+fn local_display_identity_actual_two_document_modals_reject_conflict_and_merge_distinct_fields() {
+    let dir = TestDir::new("identity-two-docs");
+    let (config, trace) = status_input_trace_config(&dir);
+    let state_root = config.state_root.clone();
+    let a = dir.user_doc("first.odt", source_bytes());
+    let b = dir.user_doc("second.odt", source_bytes());
+    state::save_preferences(&state_root, &UiPreferences::default()).unwrap_or_else(|e| panic!("{e}"));
+    let file = state_root.join("pho-docs/ui/preferences.txt");
+    let mut ws = Workspace::new(None, Some(config));
+    let first = ws.open_path(&a).unwrap_or_else(|e| panic!("{e}"));
+    let second = ws.open_path(&b).unwrap_or_else(|e| panic!("{e}"));
+    let menu = ws.window_menu();
+    let ctx1 = dux1a_context();
+    let ctx2 = dux1a_context();
+    let mut t1 = 0.;
+    let mut t2 = 0.;
+    assert!(i18n::set_language("en"));
+    let before = status_input_trace(&trace);
+    let edit = |doc: &mut DocumentWindow, ctx: &egui::Context, time: &mut f64, label, text: &str| {
+        let tree = dux1b_settled_tree(ctx, doc, &menu, 1920., time);
+        let rect = options_form_node(&tree, label, egui::accesskit::Role::TextInput).1;
+        status_input_click(ctx, doc, &menu, 1920., time, rect.center());
+        let mods = egui::Modifiers { ctrl: true, command: true, ..Default::default() };
+        let _ = dux1b_frame(ctx, doc, &menu, 1920., time, vec![dux1a_key(egui::Key::A, mods)]);
+        let _ = dux1b_frame(ctx, doc, &menu, 1920., time, vec![status_input_key(egui::Key::A, false, mods), egui::Event::Text(text.into())]);
+    };
+    let click = |doc: &mut DocumentWindow, ctx: &egui::Context, time: &mut f64, label| {
+        let tree = dux1b_settled_tree(ctx, doc, &menu, 1920., time);
+        let id = options_form_node(&tree, label, egui::accesskit::Role::Button).0;
+        let _ = dux1b_frame(ctx, doc, &menu, 1920., time, vec![dux1a_at(id, egui::accesskit::Action::Click)]);
+    };
+    for id in [first, second] {
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+        doc.open_options_dialog();
+        doc.options_page = OptionsPage::General;
+    }
+    {
+        let doc = ws.windows.get_mut(first).unwrap_or_else(|| panic!("first"));
+        edit(doc, &ctx1, &mut t1, "User name:", "First Writer");
+        click(doc, &ctx1, &mut t1, "OK");
+        assert!(!doc.options_dialog);
+    }
+    let first_bytes = fs::read(&file).unwrap_or_default();
+    {
+        let doc = ws.windows.get_mut(second).unwrap_or_else(|| panic!("second"));
+        edit(doc, &ctx2, &mut t2, "User name:", "Second Writer");
+        click(doc, &ctx2, &mut t2, "OK");
+        assert!(doc.options_dialog);
+        assert_eq!(doc.options_error.as_deref(), Some("Local profile was changed in another window. Cancel and reopen to avoid overwriting."));
+        assert_eq!(fs::read(&file).unwrap_or_default(), first_bytes);
+        click(doc, &ctx2, &mut t2, "Cancel");
+        assert!(!doc.options_dialog);
+    }
+    for id in [first, second] {
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+        doc.open_options_dialog();
+        doc.options_page = OptionsPage::General;
+    }
+    {
+        let doc = ws.windows.get_mut(first).unwrap_or_else(|| panic!("first"));
+        edit(doc, &ctx1, &mut t1, "User name:", "Third Writer");
+        let tree = dux1b_settled_tree(&ctx1, doc, &menu, 1920., &mut t1);
+        let paper = options_form_node(&tree, "Never change the document page color", egui::accesskit::Role::CheckBox).0;
+        let _ = dux1b_frame(&ctx1, doc, &menu, 1920., &mut t1, vec![dux1a_at(paper, egui::accesskit::Action::Click)]);
+        assert!(!doc.options_draft.as_ref().unwrap_or_else(|| panic!("draft")).never_change_page_color);
+        click(doc, &ctx1, &mut t1, "OK");
+        assert!(!doc.options_dialog);
+    }
+    {
+        let doc = ws.windows.get_mut(second).unwrap_or_else(|| panic!("second"));
+        edit(doc, &ctx2, &mut t2, "Initials:", "TW");
+        click(doc, &ctx2, &mut t2, "OK");
+        assert!(!doc.options_dialog);
+    }
+    let expected = LocalDisplayIdentity { name: "Third Writer".into(), initials: "TW".into() };
+    assert_eq!(state::load_preferences(&state_root).identity, expected);
+    assert!(!state::load_preferences(&state_root).never_change_page_color, "stale second window preserves first unrelated preference");
+    assert_eq!(ws.prefs.lock().unwrap_or_else(|p| p.into_inner()).identity, expected);
+    assert_eq!(fs::read(a).unwrap_or_default(), source_bytes());
+    assert_eq!(fs::read(b).unwrap_or_default(), source_bytes());
+    assert_eq!(status_input_trace(&trace), before);
+}
+
+
+#[test]
+fn local_display_identity_actual_invalid_cancel_and_start_apply() {
+    use egui::accesskit::{Action, Role};
+    let dir = TestDir::new("identity-local-workflow");
+    let (config, trace) = status_input_trace_config(&dir);
+    let state_root = config.state_root.clone();
+    let source = dir.user_doc("identity-local.odt", source_bytes());
+    state::save_preferences(&state_root, &UiPreferences::default()).unwrap_or_else(|e| panic!("{e}"));
+    let file = state_root.join("pho-docs/ui/preferences.txt");
+    let original = fs::read(&file).unwrap_or_default();
+    let mut ws = Workspace::new(None, Some(config));
+    let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+    let menu = ws.window_menu();
+    let ctx = dux1a_context();
+    let mut time = 0.;
+    let before = status_input_trace(&trace);
+    assert!(i18n::set_language("en"));
+    {
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+        doc.open_options_dialog();
+        doc.options_page = OptionsPage::General;
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1920., &mut time);
+        let name = options_form_node(&tree, "User name:", Role::TextInput);
+        assert!(!name.2);
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![dux1a_at(name.0, Action::Focus)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1920., &mut time);
+        assert_eq!(tree.focus, name.0);
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![egui::Event::Text("Temporary Name".into())]);
+        assert_eq!(doc.options_draft.as_ref().unwrap_or_else(|| panic!("draft")).identity.name, "Temporary Name");
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1920., &mut time);
+        let initials = options_form_node(&tree, "Initials:", Role::TextInput);
+        status_input_click(&ctx, doc, &menu, 1920., &mut time, initials.1.center());
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![egui::Event::Text("ABCDE".into())]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1920., &mut time);
+        let ok = options_form_node(&tree, "OK", Role::Button).0;
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![dux1a_at(ok, Action::Click)]);
+        assert!(doc.options_dialog && doc.options_error.is_some());
+        assert_eq!(fs::read(&file).unwrap_or_default(), original);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1920., &mut time);
+        let cancel = options_form_node(&tree, "Cancel", Role::Button).0;
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![dux1a_at(cancel, Action::Click)]);
+        assert!(!doc.options_dialog);
+        assert!(!doc.is_dirty());
+    }
+    assert_eq!(fs::read(&file).unwrap_or_default(), original);
+    ws.backstage_page = BackstagePage::Options;
+    ws.options_page = OptionsPage::General;
+    let rootctx = dux1a_context();
+    let mut rtime = 0.;
+    let root_edit = |ws: &mut Workspace, rtime: &mut f64, text: &str| {
+        let tree = recent_root_tree(&rootctx, ws, 1920., rtime);
+        let name = options_form_node(&tree, "User name:", Role::TextInput);
+        let _ = recent_root_frame(&rootctx, ws, 1920., rtime, vec![dux1a_at(name.0, Action::Focus)]);
+        let tree = recent_root_tree(&rootctx, ws, 1920., rtime);
+        assert_eq!(tree.focus, name.0);
+        let mods = egui::Modifiers { ctrl: true, command: true, ..Default::default() };
+        let _ = recent_root_frame(&rootctx, ws, 1920., rtime, vec![dux1a_key(egui::Key::A, mods)]);
+        let _ = recent_root_frame(&rootctx, ws, 1920., rtime, vec![status_input_key(egui::Key::A, false, mods), egui::Event::Text(text.into())]);
+    };
+    root_edit(&mut ws, &mut rtime, "Discard root");
+    assert_eq!(fs::read(&file).unwrap_or_default(), original);
+    let tree = recent_root_tree(&rootctx, &mut ws, 1920., &mut rtime);
+    let cancel = options_form_node(&tree, "Cancel profile changes", Role::Button).0;
+    let _ = recent_root_frame(&rootctx, &mut ws, 1920., &mut rtime, vec![dux1a_at(cancel, Action::Click)]);
+    assert_eq!(fs::read(&file).unwrap_or_default(), original);
+    root_edit(&mut ws, &mut rtime, "Nguyễn Demo");
+    let tree = recent_root_tree(&rootctx, &mut ws, 1920., &mut rtime);
+    let apply = options_form_node(&tree, "Apply local profile", Role::Button).0;
+    let cancel = options_form_node(&tree, "Cancel profile changes", Role::Button).0;
+    for reverse in [false, true] {
+        let mut events = vec![dux1a_at(apply, Action::Click), dux1a_at(cancel, Action::Focus)];
+        if reverse { events.reverse(); }
+        let _ = recent_root_frame(&rootctx, &mut ws, 1920., &mut rtime, events);
+        assert_eq!(fs::read(&file).unwrap_or_default(), original);
+    }
+    // The installed Craft runtime retains clipboard for a prior host-egui
+    // focus; with no focus it may claim clipboard as app chords. Exercise
+    // both actual routes. In either one a competing payload must veto Apply.
+    for conflict in [egui::Event::Paste("synthetic clipboard fixture".into()), egui::Event::Cut, egui::Event::Text("synthetic text fixture".into())] {
+        let clipboard = !matches!(conflict, egui::Event::Text(_));
+        for reverse in [false, true] {
+            for focused in [true, false] {
+                let _ = recent_root_frame(&rootctx, &mut ws, 1920., &mut rtime, vec![dux1a_at(apply, Action::Focus)]);
+                let tree = recent_root_tree(&rootctx, &mut ws, 1920., &mut rtime);
+                assert_eq!(tree.focus, apply, "actual focused nontext Apply leaf");
+                if !focused {
+                    let point = egui::pos2(1700., 800.);
+                    assert!(!tree.nodes.iter().any(|(_, n)| {
+                        (n.supports_action(Action::Click) || n.supports_action(Action::Focus))
+                            && n.bounds().is_some_and(|b| b.x0 <= f64::from(point.x) && f64::from(point.x) <= b.x1
+                                && b.y0 <= f64::from(point.y) && f64::from(point.y) <= b.y1)
+                    }), "actual inert root body pointer destination");
+                    let _ = recent_root_frame(&rootctx, &mut ws, 1920., &mut rtime,
+                        vec![egui::Event::PointerMoved(point), status_input_button(point, true)]);
+                    let _ = recent_root_frame(&rootctx, &mut ws, 1920., &mut rtime, vec![status_input_button(point, false)]);
+                    let _ = recent_root_tree(&rootctx, &mut ws, 1920., &mut rtime);
+                    assert!(rootctx.memory(|memory| memory.focused()).is_none(), "actual blank click surrenders host focus");
+                }
+                let action = dux1a_at(apply, Action::Click);
+                let mut events = vec![action.clone(), conflict.clone()];
+                if reverse { events.reverse(); }
+                rtime += 0.045;
+                let mut pre = false;
+                let mut raw = false;
+                let mut actual_at = false;
+                let mut out = rootctx.run_ui(egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920., 1032.))),
+                    time: Some(rtime), events, ..Default::default()
+                }, |ui| {
+                    pre |= options_form_batch(ui.ctx()).is_some_and(|batch| batch.edges.iter().any(|edge| {
+                        if clipboard { matches!(edge, ActivationEdge::ClipboardConflict) } else { matches!(edge, ActivationEdge::Boundary) }
+                    }));
+                    raw |= ui.input(|input| input.events.contains(&conflict));
+                    actual_at |= ui.input(|input| input.events.contains(&action));
+                    ws.show_root(ui);
+                });
+                out.textures_delta.clear();
+                assert!(pre && actual_at, "actual pre-Craft conflict and actual Apply AT receipt");
+                if clipboard {
+                    assert_eq!(raw, focused, "actual prior host focus retains clipboard; no focus strips it");
+                } else if focused {
+                    assert!(raw, "actual focused host retains competing Text");
+                }
+                assert_eq!(fs::read(&file).unwrap_or_default(), original);
+                assert_eq!(ws.prefs.lock().unwrap_or_else(|e| e.into_inner()).identity, LocalDisplayIdentity::default());
+                assert!(rootctx.data(|data| data.get_temp::<RootIdentityDraft>(root_identity_draft_id())).is_some_and(|draft| draft.value != draft.base));
+            }
+        }
+    }
+    for reverse in [false, true] {
+        let mut events = vec![dux1a_at(apply, Action::Click), dux1a_at(cancel, Action::Click)];
+        if reverse { events.reverse(); }
+        let _ = recent_root_frame(&rootctx, &mut ws, 1920., &mut rtime, events);
+        assert_eq!(fs::read(&file).unwrap_or_default(), original);
+        assert_eq!(ws.prefs.lock().unwrap_or_else(|e| e.into_inner()).identity, LocalDisplayIdentity::default());
+        assert!(rootctx.data(|data| data.get_temp::<RootIdentityDraft>(root_identity_draft_id())).is_some_and(|draft| draft.value != draft.base));
+    }
+    ws.root_dialog = Some(Notice { title: "Synthetic notice".into(), body: "Synthetic notice".into() });
+    let _ = recent_root_frame(&rootctx, &mut ws, 1920., &mut rtime, vec![dux1a_at(apply, Action::Click)]);
+    assert_eq!(fs::read(&file).unwrap_or_default(), original);
+    ws.root_dialog = None;
+    let tree = recent_root_tree(&rootctx, &mut ws, 1920., &mut rtime);
+    let apply = options_form_node(&tree, "Apply local profile", Role::Button).0;
+    let _ = recent_root_frame(&rootctx, &mut ws, 1920., &mut rtime, vec![dux1a_at(apply, Action::Click)]);
+    assert_eq!(state::load_preferences(&state_root).identity.name, "Nguyễn Demo");
+    assert_eq!(ws.prefs.lock().unwrap_or_else(|e| e.into_inner()).identity.name, "Nguyễn Demo");
+    // Positive real pointer and physical keyboard paths remain available,
+    // separately from the accessibility click path above.
+    root_edit(&mut ws, &mut rtime, "Pointer fixture");
+    let tree = recent_root_tree(&rootctx, &mut ws, 1920., &mut rtime);
+    let apply = options_form_node(&tree, "Apply local profile", Role::Button);
+    let pos = apply.1.center();
+    let _ = recent_root_frame(&rootctx, &mut ws, 1920., &mut rtime, vec![egui::Event::PointerMoved(pos), status_input_button(pos, true)]);
+    let _ = recent_root_frame(&rootctx, &mut ws, 1920., &mut rtime, vec![status_input_button(pos, false)]);
+    assert_eq!(state::load_preferences(&state_root).identity.name, "Pointer fixture");
+    root_edit(&mut ws, &mut rtime, "Keyboard fixture");
+    let tree = recent_root_tree(&rootctx, &mut ws, 1920., &mut rtime);
+    let apply = options_form_node(&tree, "Apply local profile", Role::Button).0;
+    let _ = recent_root_frame(&rootctx, &mut ws, 1920., &mut rtime, vec![dux1a_at(apply, Action::Focus)]);
+    let tree = recent_root_tree(&rootctx, &mut ws, 1920., &mut rtime);
+    assert_eq!(tree.focus, apply);
+    let _ = recent_root_frame(&rootctx, &mut ws, 1920., &mut rtime, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+    let _ = recent_root_frame(&rootctx, &mut ws, 1920., &mut rtime, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
+    assert_eq!(state::load_preferences(&state_root).identity.name, "Keyboard fixture");
+    let exact = fs::read(&file).unwrap_or_default();
+    root_edit(&mut ws, &mut rtime, "Uncommitted root");
+    let tree = recent_root_tree(&rootctx, &mut ws, 1920., &mut rtime);
+    let home = recent_actual_node(&tree, "Home", Role::Button, 0.).0;
+    let _ = recent_root_frame(&rootctx, &mut ws, 1920., &mut rtime, vec![dux1a_at(home, Action::Click)]);
+    assert_eq!(ws.backstage_page, BackstagePage::Home);
+    assert!(rootctx.data(|d| d.get_temp::<RootIdentityDraft>(root_identity_draft_id())).is_none());
+    assert_eq!(fs::read(&file).unwrap_or_default(), exact);
+    assert_eq!(status_input_trace(&trace), before);
+    assert_eq!(fs::read(source).unwrap_or_default(), source_bytes());
 }
