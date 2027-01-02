@@ -18172,7 +18172,7 @@ mod tests {
     }
 
     fn source_bytes() -> &'static [u8] {
-        b"PK\x03\x04fake-odt-payload"
+        include_bytes!("../../../sample/p0/hello.odt")
     }
 
     #[test]
@@ -18611,6 +18611,70 @@ mod tests {
     }
 
     #[test]
+    fn invalid_odt_package_actual_save_notice_keeps_live_document_and_recovery() {
+        for (fault, expected_title) in [
+            (b"broken ODT".as_slice(), "Export verification failed"),
+            (include_bytes!("../../../fixtures/doc-fidelity/basic-text.odt"), "ODT export exceeds validation limits"),
+        ] {
+            let dir = TestDir::new("invalid-odt-notice");
+            let mut config = dir.config();
+            config.max_document_bytes = 16 * 1024;
+            let state = config.state_root.clone();
+            let store = pho_docs_engine::RecoveryStore::new(&state, config.recovery_limits);
+            let bridge = dir.path().join("fake_bridge.py");
+            let script = fs::read_to_string(&bridge).unwrap_or_else(|e| panic!("fixture: {e}"));
+            let receipt = "        send({\"type\": \"saved\", \"name\": name, \"format\": fmt, \"bytes\": (session_dir / name).stat().st_size})";
+            assert_eq!(script.matches(receipt).count(), 1);
+            let injected = format!(
+                "        if fmt == 'odt' and (Path(__file__).parent / 'fault').is_file():\n            shutil.copyfile(Path(__file__).parent / 'fault', session_dir / name)\n{receipt}"
+            );
+            fs::write(&bridge, script.replace(receipt, &injected)).unwrap_or_else(|e| panic!("inject: {e}"));
+            let original = source_bytes();
+            let source = dir.user_doc("source.odt", original);
+            let mut ws = Workspace::new(None, Some(config));
+            let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("open: {e}"));
+            let menu = ws.window_menu();
+            let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+            assert!(i18n::set_language("en"));
+            doc.insert_text("synthetic edit").unwrap_or_else(|e| panic!("edit: {e}"));
+            doc.last_edit = Some(Instant::now() - AUTOSAVE_DELAY);
+            assert!(doc.autosave_if_due(Instant::now()).unwrap_or_else(|e| panic!("initial draft: {e}")));
+            let draft = store.draft_path(&pho_docs_engine::RecoveryStore::key_for_path(&source)).unwrap_or_else(|| panic!("draft"));
+            doc.send_command(".uno:ControlCodes", None).unwrap_or_else(|e| panic!("live marker: {e}"));
+            assert!(doc.format.control_codes);
+            fs::write(dir.path().join("fault"), fault).unwrap_or_else(|e| panic!("fault: {e}"));
+            doc.open_backstage(BackstagePage::Info);
+            let ctx = dux1a_context();
+            let mut time = 0.;
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, 1920., &mut time);
+            let (save, ..) = backstage_rail_nodes(&tree).into_iter().find(|(_, name, ..)| name == "Save").unwrap_or_else(|| panic!("actual Save"));
+            let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![dux1a_at(save, egui::accesskit::Action::Click)]);
+            let notice = doc.dialog.as_ref().unwrap_or_else(|| panic!("verification notice"));
+            assert_eq!(notice.title, expected_title);
+            assert!(notice.body.contains("live document"));
+            if expected_title == "ODT export exceeds validation limits" {
+                assert!(notice.body.contains("Reduce the document size") && notice.body.contains("Save As"));
+            } else {
+                assert!(notice.body.contains("Retry"));
+            }
+            assert!(doc.is_dirty() && !doc.core_crashed && !doc.save_authority_warning() && doc.recovery_draft_present);
+            assert_eq!(doc.destination_path(), source.as_path());
+            assert_eq!(fs::read(&source).unwrap_or_default(), original);
+            assert_eq!(fs::read(&draft).unwrap_or_default(), original);
+            assert!(versions::list_snapshots(&state, &source).is_empty());
+            doc.dialog = None;
+            doc.leave_backstage();
+            doc.send_command(".uno:ControlCodes", None).unwrap_or_else(|e| panic!("live continuation: {e}"));
+            assert!(!doc.format.control_codes);
+            doc.insert_text("continued live input").unwrap_or_else(|e| panic!("continued edit: {e}"));
+            fs::remove_file(dir.path().join("fault")).unwrap_or_else(|e| panic!("disarm: {e}"));
+            assert_eq!(doc.save().unwrap_or_else(|e| panic!("valid retry: {e}")), source);
+            assert_eq!(fs::read(&source).unwrap_or_default(), original);
+            assert!(!doc.is_dirty() && !doc.core_crashed && !draft.exists());
+        }
+    }
+
+    #[test]
     fn invalid_export_receipt_actual_save_notice_retains_live_document_and_preview() {
         let dir = TestDir::new("export-receipt-notice");
         let config = dir.config();
@@ -18700,7 +18764,8 @@ mod tests {
         let dir = TestDir::new("invalid-autosave-notice");
         let config = dir.config();
         let recovery = RecoveryStore::new(&config.state_root, config.recovery_limits);
-        let path = dir.user_doc("report.odt", source_bytes());
+        let malformed = b"PK\x03\x04fake-odt-payload";
+        let path = dir.user_doc("report.odt", malformed);
         let mut workspace = Workspace::new(None, Some(config));
         let id = workspace.open_path(&path).unwrap_or_else(|error| panic!("open: {error}"));
         let key = RecoveryStore::key_for_path(&path);
@@ -18716,7 +18781,7 @@ mod tests {
         assert!(notice.body.contains("previous recovery draft was kept"));
         assert!(document.is_dirty());
         assert_eq!(fs::read(&draft).unwrap_or_default(), valid);
-        assert_eq!(fs::read(&path).unwrap_or_default(), source_bytes());
+        assert_eq!(fs::read(&path).unwrap_or_default(), malformed);
         fs::write(&path, b"changed externally").unwrap_or_else(|error| panic!("external change: {error}"));
         let notice = document.handle_error(EngineError::SourceChanged);
         assert_eq!(notice.title, "Source file changed");

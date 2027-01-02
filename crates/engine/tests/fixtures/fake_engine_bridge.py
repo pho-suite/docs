@@ -3,6 +3,7 @@ import json
 import shutil
 import struct
 import sys
+import zipfile
 from pathlib import Path
 
 session_dir = None
@@ -79,6 +80,16 @@ while True:
             continue
         if fmt == "pdf":
             (session_dir / name).write_bytes(b"%PDF-1.4\nfake\n")
+        elif fmt == "odt" and source.suffix != ".odt":
+            # Cross-format fake export; same-format intentionally preserves all input
+            # bytes so malformed-input tests are not silently healed.
+            mime = b"application/vnd.oasis.opendocument.text"
+            with zipfile.ZipFile(session_dir / name, "w") as package:
+                package.writestr(zipfile.ZipInfo("mimetype"), mime)
+                package.writestr(zipfile.ZipInfo("content.xml"), b'<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"><office:body><office:text/></office:body></office:document-content>')
+                package.writestr(zipfile.ZipInfo("META-INF/manifest.xml"), b'<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>')
+        elif fmt == "txt" and source.suffix != ".txt":
+            (session_dir / name).write_bytes(b"converted synthetic text\n")
         else:
             shutil.copyfile(source, session_dir / name)
         send({"type": "saved", "name": name, "format": fmt, "bytes": (session_dir / name).stat().st_size})

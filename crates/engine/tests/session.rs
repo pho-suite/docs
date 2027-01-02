@@ -55,7 +55,7 @@ impl Drop for TestDir {
 }
 
 fn source_bytes() -> &'static [u8] {
-    b"PK\x03\x04fake-odt-payload"
+    recovery_source_bytes()
 }
 
 fn recovery_source_bytes() -> &'static [u8] {
@@ -649,7 +649,7 @@ fn export_receipt_missing_unsafe_and_colliding_managed_paths_preserve_authority(
     ] {
         let dir = TestDir::new("export-receipt-path");
         let mut config = dir.config();
-        config.max_document_bytes = 16 * 1024;
+        config.max_document_bytes = 64 * 1024;
         let fixture = dir.path().join("fake_bridge.py");
         let script = fs::read_to_string(&fixture).unwrap_or_else(|e| panic!("fixture: {e}"));
         let receipt = "        send({\"type\": \"saved\", \"name\": name, \"format\": fmt, \"bytes\": (session_dir / name).stat().st_size})";
@@ -670,7 +670,7 @@ fn export_receipt_missing_unsafe_and_colliding_managed_paths_preserve_authority(
                 staged.unlink()
                 __import__('os').mkfifo(staged)
             elif fault == 'oversize':
-                staged.write_bytes(b'X' * 16385)
+                staged.write_bytes(b'X' * 65537)
             elif fault == 'late-collision':
                 staged.write_bytes(b'unrelated occupant')
                 send({'type': 'error', 'code': 'file_exists', 'message': 'synthetic late collision'})
@@ -737,7 +737,7 @@ fn export_receipt_missing_unsafe_and_colliding_managed_paths_preserve_authority(
                 use std::os::unix::fs::FileTypeExt;
                 assert!(fs::symlink_metadata(&requested).unwrap_or_else(|e| panic!("retained FIFO: {e}")).file_type().is_fifo());
             }
-            "oversize" => assert_eq!(fs::read(&requested).unwrap_or_default(), vec![b'X'; 16385]),
+            "oversize" => assert_eq!(fs::read(&requested).unwrap_or_default(), vec![b'X'; 65537]),
             _ if keep_occupant => assert_eq!(fs::read(&requested).unwrap_or_default(), SENTINEL),
             _ => assert!(fs::symlink_metadata(&requested).is_err(), "no staged path was created or retained"),
         };
@@ -881,7 +881,7 @@ fn rejects_symlink_fifo_oversize_and_symlink_destination() {
     let mut config = dir.config();
     config.max_document_bytes = 64;
 
-    let real = dir.user_doc("real.odt", source_bytes());
+    let real = dir.user_doc("real.odt", b"PK\x03\x04tiny-path-fixture");
     let link = dir.path().join("link.odt");
     std::os::unix::fs::symlink(&real, &link).unwrap_or_else(|e| panic!("symlink: {e}"));
     let error = Session::open(config.clone(), "s1", &link).err().unwrap_or_else(|| panic!("symlink open must fail"));
@@ -897,7 +897,7 @@ fn rejects_symlink_fifo_oversize_and_symlink_destination() {
     let error = Session::open(config.clone(), "s3", &big).err().unwrap_or_else(|| panic!("big open must fail"));
     assert!(matches!(error, EngineError::TooLarge(_)), "{error}");
 
-    let doc = dir.user_doc("doc.odt", source_bytes());
+    let doc = dir.user_doc("doc.odt", b"PK\x03\x04tiny-path-fixture");
     let mut session = Session::open(config, "s4", &doc).unwrap_or_else(|error| panic!("open: {error}"));
     let target = dir.user_doc("target.txt", b"do-not-touch");
     let dest_link = dir.path().join("dest-link.pdf");
@@ -933,7 +933,7 @@ fn txt_save_utf8_and_permissions_preserved_on_overwrite() {
 
     let txt = dir.path().join("out.txt");
     session.save_as(&txt).unwrap_or_else(|error| panic!("txt save-as: {error}"));
-    assert_eq!(fs::read(&txt).unwrap_or_default(), source_bytes());
+    assert_eq!(fs::read(&txt).unwrap_or_default(), b"converted synthetic text\n");
 
     // A TXT document whose exported bytes are not UTF-8 must be rejected, not written.
     let bad = dir.user_doc("bad.txt", &[0xff, 0xfe, b'x']);
@@ -1045,7 +1045,7 @@ fn restore_draft_loads_draft_and_keeps_it_until_save_or_discard() {
     session.mark_dirty();
     assert!(session.autosave().unwrap_or_else(|error| panic!("autosave: {error}")));
     let draft_path = session.recovery().draft_path(session.recovery_key()).unwrap_or_else(|| panic!("draft path"));
-    let recovered = b"PK\x03\x04recovered-draft-payload";
+    let recovered = include_bytes!("../../../fixtures/doc-fidelity/basic-text.odt");
     fs::write(&draft_path, recovered).unwrap_or_else(|error| panic!("write draft: {error}"));
     assert!(session.restore_draft().unwrap_or_else(|error| panic!("restore: {error}")));
     assert!(session.is_dirty());
@@ -1162,4 +1162,113 @@ fn ordered_command_completion_uncertain_blocks_further_writes_and_preserves_reco
             assert!(reopened.recovery_draft_exists());
         }
     }
+}
+
+#[test]
+fn explicit_odt_package_faults_never_publish_or_change_authority() {
+    const REPLACEMENT: &[u8] = include_bytes!("../../../fixtures/doc-fidelity/basic-text.odt");
+    let mut violations = Vec::new();
+    for route in ["save", "save-clean", "save-as-same", "save-as-new", "save-as-existing"] {
+        for fault in ["empty", "truncated", "wrong-format", "expanded-limit", "local-name"] {
+            let dir = TestDir::new("explicit-odt-package");
+            let mut config = dir.config();
+            config.max_document_bytes = if fault == "expanded-limit" { 16 * 1024 } else { 64 * 1024 };
+            config.recovery_limits = RecoveryLimits { per_draft: 2048, total: 4096 };
+            let fixture = dir.path().join("fake_bridge.py");
+            let script = fs::read_to_string(&fixture).unwrap_or_else(|e| panic!("fixture: {e}"));
+            let receipt = "        send({\"type\": \"saved\", \"name\": name, \"format\": fmt, \"bytes\": (session_dir / name).stat().st_size})";
+            assert_eq!(script.matches(receipt).count(), 1);
+            let injection = r#"        control = Path(__file__).parent / 'next-export.odt'
+        if fmt == 'odt' and control.is_file():
+            shutil.copyfile(control, session_dir / name)
+"#;
+            fs::write(&fixture, script.replace(receipt, &format!("{injection}{receipt}"))).unwrap_or_else(|e| panic!("inject: {e}"));
+            let source = dir.user_doc("source.odt", recovery_source_bytes());
+            let target = match route {
+                "save" | "save-clean" | "save-as-same" => source.clone(),
+                "save-as-new" => dir.path().join("new.odt"),
+                _ => dir.user_doc("existing.odt", recovery_source_bytes()),
+            };
+            let target_before = fs::read(&target).ok();
+            let mut session = Session::open(config, "explicit-odt", &source).unwrap_or_else(|e| panic!("open: {e}"));
+            let started_dirty = route != "save-clean";
+            if started_dirty {
+                session.mark_dirty();
+                assert!(session.autosave().unwrap_or_else(|e| panic!("prior draft: {e}")));
+            }
+            let key = session.recovery_key().to_owned();
+            let draft = session.recovery().draft_path(&key).unwrap_or_else(|| panic!("draft"));
+            let private = session.session_dir().join("source.odt");
+            let confirmation = if route == "save-as-existing" {
+                match session.save_as(&target) {
+                    Err(EngineError::OverwriteRequired(value)) => Some(value),
+                    other => panic!("expected confirmation: {other:?}"),
+                }
+            } else {
+                None
+            };
+            let mut bad = match fault {
+                "empty" => Vec::new(),
+                "truncated" => REPLACEMENT[..REPLACEMENT.len() - 22].to_vec(),
+                "wrong-format" => b"%PDF-1.4\nnot an ODT\n".to_vec(),
+                _ => REPLACEMENT.to_vec(),
+            };
+            if fault == "local-name" {
+                assert_eq!(&bad[30..38], b"mimetype");
+                bad[30] = b'x';
+            }
+            fs::write(dir.path().join("next-export.odt"), &bad).unwrap_or_else(|e| panic!("arm fault: {e}"));
+            const LIVE: &str = "live ODT validation marker";
+            session
+                .forward(BridgeRequest::Command {
+                    command: ".uno:ExecuteSearch".into(),
+                    args: Some(format!(
+                        r#"{{"SearchItem.SearchString":{{"type":"string","value":"{LIVE}"}},"SearchItem.Command":{{"type":"long","value":"0"}}}}"#
+                    )),
+                })
+                .unwrap_or_else(|e| panic!("live marker: {e}"));
+            let result =
+                if matches!(route, "save" | "save-clean") { session.save() } else { session.save_as_checked(&target, confirmation.as_deref()) };
+            let source_ok = fs::read(&source).ok().as_deref() == Some(recovery_source_bytes());
+            let private_ok = fs::read(&private).ok().as_deref() == Some(recovery_source_bytes());
+            let draft_ok = if started_dirty { fs::read(&draft).ok().as_deref() == Some(recovery_source_bytes()) } else { !draft.exists() };
+            let destination_ok = fs::read(&target).ok() == target_before;
+            let authority_ok = session.destination() == source.as_path()
+                && session.recovery_key() == key
+                && session.destination_baseline_verified()
+                && session.source_cache_current()
+                && session.recovery_ownership_verified()
+                && !session.publication_durability_unconfirmed();
+            let dirty = session.is_dirty();
+            println!(
+                "ODT_PACKAGE route={route} fault={fault} result={result:?} source={source_ok} private={private_ok} draft={draft_ok} destination={destination_ok} authority={authority_ok} dirty={dirty}"
+            );
+            let typed = if fault == "expanded-limit" {
+                matches!(result, Err(EngineError::ExportValidationLimit(_)))
+            } else {
+                matches!(result, Err(EngineError::InvalidExportPackage(_)))
+            };
+            if !(typed && source_ok && private_ok && draft_ok && destination_ok && authority_ok && dirty == started_dirty) {
+                violations.push(format!("{route}/{fault}"));
+                continue;
+            }
+            let live = session.forward(BridgeRequest::State).unwrap_or_else(|e| panic!("live core: {e}"));
+            assert!(matches!(live.response, BridgeResponse::State { selection, .. } if selection == LIVE));
+            let retry = if fault == "expanded-limit" { recovery_source_bytes() } else { REPLACEMENT };
+            fs::write(dir.path().join("next-export.odt"), retry).unwrap_or_else(|e| panic!("retry bytes: {e}"));
+            if started_dirty && fault != "expanded-limit" {
+                // The same accurate export is beyond the per-draft quota
+                // yet remains a valid permanent save within document limits.
+                assert!(matches!(session.autosave(), Err(EngineError::RecoveryValidationLimit(_))));
+                assert_eq!(fs::read(&draft).unwrap_or_default(), recovery_source_bytes());
+                assert!(session.is_dirty());
+            }
+            let saved =
+                if matches!(route, "save" | "save-clean") { session.save() } else { session.save_as_checked(&target, confirmation.as_deref()) };
+            assert_eq!(saved.unwrap_or_else(|e| panic!("retry: {e}")), target);
+            assert_eq!(fs::read(&target).unwrap_or_default(), retry);
+            assert!(!session.is_dirty() && !draft.exists());
+        }
+    }
+    assert!(violations.is_empty(), "explicit invalid ODT must refuse publication: {violations:?}");
 }

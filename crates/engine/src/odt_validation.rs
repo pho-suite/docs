@@ -1,4 +1,4 @@
-//! Bounded read-only package validation for newly exported local recovery drafts.
+//! Bounded read-only package validation for newly exported ODT packages.
 //! This is not general ODF import, extraction, or a guarantee of editing fidelity.
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Read};
@@ -80,11 +80,11 @@ fn canonical_name(name: &str, directory: bool) -> bool {
 }
 
 fn parse_xml(bytes: &[u8], nodes_limit: u32) -> Result<Document<'_>, EngineError> {
-    let text = std::str::from_utf8(bytes).map_err(|_| invalid("recovery XML is not UTF-8"))?;
+    let text = std::str::from_utf8(bytes).map_err(|_| invalid("ODT XML is not UTF-8"))?;
     let options = ParsingOptions { allow_dtd: false, nodes_limit, entity_resolver: None };
     Document::parse_with_options(text, options).map_err(|error| match error {
         roxmltree::Error::NodesLimitReached => limit("XML node limit"),
-        _ => invalid("malformed recovery XML or forbidden DTD"),
+        _ => invalid("malformed ODT XML or forbidden DTD"),
     })
 }
 
@@ -136,7 +136,7 @@ fn check_manifest(bytes: &[u8], files: &BTreeSet<String>) -> Result<(), EngineEr
 
 pub(crate) fn validate(bytes: &[u8], per_draft: u64, max_document: u64) -> Result<(), EngineError> {
     if bytes.len() as u64 > per_draft.min(max_document) {
-        return Err(limit("compressed draft limit"));
+        return Err(limit("compressed package limit"));
     }
     let (count, directory_start) = preflight(bytes)?;
     let mut zip = ZipArchive::with_config(Config { archive_offset: ArchiveOffset::Known(0) }, Cursor::new(bytes))
@@ -149,6 +149,7 @@ pub(crate) fn validate(bytes: &[u8], per_draft: u64, max_document: u64) -> Resul
     {
         return Err(invalid("inconsistent or overlapping ZIP entries"));
     }
+    zip.validate_header_consistency().map_err(|_| invalid("inconsistent ZIP local and central headers"))?;
     let mut files = BTreeSet::new();
     let mut names = BTreeSet::new();
     let mut total = 0_u64;
@@ -186,9 +187,9 @@ pub(crate) fn validate(bytes: &[u8], per_draft: u64, max_document: u64) -> Resul
         if directory && declared != 0 {
             return Err(invalid("nonempty ZIP directory entry"));
         }
-        total = total.checked_add(declared).ok_or_else(|| limit("expanded draft overflow"))?;
+        total = total.checked_add(declared).ok_or_else(|| limit("expanded package overflow"))?;
         if total > max_document {
-            return Err(limit("expanded draft limit"));
+            return Err(limit("expanded package limit"));
         }
         let collect_limit = match name.as_str() {
             "mimetype" => Some(MIME.len() as u64),
@@ -197,7 +198,7 @@ pub(crate) fn validate(bytes: &[u8], per_draft: u64, max_document: u64) -> Resul
             _ => None,
         };
         if collect_limit.is_some_and(|cap| declared > cap) {
-            return Err(limit("recovery XML limit"));
+            return Err(limit("ODT XML limit"));
         }
         let mut collected = Vec::new();
         let mut actual = 0_u64;
@@ -219,7 +220,7 @@ pub(crate) fn validate(bytes: &[u8], per_draft: u64, max_document: u64) -> Resul
             return Err(invalid("ZIP member length mismatch"));
         }
         match name.as_str() {
-            "mimetype" if collected != MIME => return Err(invalid("recovery is not an ODT package")),
+            "mimetype" if collected != MIME => return Err(invalid("wrong ODT media type")),
             "content.xml" if !directory => content = Some(collected),
             "META-INF/manifest.xml" if !directory => manifest = Some(collected),
             _ => {}
@@ -281,6 +282,45 @@ mod tests {
             validate(bytes, DRAFT, DOCUMENT).unwrap_or_else(|error| panic!("valid ODT: {error}"));
         }
         validate(&package(MIME, CONTENT, MANIFEST_XML), DRAFT, DOCUMENT).unwrap_or_else(|error| panic!("directory and logical manifest: {error}"));
+    }
+
+    #[test]
+    fn validates_native_data_descriptors_but_rejects_local_header_disagreement_and_unlisted_entries() {
+        let native = include_bytes!("../../../fixtures/doc-fidelity/basic-text.odt");
+        let (_, central) = preflight(native).unwrap_or_else(|e| panic!("native envelope: {e}"));
+        let archive = ZipArchive::new(Cursor::new(native)).unwrap_or_else(|e| panic!("native ZIP: {e}"));
+        // LibreOffice emits actual bit-3 data descriptors on regular members.
+        assert!(archive.file_names().any(|name| name.is_ok_and(|name| name == "styles.xml")));
+        let mut cursor = central as usize;
+        let mut descriptors = 0;
+        while native[cursor..].starts_with(b"PK\x01\x02") {
+            descriptors += usize::from(u16_at(native, cursor + 8) & 8 != 0);
+            cursor +=
+                46 + usize::from(u16_at(native, cursor + 28)) + usize::from(u16_at(native, cursor + 30)) + usize::from(u16_at(native, cursor + 32));
+        }
+        assert!(descriptors > 0);
+        validate(native, DOCUMENT, DOCUMENT).unwrap_or_else(|e| panic!("native descriptor package: {e}"));
+
+        let good = package(MIME, CONTENT, MANIFEST_XML);
+        let mut mismatch = good.clone();
+        mismatch[30] = b'x';
+        assert!(matches!(
+            validate(&mismatch, DRAFT, DOCUMENT),
+            Err(EngineError::InvalidRecoveryPackage("inconsistent ZIP local and central headers"))
+        ));
+
+        // Append a whole valid local mime header+stored data to the gap before
+        // the central directory, without any matching central entry.
+        let (_, central) = preflight(&good).unwrap_or_else(|e| panic!("fixture envelope: {e}"));
+        let start = central as usize;
+        let orphan = &good[..38 + MIME.len()];
+        let mut unlisted = [&good[..start], orphan, &good[start..]].concat();
+        let eocd = unlisted.len() - 22;
+        unlisted[eocd + 16..eocd + 20].copy_from_slice(&(central as u32 + orphan.len() as u32).to_le_bytes());
+        assert!(matches!(
+            validate(&unlisted, DRAFT, DOCUMENT),
+            Err(EngineError::InvalidRecoveryPackage("inconsistent ZIP local and central headers"))
+        ));
     }
 
     #[test]
