@@ -10,8 +10,7 @@ use pho_docs_engine::{EngineConfig, EngineError};
 use pho_docs_protocol::{KeyEventKind, MouseEventKind, PageRect};
 use pho_theme::ControlSize;
 use pho_ui::buttons::{Arrangement, Button, ControlPlace, IconButton, RibbonLook};
-use pho_ui::contract::{Bind, Pad, PopupKind, Props as _, Show as _, ShowContainer as _};
-use pho_ui::dialog::Dialog;
+use pho_ui::contract::{Bind, PopupKind, Props as _, Show as _, ShowContainer as _};
 use pho_ui::display::Icon;
 use pho_ui::shell::embed::CloseDecision;
 use pho_ui::style::{GlyphRole, Variant};
@@ -1510,6 +1509,152 @@ fn zoom_modal_live_before(document: &DocumentWindow, ctx: &egui::Context) -> Opt
     })
 }
 
+fn picture_modal_live_id(document: &DocumentWindow) -> egui::Id {
+    egui::Id::unique(("pho-docs-picture-modal-live", document.viewport_id, &document.session_id))
+}
+
+#[derive(Clone, Copy, Default)]
+struct PictureModalEpoch {
+    generation: u64,
+    active: bool,
+}
+
+fn picture_modal_epoch(document: &DocumentWindow, ctx: &egui::Context) -> u64 {
+    let key = picture_modal_live_id(document).with("epoch");
+    ctx.data_mut(|data| {
+        let mut epoch = data.get_temp::<PictureModalEpoch>(key).unwrap_or_default();
+        if !epoch.active {
+            epoch.generation = epoch.generation.wrapping_add(1);
+            epoch.active = true;
+            data.insert_temp(key, epoch);
+        }
+        epoch.generation
+    })
+}
+
+fn retire_picture_modal(document: &DocumentWindow, ctx: &egui::Context) {
+    let key = picture_modal_live_id(document);
+    if let Some(epoch) = ctx.data(|data| data.get_temp::<PictureModalEpoch>(key.with("epoch"))) {
+        ScopedPrimaryRelease::retire(ctx, picture_submit_scope(document, epoch.generation));
+    }
+    ctx.data_mut(|data| {
+        data.remove::<ZoomModalLive>(key);
+        if let Some(mut epoch) = data.get_temp::<PictureModalEpoch>(key.with("epoch")) {
+            epoch.active = false;
+            data.insert_temp(key.with("epoch"), epoch);
+        }
+    });
+}
+
+fn picture_modal_live_before(document: &DocumentWindow, ctx: &egui::Context) -> Option<ZoomModalLive> {
+    if !matches!(document.insert_panel, Some(InsertPanel::Picture { .. })) || ctx.viewport_id() != document.viewport_id {
+        return None;
+    }
+    ctx.data(|data| data.get_temp::<ZoomModalLive>(picture_modal_live_id(document))).filter(|live| {
+        live.frame.checked_add(1) == Some(ctx.cumulative_frame_nr())
+            && live.pass.checked_add(1) == Some(ctx.cumulative_pass_nr())
+            && pho_ui::runtime::overlay::is_top_modal(ctx, live.modal)
+    })
+}
+
+// Picture Insert's scope is the actual modal epoch, not its launcher.
+fn picture_submit_scope(document: &DocumentWindow, epoch: u64) -> egui::Id {
+    picture_modal_live_id(document).with(("submit-primary", epoch))
+}
+
+/// Picture submit only: an actual current leaf is necessary, but not enough
+/// when Craft stripped an unrelated raw event before egui paints the button.
+struct PictureSubmitInput {
+    pointer: Vec<(egui::Pos2, egui::PointerButton, bool)>,
+    keys: Vec<(egui::Key, bool, bool, bool)>,
+    focused: Option<egui::Id>,
+    raw_conflict: bool,
+    literal_spaces: usize,
+    overflow: bool,
+}
+
+impl PictureSubmitInput {
+    fn capture(ctx: &egui::Context) -> Self {
+        let focused = ctx.memory(|memory| memory.focused());
+        ctx.input(|input| {
+            let mut witness = Self { pointer: Vec::new(), keys: Vec::new(), focused, raw_conflict: false, literal_spaces: 0, overflow: false };
+            for event in &input.events {
+                if witness.pointer.len() + witness.keys.len() >= ActivationBatch::MAX_EDGES {
+                    witness.overflow = true;
+                    break;
+                }
+                match event {
+                    egui::Event::PointerButton { pos, button, pressed, .. } => witness.pointer.push((*pos, *button, *pressed)),
+                    egui::Event::Key { key, pressed, repeat, modifiers, .. } => witness.keys.push((*key, *pressed, *repeat, modifiers.is_none())),
+                    egui::Event::Text(text) if text == " " => witness.literal_spaces = witness.literal_spaces.saturating_add(1),
+                    egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_) => {}
+                    egui::Event::ModifiersChanged(modifiers) if modifiers.is_none() => {}
+                    egui::Event::AccessKitActionRequest(request)
+                        if matches!(request.action, egui::accesskit::Action::Focus | egui::accesskit::Action::Click) => {}
+                    _ => witness.raw_conflict = true,
+                }
+            }
+            witness
+        })
+    }
+
+    fn allows(&self, batch: &ActivationBatch, response: &egui::Response, primary_ok: bool) -> bool {
+        if self.overflow || self.raw_conflict || batch.overflow || !response.ctx.input(|input| input.focused) {
+            return false;
+        }
+        if response.clicked_by(egui::PointerButton::Primary) {
+            // Egui proves the real press/release click. All same-pass physical
+            // edges must additionally agree with this exact current leaf.
+            let pattern = self.pointer.iter().map(|(_, _, pressed)| *pressed).collect::<Vec<_>>();
+            return primary_ok
+                && self.keys.is_empty()
+                && self.literal_spaces == 0
+                && matches!(pattern.as_slice(), [false] | [true, false])
+                && self.pointer.iter().all(|(pos, button, _)| *button == egui::PointerButton::Primary && response.interact_rect.contains(*pos));
+        }
+        if !self.pointer.is_empty() {
+            return false;
+        }
+        let at_clicks = batch.edges.iter().filter(|edge| matches!(edge, ActivationEdge::AtFocusOrClick { click: true, .. })).count();
+        if at_clicks != 0 {
+            return at_clicks == 1
+                && self.keys.is_empty()
+                && self.literal_spaces == 0
+                && batch.edges.iter().all(|edge| matches!(edge,ActivationEdge::AtFocusOrClick{target,..} if *target==response.id.accesskit_id()));
+        }
+        // An ordinary focused egui control can activate by a fresh physical
+        // plain Space or Enter down, itself plus its matching local companion.
+        // Reject unrelated/stripped Text, clipboard, boundary and extra keys.
+        if self.focused != Some(response.id) || !response.has_focus() {
+            return false;
+        }
+        let [first, ..] = self.keys.as_slice() else {
+            return false;
+        };
+        let (key, pressed, repeat, plain) = *first;
+        if !pressed || repeat || !plain || !matches!(key, egui::Key::Space | egui::Key::Enter) {
+            return false;
+        }
+        if !matches!(self.keys.as_slice(), [(_, true, false, true)] | [(_, true, false, true), (_, false, false, true)])
+            || self.keys.iter().any(|(actual, _, _, _)| *actual != key)
+        {
+            return false;
+        }
+        let mut down = false;
+        let mut released = false;
+        let mut literal = false;
+        for edge in &batch.edges {
+            match edge {
+                ActivationEdge::Key { key: actual, pressed: true, plain: true } if *actual == key && !down => down = true,
+                ActivationEdge::Key { key: actual, pressed: false, plain: true } if *actual == key && down && !released => released = true,
+                ActivationEdge::LiteralSpace if key == egui::Key::Space && down && !released && !literal => literal = true,
+                _ => return false,
+            }
+        }
+        down && (self.keys.len() == 1 || released) && self.literal_spaces <= usize::from(literal)
+    }
+}
+
 fn zoom_actual_leaf(response: &egui::Response) -> bool {
     response.enabled()
         && response
@@ -1520,6 +1665,7 @@ fn zoom_actual_leaf(response: &egui::Response) -> bool {
 
 #[derive(Clone)]
 struct ZoomLaunchReceipt {
+    action: ToolbarAction,
     leaf: egui::Id,
     rect: egui::Rect,
     interact_rect: egui::Rect,
@@ -1530,6 +1676,7 @@ struct ZoomLaunchReceipt {
 
 #[derive(Clone, Copy)]
 struct ZoomDeferredRelease {
+    action: ToolbarAction,
     frame: u64,
     pass: u64,
     leaf: egui::Id,
@@ -1565,7 +1712,7 @@ impl ZoomLaunchReceipt {
         });
     }
 
-    fn observe(document: &DocumentWindow, response: &egui::Response, clicked: bool, held: bool, visible: bool) {
+    fn observe(document: &DocumentWindow, response: &egui::Response, action: ToolbarAction, clicked: bool, held: bool, visible: bool) {
         let ctx = &response.ctx;
         if ctx.viewport_id() != document.viewport_id || !zoom_actual_leaf(response) || pho_ui::runtime::measure::active(ctx) {
             return;
@@ -1605,6 +1752,7 @@ impl ZoomLaunchReceipt {
                 })
             {
                 let deferred = ZoomDeferredRelease {
+                    action,
                     frame: batch.frame,
                     pass: batch.pass,
                     leaf: response.id,
@@ -1617,6 +1765,7 @@ impl ZoomLaunchReceipt {
             } else if batch.edges.is_empty()
                 && ctx.input(|input| input.focused && input.pointer.button_down(egui::PointerButton::Primary) && input.events.is_empty())
                 && let Some(mut deferred) = ctx.data(|data| data.get_temp::<ZoomDeferredRelease>(id))
+                && deferred.action == action
                 && deferred.frame == batch.frame
                 && deferred.pass.checked_add(1) == Some(batch.pass)
                 && deferred.same_leaf(response)
@@ -1633,6 +1782,7 @@ impl ZoomLaunchReceipt {
                 let id = Self::id(document);
                 let mut accepted = data.get_temp::<Vec<Self>>(id).unwrap_or_default();
                 accepted.push(Self {
+                    action,
                     leaf: response.id,
                     rect: response.rect,
                     interact_rect: response.interact_rect,
@@ -1655,12 +1805,15 @@ impl ZoomLaunchReceipt {
         action: &mut Option<ToolbarAction>,
         group_focus: &mut Option<egui::Id>,
     ) {
-        if *action != Some(ToolbarAction::OpenZoomDialog) || document.ribbon_navigation_input || document.ribbon_pointer_input {
+        if !matches!(*action, Some(ToolbarAction::OpenZoomDialog | ToolbarAction::InsertPictureDialog))
+            || document.ribbon_navigation_input
+            || document.ribbon_pointer_input
+        {
             return;
         }
         let accepted = ctx.data(|data| data.get_temp::<Vec<Self>>(Self::id(document))).unwrap_or_default();
         let [receipt] = accepted.as_slice() else { return };
-        if receipt.pointer || group_focus.is_some_and(|focus| focus != receipt.leaf) {
+        if Some(receipt.action) != *action || receipt.pointer || group_focus.is_some_and(|focus| focus != receipt.leaf) {
             return;
         }
         let Some(batch) = ActivationBatch::actual(document, ctx) else { return };
@@ -1709,7 +1862,7 @@ impl ZoomLaunchReceipt {
         *action = None;
     }
 
-    fn allows(document: &DocumentWindow, ctx: &egui::Context, canvas: &StatusCanvasInput) -> bool {
+    fn allows(document: &DocumentWindow, ctx: &egui::Context, canvas: &StatusCanvasInput, action: ToolbarAction) -> bool {
         let frame = ctx.cumulative_frame_nr();
         let deferred = ctx.data_mut(|data| {
             let id = Self::deferred_id(document);
@@ -1723,6 +1876,9 @@ impl ZoomLaunchReceipt {
         });
         let accepted = ctx.data(|data| data.get_temp::<Vec<Self>>(Self::id(document))).unwrap_or_default();
         let [receipt] = accepted.as_slice() else { return false };
+        if receipt.action != action {
+            return false;
+        }
         if !document.command_search_canvas_keys.is_empty() || document.canvas_primary_active() || ctx.input(|input| input.pointer.any_down()) {
             return false;
         }
@@ -1771,7 +1927,8 @@ impl ZoomLaunchReceipt {
             return batch.edges.is_empty()
                 && !post.overflow
                 && deferred.is_some_and(|deferred| {
-                    deferred.frame.checked_add(1) == Some(batch.frame)
+                    deferred.action == action
+                        && deferred.frame.checked_add(1) == Some(batch.frame)
                         && deferred.pass.checked_add(1) == Some(batch.pass)
                         && deferred.leaf == receipt.leaf
                         && deferred.rect == receipt.rect
@@ -2330,7 +2487,8 @@ impl StatusInputFrame {
                             || surface.rect.translate(egui::vec2(0.0, if surface.top { ui.clip_rect().top() - surface.rect.top() } else { ui.clip_rect().bottom() - surface.rect.bottom() })).contains(*pos))
                     })
                 }));
-        let zoom_live_before = zoom_modal_live_before(document, ctx).is_some();
+        let picture_modal = matches!(document.insert_panel, Some(InsertPanel::Picture { .. }));
+        let zoom_live_before = zoom_modal_live_before(document, ctx).is_some() || picture_modal_live_before(document, ctx).is_some();
         let zoom_escape = if zoom_live_before || route.zoom_escape_owned || route.zoom_escape_stripped_release {
             FocusEscapeBatch::actual(document, ctx).or_else(|| {
                 ctx.plugin_opt::<CommandActivationPreInput>()
@@ -2340,7 +2498,7 @@ impl StatusInputFrame {
         } else {
             None
         };
-        let zoom_batch = (document.zoom_dialog.is_some() || route.zoom_space_frame.is_some())
+        let zoom_batch = (document.zoom_dialog.is_some() || picture_modal || route.zoom_space_frame.is_some())
             .then(|| {
                 ActivationBatch::actual(document, ctx).or_else(|| {
                     ctx.plugin_opt::<CommandActivationPreInput>()
@@ -2361,9 +2519,9 @@ impl StatusInputFrame {
             local_confirmation_modal: document.close_dialog
                 || document.recovery_dialog
                 || document.dialog.is_some()
-                || matches!(document.insert_panel, Some(InsertPanel::Table { .. }))
+                || document.insert_panel.is_some()
                 || document.zoom_dialog.is_some(),
-            zoom_modal: document.zoom_dialog.is_some(),
+            zoom_modal: document.zoom_dialog.is_some() || picture_modal,
             zoom_batch,
             zoom_escape,
             zoom_native_escape_held: document.command_search_canvas_keys.contains(&egui::Key::Escape),
@@ -2420,7 +2578,7 @@ impl StatusInputFrame {
             || status_press
             || surface.as_ref().is_some_and(|surface| surface.focus.is_some());
         let mut guard = StatusCanvasInput { keyboard: keyboard || self.zoom_modal, ..Default::default() };
-        // Zoom uses ordinary egui controls. A real fresh modal Space down may
+        // Zoom and Picture use ordinary egui controls. A real fresh modal Space down may
         // precede its only literal companion by one frame, after the dialog
         // closes. Never retain arbitrary text or adopt a repeated canvas key.
         let frame = ctx.cumulative_frame_nr();
@@ -4775,6 +4933,7 @@ fn show_document_with_root_paste(
     }
 
     if document.zoom_dialog.is_none()
+        && !matches!(document.insert_panel, Some(InsertPanel::Picture { .. }))
         && !tab_popup_open
         && !insert_popup_open
         && !qat_quick.popup_before
@@ -5048,10 +5207,11 @@ fn show_document_with_root_paste(
                         if enabled && let Some(action) = toolbar_action_for_command(command) {
                             let clicked = shown.inner.clicked();
                             CommandActivationInput::observe(document, &shown.inner.response, action, clicked, shown.inner.held);
-                            if action == ToolbarAction::OpenZoomDialog {
+                            if matches!(action, ToolbarAction::OpenZoomDialog | ToolbarAction::InsertPictureDialog) {
                                 ZoomLaunchReceipt::observe(
                                     document,
                                     &shown.inner.response,
+                                    action,
                                     clicked,
                                     shown.inner.held,
                                     left_ui.is_visible() && !left_ui.is_sizing_pass(),
@@ -5990,7 +6150,9 @@ fn show_document_with_root_paste(
     if !CommandActivationInput::finish(document, ui.ctx(), toolbar, &mut status_canvas) {
         toolbar = None;
     }
-    if toolbar == Some(ToolbarAction::OpenZoomDialog) && !ZoomLaunchReceipt::allows(document, ui.ctx(), &status_canvas) {
+    if let Some(action @ (ToolbarAction::OpenZoomDialog | ToolbarAction::InsertPictureDialog)) = toolbar
+        && !ZoomLaunchReceipt::allows(document, ui.ctx(), &status_canvas, action)
+    {
         toolbar = None;
     }
     qat_quick.join(&mut status_canvas);
@@ -8717,8 +8879,50 @@ fn table_dimension_row(
     focused_before
 }
 
+fn picture_path_field(ui: &mut Ui, tokens: theme::Tokens, value: &mut String, id: egui::Id, label_id: egui::Id, width: f32) -> egui::Response {
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = 26.0;
+        let visuals = ui.visuals_mut();
+        visuals.extreme_bg_color = tokens.raised;
+        visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, tokens.border);
+        visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(1);
+        visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, tokens.accent_border);
+        visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, tokens.focus_ring);
+        ui.add_sized(
+            [width, 26.0],
+            egui::TextEdit::singleline(value)
+                .id(id)
+                .desired_width(width)
+                .margin(egui::Margin::symmetric(6, 3))
+                .align(egui::Align2::LEFT_CENTER)
+                .hint_text(i18n::t("Absolute image path")),
+        )
+        .labelled_by(label_id)
+    })
+    .inner
+}
+
 fn show_insert_panel(document: &mut DocumentWindow, ui: &mut Ui) {
-    let Some(panel) = document.insert_panel.clone() else { return };
+    let Some(panel) = document.insert_panel.clone() else {
+        retire_picture_modal(document, ui.ctx());
+        return;
+    };
+    let picture = matches!(panel, InsertPanel::Picture { .. });
+    let picture_live_id = picture_modal_live_id(document);
+    if picture
+        && (document.dialog.is_some()
+            || document.close_dialog
+            || document.recovery_dialog
+            || document.word_count_dialog
+            || document.options_dialog
+            || document.replace_dialog
+            || document.font_dialog
+            || document.paragraph_dialog
+            || document.zoom_dialog.is_some())
+    {
+        retire_picture_modal(document, ui.ctx());
+        return;
+    }
     let mut open = true;
     let mut submit = false;
     let mut cancel = false;
@@ -8789,40 +8993,141 @@ fn show_insert_panel(document: &mut DocumentWindow, ui: &mut Ui) {
             }
         });
     } else {
-        // Native picture picker is a separate backend milestone. Keep the
-        // existing validated local path form and behavior unchanged.
-        let _shown = Dialog::new(i18n::t("Insert Picture")).pad(Pad::Control).opened(Bind::bound(&mut open)).show(ui, |ui, _cx| {
-            let measuring = pho_ui::runtime::measure::active(ui.ctx());
-            let draw = |ui: &mut Ui, edited: &mut InsertPanel, submit: &mut bool, cancel: &mut bool| {
-                let InsertPanel::Picture { path } = edited else {
-                    return;
-                };
-                ui.label(i18n::t("Local image path (PNG/JPEG/GIF/BMP, absolute, <=10 MiB)"));
-                ui.add(egui::TextEdit::singleline(path).desired_width(480.0).hint_text(i18n::t("Absolute image path")));
-                ui.label(
-                    RichText::new(i18n::t("The image is copied into the private session before insertion.")).color(theme::tokens(ui).text_secondary),
-                );
-                ui.add_space(theme::spacing::MD);
-                ui.horizontal(|ui| {
-                    if button(ui, i18n::t("Insert"), Variant::PRIMARY) {
-                        *submit = true;
-                    }
-                    if button(ui, i18n::t("Cancel"), Variant::GHOST) {
-                        *cancel = true;
-                    }
-                });
-            };
-            if measuring {
-                ui.push_id("measuring", |ui| {
-                    let mut ignored_submit = false;
-                    let mut ignored_cancel = false;
-                    draw(ui, &mut edited, &mut ignored_submit, &mut ignored_cancel);
-                });
-            } else {
-                draw(ui, &mut edited, &mut submit, &mut cancel);
-            }
-            let _ = ui.allocate_space(egui::vec2(1.0, theme::spacing::MD));
+        // The existing validated local image path, not a fake/native chooser.
+        let ctx = ui.ctx().clone();
+        let prior = picture_modal_live_before(document, &ctx);
+        let epoch = picture_modal_epoch(document, &ctx);
+        let submit_scope = picture_submit_scope(document, epoch);
+        ScopedPrimaryRelease::begin(&ctx, submit_scope);
+        let current_frame = ctx.cumulative_frame_nr();
+        let current_pass = ctx.cumulative_pass_nr();
+        let continued = ctx.data(|data| data.get_temp::<ZoomModalLive>(picture_modal_live_id(document))).filter(|live| {
+            live.frame == current_frame && live.pass.checked_add(1) == Some(current_pass) && pho_ui::runtime::overlay::is_top_modal(&ctx, live.modal)
         });
+        let submit_input = PictureSubmitInput::capture(&ctx);
+        let tokens = theme::dialog_tokens();
+        let view = ctx.input(|input| input.viewport_rect());
+        let width = (view.width() * 0.94 - 24.0).clamp(260.0, 480.0);
+        let escape = prior.is_some()
+            && ctx
+                .data(|data| data.get_temp::<StatusInputRoute>(status_input_id(document)))
+                .is_some_and(|route| route.zoom_cancel_frame == Some(ctx.cumulative_frame_nr()));
+        cancel = escape;
+        let mut leaves = Vec::new();
+        let batch = ActivationBatch::actual(document, &ctx).or_else(|| {
+            ctx.plugin_opt::<CommandActivationPreInput>()
+                .is_none()
+                .then(|| ActivationBatch::capture(ctx.cumulative_frame_nr(), ctx.cumulative_pass_nr(), ctx.input(|input| input.events.clone())))
+        });
+        let primary_input = ScopedPrimaryInput::capture(&ctx, batch.as_ref(), &ctx.input(|input| input.events.clone()));
+        let mut submit_receipt = false;
+        let mut path_changed = false;
+        let receipt = office::local_modal_shell(
+            ui,
+            i18n::t("Insert Picture"),
+            &mut open,
+            width,
+            prior.as_ref().filter(|_| escape).map(|live| live.modal),
+            |ui, actual| {
+                ui.push_id(("picture-modal-generation", epoch), |ui| {
+                    let InsertPanel::Picture { path } = &mut edited else {
+                        return;
+                    };
+                    let mut scratch = path.clone();
+                    let mut note = |response: &egui::Response| {
+                        if actual && !leaves.contains(&response.id) {
+                            leaves.push(response.id);
+                        }
+                        actual && prior.as_ref().is_some_and(|live| live.leaves.contains(&response.id)) && zoom_actual_leaf(response)
+                    };
+                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
+                    let label = ui.add(
+                        egui::Label::new(
+                            RichText::new(i18n::t("Local image path (PNG/JPEG/GIF/BMP, absolute, <=10 MiB)")).color(tokens.text_primary),
+                        )
+                        .wrap(),
+                    );
+                    let field_id = ui.make_persistent_id("picture-local-path");
+                    let field = picture_path_field(ui, tokens, &mut scratch, field_id, label.id, ui.available_width());
+                    let accepted = note(&field);
+                    if actual && prior.is_none() {
+                        field.request_focus();
+                    }
+                    if accepted && field.changed() {
+                        path_changed = true;
+                        *path = scratch;
+                    }
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(i18n::t("The image is copied into the private session before insertion.")).color(tokens.text_secondary),
+                        )
+                        .wrap(),
+                    );
+                    ui.add_space(theme::spacing::SM);
+                    ui.horizontal(|ui| {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let cancel_button = office::dialog_action_button(ui, tokens, i18n::t("Cancel"), 74.0, true, false);
+                            cancel |= note(&cancel_button) && cancel_button.clicked();
+                            let insert = office::dialog_action_button(ui, tokens, i18n::t("Insert"), 74.0, true, true);
+                            let accepted = note(&insert);
+                            let prior_held = continued.as_ref().is_some_and(|live| live.leaves.contains(&insert.id))
+                                && batch.as_ref().is_some_and(|batch| batch.edges.is_empty());
+                            let eligible = actual
+                                && !path_changed
+                                && !cancel
+                                && (accepted || prior_held)
+                                && !document.canvas_primary_active()
+                                && document.command_search_canvas_keys.is_empty();
+                            ScopedPrimaryRelease::observe(
+                                &ctx,
+                                submit_scope,
+                                &insert,
+                                eligible,
+                                ui.is_visible() && !ui.is_sizing_pass(),
+                                primary_input.as_ref(),
+                            );
+                            if accepted && insert.clicked() {
+                                let primary_ok =
+                                    primary_input.as_ref().is_some_and(|input| ScopedPrimaryRelease::allows(&ctx, submit_scope, &insert, input));
+                                submit_receipt = batch.as_ref().is_some_and(|batch| submit_input.allows(batch, &insert, primary_ok));
+                                submit = true;
+                            }
+                        });
+                    });
+                });
+            },
+        );
+        use pho_ui::runtime::overlay::CloseReason;
+        let explicit_close = prior.is_some() && matches!(receipt.closed, Some(CloseReason::Requested | CloseReason::Outside));
+        if cancel || explicit_close {
+            retire_picture_modal(document, &ctx);
+            document.close_insert_panel();
+            return;
+        }
+        if !open || receipt.closed.is_some() {
+            // Old held Escape or a stale Craft close cannot dismiss a new draft.
+            retire_picture_modal(document, &ctx);
+            ctx.request_repaint();
+            return;
+        }
+        if let Some(modal) = receipt.live {
+            let frame = ctx.cumulative_frame_nr();
+            let pass = ctx.cumulative_pass_nr();
+            ctx.data_mut(|data| data.insert_temp(picture_live_id, ZoomModalLive { modal, frame, pass, leaves }));
+        } else {
+            ScopedPrimaryRelease::retire(&ctx, submit_scope);
+            ctx.data_mut(|data| data.remove::<ZoomModalLive>(picture_live_id));
+        }
+        // Only one genuine current action may submit. Earlier cancellation
+        // already won; nonactual/competing AT or native hold cannot import.
+        submit &= submit_receipt
+            && !path_changed
+            && !document.canvas_primary_active()
+            && document.command_search_canvas_keys.is_empty()
+            && !ctx.input(|input| input.pointer.any_down());
+        if submit {
+            retire_picture_modal(document, &ctx);
+        }
     }
     if cancel || (!open && (!submit || matches!(edited, InsertPanel::Table { .. }))) {
         document.close_insert_panel();
@@ -10233,8 +10538,15 @@ fn apply_toolbar_action(document: &mut DocumentWindow, action: ToolbarAction, ct
         }
         ToolbarAction::InsertTableSize { columns, rows } => after_format(document, |d| d.insert_table(columns, rows)),
         ToolbarAction::InsertPictureDialog => {
-            document.open_insert_picture();
-            ctx.request_repaint();
+            if !canvas_input_blocked(document)
+                && document.command_search_canvas_keys.is_empty()
+                && !document.canvas_primary_active()
+                && !ctx.input(|input| input.pointer.any_down())
+            {
+                retire_picture_modal(document, ctx);
+                document.open_insert_picture();
+                ctx.request_repaint();
+            }
         }
         ToolbarAction::Orientation(orientation) => after_format(document, |d| d.set_page_orientation(orientation)),
         ToolbarAction::PageSize(size) => after_format(document, |d| d.set_page_size(size)),
@@ -12064,6 +12376,19 @@ fn render_insert_tool(document: &DocumentWindow, ui: &mut Ui, id: CommandId, act
         return;
     };
     paint_word_ribbon_leaf_focus(ui, &shown, enabled);
+    // Observe only the actual valid Picture launch leaf, before the existing
+    // input owner and competing-toolbar checks resolve its action.
+    if enabled && id == CommandId::InsertPicture && !insert_table_input_owned(document, ui.ctx()) {
+        CommandActivationInput::observe(document, &shown.response, ToolbarAction::InsertPictureDialog, shown.clicked(), shown.held);
+        ZoomLaunchReceipt::observe(
+            document,
+            &shown.response,
+            ToolbarAction::InsertPictureDialog,
+            shown.clicked(),
+            shown.held,
+            ui.is_visible() && !ui.is_sizing_pass(),
+        );
+    }
     // A popup's click-away gesture must never choose a different Insert tool.
     if shown.clicked() && enabled && !insert_table_input_owned(document, ui.ctx()) {
         *action = toolbar_action_for_command(id);
@@ -12160,7 +12485,14 @@ fn render_view_tool(document: &DocumentWindow, ui: &mut Ui, id: CommandId, arran
     paint_word_ribbon_leaf_focus(ui, &shown, enabled);
     if enabled && id == CommandId::ZoomDialog {
         CommandActivationInput::observe(document, &shown.response, ToolbarAction::OpenZoomDialog, shown.clicked(), shown.held);
-        ZoomLaunchReceipt::observe(document, &shown.response, shown.clicked(), shown.held, ui.is_visible() && !ui.is_sizing_pass());
+        ZoomLaunchReceipt::observe(
+            document,
+            &shown.response,
+            ToolbarAction::OpenZoomDialog,
+            shown.clicked(),
+            shown.held,
+            ui.is_visible() && !ui.is_sizing_pass(),
+        );
     }
     if shown.clicked() && enabled {
         *action = toolbar_action_for_command(id);
@@ -29836,6 +30168,569 @@ mod tests {
         let result = matches.next().unwrap_or_else(|| panic!("actual Table field {label}"));
         assert!(matches.next().is_none());
         result
+    }
+
+    fn assert_picture_centered_input_text(output: &egui::FullOutput, field: egui::Rect, value: &str) {
+        fn find(shape: &egui::Shape, clip: egui::Rect, field: egui::Rect, value: &str) -> Option<egui::Rect> {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text() == value => {
+                    let r = t.galley.rect.translate(t.pos.to_vec2());
+                    (t.visual_bounding_rect().is_positive()
+                        && field.contains_rect(t.visual_bounding_rect())
+                        && clip.contains_rect(t.visual_bounding_rect()))
+                    .then_some(r)
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| find(s, clip, field, value)),
+                _ => None,
+            }
+        }
+        let text = output
+            .shapes
+            .iter()
+            .find_map(|s| find(&s.shape, s.clip_rect, field, value))
+            .unwrap_or_else(|| panic!("missing actual text for {field:?}"));
+        assert!((text.center().y - field.center().y).abs() <= 1.0, "actual input line not centered: {text:?} in {field:?}");
+    }
+
+    fn picture_dialog_controls(tree: &egui::accesskit::TreeUpdate) -> (egui::Rect, [(egui::accesskit::NodeId, egui::Rect); 3]) {
+        use egui::accesskit::Role;
+        let roots: Vec<_> = tree.nodes.iter().filter(|(_, n)| n.role() == Role::Dialog && n.label() == Some(i18n::t("Insert Picture"))).collect();
+        assert_eq!(roots.len(), 1, "actual Picture dialog");
+        let rect = |b: egui::accesskit::Rect| egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+        let outer = rect(roots[0].1.bounds().unwrap_or_else(|| panic!("dialog bounds")));
+        let mut stack = vec![roots[0].0];
+        let mut members = std::collections::HashSet::new();
+        while let Some(id) = stack.pop() {
+            if members.insert(id)
+                && let Some((_, n)) = tree.nodes.iter().find(|(nid, _)| *nid == id)
+            {
+                stack.extend(n.children().iter().copied());
+            }
+        }
+        let controls =
+            [(Role::TextInput, "Local image path (PNG/JPEG/GIF/BMP, absolute, <=10 MiB)"), (Role::Button, "Insert"), (Role::Button, "Cancel")].map(
+                |(role, label)| {
+                    let mut found = tree.nodes.iter().filter_map(|(id, n)| {
+                        let b = n.bounds()?;
+                        let associated = n
+                            .labelled_by()
+                            .iter()
+                            .any(|lid| tree.nodes.iter().any(|(nid, ln)| nid == lid && ln.label().or(ln.value()) == Some(i18n::t(label))));
+                        (members.contains(id) && n.role() == role && !n.is_disabled() && (n.label() == Some(i18n::t(label)) || associated))
+                            .then_some((*id, rect(b)))
+                    });
+                    let item = found.next().unwrap_or_else(|| panic!("actual Picture {label}"));
+                    assert!(found.next().is_none(), "unique actual Picture {label}");
+                    item
+                },
+            );
+        (outer, controls)
+    }
+
+    #[test]
+    fn picture_path_dialog_actual_centered_geometry_matrix() {
+        let dir = TestDir::new("picture-path-geometry");
+        let mut ws = Workspace::new(None, Some(dir.config()));
+        let source = dir.user_doc("picture.odt", source_bytes());
+        let window = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(window).unwrap_or_else(|| panic!("doc"));
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for chrome in ["white", "black"] {
+                for scale in [1., 1.25] {
+                    let ctx = dux1a_context();
+                    theme::apply_preference(&ctx, Some(chrome), true);
+                    let mut time = 0.;
+                    for (width, height) in [(640., 480.), (1100., 800.), (1920., 1032.)] {
+                        doc.open_insert_picture();
+                        // Native DPI is a viewport input from the first pass.
+                        // set_pixels_per_point sets a deferred UI zoom and egui
+                        // substitutes its prior content rect on first application.
+                        let dims = egui::vec2(width, height);
+                        for _ in 0..3 {
+                            let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![]);
+                        }
+                        let out = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![]);
+                        assert_eq!(out.pixels_per_point, scale, "actual native DPI receipt");
+                        let tree = out.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("tree"));
+                        let (outer, [field, insert, cancel]) = picture_dialog_controls(tree);
+                        assert!(outer.left() >= 0. && outer.right() <= width && outer.top() >= 0. && outer.bottom() <= height);
+                        assert!(outer.width() >= 400. && outer.width() <= 500., "bounded Picture dialog {outer:?}");
+                        for (_, r) in [field, insert, cancel] {
+                            assert!(outer.contains_rect(r), "actual member {r:?}");
+                        }
+                        assert!((field.1.height() - 26.).abs() < 1. && field.1.width() > 400.);
+                        assert_picture_centered_input_text(&out, field.1, i18n::t("Absolute image path"));
+                        assert!(
+                            insert.1.right() < cancel.1.left() && insert.1.top() > field.1.bottom() && (insert.1.top() - cancel.1.top()).abs() < 1.
+                        );
+                        assert!(cancel.1.right() >= field.1.right() - 4., "right aligned footer");
+                        for (_, r) in [insert, cancel] {
+                            assert!((r.width() - 74.).abs() < 1. && (r.height() - 24.).abs() < 1.);
+                        }
+                        assert_eq!(tree.focus, field.0, "actual initial path focus");
+                        doc.close_insert_panel();
+                        let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![]);
+                    }
+                }
+            }
+        }
+        assert!(!doc.is_dirty());
+        assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+        let _ = i18n::set_language("en");
+    }
+
+    #[test]
+    fn picture_path_dialog_actual_validation_cancel_and_insert() {
+        use egui::accesskit::Action;
+        const PNG: &[u8] = &[
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73,
+            68, 65, 84, 120, 218, 99, 252, 207, 192, 80, 15, 0, 5, 131, 2, 127, 149, 9, 252, 89, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+        ];
+        let dir = TestDir::new("picture-path-actions");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("picture.odt", source_bytes());
+        let image = dir.user_doc("synthetic.png", PNG);
+        let invalid = dir.user_doc("synthetic.svg", b"<svg/>");
+        let window = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(window).unwrap_or_else(|| panic!("doc"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        let width = 640.;
+        let before = dux1b_trace_counts(&trace);
+        let count = || fs::read_to_string(&trace).unwrap_or_default().lines().filter(|line| *line == "command|.uno:InsertGraphic").count();
+        let initial = count();
+        let private_session = dir.path().join("state/pho-docs/session").join(&doc.session_id);
+        let imported_images = || {
+            let mut names = fs::read_dir(&private_session)
+                .unwrap_or_else(|e| panic!("actual private session: {e}"))
+                .map(|entry| entry.unwrap_or_else(|e| panic!("private entry: {e}")).file_name())
+                .filter(|name| name.to_string_lossy().starts_with("image-"))
+                .collect::<Vec<_>>();
+            names.sort();
+            names
+        };
+        let initial_images = imported_images();
+        assert!(initial_images.is_empty() && !private_session.join("image-0.png").exists());
+        let type_path = |doc: &mut DocumentWindow, time: &mut f64, path: &Path| {
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, time);
+            let field = picture_dialog_controls(&tree).1[0];
+            status_input_click(&ctx, doc, &menu, width, time, field.1.center());
+            let _ = dux1b_frame(&ctx, doc, &menu, width, time, vec![status_input_key(egui::Key::A, true, egui::Modifiers::COMMAND)]);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, time, vec![status_input_key(egui::Key::A, false, egui::Modifiers::COMMAND)]);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, time, vec![egui::Event::Text(path.to_string_lossy().into_owned())]);
+            assert!(matches!(&doc.insert_panel,Some(InsertPanel::Picture{path:value}) if value==&path.to_string_lossy()));
+        };
+        doc.open_insert_picture();
+        type_path(doc, &mut time, &invalid);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let insert = picture_dialog_controls(&tree).1[1];
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(insert.0, Action::Click)]);
+        assert!(doc.dialog.is_some() && doc.insert_panel.is_some() && !doc.is_dirty());
+        assert_eq!(count(), initial);
+        let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_key(egui::Key::Escape, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
+        assert!(doc.dialog.is_none() && doc.insert_panel.is_some(), "top Notice Escape preserves Picture correction form");
+        for reverse in [false, true] {
+            type_path(doc, &mut time, &image);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let [_, insert, cancel] = picture_dialog_controls(&tree).1;
+            let mut actions = vec![dux1a_at(insert.0, Action::Click), dux1a_at(cancel.0, Action::Click)];
+            if reverse {
+                actions.reverse();
+            }
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, actions);
+            assert!(doc.insert_panel.is_none() && !doc.is_dirty());
+            assert_eq!(count(), initial, "Cancel wins competing Insert");
+            doc.open_insert_picture();
+        }
+        for reverse in [false, true] {
+            type_path(doc, &mut time, &image);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let insert = picture_dialog_controls(&tree).1[1];
+            let mut actions = vec![dux1a_at(insert.0, Action::Click), status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)];
+            if reverse {
+                actions.reverse();
+            }
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, actions);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
+            assert!(doc.insert_panel.is_none() && !doc.is_dirty());
+            assert_eq!(count(), initial, "fresh physical Escape wins competing Insert");
+            doc.open_insert_picture();
+        }
+        doc.open_find(false);
+        type_path(doc, &mut time, &image);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_key(egui::Key::Escape, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
+        assert!(doc.insert_panel.is_none() && !doc.is_dirty() && doc.find_open, "Picture Escape preserves underlying Find");
+        assert_eq!(count(), initial);
+        doc.close_find();
+        doc.open_insert_picture();
+        type_path(doc, &mut time, &image);
+        for reverse in [false, true] {
+            for clipboard in [egui::Event::Paste("foreign clipboard".into()), egui::Event::Cut] {
+                let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                let insert = picture_dialog_controls(&tree).1[1];
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(insert.0, Action::Focus)]);
+                let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                assert_eq!(tree.focus, insert.0, "actual focused Insert leaf");
+                let mut events = vec![dux1a_at(insert.0, Action::Click), clipboard.clone()];
+                if reverse {
+                    events.reverse();
+                }
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, events);
+                let captured = ctx
+                    .data(|data| data.get_temp::<ActivationBatch>(ActivationBatch::id(doc.viewport_id)))
+                    .unwrap_or_else(|| panic!("actual pre-Craft receipt"));
+                assert_eq!(captured.edges.iter().filter(|edge| matches!(edge, ActivationEdge::ClipboardConflict)).count(), 1);
+                assert_eq!(
+                    captured
+                        .edges
+                        .iter()
+                        .filter(|edge| matches!(edge,ActivationEdge::AtFocusOrClick{target,click:true} if *target==insert.0))
+                        .count(),
+                    1
+                );
+                let raw = ctx.input(|input| {
+                    input.events.iter().filter(|event| matches!(event, egui::Event::Paste(_) | egui::Event::Cut)).cloned().collect::<Vec<_>>()
+                });
+                // A real host may strip the clipboard before the local UI or
+                // preserve it. Neither authorizes import or native forwarding.
+                assert!(raw.is_empty() || raw.as_slice() == std::slice::from_ref(&clipboard), "exact post-Craft clipboard witness");
+                println!(
+                    "actual focused Picture Insert clipboard pre=1 post={} reverse={reverse} cut={}",
+                    raw.len(),
+                    matches!(clipboard, egui::Event::Cut)
+                );
+                assert!(matches!(&doc.insert_panel,Some(InsertPanel::Picture{path}) if path==&image.to_string_lossy()));
+                assert_eq!(count(), initial, "competing clipboard may never import old path");
+                assert_eq!(imported_images(), initial_images, "denied action cannot create any private image");
+                assert!(!private_session.join("image-0.png").exists(), "denied action must not copy old path before command gate");
+                assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
+                assert_eq!(dux1b_trace_counts(&trace), before);
+            }
+        }
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let insert = picture_dialog_controls(&tree).1[1];
+        status_input_click(&ctx, doc, &menu, width, &mut time, insert.1.center());
+        let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        assert!(doc.insert_panel.is_none() && doc.is_dirty());
+        assert_eq!(count(), initial + 1, "one real InsertGraphic");
+        let imported = dir.path().join("state/pho-docs/session").join(&doc.session_id).join("image-0.png");
+        assert_eq!(fs::read(&imported).unwrap_or_default(), PNG);
+        assert_eq!(imported_images().len(), 1, "first fresh actual positive alone imports one image");
+        for (index, keyboard) in [false, true].into_iter().enumerate() {
+            doc.open_insert_picture();
+            type_path(doc, &mut time, &image);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let insert = picture_dialog_controls(&tree).1[1];
+            if keyboard {
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(insert.0, Action::Focus)]);
+                let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                assert_eq!(tree.focus, insert.0);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
+            } else {
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(insert.0, Action::Click)]);
+            }
+            assert!(doc.insert_panel.is_none() && doc.is_dirty(), "fresh actual submit keyboard={keyboard}");
+            assert_eq!(count(), initial + index + 2);
+            let imported = dir.path().join("state/pho-docs/session").join(&doc.session_id).join(format!("image-{}.png", index + 1));
+            assert_eq!(fs::read(imported).unwrap_or_default(), PNG);
+        }
+        assert_eq!(fs::read(&image).unwrap_or_default(), PNG);
+        assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+        assert_eq!(dux1b_trace_counts(&trace), before, "no raw path, key or pointer passed to editor");
+    }
+
+    #[test]
+    fn picture_actual_launcher_and_submit_delayed_primary_pairs() {
+        use egui::accesskit::Action;
+        const PNG: &[u8] = &[
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73,
+            68, 65, 84, 120, 218, 99, 252, 207, 192, 80, 15, 0, 5, 131, 2, 127, 149, 9, 252, 89, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+        ];
+        let dir = TestDir::new("picture-delayed-primary");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("picture.odt", source_bytes());
+        let image = dir.user_doc("picture.png", PNG);
+        let window = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(window).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        doc.active_tab = RibbonTab::Insert;
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        let width = 1920.;
+        let before = dux1b_trace_counts(&trace);
+        let commands = || fs::read_to_string(&trace).unwrap_or_default().lines().filter(|l| *l == "command|.uno:InsertGraphic").count();
+        let private = dir.path().join("state/pho-docs/session").join(&doc.session_id);
+        let files = || {
+            fs::read_dir(&private)
+                .unwrap_or_else(|e| panic!("{e}"))
+                .filter_map(Result::ok)
+                .filter(|entry| entry.file_name().to_string_lossy().starts_with("image-"))
+                .count()
+        };
+        let original = commands();
+        let original_files = files();
+        // Real launch, not a direct model transition.
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let (_, launch) = dux1b_named_node(&tree, "Picture").unwrap_or_else(|| panic!("actual Picture launcher"));
+        let point = launch.center();
+        let _ = dux1b_frame(
+            &ctx,
+            doc,
+            &menu,
+            width,
+            &mut time,
+            vec![egui::Event::PointerMoved(point), status_input_button(point, true), status_input_button(point, false)],
+        );
+        assert!(doc.insert_panel.is_none());
+        let held = ctx.data(|data| data.get_temp::<ZoomDeferredRelease>(ZoomLaunchReceipt::deferred_id(doc)));
+        assert!(held.is_some_and(|r| r.action == ToolbarAction::InsertPictureDialog && r.up == point));
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![]);
+        assert!(doc.insert_panel.is_some());
+        for conflict in 0..5 {
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let field = picture_dialog_controls(&tree).1[0];
+            status_input_click(&ctx, doc, &menu, width, &mut time, field.1.center());
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::Text(image.to_string_lossy().into_owned())]);
+            assert!(matches!(&doc.insert_panel,Some(InsertPanel::Picture{path}) if path==&image.to_string_lossy()));
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let [_, insert, cancel] = picture_dialog_controls(&tree).1;
+            let point = insert.1.center();
+            let mut events = vec![egui::Event::PointerMoved(point), status_input_button(point, true), status_input_button(point, false)];
+            if conflict == 1 {
+                events.push(egui::Event::Cut);
+            }
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, events);
+            assert!(doc.insert_panel.is_some(), "actual deferred submit has not imported");
+            let epoch = ctx
+                .data(|data| data.get_temp::<PictureModalEpoch>(picture_modal_live_id(doc).with("epoch")))
+                .unwrap_or_else(|| panic!("actual active Picture epoch"));
+            let held = ctx.data(|data| data.get_temp::<ScopedPrimaryRelease>(ScopedPrimaryRelease::id(picture_submit_scope(doc, epoch.generation))));
+            assert_eq!(held.is_some(), conflict != 1, "only clean original burst may mint receipt");
+            let next = match conflict {
+                2 => vec![egui::Event::Paste("synthetic conflict".into())],
+                3 => vec![egui::Event::Text("synthetic conflict".into())],
+                4 => vec![dux1a_at(cancel.0, Action::Click)],
+                _ => vec![],
+            };
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, next);
+            if conflict == 0 {
+                assert!(doc.insert_panel.is_none() && doc.is_dirty());
+                assert_eq!(commands(), original + 1);
+                assert_eq!(files(), original_files + 1);
+                assert_eq!(fs::read(private.join("image-0.png")).unwrap_or_default(), PNG);
+            } else {
+                assert_eq!(commands(), original + 1, "competing original/next-frame event may not import");
+                assert_eq!(files(), original_files + 1, "denied submit creates no new image");
+                if doc.insert_panel.is_some() {
+                    let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                    let cancel = picture_dialog_controls(&tree).1[2];
+                    let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(cancel.0, Action::Click)]);
+                }
+                assert!(doc.insert_panel.is_none());
+            }
+            if conflict < 4 {
+                doc.open_insert_picture();
+            }
+        }
+        // A fresh normal split click after the denied generations still imports.
+        doc.open_insert_picture();
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let field = picture_dialog_controls(&tree).1[0];
+        status_input_click(&ctx, doc, &menu, width, &mut time, field.1.center());
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::Text(image.to_string_lossy().into_owned())]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let insert = picture_dialog_controls(&tree).1[1];
+        status_input_click(&ctx, doc, &menu, width, &mut time, insert.1.center());
+        assert!(doc.insert_panel.is_none());
+        assert_eq!(commands(), original + 2);
+        assert_eq!(files(), original_files + 2);
+        assert_eq!(fs::read(private.join("image-1.png")).unwrap_or_default(), PNG);
+        assert_eq!(fs::read(&image).unwrap_or_default(), PNG);
+        assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+        assert_eq!(dux1b_trace_counts(&trace), before, "no native raw editing from Picture gestures");
+    }
+
+    #[test]
+    fn picture_dialog_installed_stripped_escape_delayed_release_stays_local() {
+        use egui::accesskit::Action;
+        let dir = TestDir::new("picture-physical-owner");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("picture-physical.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        doc.active_tab = RibbonTab::Insert;
+        let ctx = dux1a_context();
+        ctx.options_mut(|options| options.max_passes = std::num::NonZeroUsize::new(2).unwrap());
+        ctx.data_mut(|data| data.insert_temp(egui::Id::unique("pho-docs-test-root-paste-observe"), true));
+        let mut time = 0.0;
+        let width = 1920.0;
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let (launch, _) = dux1b_named_node(&tree, "Picture").unwrap_or_else(|| panic!("actual Picture launcher"));
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(launch, Action::Click)]);
+        let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        assert!(matches!(doc.insert_panel, Some(InsertPanel::Picture { .. })));
+        let before = status_input_trace(&trace);
+        time += 0.045;
+        let down = status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE);
+        let up = status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE);
+        let mut pre_fresh = false;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1032.))),
+                time: Some(time),
+                events: vec![down.clone()],
+                ..Default::default()
+            },
+            |ui| {
+                if ctx.current_pass_index() == 0 {
+                    pre_fresh |= FocusEscapeBatch::actual(doc, &ctx).is_some_and(|b| b.edges.iter().any(|e| e.fresh && e.plain));
+                    ui.input_mut(|i| i.events.retain(|e| e != &down));
+                    ctx.request_discard("Picture stripped Escape dismissal across discard");
+                }
+                let _ = show_document(doc, ui, &menu);
+            },
+        );
+        out.textures_delta.clear();
+        assert!(pre_fresh && out.platform_output.num_completed_passes >= 2);
+        assert!(doc.insert_panel.is_none());
+        let route_id = status_input_id(doc);
+        assert!(ctx.data(|d| d.get_temp::<StatusInputRoute>(route_id)).is_some_and(|r| r.zoom_escape_owned));
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![]);
+        time += 0.045;
+        let mut pre_up = false;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1032.))),
+                time: Some(time),
+                events: vec![up.clone()],
+                ..Default::default()
+            },
+            |ui| {
+                pre_up |= FocusEscapeBatch::actual(doc, &ctx).is_some_and(|b| b.edges.iter().any(|e| !e.pressed));
+                ui.input_mut(|i| i.events.retain(|e| e != &up));
+                let _ = show_document(doc, ui, &menu);
+            },
+        );
+        out.textures_delta.clear();
+        assert!(pre_up);
+        let route = ctx.data(|d| d.get_temp::<StatusInputRoute>(route_id)).unwrap_or_default();
+        assert!(!route.zoom_escape_owned && route.zoom_escape_stripped_release, "exact pre-Up stripped; matching surviving raw Up remains owed");
+        assert_eq!(status_input_trace(&trace), before);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![]);
+        let canvas = ctx.data(|d| d.get_temp::<RootPasteTestCanvas>(root_paste_test_canvas_key(egui::ViewportId::ROOT))).unwrap();
+        status_input_click(&ctx, doc, &menu, width, &mut time, canvas.visible.center());
+        let before_delayed = status_input_trace(&trace);
+        let mut delayed_raw = false;
+        time += 0.045;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1032.))),
+                time: Some(time),
+                events: vec![up.clone()],
+                ..Default::default()
+            },
+            |ui| {
+                delayed_raw |=
+                    FocusEscapeBatch::actual(doc, &ctx).is_some_and(|b| b.edges.iter().any(|e| !e.pressed)) && ui.input(|i| i.events.contains(&up));
+                let _ = show_document(doc, ui, &menu);
+            },
+        );
+        out.textures_delta.clear();
+        assert!(delayed_raw);
+        let after_delayed = status_input_trace(&trace);
+        assert_eq!(after_delayed, before_delayed, "delayed matching Up must remain local");
+        let route = ctx.data(|d| d.get_temp::<StatusInputRoute>(route_id)).unwrap_or_default();
+        assert!(!route.zoom_escape_owned && !route.zoom_escape_stripped_release, "matching raw Up retires exact tombstone");
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![down, up]);
+        assert_eq!(
+            &status_input_trace(&trace)[after_delayed.len()..],
+            ["key|key_input||||||1281", "key|key_up||||||1281"],
+            "fresh genuine canvas Escape remains native"
+        );
+        assert!(!doc.is_dirty() && fs::read(source).unwrap_or_default() == source_bytes());
+    }
+
+    #[test]
+    fn picture_actual_launcher_held_canvas_and_reopened_escape_generations() {
+        use egui::accesskit::Action;
+        let dir = TestDir::new("picture-held-owner");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("picture.odt", source_bytes());
+        let window = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(window).unwrap_or_else(|| panic!("doc"));
+        assert!(i18n::set_language("en"));
+        doc.active_tab = RibbonTab::Insert;
+        let ctx = dux1a_context();
+        ctx.data_mut(|data| data.insert_temp(egui::Id::unique("pho-docs-test-root-paste-observe"), true));
+        let mut time = 0.;
+        let width = 1920.;
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let (launch, _) = dux1b_named_node(&tree, "Picture").unwrap_or_else(|| panic!("actual Picture launcher"));
+        let canvas = ctx
+            .data(|data| data.get_temp::<RootPasteTestCanvas>(root_paste_test_canvas_key(egui::ViewportId::ROOT)))
+            .unwrap_or_else(|| panic!("actual canvas"));
+        status_input_click(&ctx, doc, &menu, width, &mut time, canvas.visible.center());
+        let before = status_input_trace(&trace);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::ArrowLeft, true, egui::Modifiers::NONE)]);
+        assert!(doc.command_search_canvas_keys.contains(&egui::Key::ArrowLeft));
+        let _ = dux1b_frame(
+            &ctx,
+            doc,
+            &menu,
+            width,
+            &mut time,
+            vec![dux1a_at(launch, Action::Click), status_input_key(egui::Key::ArrowLeft, false, egui::Modifiers::NONE)],
+        );
+        assert!(doc.insert_panel.is_none() && doc.command_search_canvas_keys.is_empty());
+        let after = status_input_trace(&trace);
+        assert_eq!(
+            &after[before.len()..],
+            ["key|key_input||||||1026", "key|key_up||||||1026"],
+            "actual owned canvas key pair survives denied launcher"
+        );
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let (launch, _) = dux1b_named_node(&tree, "Picture").unwrap_or_else(|| panic!("fresh Picture launcher"));
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(launch, Action::Click)]);
+        assert!(doc.insert_panel.is_some());
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let retired_insert = picture_dialog_controls(&tree).1[1].0;
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)]);
+        assert!(doc.insert_panel.is_none());
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let (launch, _) = dux1b_named_node(&tree, "Picture").unwrap_or_else(|| panic!("actual reopened Picture"));
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(launch, Action::Click)]);
+        assert!(doc.insert_panel.is_some());
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let current_insert = picture_dialog_controls(&tree).1[1].0;
+        assert_ne!(retired_insert, current_insert, "new Picture generation retires actual Insert identity");
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(retired_insert, Action::Click)]);
+        assert!(doc.insert_panel.is_some() && doc.dialog.is_none(), "retired AT cannot submit even after settled reopen");
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)]);
+        assert!(doc.insert_panel.is_some(), "old repeat:false Escape cannot dismiss reopened Picture");
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
+        assert!(doc.insert_panel.is_some());
+        let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
+        assert!(doc.insert_panel.is_none(), "fresh later physical Escape dismisses");
+        assert_eq!(status_input_trace(&trace), after);
+        assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
     }
 
     #[test]
