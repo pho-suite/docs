@@ -14,6 +14,7 @@ mod handoff;
 mod hash;
 mod odt_validation;
 mod recovery;
+mod rtf_validation;
 mod session;
 mod validation_error;
 

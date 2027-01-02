@@ -919,6 +919,12 @@ impl Session {
                 crate::validation_error::ValidationError::Limit(reason) => EngineError::ExportValidationLimit(reason),
             })?;
         }
+        if format == "rtf" {
+            crate::rtf_validation::validate(bytes, self.config.max_document_bytes).map_err(|error| match error {
+                crate::validation_error::ValidationError::Invalid(reason) => EngineError::InvalidExportPackage(reason),
+                crate::validation_error::ValidationError::Limit(reason) => EngineError::ExportValidationLimit(reason),
+            })?;
+        }
         if format == "txt" && std::str::from_utf8(bytes).is_err() {
             return Err(EngineError::InvalidDocument("TXT export is not valid UTF-8".into()));
         }
@@ -1512,6 +1518,67 @@ mod publication_uncertainty_tests {
                     && session.source_cache_current()
                     && session.recovery_ownership_verified()
             );
+        }
+    }
+
+    #[test]
+    fn malformed_and_overdeep_rtf_are_refused_before_any_publisher_call() {
+        fn forbidden(_: &Path, _: &Path, _: bool, _: Option<&fs::Metadata>) -> io::Result<DirectorySync> {
+            panic!("invalid RTF must never reach publisher")
+        }
+        for limit in [false, true] {
+            let fixture = Fixture::new("rtf-prepublication");
+            let config = fixture.config();
+            let original = include_bytes!("../../../sample/p0/hello.rtf");
+            let source = fixture.0.join("source.rtf");
+            let target = fixture.0.join("target.rtf");
+            fs::write(&source, original).unwrap_or_else(|e| panic!("source: {e}"));
+            let script = fs::read_to_string(&config.bridge).unwrap_or_else(|e| panic!("fixture: {e}"));
+            let receipt = "        send({\"type\": \"saved\", \"name\": name, \"format\": fmt, \"bytes\": (session_dir / name).stat().st_size})";
+            assert_eq!(script.matches(receipt).count(), 1);
+            let injected = format!(
+                "        if fmt == 'rtf' and (Path(__file__).parent / 'fault').is_file():\n            shutil.copyfile(Path(__file__).parent / 'fault', session_dir / name)\n{receipt}"
+            );
+            fs::write(&config.bridge, script.replace(receipt, &injected)).unwrap_or_else(|e| panic!("inject: {e}"));
+            let mut session = Session::open(config, "rtf-publisher", &source).unwrap_or_else(|e| panic!("open: {e}"));
+            let key = session.recovery_key().to_owned();
+            let prior = include_bytes!("../../../sample/p0/hello.odt");
+            let draft = session.recovery().write_draft(&key, prior, true).unwrap_or_else(|e| panic!("prior: {e}"));
+            session.mark_dirty();
+            let mut malformed = b"{\\rtf1".to_vec();
+            if limit {
+                malformed.extend(std::iter::repeat_n(b'{', crate::rtf_validation::MAX_DEPTH));
+                malformed.extend(std::iter::repeat_n(b'}', crate::rtf_validation::MAX_DEPTH + 1));
+            }
+            fs::write(fixture.0.join("fault"), malformed).unwrap_or_else(|e| panic!("fault: {e}"));
+            let refusal = |result: Result<PathBuf, EngineError>| {
+                assert!(
+                    if limit {
+                        matches!(result, Err(EngineError::ExportValidationLimit(_)))
+                    } else {
+                        matches!(result, Err(EngineError::InvalidExportPackage(_)))
+                    },
+                    "{result:?}"
+                );
+            };
+            refusal(session.save_with_publisher(forbidden));
+            refusal(session.save_as_with_publisher(&source, None, forbidden));
+            refusal(session.save_as_with_publisher(&target, None, forbidden));
+            assert!(!target.exists());
+            fs::write(&target, original).unwrap_or_else(|e| panic!("target: {e}"));
+            let confirmation = match session.save_as(&target) {
+                Err(EngineError::OverwriteRequired(value)) => value,
+                other => panic!("confirmation: {other:?}"),
+            };
+            refusal(session.save_as_with_publisher(&target, Some(&confirmation), forbidden));
+            assert_eq!(read(&source), original);
+            assert_eq!(read(&target), original);
+            assert_eq!(read(&session.session_dir().join("source.rtf")), original);
+            assert_eq!(read(&draft), prior);
+            assert!(session.is_dirty() && session.recovery_draft_exists());
+            assert_eq!(session.destination(), source.as_path());
+            assert_eq!(session.recovery_key(), key);
+            assert!(session.destination_baseline_verified() && session.source_cache_current() && session.recovery_ownership_verified());
         }
     }
 

@@ -1415,3 +1415,109 @@ fn p01c_docx_malformed_exports_never_publish_or_change_authority() {
     println!("P01C_SUMMARY controls={controls} violations={}", violations.len());
     assert!(violations.is_empty(), "malformed exports must refuse publication: {violations:?}");
 }
+
+#[test]
+fn rtf_malformed_export_never_publishes() {
+    const DOCX: &[u8] = include_bytes!("../../../sample/p0/hello.docx");
+    const RTF: &[u8] = include_bytes!("../../../sample/p0/hello.rtf");
+    const RTF_REPLACEMENT: &[u8] = include_bytes!("../../../fixtures/doc-fidelity/basic-text.rtf");
+    let rtf_faults = vec![
+        ("empty", Vec::new()),
+        ("wrong-format", DOCX.to_vec()),
+        ("wrong-header", br"{\notrtf1 ordinary bytes}".to_vec()),
+        ("unbalanced-open", br"{\rtf1{\b broken}".to_vec()),
+        ("unbalanced-close", br"{\rtf1 text}}".to_vec()),
+        ("truncated-escape", b"{\\rtf1 text\\".to_vec()),
+        ("truncated-hex", br"{\rtf1 \'a}".to_vec()),
+        ("truncated-bin", br"{\rtf1 \bin8 ab}".to_vec()),
+        ("trailing-root", br"{\rtf1 one}{\rtf1 two}".to_vec()),
+    ];
+    let mut violations = Vec::new();
+    let mut controls = 0usize;
+    for (format, original, replacement, faults) in [("rtf", RTF, RTF_REPLACEMENT, rtf_faults)] {
+        assert_ne!(original, replacement);
+        for route in ["save", "save-as-new", "save-as-existing"] {
+            for dirty in [false, true] {
+                for (fault, invalid) in faults.iter().map(|(n, b)| (*n, b.as_slice())).chain(std::iter::once(("valid-control", replacement))) {
+                    let dir = TestDir::new("p01cd-export");
+                    let mut config = dir.config();
+                    config.max_document_bytes = 16 * 1024;
+                    let script = fs::read_to_string(&config.bridge).unwrap_or_else(|e| panic!("fixture: {e}"));
+                    let receipt =
+                        "        send({\"type\": \"saved\", \"name\": name, \"format\": fmt, \"bytes\": (session_dir / name).stat().st_size})";
+                    assert_eq!(script.matches(receipt).count(), 1);
+                    let injection = r#"        control = Path(__file__).parent / 'next-export'
+        if fmt == 'rtf' and control.is_file():
+            shutil.copyfile(control, session_dir / name)
+"#;
+                    fs::write(&config.bridge, script.replace(receipt, &format!("{injection}{receipt}"))).unwrap_or_else(|e| panic!("inject: {e}"));
+                    let source = dir.user_doc(&format!("source.{format}"), original);
+                    let target = match route {
+                        "save" => source.clone(),
+                        "save-as-new" => dir.path().join(format!("new.{format}")),
+                        _ => dir.user_doc(&format!("existing.{format}"), original),
+                    };
+                    let before = fs::read(&target).ok();
+                    let mut session = Session::open(config, "p01cd", &source).unwrap_or_else(|e| panic!("open: {e}"));
+                    let key = session.recovery_key().to_owned();
+                    let draft = session.recovery().draft_path(&key).unwrap_or_else(|| panic!("draft path"));
+                    if dirty {
+                        session.mark_dirty();
+                        session.recovery().write_draft(&key, recovery_source_bytes(), true).unwrap_or_else(|e| panic!("valid prior recovery: {e}"));
+                    }
+                    let private = session.session_dir().join(format!("source.{format}"));
+                    let confirmation = if route == "save-as-existing" {
+                        match session.save_as(&target) {
+                            Err(EngineError::OverwriteRequired(value)) => Some(value),
+                            other => panic!("confirmation: {other:?}"),
+                        }
+                    } else {
+                        None
+                    };
+                    const LIVE: &str = "live format export receipt marker";
+                    session.forward(BridgeRequest::Command { command: ".uno:ExecuteSearch".into(), args: Some(format!(r#"{{"SearchItem.SearchString":{{"type":"string","value":"{LIVE}"}},"SearchItem.Command":{{"type":"long","value":"0"}}}}"#)) }).unwrap_or_else(|e| panic!("live marker: {e}"));
+                    fs::write(dir.path().join("next-export"), invalid).unwrap_or_else(|e| panic!("export bytes: {e}"));
+                    let attempt = if route == "save" { session.save() } else { session.save_as_checked(&target, confirmation.as_deref()) };
+                    if fault == "valid-control" {
+                        assert_eq!(attempt.unwrap_or_else(|e| panic!("known valid {format}: {e}")), target);
+                        assert_eq!(fs::read(&target).unwrap_or_default(), replacement);
+                        assert!(!session.is_dirty() && !draft.exists());
+                        controls += 1;
+                        println!("P01D_CONTROL format={format} route={route} dirty={dirty} valid=true");
+                        continue;
+                    }
+                    let source_ok = fs::read(&source).ok().as_deref() == Some(original);
+                    let target_ok = fs::read(&target).ok() == before;
+                    let cache_ok = fs::read(&private).ok().as_deref() == Some(original);
+                    let draft_ok = if dirty { fs::read(&draft).ok().as_deref() == Some(recovery_source_bytes()) } else { !draft.exists() };
+                    let authority_ok = session.destination() == source.as_path()
+                        && session.recovery_key() == key
+                        && session.destination_baseline_verified()
+                        && session.source_cache_current()
+                        && session.recovery_ownership_verified()
+                        && !session.publication_durability_unconfirmed();
+                    let dirty_ok = session.is_dirty() == dirty;
+                    println!(
+                        "P01D_FAULT format={format} route={route} dirty={dirty} fault={fault} result={attempt:?} source={source_ok} target={target_ok} cache={cache_ok} draft={draft_ok} authority={authority_ok} dirty_preserved={dirty_ok}"
+                    );
+                    if !matches!(attempt, Err(EngineError::InvalidExportPackage(_)))
+                        || !(source_ok && target_ok && cache_ok && draft_ok && authority_ok && dirty_ok)
+                    {
+                        violations.push(format!("{format}/{route}/{dirty}/{fault}"));
+                        continue;
+                    }
+                    let live = session.forward(BridgeRequest::State).unwrap_or_else(|e| panic!("live core: {e}"));
+                    assert!(matches!(live.response,BridgeResponse::State { selection,.. } if selection==LIVE));
+                    fs::write(dir.path().join("next-export"), replacement).unwrap_or_else(|e| panic!("retry: {e}"));
+                    let saved = if route == "save" { session.save() } else { session.save_as_checked(&target, confirmation.as_deref()) };
+                    assert_eq!(saved.unwrap_or_else(|e| panic!("valid retry: {e}")), target);
+                    assert_eq!(fs::read(&target).unwrap_or_default(), replacement);
+                    assert!(!session.is_dirty() && !draft.exists());
+                }
+            }
+        }
+    }
+    assert_eq!(controls, 6);
+    println!("P01D_SUMMARY controls={controls} violations={}", violations.len());
+    assert!(violations.is_empty(), "malformed exports must refuse publication: {violations:?}");
+}
