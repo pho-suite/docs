@@ -2136,3 +2136,44 @@ fn untitled_seed_allocator_never_reuses_orphan_or_uncertain_recovery_identity() 
     println!("P03E_ALLOCATOR_SUMMARY controls=2 violations={}", violations.len());
     assert!(violations.is_empty(), "new untitled identity must not collide with recovery history: {violations:?}");
 }
+
+#[test]
+fn fresh_seed_receipt_refuses_replaced_or_reserved_identity_before_open() {
+    use pho_docs_engine::{RecoveryStore, create_owned_blank_document, create_owned_template_document};
+    const PRIOR: &[u8] = include_bytes!("../../../fixtures/doc-fidelity/basic-text.odt");
+    let dir = TestDir::new("created-seed-receipt");
+    let config = dir.config();
+    let state = &config.state_root;
+    let recovery = RecoveryStore::new(state, config.recovery_limits);
+
+    // A foreign inode with exactly the original seed bytes is still not our receipt.
+    let seed = create_owned_blank_document(state, 1).unwrap_or_else(|error| panic!("original private seed: {error}"));
+    let original = fs::read(seed.path()).unwrap_or_else(|error| panic!("seed bytes: {error}"));
+    let replacement = dir.user_doc("replacement.rtf", &original);
+    fs::rename(&replacement, seed.path()).unwrap_or_else(|error| panic!("replace exact same bytes: {error}"));
+    assert!(!seed.is_current());
+    assert!(matches!(Session::open_created_seed(config.clone(), "replaced", &seed), Err(EngineError::SourceChanged)));
+    assert!(!state.join("pho-docs/session/replaced").exists(), "refuse before starting core");
+    seed.cleanup();
+    assert_eq!(fs::read(seed.path()).unwrap_or_else(|error| panic!("foreign preserved: {error}")), original);
+
+    let seed = create_owned_template_document(state, 2, "calendar").unwrap_or_else(|error| panic!("template receipt: {error}"));
+    let original = fs::read(seed.path()).unwrap_or_else(|error| panic!("seed bytes: {error}"));
+    let key = RecoveryStore::key_for_path(seed.path());
+    let draft = recovery.write_draft(&key, PRIOR, true).unwrap_or_else(|error| panic!("arriving recovery: {error}"));
+    assert!(!seed.is_current());
+    assert!(matches!(Session::open_created_seed(config.clone(), "reserved", &seed), Err(EngineError::SourceChanged)));
+    assert!(!state.join("pho-docs/session/reserved").exists());
+    seed.cleanup();
+    assert_eq!(fs::read(seed.path()).unwrap_or_else(|error| panic!("reserved seed preserved: {error}")), original);
+    assert_eq!(fs::read(draft).unwrap_or_else(|error| panic!("prior recovery preserved: {error}")), PRIOR);
+
+    let seed = create_owned_blank_document(state, 3).unwrap_or_else(|error| panic!("healthy receipt: {error}"));
+    assert!(seed.is_current());
+    let mut session = Session::open_created_seed(config, "healthy", &seed).unwrap_or_else(|error| panic!("exact fresh seed opens: {error}"));
+    assert_eq!(session.destination(), seed.path());
+    assert!(!session.recovery_draft_exists());
+    session.close().unwrap_or_else(|error| panic!("close: {error}"));
+    seed.cleanup();
+    assert!(!seed.path().exists());
+}
