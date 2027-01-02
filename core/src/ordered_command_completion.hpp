@@ -64,7 +64,8 @@ enum class OrderedCommand : std::uint8_t {
     AttributePageSize,
     Orientation,
     DefaultBullet,
-    InsertPagebreak
+    InsertPagebreak,
+    InsertTable
 };
 
 inline std::optional<OrderedCommand> ordered_command(std::string_view name) {
@@ -86,6 +87,8 @@ inline std::optional<OrderedCommand> ordered_command(std::string_view name) {
         return OrderedCommand::DefaultBullet;
     if (name == ".uno:InsertPagebreak")
         return OrderedCommand::InsertPagebreak;
+    if (name == ".uno:InsertTable")
+        return OrderedCommand::InsertTable;
     return std::nullopt;
 }
 
