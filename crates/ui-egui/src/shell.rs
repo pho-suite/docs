@@ -18611,6 +18611,89 @@ mod tests {
     }
 
     #[test]
+    fn invalid_export_receipt_actual_save_notice_retains_live_document_and_preview() {
+        let dir = TestDir::new("export-receipt-notice");
+        let config = dir.config();
+        let state = config.state_root.clone();
+        let store = pho_docs_engine::RecoveryStore::new(&state, config.recovery_limits);
+        let fixture = dir.path().join("fake_bridge.py");
+        let script = fs::read_to_string(&fixture).unwrap_or_else(|e| panic!("fixture: {e}"));
+        let receipt = "        send({\"type\": \"saved\", \"name\": name, \"format\": fmt, \"bytes\": (session_dir / name).stat().st_size})";
+        assert_eq!(script.matches(receipt).count(), 1);
+        let injected = r#"        if (Path(__file__).parent / 'fault').is_file():
+            if fmt == 'pdf':
+                (session_dir / name).write_bytes(b'%PDF-1.4\nwrong receipt fixture\n')
+                send({'type': 'saved', 'name': name, 'format': fmt, 'bytes': (session_dir / name).stat().st_size + 1})
+            else:
+                send({'type': 'accepted', 'operation': 'save'})
+            continue
+"#;
+        fs::write(&fixture, script.replace(receipt, &format!("{injected}{receipt}"))).unwrap_or_else(|e| panic!("inject: {e}"));
+        let original = include_bytes!("../../../sample/p0/hello.odt");
+        let source = dir.user_doc("profile.odt", original);
+        let mut ws = Workspace::new(None, Some(config));
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("open: {e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+        assert!(i18n::set_language("en"));
+        doc.insert_text("synthetic edit").unwrap_or_else(|e| panic!("edit: {e}"));
+        doc.last_edit = Some(Instant::now() - AUTOSAVE_DELAY);
+        assert!(doc.autosave_if_due(Instant::now()).unwrap_or_else(|e| panic!("initial draft: {e}")));
+        let draft = store.draft_path(&pho_docs_engine::RecoveryStore::key_for_path(&source)).unwrap_or_else(|| panic!("draft"));
+        assert_eq!(fs::read(&draft).unwrap_or_default(), original);
+        let prior = doc.generate_print_preview().unwrap_or_else(|e| panic!("prior preview: {e}"));
+        let prior_bytes = fs::read(&prior).unwrap_or_else(|e| panic!("prior preview bytes: {e}"));
+        doc.send_command(".uno:ControlCodes", None).unwrap_or_else(|e| panic!("live marker: {e}"));
+        assert!(doc.format.control_codes);
+        fs::write(dir.path().join("fault"), b"1").unwrap_or_else(|e| panic!("fault: {e}"));
+        let err = doc.generate_print_preview().err().unwrap_or_else(|| panic!("invalid receipt should refuse preview"));
+        assert!(matches!(err, EngineError::InvalidExportReceipt(_)));
+        let notice = doc.handle_error(err);
+        assert_eq!(notice.title, "Export verification failed");
+        assert!(notice.body.contains("live document") && notice.body.contains("Retry"));
+        assert_eq!(doc.print_preview.as_ref().map(|p| p.path()), Some(prior.as_path()));
+        assert_eq!(fs::read(&prior).unwrap_or_default(), prior_bytes);
+        assert!(doc.is_dirty() && !doc.core_crashed && doc.recovery_draft_present);
+        doc.dialog = None;
+        doc.open_backstage(BackstagePage::Info);
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1920., &mut time);
+        let (save, ..) = backstage_rail_nodes(&tree).into_iter().find(|(_, name, ..)| name == "Save").unwrap_or_else(|| panic!("actual Save"));
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![dux1a_at(save, egui::accesskit::Action::Click)]);
+        assert_eq!(doc.dialog.as_ref().map(|notice| notice.title.as_str()), Some("Export verification failed"));
+        assert!(doc.is_dirty() && !doc.core_crashed && !doc.save_authority_warning() && doc.recovery_draft_present);
+        assert_eq!(doc.destination_path(), source.as_path());
+        assert_eq!(fs::read(&source).unwrap_or_default(), original);
+        assert_eq!(fs::read(&draft).unwrap_or_default(), original);
+        assert_eq!(fs::read(&prior).unwrap_or_default(), prior_bytes);
+        assert!(versions::list_snapshots(&state, &source).is_empty());
+        // The actual fake bridge toggle state proves this was not restarted.
+        doc.dialog = None;
+        doc.leave_backstage();
+        doc.send_command(".uno:ControlCodes", None).unwrap_or_else(|e| panic!("live continuation: {e}"));
+        assert!(!doc.format.control_codes);
+        doc.insert_text("continued live input").unwrap_or_else(|e| panic!("continued live edit: {e}"));
+        assert!(doc.is_dirty() && !doc.core_crashed);
+        // The source-changed notice must accurately report failed AutoSave,
+        // without overwriting the external bytes or an earlier recovery.
+        fs::write(&source, b"external fixture edit").unwrap_or_else(|e| panic!("external source: {e}"));
+        let notice = doc.handle_error(EngineError::SourceChanged);
+        assert_eq!(notice.title, "Source file changed");
+        assert!(notice.body.contains("AutoSave could not verify"));
+        assert_eq!(fs::read(&source).unwrap_or_default(), b"external fixture edit");
+        assert_eq!(fs::read(&draft).unwrap_or_default(), original);
+        assert!(doc.is_dirty() && !doc.core_crashed);
+        doc.dialog = None;
+        fs::remove_file(dir.path().join("fault")).unwrap_or_else(|e| panic!("disarm: {e}"));
+        let target = dir.path().join("recovered-copy.odt");
+        assert_eq!(doc.save_as(&target, None).unwrap_or_else(|e| panic!("valid retry: {e}")), target);
+        assert_eq!(fs::read(&source).unwrap_or_default(), b"external fixture edit");
+        assert_eq!(fs::read(&target).unwrap_or_default(), original);
+        assert!(!doc.is_dirty() && !doc.core_crashed && !draft.exists());
+    }
+
+    #[test]
     fn invalid_autosave_warns_and_keeps_existing_recovery() {
         use pho_docs_engine::RecoveryStore;
 

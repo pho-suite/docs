@@ -2891,6 +2891,7 @@ impl DocumentWindow {
                 let autosave = self.autosave_enabled();
                 self.session.set_autosave(autosave);
                 let mut recovery_validation_failed = false;
+                let mut recovery_export_failed = false;
                 let mut recovery_authority_failed = false;
                 if autosave {
                     match self.session.autosave() {
@@ -2902,12 +2903,15 @@ impl DocumentWindow {
                         }
                         Err(EngineError::PublicationDurabilityUnconfirmed { path, .. }) => return self.publication_uncertainty_notice(&path),
                         Err(EngineError::InvalidRecoveryPackage(_) | EngineError::RecoveryValidationLimit(_)) => recovery_validation_failed = true,
+                        Err(EngineError::InvalidExportReceipt(_)) => recovery_export_failed = true,
                         Err(EngineError::DestinationBaselineUnverified | EngineError::RecoveryOwnershipUnverified | EngineError::RecoverySourceStale) => recovery_authority_failed = true,
                         Ok(false) | Err(_) => {}
                     }
                 }
                 let body = if recovery_validation_failed {
                     i18n::t("The file changed on disk. Overwriting is blocked. AutoSave could not update the recovery draft because the new package is invalid or exceeds validation limits. Any previous draft was kept. Use Save As to keep your work in a new file.")
+                } else if recovery_export_failed {
+                    i18n::t("The file changed on disk. Overwriting is blocked. AutoSave could not verify the generated recovery export. Any previous draft was kept. Use Save As to keep your work in a new file.")
                 } else if recovery_authority_failed {
                     i18n::t("The file changed on disk. Overwriting is blocked. AutoSave is paused because recovery authority could not be verified. Any previous draft was kept. Close and reopen the saved document after checking recovery.")
                 } else if autosave {
@@ -3017,6 +3021,10 @@ impl DocumentWindow {
             EngineError::RecoverySourceStale => Notice {
                 title: i18n::t("Recovery cache unavailable").to_owned(),
                 body: i18n::t("AutoSave and recovery restart are paused because the private source cache is stale. Save again if the document is still open, or close and reopen the saved document. Any previous recovery drafts were kept.").to_owned(),
+            },
+            EngineError::InvalidExportReceipt(_) => Notice {
+                title: i18n::t("Export verification failed").to_owned(),
+                body: i18n::t("The generated export could not be verified. No file or recovery draft was published. Your live document and any previous recovery draft were kept. Retry the operation.").to_owned(),
             },
             EngineError::InvalidRecoveryPackage(_) | EngineError::RecoveryValidationLimit(_) => Notice {
                 title: i18n::t("Recovery draft not updated").to_owned(),
