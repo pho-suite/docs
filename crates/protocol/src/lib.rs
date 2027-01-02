@@ -33,6 +33,57 @@ pub const MAX_EXT_TEXT_BYTES: usize = 4096;
 /// Maximum session file name length in bytes.
 pub const MAX_FILE_NAME_BYTES: usize = 128;
 
+/// Bounded native Writer graphic selection evidence, independent of clipboard
+/// availability. The object identity is valid only in the current native core.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WriterGraphicSelection {
+    pub id: u64,
+    pub rect: [i32; 4],
+}
+
+impl WriterGraphicSelection {
+    pub fn contains(self, x: i32, y: i32) -> bool {
+        let [left, top, width, height] = self.rect;
+        left.checked_add(width).is_some_and(|right| (left..=right).contains(&x))
+            && top.checked_add(height).is_some_and(|bottom| (top..=bottom).contains(&y))
+    }
+}
+
+/// The pinned LOK callback is x,y,width,height,angle, then JSON metadata.
+/// Unknown, non-Writer, malformed or oversized receipts have no edit authority.
+pub fn parse_writer_graphic_selection(payload: &str) -> Option<WriterGraphicSelection> {
+    #[derive(Deserialize)]
+    struct Metadata {
+        id: String,
+        #[serde(rename = "isWriterGraphic")]
+        writer: bool,
+    }
+    const MAX_PAYLOAD: usize = 64 * 1024;
+    const MAX_COORDINATE: i32 = 10_000_000;
+    if payload.len() > MAX_PAYLOAD {
+        return None;
+    }
+    let mut fields = payload.splitn(6, ',').map(str::trim);
+    let rect = [fields.next()?.parse().ok()?, fields.next()?.parse().ok()?, fields.next()?.parse().ok()?, fields.next()?.parse().ok()?];
+    let [x, y, width, height] = rect;
+    let _: i32 = fields.next()?.parse().ok()?;
+    if !(-MAX_COORDINATE..=MAX_COORDINATE).contains(&x)
+        || !(-MAX_COORDINATE..=MAX_COORDINATE).contains(&y)
+        || !(1..=MAX_COORDINATE).contains(&width)
+        || !(1..=MAX_COORDINATE).contains(&height)
+        || x.checked_add(width).is_none_or(|right| right > MAX_COORDINATE)
+        || y.checked_add(height).is_none_or(|bottom| bottom > MAX_COORDINATE)
+    {
+        return None;
+    }
+    let metadata: Metadata = serde_json::from_str(fields.next()?).ok()?;
+    if !metadata.writer || metadata.id.is_empty() || metadata.id.len() > 20 || !metadata.id.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let id: u64 = metadata.id.parse().ok()?;
+    (id != 0 && id.to_string() == metadata.id).then_some(WriterGraphicSelection { id, rect })
+}
+
 /// Validates tile dimensions/count caps and returns the required byte length.
 pub fn validate_tile_size(width: u32, height: u32) -> Result<usize, ProtocolError> {
     if width == 0 || height == 0 || width > MAX_TILE_DIMENSION || height > MAX_TILE_DIMENSION {
@@ -522,6 +573,35 @@ impl FrameQueue {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn writer_graphic_selection_requires_exact_bounded_native_receipt() {
+        let valid = r#"4604, 1418, 3599, 1799, 0, {"id":"89266601445824","isWriterGraphic":true,"handles":{"rectangle":{}}}"#;
+        let receipt = parse_writer_graphic_selection(valid).unwrap_or_else(|| panic!("native graphic receipt"));
+        assert_eq!(receipt.id, 89_266_601_445_824);
+        assert_eq!(receipt.rect, [4604, 1418, 3599, 1799]);
+        assert!(receipt.contains(6405, 2325));
+        assert!(!receipt.contains(100, 2325));
+        for malformed in [
+            "EMPTY",
+            "",
+            r#"4604,1418,3599,1799,0,{"isWriterGraphic":true}"#,
+            r#"4604,1418,3599,1799,0,{"id":"1","isWriterGraphic":false}"#,
+            r#"4604,1418,3599,1799,0,{"id":"1","isWriterGraphic":"true"}"#,
+            r#"4604,1418,3599,1799,0,{"id":"1","id":"2","isWriterGraphic":true}"#,
+            r#"4604,1418,3599,1799,0,{"id":"01","isWriterGraphic":true}"#,
+            r#"4604,1418,3599,1799,0,{"id":"0","isWriterGraphic":true}"#,
+            r#"4604,1418,3599,1799,0,{"id":"18446744073709551616","isWriterGraphic":true}"#,
+            r#"4604,1418,0,1799,0,{"id":"1","isWriterGraphic":true}"#,
+            r#"9999999,1418,3599,1799,0,{"id":"1","isWriterGraphic":true}"#,
+            r#"4604,1418,3599,1799,NaN,{"id":"1","isWriterGraphic":true}"#,
+            r#"4604,1418,3599,1799,0,{"id":"1","isWriterGraphic":true} trailing"#,
+        ] {
+            assert!(parse_writer_graphic_selection(malformed).is_none(), "{malformed}");
+        }
+        assert!(parse_writer_graphic_selection(&"x".repeat(64 * 1024 + 1)).is_none());
+    }
+
     use std::io::Cursor;
 
     use super::*;
