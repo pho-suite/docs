@@ -18417,6 +18417,110 @@ mod tests {
     }
 
     #[test]
+    fn alignment_toolbar_requires_exact_ordered_receipt_before_claiming_format() {
+        use pho_docs_engine::RecoveryStore;
+        const PRIOR: &[u8] = include_bytes!("../../../fixtures/doc-fidelity/basic-text.odt");
+        assert!(i18n::set_language("en"));
+        for alignment in [Alignment::Left, Alignment::Center, Alignment::Right, Alignment::Justify] {
+            for wrong in [false, true] {
+                let dir = TestDir::new("alignment-receipt");
+                let (mut config, trace) = partial_input_trace_config(&dir, "none", 0);
+                if wrong {
+                    let marker = "        command = message.get(\"command\")\n";
+                    let script = fs::read_to_string(&config.bridge).unwrap_or_else(|error| panic!("fixture: {error}"));
+                    assert_eq!(script.matches(marker).count(), 1);
+                    let command = alignment.command();
+                    let injected = format!(
+                        r#"{marker}        if command == "{command}":
+            (Path(__file__).parent / "alignment-fault-fired").write_text(command)
+            send({{"type":"callback","kind":"LOK_CALLBACK_STATE_CHANGED","payload":"{command}=true"}},kind=2)
+            send({{"type":"accepted","operation":"command"}})
+            continue
+"#,
+                    );
+                    let input = dir.path().join("alignment-fixture.input");
+                    let bridge = dir.path().join("alignment-fixture.py");
+                    fs::write(&input, script.replace(marker, &injected)).unwrap_or_else(|error| panic!("fixture input: {error}"));
+                    fs::set_permissions(&input, fs::Permissions::from_mode(0o600)).unwrap_or_else(|error| panic!("private input: {error}"));
+                    assert!(
+                        std::process::Command::new("/bin/cp")
+                            .args(["-T", "--"])
+                            .arg(&input)
+                            .arg(&bridge)
+                            .status()
+                            .unwrap_or_else(|error| panic!("fixture copy: {error}"))
+                            .success()
+                    );
+                    fs::set_permissions(&bridge, fs::Permissions::from_mode(0o700)).unwrap_or_else(|error| panic!("executable: {error}"));
+                    fs::remove_file(input).unwrap_or_else(|error| panic!("staging cleanup: {error}"));
+                    config.bridge = bridge;
+                }
+                let source = dir.user_doc("source.odt", source_bytes());
+                let recovery = RecoveryStore::new(&config.state_root, config.recovery_limits);
+                let draft =
+                    recovery.write_draft(&RecoveryStore::key_for_path(&source), PRIOR, true).unwrap_or_else(|error| panic!("prior draft: {error}"));
+                let mut workspace = Workspace::new(None, Some(config));
+                let id = workspace.open_path(&source).unwrap_or_else(|error| panic!("open: {error}"));
+                let doc = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+                doc.recovery_dialog = false;
+                let previous = doc.format.alignment;
+                assert!(!doc.is_dirty() && doc.last_edit.is_none());
+                let before = status_input_trace(&trace);
+                let vi = wrong && alignment == Alignment::Justify;
+                assert!(i18n::set_language(if vi { "vi" } else { "en" }));
+                let _ = apply_toolbar_action(doc, ToolbarAction::Align(alignment), &egui::Context::default());
+                let after = status_input_trace(&trace);
+                assert_eq!(
+                    after[before.len()..].iter().filter(|row| row.starts_with("command|")).map(String::as_str).collect::<Vec<_>>(),
+                    [format!("command||{}|||||", alignment.command())],
+                );
+                println!(
+                    "ALIGN4_UI alignment={alignment:?} wrong={wrong} fired={} dirty={} uncertain={} crashed={} dialog={:?} trace={:?}",
+                    dir.path().join("alignment-fault-fired").exists(),
+                    doc.is_dirty(),
+                    doc.ordered_command_completion_uncertain(),
+                    doc.core_crashed,
+                    doc.dialog.as_ref().map(|n| &n.title),
+                    &after[before.len()..]
+                );
+                if wrong {
+                    assert_eq!(
+                        fs::read_to_string(dir.path().join("alignment-fault-fired")).unwrap_or_default(),
+                        alignment.command(),
+                        "exact synthetic wrong receipt branch must fire"
+                    );
+                    assert_eq!(doc.format.alignment, previous, "foreign response cannot claim alignment");
+                    let notice = doc.dialog.as_ref().unwrap_or_else(|| panic!("completion notice"));
+                    if vi {
+                        assert_eq!(notice.title, "Chưa xác nhận hoàn thành lệnh");
+                        assert_eq!(
+                            notice.body,
+                            "Lệnh gần nhất trên tài liệu có thể chưa hoàn tất. Lõi tài liệu đã dừng. Các thay đổi chưa lưu có thể không khôi phục được. Lưu và khôi phục tự động đang tạm dừng; các bản nháp trước đó được giữ nguyên. Hãy kiểm tra bản nháp khôi phục, sau đó đóng và mở lại tài liệu."
+                        );
+                    } else {
+                        assert_eq!(notice.title, "Command completion uncertain");
+                        assert_eq!(
+                            notice.body,
+                            "The last document command may not have completed. The document core has been stopped. Unsaved edits may not be recoverable. Saving and automatic recovery are paused; previous recovery drafts were kept. Close and reopen the document after checking recovery."
+                        );
+                    }
+                    assert!(doc.core_crashed && doc.ordered_command_completion_uncertain() && doc.is_dirty());
+                    assert!(doc.last_edit.is_none() && !doc.can_create_snapshot());
+                    assert!(matches!(doc.save(), Err(EngineError::OrderedCommandCompletionUncertain)));
+                    assert!(matches!(doc.restore_recovery_draft(), Err(EngineError::OrderedCommandCompletionUncertain)));
+                    assert!(matches!(doc.discard_draft(), Err(EngineError::OrderedCommandCompletionUncertain)));
+                } else {
+                    assert_eq!(doc.format.alignment, alignment);
+                    assert!(doc.is_dirty() && doc.last_edit.is_some() && !doc.core_crashed && !doc.ordered_command_completion_uncertain());
+                }
+                assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+                assert_eq!(fs::read(&draft).unwrap_or_default(), PRIOR);
+                assert!(i18n::set_language("en"));
+            }
+        }
+    }
+
+    #[test]
     fn publication_uncertainty_receipt_updates_ui_and_preserves_drafts_on_explicit_close() {
         use pho_docs_engine::RecoveryStore;
 

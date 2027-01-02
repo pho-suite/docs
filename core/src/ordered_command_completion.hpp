@@ -69,7 +69,11 @@ enum class OrderedCommand : std::uint8_t {
     SpacePara1,
     SpacePara115,
     SpacePara15,
-    SpacePara2
+    SpacePara2,
+    LeftPara,
+    CenterPara,
+    RightPara,
+    JustifyPara
 };
 
 inline std::optional<OrderedCommand> ordered_command(std::string_view name) {
@@ -101,6 +105,14 @@ inline std::optional<OrderedCommand> ordered_command(std::string_view name) {
         return OrderedCommand::SpacePara15;
     if (name == ".uno:SpacePara2")
         return OrderedCommand::SpacePara2;
+    if (name == ".uno:LeftPara")
+        return OrderedCommand::LeftPara;
+    if (name == ".uno:CenterPara")
+        return OrderedCommand::CenterPara;
+    if (name == ".uno:RightPara")
+        return OrderedCommand::RightPara;
+    if (name == ".uno:JustifyPara")
+        return OrderedCommand::JustifyPara;
     return std::nullopt;
 }
 

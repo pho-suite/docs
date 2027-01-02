@@ -1114,6 +1114,10 @@ fn ordered_command_completion_uncertain_blocks_further_writes_and_preserves_reco
         ".uno:SpacePara115",
         ".uno:SpacePara15",
         ".uno:SpacePara2",
+        ".uno:LeftPara",
+        ".uno:CenterPara",
+        ".uno:RightPara",
+        ".uno:JustifyPara",
     ] {
         for code in ["ordered_completion_timeout", "ordered_completion_unavailable", "disconnect"] {
             let dir = TestDir::new(&format!("{code}-{command}"));
@@ -1177,8 +1181,17 @@ fn ordered_command_completion_uncertain_blocks_further_writes_and_preserves_reco
 }
 
 #[test]
-fn ordered_spacing_clean_failure_is_quarantined_and_keeps_prior_draft() {
-    for command in [".uno:SpacePara1", ".uno:SpacePara115", ".uno:SpacePara15", ".uno:SpacePara2"] {
+fn ordered_spacing_and_alignment_clean_failure_is_quarantined_and_keeps_prior_draft() {
+    for command in [
+        ".uno:SpacePara1",
+        ".uno:SpacePara115",
+        ".uno:SpacePara15",
+        ".uno:SpacePara2",
+        ".uno:LeftPara",
+        ".uno:CenterPara",
+        ".uno:RightPara",
+        ".uno:JustifyPara",
+    ] {
         for code in ["ordered_completion_timeout", "ordered_completion_unavailable", "disconnect"] {
             let dir = TestDir::new(&format!("clean-{code}-{command}"));
             let config = dir.config();
@@ -1618,6 +1631,10 @@ fn ordered_response_identity_wrong_complete_replies_quarantine_before_publicatio
         ".uno:SpacePara115",
         ".uno:SpacePara15",
         ".uno:SpacePara2",
+        ".uno:LeftPara",
+        ".uno:CenterPara",
+        ".uno:RightPara",
+        ".uno:JustifyPara",
     ] {
         for dirty in [false, true] {
             for fault in [
@@ -1776,7 +1793,7 @@ fn ordered_response_identity_wrong_complete_replies_quarantine_before_publicatio
             }
         }
     }
-    assert_eq!(controls, 84);
+    assert_eq!(controls, 108);
     println!("P03B_SUMMARY controls={controls} violations={}", violations.len());
     assert!(violations.is_empty(), "ordered responses must be exact: {violations:?}");
 }
