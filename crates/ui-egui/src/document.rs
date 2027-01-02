@@ -966,6 +966,8 @@ enum FocusViewport {
 pub(crate) struct DocumentWindow {
     pub(crate) session_id: String,
     pub(crate) viewport_id: egui::ViewportId,
+    /// Exact host window assigned once by Workspace; never infer from titles.
+    pub(crate) workspace_window_id: Option<pho_window::WindowId>,
     pub(crate) name: String,
     path: PathBuf,
     session: Session,
@@ -1143,6 +1145,7 @@ impl DocumentWindow {
         let destination = session.destination().to_path_buf();
         let mut document = Self {
             viewport_id: egui::ViewportId::from_hash_of(("pho-docs-document", session_id.as_str())),
+            workspace_window_id: None,
             session_id,
             name,
             path: destination,

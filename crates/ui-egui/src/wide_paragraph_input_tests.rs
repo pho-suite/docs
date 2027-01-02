@@ -716,13 +716,24 @@ fn wide_paragraph_input_accesskit_off_actual_pointer_focus() {
     let quick_rect = ctx.widget_rect_last_pass(quick.id).unwrap_or_else(|| panic!("actual QAT trigger geometry")).interact_rect;
     assert_eq!(quick_rect.size(), egui::vec2(28., 30.));
     assert!(quick_rect.bottom() <= 40. && quick_rect.left() >= 0.);
+    let profile = ctx
+        .data(|data| data.get_temp::<LocalProfileState>(local_profile_id(doc)))
+        .and_then(|state| state.trigger)
+        .unwrap_or_else(|| panic!("actual local Profile trigger"));
+    let profile_rect = ctx.widget_rect_last_pass(profile).unwrap_or_else(|| panic!("actual Profile geometry")).interact_rect;
+    assert_eq!(profile_rect.size(), egui::vec2(38., 32.));
+    assert!(profile_rect.bottom() <= 40. && profile_rect.left() > quick_rect.right());
     let mut quick_stops = 0;
+    let mut profile_stops = 0;
     let mut reached = None;
     for n in 0..120 {
         wide_para_key_action(&ctx, doc, &menu, &mut time, egui::Key::Tab);
         let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![]);
         if ctx.memory(|m| m.has_focus(quick.id)) {
             quick_stops += 1;
+        }
+        if ctx.memory(|m| m.has_focus(profile)) {
+            profile_stops += 1;
         }
         if ctx.memory(|m| m.has_focus(surface.combo)) {
             reached = Some(n + 1);
@@ -743,9 +754,17 @@ fn wide_paragraph_input_accesskit_off_actual_pointer_focus() {
     // tools now precede Line Spacing. Disabled Sort and Multilevel do not add
     // tab stops. The removed redundant dialog icon followed the combo.
     assert_eq!(quick_stops, 1, "one actual QAT trigger Tab stop before Ribbon");
-    let expected = (if office::has_integrated_frame(&ctx) { 64 } else { 38 }) - 3 - 2 + 9 + 1;
+    // Local Profile replaces the three original focusable titlebar leaves
+    // (Window, Help, placeholder). The one actual avatar is now the sole
+    // tab stop for those routes: exactly two fewer preceding stops.
+    assert_eq!(profile_stops, 1, "one actual Local Profile trigger Tab stop before Ribbon");
+    let expected = (if office::has_integrated_frame(&ctx) { 64 } else { 38 }) - 3 - 2 + 9 + 1 - 2;
     println!("WIDE_PARAGRAPH_NO_AT real_Tab_steps={reached:?}, reference_word_row_order={expected}");
-    assert_eq!(reached, Some(expected), "actual bounded traversal matches the nine preceding Word-row controls minus relocated presets and disabled clipboard controls");
+    assert_eq!(
+        reached,
+        Some(expected),
+        "actual bounded traversal matches Word-row controls minus relocated presets, disabled clipboard controls and retired titlebar leaves"
+    );
     assert_eq!(actual.combo, surface.combo);
     assert!(ctx.memory(|m| m.focused()).is_some_and(|id| actual.contains_focus(&ctx, id)), "actual real Tab-acquired group scope without AT");
     let before = status_input_trace(&trace);

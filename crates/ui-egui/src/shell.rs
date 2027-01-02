@@ -298,6 +298,9 @@ impl Workspace {
         }
         let recent_status = self.remember_recent(&absolute);
         let id = self.windows.open(document);
+        if let Some(document) = self.windows.get_mut(id) {
+            document.workspace_window_id = Some(id);
+        }
         if root_hosted {
             self.root_document = Some(id);
         }
@@ -369,6 +372,9 @@ impl Workspace {
                                 document.viewport_id = egui::ViewportId::ROOT;
                             }
                             let id = self.windows.open(document);
+                            if let Some(document) = self.windows.get_mut(id) {
+                                document.workspace_window_id = Some(id);
+                            }
                             if root_hosted {
                                 self.root_document = Some(id);
                             }
@@ -452,8 +458,20 @@ impl Workspace {
         let next_language = if language == "vi" { "en" } else { "vi" };
         let language_label = if language == "vi" { i18n::t("Tiếng Việt") } else { i18n::t("English") };
         let page = self.backstage_page;
+        let root_scope = egui::Id::unique(("pho-docs-root-profile-page", ui.ctx().viewport_id()));
+        let current_scope = egui::Id::unique(("pho-docs-root-profile-primary", ui.ctx().viewport_id(), page.label()));
+        if let Some(old) = ui.ctx().data(|data| data.get_temp::<egui::Id>(root_scope))
+            && old != current_scope
+        {
+            ScopedPrimaryRelease::retire(ui.ctx(), old);
+        }
+        ui.ctx().data_mut(|data| data.insert_temp(root_scope, current_scope));
+        if page != BackstagePage::Recent || root_modal_at_entry {
+            ScopedPrimaryRelease::retire(ui.ctx(), egui::Id::unique(("pho-docs-root-profile-recent-primary", ui.ctx().viewport_id())));
+        }
         let mut template_selected = self.template_selected;
         let mut new_page: Option<BackstagePage> = None;
+        let mut profile_options_requested = false;
 
         egui::Panel::top("pho-docs-root-top")
             .exact_size(theme::size::TOP_BAR)
@@ -492,7 +510,8 @@ impl Workspace {
                         {
                             office::caption_buttons_for(ui, caps, plan, office::CaptionSide::Right, None, maximized);
                         }
-                        office::account_placeholder(ui, tokens, "PHO", i18n::t("Local profile placeholder (no account or cloud)"));
+                        let scope = egui::Id::unique(("pho-docs-root-profile-primary", ui.ctx().viewport_id(), page.label()));
+                        profile_options_requested = dashboard_profile_options(ui, tokens, scope, !root_modal_at_entry);
                         let output =
                             Button::new(language_label).icon(icons::spec(UiIcon::Language)).variant(Variant::GHOST).size(ControlSize::Sm).show(ui);
                         let clicked = output.clicked();
@@ -656,10 +675,10 @@ impl Workspace {
                             }
                             for entry in menu.entries() {
                                 let label = if entry.dirty { format!("{} *", entry.title) } else { entry.title.clone() };
-                                let variant = if entry.active { Variant::PRIMARY } else { Variant::GHOST };
-                                if button(ui, &label, variant) {
-                                    focus = Some(entry.id);
-                                }
+                                let raw=ui.input(|input|input.events.clone());let batch=profile_batch(ui.ctx(),&raw);let width=ui.available_width();
+                                let row=ui.push_id(entry.id,|ui|local_profile_row(ui,tokens,&label,UiIcon::File,entry.active,!root_modal_at_entry,width)).inner;
+                                let scope=egui::Id::unique(("pho-docs-root-profile-recent-primary",ui.ctx().viewport_id()));
+                                if profile_action_receipt(ui,scope,&row,&raw,batch.as_ref(),!root_modal_at_entry){focus=Some(entry.id);}
                             }
                             ui.add_space(theme::spacing::SM);
                             render_backstage_chips(ui, tokens, &mut self.backstage_search, &mut self.backstage_favorites);
@@ -727,6 +746,19 @@ impl Workspace {
             open_template = None;
             new_page = None;
             focus = None;
+        }
+        if profile_options_requested
+            && !root_modal_at_entry
+            && new_page.is_none()
+            && focus.is_none()
+            && toggle_pin.is_none()
+            && open_path.is_none()
+            && !open_input
+            && !open_sample
+            && open_template.is_none()
+        {
+            self.options_page = OptionsPage::General;
+            new_page = Some(BackstagePage::Options);
         }
         if let Some(path) = toggle_pin {
             if let Err(error) = self.toggle_pinned(&path) {
@@ -4742,6 +4774,698 @@ fn consume_focus_escape(events: &mut Vec<egui::Event>, pending: &mut bool) -> bo
     true
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LocalProfileChoice {
+    Options,
+    Help,
+    Window(WindowId),
+}
+
+#[derive(Clone, Default)]
+struct LocalProfileState {
+    trigger: Option<egui::Id>,
+    epoch: u64,
+    frame: u64,
+    pass: u64,
+    leaves: Vec<egui::Id>,
+}
+
+// A standalone physical avatar Down can span frames without a pre-known
+// Up. This caller-local hold can fence a conflicting terminal payload but
+// never grants an action; the strict ScopedPrimaryRelease path is unchanged.
+#[derive(Clone, Copy)]
+struct LocalProfileSplitHold {
+    frame: u64,
+    pass: u64,
+    leaf: egui::Id,
+    rect: egui::Rect,
+    interact_rect: egui::Rect,
+    layer: egui::LayerId,
+    down: egui::Pos2,
+}
+
+impl LocalProfileSplitHold {
+    fn same_leaf(self, response: &egui::Response) -> bool {
+        self.leaf == response.id && self.rect == response.rect && self.interact_rect == response.interact_rect && self.layer == response.layer_id
+    }
+
+    fn adjacent(self, frame: u64, pass: u64) -> bool {
+        (self.frame == frame || self.frame.checked_add(1) == Some(frame)) && self.pass.checked_add(1) == Some(pass)
+    }
+
+    fn take_or_observe(
+        ui: &Ui,
+        id: egui::Id,
+        response: &egui::Response,
+        raw: &[egui::Event],
+        batch: Option<&ActivationBatch>,
+        eligible: bool,
+    ) -> bool {
+        let ctx = ui.ctx();
+        let frame = ctx.cumulative_frame_nr();
+        let pass = ctx.cumulative_pass_nr();
+        let old = ctx.data_mut(|data| {
+            let old = data.get_temp::<Self>(id);
+            data.remove::<Self>(id);
+            old
+        });
+        let Some(batch) = batch.filter(|batch| !batch.overflow && batch.frame == frame && batch.pass == pass) else { return false };
+        if !eligible
+            || !ui.is_visible()
+            || ui.is_sizing_pass()
+            || !ScopedPrimaryRelease::actual_leaf(response)
+            || !ctx.input(|i| i.focused && !i.viewport().close_requested())
+        {
+            return false;
+        }
+        let prior = old.filter(|old| old.adjacent(frame, pass) && old.same_leaf(response));
+        if response.clicked_by(egui::PointerButton::Primary) && ctx.input(|i| !i.pointer.any_down()) {
+            return prior.is_some_and(|old| old.frame.checked_add(1) == Some(frame))
+                && !raw.iter().any(|event| matches!(event, egui::Event::WindowFocused(false)))
+                && raw.iter().filter(|event| matches!(event, egui::Event::PointerButton { .. })).count() == 1
+                && raw.iter().any(|event| matches!(event, egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers } if response.interact_rect.contains(*pos) && modifiers.is_none()));
+        }
+        if !response.is_pointer_button_down_on() || !ctx.input(|i| i.pointer.button_down(egui::PointerButton::Primary)) {
+            return false;
+        }
+        let post = ActivationBatch::capture(frame, pass, raw);
+        let origin = ctx.input(|i| i.pointer.press_origin());
+        let hold = if let Some(down) = batch.profile_primary_down
+            && post.profile_primary_down == Some(down)
+            && origin == Some(down)
+            && response.interact_rect.contains(down)
+        {
+            Some(Self { frame, pass, leaf: response.id, rect: response.rect, interact_rect: response.interact_rect, layer: response.layer_id, down })
+        } else if batch.edges.is_empty() && post.edges.is_empty() {
+            prior.filter(|old| origin == Some(old.down)).map(|mut old| {
+                old.frame = frame;
+                old.pass = pass;
+                old
+            })
+        } else {
+            None
+        };
+        if let Some(hold) = hold {
+            ctx.data_mut(|data| data.insert_temp(id, hold));
+        }
+        false
+    }
+}
+
+fn local_profile_id(document: &DocumentWindow) -> egui::Id {
+    egui::Id::unique(("pho-docs-local-profile-menu", document.viewport_id, &document.session_id))
+}
+
+fn local_profile_open(document: &DocumentWindow, ctx: &egui::Context) -> bool {
+    ctx.data(|data| data.get_temp::<LocalProfileState>(local_profile_id(document)))
+        .and_then(|state| state.trigger)
+        .is_some_and(|id| egui::Popup::is_id_open(ctx, id.with("popup")))
+}
+
+// The popup can be dismissed by Craft before we render the next pass.
+// Only the actual previous visible leaves establish ownership of that pass.
+fn local_profile_prior_live(document: &DocumentWindow, ctx: &egui::Context) -> bool {
+    let frame = ctx.cumulative_frame_nr();
+    let pass = ctx.cumulative_pass_nr();
+    ctx.viewport_id() == document.viewport_id
+        && ctx.data(|data| data.get_temp::<LocalProfileState>(local_profile_id(document))).is_some_and(|state| {
+            state.trigger.is_some()
+                && !state.leaves.is_empty()
+                && state.frame.checked_add(1) == Some(frame)
+                && state.pass.checked_add(1) == Some(pass)
+        })
+}
+
+fn retire_local_profile(document: &DocumentWindow, ctx: &egui::Context) {
+    let key = local_profile_id(document);
+    ScopedPrimaryRelease::retire(ctx, key.with("trigger-primary"));
+    ctx.data_mut(|data| data.remove::<LocalProfileSplitHold>(key.with("split-primary-hold")));
+    if let Some(mut state) = ctx.data(|data| data.get_temp::<LocalProfileState>(key)) {
+        ScopedPrimaryRelease::retire(ctx, key.with(("rows-primary", state.epoch)));
+        if let Some(id) = state.trigger.take() {
+            egui::Popup::close_id(ctx, id.with("popup"));
+        }
+        state.leaves.clear();
+        ctx.data_mut(|data| data.insert_temp(key, state));
+    }
+}
+
+/// An actual same-pass local profile activation. A stale AT/other control,
+/// clipboard/text, competing key or unrelated pointer cannot grant a route.
+fn profile_action_valid(response: &egui::Response, raw: &[egui::Event], batch: &ActivationBatch, primary_ok: bool) -> bool {
+    if batch.overflow || !response.enabled() || !response.clicked() || !zoom_actual_leaf(response) || pho_ui::runtime::measure::active(&response.ctx)
+    {
+        return false;
+    }
+    if !response.ctx.input(|input| input.focused)
+        || raw.iter().any(|event| match event {
+            egui::Event::Text(text) => text != " ",
+            egui::Event::Paste(_)
+            | egui::Event::Cut
+            | egui::Event::Copy
+            | egui::Event::Ime(_)
+            | egui::Event::Touch { .. }
+            | egui::Event::WindowFocused(false)
+            | egui::Event::PointerGone => true,
+            _ => false,
+        })
+    {
+        return false;
+    }
+    let raw_keys = raw.iter().any(|event| matches!(event, egui::Event::Key { .. } | egui::Event::Text(_)));
+    let pointers = raw
+        .iter()
+        .filter_map(|event| if let egui::Event::PointerButton { pos, button, pressed, .. } = event { Some((*pos, *button, *pressed)) } else { None })
+        .collect::<Vec<_>>();
+    if response.clicked_by(egui::PointerButton::Primary) {
+        let pattern = pointers.iter().map(|(_, _, pressed)| *pressed).collect::<Vec<_>>();
+        return primary_ok
+            && !raw_keys
+            && matches!(pattern.as_slice(), [false] | [true, false])
+            && pointers.iter().all(|(pos, button, _)| *button == egui::PointerButton::Primary && response.interact_rect.contains(*pos));
+    }
+    if !pointers.is_empty() {
+        return false;
+    }
+    let clicks = batch.edges.iter().filter(|edge| matches!(edge, ActivationEdge::AtFocusOrClick { click: true, .. })).count();
+    if clicks != 0 {
+        return !raw_keys
+            && clicks == 1
+            && batch.edges.iter().all(|edge| matches!(edge,ActivationEdge::AtFocusOrClick{target,..} if *target==response.id.accesskit_id()));
+    }
+    if !response.has_focus() {
+        return false;
+    }
+    let mut pressed = None;
+    let mut released = false;
+    let mut literal = false;
+    for edge in &batch.edges {
+        match edge {
+            ActivationEdge::Key { key, pressed: true, plain: true } if pressed.is_none() => pressed = Some(*key),
+            ActivationEdge::Key { key, pressed: false, plain: true } if pressed == Some(*key) && !released => released = true,
+            ActivationEdge::LiteralSpace if pressed == Some(egui::Key::Space) && !released && !literal => literal = true,
+            _ => return false,
+        }
+    }
+    pressed.is_some()
+        && raw
+            .iter()
+            .any(|event| matches!(event,egui::Event::Key{key,pressed:true,repeat:false,modifiers,..} if Some(*key)==pressed&&modifiers.is_none()))
+}
+
+fn profile_action_receipt(
+    ui: &Ui,
+    scope: egui::Id,
+    response: &egui::Response,
+    raw: &[egui::Event],
+    batch: Option<&ActivationBatch>,
+    eligible: bool,
+) -> bool {
+    let ctx = ui.ctx();
+    ScopedPrimaryRelease::begin(ctx, scope);
+    if !eligible || !ui.is_visible() || ui.is_sizing_pass() || pho_ui::runtime::measure::active(ctx) {
+        return false;
+    }
+    let primary_input = ScopedPrimaryInput::capture(ctx, batch, raw);
+    ScopedPrimaryRelease::observe(ctx, scope, response, eligible, ui.is_visible() && !ui.is_sizing_pass(), primary_input.as_ref());
+    let primary_ok = primary_input.as_ref().is_some_and(|input| ScopedPrimaryRelease::allows(ctx, scope, response, input));
+    batch.is_some_and(|batch| profile_action_valid(response, raw, batch, primary_ok))
+}
+
+fn profile_batch(ctx: &egui::Context, raw: &[egui::Event]) -> Option<ActivationBatch> {
+    let frame = ctx.cumulative_frame_nr();
+    let pass = ctx.cumulative_pass_nr();
+    let viewport = ctx.viewport_id();
+    ctx.data(|data| data.get_temp::<ActivationBatch>(ActivationBatch::id(viewport)))
+        .filter(|batch| batch.frame == frame && batch.pass == pass)
+        .or_else(|| ctx.plugin_opt::<CommandActivationPreInput>().is_none().then(|| ActivationBatch::capture(frame, pass, raw)))
+}
+
+#[derive(Clone, Default)]
+struct LocalProfileInputRoute {
+    frame: Option<u64>,
+    // Physical pre-Craft history distinguishes repeated false-repeat downs
+    // from a new press. Local ownership is separately granted, never inferred
+    // from native history or from the presence of text alone.
+    activation_down: [bool; 2],
+    activation_owned: [bool; 2],
+    escape_owned: bool,
+    // A physically observed local Up that Craft stripped is not yet a
+    // surviving raw Up. Keep one tombstone per exact key generation.
+    stripped_release: [bool; 3],
+    keys: Vec<egui::Key>,
+    buttons: [bool; egui::NUM_POINTER_BUTTONS],
+    space_frame: Option<u64>,
+}
+
+fn profile_keyboard_fresh(document: &DocumentWindow, ctx: &egui::Context, raw: &[egui::Event]) -> bool {
+    let route = ctx.data(|data| data.get_temp::<LocalProfileInputRoute>(local_profile_id(document).with("input"))).unwrap_or_default();
+    !raw.iter().any(|event| {
+        matches!(event, egui::Event::Key { key, pressed:true, .. }
+        if (*key==egui::Key::Space && route.activation_down[0]) || (*key==egui::Key::Enter && route.activation_down[1]))
+    })
+}
+
+fn include_local_profile_input(
+    document: &DocumentWindow,
+    ctx: &egui::Context,
+    active: bool,
+    prior: bool,
+    rejected_trigger_tail: bool,
+    escape: Option<&FocusEscapeBatch>,
+    canvas: &mut StatusCanvasInput,
+) {
+    if ctx.viewport_id() != document.viewport_id {
+        return;
+    }
+    let id = local_profile_id(document).with("input");
+    let mut route = ctx.data(|data| data.get_temp::<LocalProfileInputRoute>(id)).unwrap_or_default();
+    let frame = ctx.cumulative_frame_nr();
+    if route.frame == Some(frame) {
+        return;
+    }
+    let batch = ActivationBatch::actual(document, ctx);
+    let focused = ctx.input(|input| input.focused);
+    let key_slot = |key: egui::Key| if key == egui::Key::Space { 0 } else { 1 };
+    let mut owners = [Vec::<bool>::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+    let key_index = |key: egui::Key, pressed: bool| (if key == egui::Key::Escape { 2 } else { key_slot(key) }) * 2 + usize::from(!pressed);
+    let mut literals = Vec::new();
+    let mut pending_release = [None; 3];
+    let mut pending = route.space_frame == Some(frame) && focused;
+    if !focused {
+        route.activation_down = [false; 2];
+        route.space_frame = None;
+    }
+    let mut fresh_space = false;
+    if let Some(batch) = &batch
+        && !batch.overflow
+    {
+        // A surviving unique plain physical press establishes the activation
+        // grant. Stripped or repeat-only presses cannot mint a companion.
+        for edge in &batch.edges {
+            match *edge {
+                ActivationEdge::Key { key, pressed: true, plain } => {
+                    let slot = key_slot(key);
+                    let was = route.activation_down[slot];
+                    let raw_fresh = canvas
+                        .events
+                        .iter()
+                        .filter(|(event, _)| {
+                            matches!(event,
+                        egui::Event::Key { key: event_key, pressed: true, repeat: false, modifiers,.. }
+                        if *event_key == key && modifiers.is_none())
+                        })
+                        .count()
+                        == 1
+                        && batch
+                            .edges
+                            .iter()
+                            .filter(|edge| matches!(edge,ActivationEdge::Key{key:event_key,pressed:true,..} if *event_key==key))
+                            .count()
+                            == 1;
+                    let fresh = !was && plain && focused && active && raw_fresh && !document.command_search_canvas_keys.contains(&key);
+                    if !was {
+                        // A genuine new generation supersedes an old
+                        // stripped release; never adopt a native held key.
+                        route.stripped_release[slot] = false;
+                        pending_release[slot] = None;
+                        route.activation_owned[slot] = fresh;
+                    }
+                    route.activation_down[slot] = true;
+                    owners[key_index(key, true)].push(route.activation_owned[slot]);
+                    pending = fresh && key == egui::Key::Space;
+                    fresh_space = pending;
+                }
+                ActivationEdge::Key { key, pressed: false, .. } => {
+                    let slot = key_slot(key);
+                    let kind = key_index(key, false);
+                    let owned = !document.command_search_canvas_keys.contains(&key) && (route.activation_owned[slot] || route.stripped_release[slot]);
+                    owners[kind].push(owned);
+                    route.stripped_release[slot] = owned;
+                    pending_release[slot] = owned.then_some(owners[kind].len() - 1);
+                    route.activation_down[slot] = false;
+                    route.activation_owned[slot] = false;
+                    pending = false;
+                }
+                ActivationEdge::LiteralSpace => {
+                    literals.push(pending);
+                    pending = false;
+                }
+                _ => pending = false,
+            }
+        }
+    } else {
+        pending = false;
+    }
+    if let Some(escape) = escape
+        && !escape.overflow
+    {
+        for edge in &escape.edges {
+            if edge.fresh {
+                route.stripped_release[2] = false;
+                pending_release[2] = None;
+                route.escape_owned = prior && focused && edge.plain && !document.command_search_canvas_keys.contains(&egui::Key::Escape);
+            }
+            let kind = key_index(egui::Key::Escape, edge.pressed);
+            let owns = if edge.pressed {
+                route.escape_owned
+            } else {
+                !document.command_search_canvas_keys.contains(&egui::Key::Escape) && (route.escape_owned || route.stripped_release[2])
+            };
+            owners[kind].push(owns);
+            if !edge.pressed {
+                route.stripped_release[2] = owns;
+                pending_release[2] = owns.then_some(owners[kind].len() - 1);
+                route.escape_owned = false;
+            }
+        }
+    }
+    let mut counts = [0; 6];
+    let literal_count = canvas.events.iter().filter(|(event, _)| matches!(event,egui::Event::Text(text) if text==" ")).count();
+    for (event, _) in &canvas.events {
+        if let egui::Event::Key { key, pressed, .. } = event
+            && matches!(key, egui::Key::Space | egui::Key::Enter | egui::Key::Escape)
+        {
+            counts[key_index(*key, *pressed)] += 1;
+        }
+    }
+    let mut indices = [0; 6];
+    let mut literal_index = 0;
+    for (event, owned) in &mut canvas.events {
+        let captured = match event {
+            egui::Event::Key { key, pressed, .. } if matches!(key, egui::Key::Space | egui::Key::Enter | egui::Key::Escape) => {
+                let i = key_index(*key, *pressed);
+                let own = CommandActivationInput::mapped(&owners[i], indices[i], counts[i]);
+                if !*pressed && own {
+                    let slot = i / 2;
+                    // Only the exact surviving ordinal, or the sole
+                    // possible release, can retire the pending tombstone.
+                    if pending_release[slot] == Some(indices[i]) && owners[i].len() == counts[i] {
+                        route.stripped_release[slot] = false;
+                    }
+                }
+                indices[i] += 1;
+                own
+            }
+            egui::Event::Key { key, pressed, repeat, .. } => {
+                let was = route.keys.contains(key);
+                let native = document.command_search_canvas_keys.contains(key);
+                if *pressed {
+                    let own = !native && ((active && focused && !*repeat) || was);
+                    if native {
+                        route.keys.retain(|held| held != key);
+                    } else if own && !was {
+                        route.keys.push(*key);
+                    }
+                    own
+                } else {
+                    route.keys.retain(|held| *held != *key);
+                    was && !native
+                }
+            }
+            egui::Event::WindowFocused(false) => {
+                route.keys.clear();
+                false
+            }
+            egui::Event::PointerButton { button, pressed, .. } => {
+                let held = &mut route.buttons[*button as usize];
+                if *pressed {
+                    *held = active && !document.canvas_primary_active();
+                    *held
+                } else {
+                    std::mem::take(held)
+                }
+            }
+            egui::Event::Text(text) if text == " " => {
+                let own = CommandActivationInput::mapped(&literals, literal_index, literal_count);
+                literal_index += 1;
+                own || active || rejected_trigger_tail
+            }
+            egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Paste(_) | egui::Event::Copy | egui::Event::Cut => {
+                active || rejected_trigger_tail
+            }
+            _ => false,
+        };
+        *owned |= captured;
+        canvas.shortcut_blocked |= captured && matches!(event, egui::Event::Key { pressed: true, .. });
+    }
+    route.space_frame = (fresh_space && pending).then_some(frame.saturating_add(1));
+    route.frame = Some(frame);
+    canvas.shortcut_blocked |= active;
+    ctx.data_mut(|data| data.insert_temp(id, route));
+}
+
+#[derive(Default)]
+struct LocalProfileReceipt {
+    choice: Option<LocalProfileChoice>,
+    owned: bool,
+    rejected_trigger_tail: bool,
+    trigger: Option<egui::Rect>,
+}
+
+fn local_profile_row(ui: &mut Ui, tokens: theme::Tokens, name: &str, icon: UiIcon, checked: bool, enabled: bool, width: f32) -> egui::Response {
+    let response = ui
+        .add_enabled_ui(enabled, |ui| {
+            let (rect, row) = ui.allocate_exact_size(egui::vec2(width, 28.0), egui::Sense::click());
+            row.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, row.enabled(), checked, name));
+            if checked {
+                ui.painter().rect_filled(rect, 2.0, tokens.ribbon_inline_selected);
+            }
+            if row.enabled() && (row.hovered() || row.is_pointer_button_down_on()) {
+                ui.painter().rect_filled(rect, 2.0, if row.is_pointer_button_down_on() { tokens.pressed } else { tokens.hover });
+            }
+            if row.enabled() && (row.has_focus() || checked) {
+                ui.painter().rect_stroke(
+                    rect.shrink(1.0),
+                    2.0,
+                    egui::Stroke::new(1.0, if row.has_focus() { tokens.focus_ring } else { tokens.ribbon_inline_edge }),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            let ink = if row.enabled() { tokens.text_primary } else { tokens.text_secondary };
+            let glyph = egui::Rect::from_center_size(egui::pos2(rect.left() + 17.0, rect.center().y), egui::Vec2::splat(16.0));
+            paint_ribbon_picker_glyph(ui, glyph, if checked { UiIcon::Check } else { icon }, ink);
+            let text = egui::Rect::from_min_max(egui::pos2(rect.left() + 34.0, rect.top()), rect.right_bottom());
+            let mut job = egui::text::LayoutJob::simple_singleline(name.to_owned(), egui::FontId::proportional(theme::font::LABEL), ink);
+            job.wrap.max_width = text.width().max(1.0);
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            let galley = ui.fonts_mut(|f| f.layout_job(job));
+            let position = egui::pos2(text.left(), text.center().y - galley.size().y / 2.0);
+            ui.painter_at(text).galley(position, galley, ink);
+            row
+        })
+        .inner;
+    response.on_hover_text(name)
+}
+
+fn profile_avatar(ui: &mut Ui, tokens: theme::Tokens, enabled: bool, open: bool) -> egui::Response {
+    let label = i18n::t("Local profile");
+    let response = ui.add_enabled_ui(enabled, |ui| ui.allocate_exact_size(egui::vec2(38.0, 32.0), egui::Sense::click()).1).inner;
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), label));
+    if response.enabled() && (open || response.hovered() || response.is_pointer_button_down_on()) {
+        ui.painter().rect_filled(response.rect, 2.0, if response.is_pointer_button_down_on() { tokens.pressed } else { tokens.hover });
+    }
+    if response.enabled() && (open || response.has_focus()) {
+        ui.painter().rect_stroke(
+            response.rect,
+            2.0,
+            egui::Stroke::new(1.0, if response.has_focus() { tokens.focus_ring } else { tokens.ribbon_inline_edge }),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let circle = response.rect.center();
+    ui.painter().circle_filled(circle, 13.0, tokens.ribbon_inline_selected);
+    ui.painter().circle_stroke(circle, 13.0, egui::Stroke::new(1.0, tokens.ribbon_inline_edge));
+    ui.painter().text(circle, egui::Align2::CENTER_CENTER, i18n::t("PD"), egui::FontId::proportional(theme::font::LABEL), tokens.text_primary);
+    response
+}
+
+fn dashboard_profile_options(ui: &mut Ui, tokens: theme::Tokens, scope: egui::Id, enabled: bool) -> bool {
+    let raw = ui.input(|input| input.events.clone());
+    let batch = profile_batch(ui.ctx(), &raw);
+    let response = profile_avatar(ui, tokens, enabled, false);
+    response.describe_for_accessibility(&format!("{} — {}", i18n::t("Options"), i18n::t("No account or cloud connection")));
+    if !enabled {
+        ScopedPrimaryRelease::retire(ui.ctx(), scope);
+    }
+    let clicked = profile_action_receipt(ui, scope, &response, &raw, batch.as_ref(), enabled);
+    let _ = office::tip(response, enabled, i18n::t("No account or cloud connection"));
+    clicked
+}
+
+fn render_local_profile(
+    document: &DocumentWindow,
+    ui: &mut Ui,
+    menu: &WindowMenu,
+    compact: bool,
+    enabled: bool,
+    raw: &[egui::Event],
+    dismiss: bool,
+) -> LocalProfileReceipt {
+    let ctx = ui.ctx().clone();
+    let tokens = theme::tokens(ui);
+    let key = local_profile_id(document);
+    let mut state = ctx.data(|data| data.get_temp::<LocalProfileState>(key)).unwrap_or_default();
+    let was_open = state.trigger.is_some_and(|id| egui::Popup::is_id_open(&ctx, id.with("popup")));
+    let response = profile_avatar(ui, tokens, enabled, was_open);
+    let frame = ctx.cumulative_frame_nr();
+    let pass = ctx.cumulative_pass_nr();
+    let prior_live =
+        was_open && state.trigger == Some(response.id) && state.frame.checked_add(1) == Some(frame) && state.pass.checked_add(1) == Some(pass);
+    let batch = ActivationBatch::actual(document, &ctx)
+        .or_else(|| ctx.plugin_opt::<CommandActivationPreInput>().is_none().then(|| ActivationBatch::capture(frame, pass, raw)));
+    let trigger_scope = key.with("trigger-primary");
+    let native_idle = !document.canvas_primary_active() && document.command_search_canvas_keys.is_empty();
+    let eligible = enabled && !dismiss && native_idle;
+    if !eligible {
+        ScopedPrimaryRelease::retire(&ctx, trigger_scope);
+    }
+    // Capture the exact prior physical hold before the strict action witness
+    // consumes it. A conflicting payload vetoes activation, but must not
+    // fall through into the document when the real avatar owns this Up.
+    // This passive receipt has no authority to open the popup or mask keys.
+    let split_tail_candidate = LocalProfileSplitHold::take_or_observe(ui, key.with("split-primary-hold"), &response, raw, batch.as_ref(), eligible);
+    let rejected_tail_candidate = eligible
+        && ui.is_visible()
+        && !ui.is_sizing_pass()
+        && ScopedPrimaryRelease::actual_leaf(&response)
+        && response.clicked_by(egui::PointerButton::Primary)
+        && ctx.input(|i| i.focused && !i.viewport().close_requested() && !i.pointer.any_down())
+        && !raw.iter().any(|event| matches!(event, egui::Event::WindowFocused(false)))
+        && ctx.data(|data| data.get_temp::<ScopedPrimaryRelease>(ScopedPrimaryRelease::id(trigger_scope))).is_some_and(|receipt| {
+            receipt.frame.checked_add(1) == Some(frame)
+                && receipt.pass.checked_add(1) == Some(pass)
+                && receipt.same_leaf(&response)
+                && raw.iter().filter(|event| matches!(event, egui::Event::PointerButton { .. })).count() == 1
+                && raw.iter().any(|event| matches!(event, egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers } if *pos == receipt.up && modifiers.is_none()))
+        });
+    let accepted = profile_action_receipt(ui, trigger_scope, &response, raw, batch.as_ref(), eligible)
+        && profile_keyboard_fresh(document, &ctx, raw)
+        && command_search_transition_clear(document, &ctx, raw, Some(&response));
+    if state.trigger.is_some_and(|old| old != response.id) {
+        if let Some(old) = state.trigger {
+            egui::Popup::close_id(&ctx, old.with("popup"));
+        }
+        state.leaves.clear();
+    }
+    state.trigger = Some(response.id);
+    if accepted && !was_open {
+        ScopedPrimaryRelease::retire(&ctx, key.with(("rows-primary", state.epoch)));
+        state.epoch = state.epoch.wrapping_add(1);
+        state.leaves.clear();
+    }
+    if !enabled || dismiss {
+        ScopedPrimaryRelease::retire(&ctx, key.with(("rows-primary", state.epoch)));
+        egui::Popup::close_id(&ctx, response.id.with("popup"));
+        state.leaves.clear();
+    }
+    let mut picks = Vec::new();
+    let mut leaves = Vec::new();
+    if enabled && !dismiss {
+        let width = 320.0_f32.min((ctx.content_rect().width() - 16.0).max(1.0));
+        egui::Popup::menu(&response)
+            .open_memory(accepted.then_some(egui::SetOpenCommand::Toggle))
+            .width(width)
+            .frame(egui::Frame::new().fill(tokens.raised).stroke(egui::Stroke::new(1.0, tokens.ribbon_inline_edge)).corner_radius(3.0))
+            .show(|ui| {
+                ui.push_id(("local-profile-generation", state.epoch), |ui| {
+                    ui.set_width(width);
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.allocate_ui_with_layout(egui::vec2(width, 32.0), Layout::left_to_right(Align::Center), |ui| {
+                        ui.add_space(14.0);
+                        ui.label(RichText::new(i18n::t("Local profile")).strong().size(theme::font::LABEL).color(tokens.text_primary));
+                    });
+                    ui.allocate_ui_with_layout(egui::vec2(width, 76.0), Layout::left_to_right(Align::Center), |ui| {
+                        ui.add_space(14.0);
+                        let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(48.0), egui::Sense::hover());
+                        ui.painter().circle_filled(rect.center(), 24.0, tokens.ribbon_inline_selected);
+                        ui.painter().circle_stroke(rect.center(), 24.0, egui::Stroke::new(1.0, tokens.ribbon_inline_edge));
+                        ui.painter().text(
+                            rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            i18n::t("PD"),
+                            egui::FontId::proportional(20.0),
+                            tokens.text_primary,
+                        );
+                        ui.add_space(12.0);
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new(i18n::t("PHO Docs")).strong().size(theme::font::TITLE).color(tokens.text_primary));
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(i18n::t("No account or cloud connection")).size(theme::font::CAPTION).color(tokens.text_secondary),
+                                )
+                                .wrap(),
+                            );
+                        });
+                    });
+                    let actual = ui.is_visible() && !ui.is_sizing_pass() && !pho_ui::runtime::measure::active(ui.ctx());
+                    let row_scope = key.with(("rows-primary", state.epoch));
+                    let continued = was_open
+                        && state.trigger == Some(response.id)
+                        && state.frame == frame
+                        && state.pass.checked_add(1) == Some(pass)
+                        && batch.as_ref().is_some_and(|batch| batch.edges.is_empty());
+                    let mut note = |ui: &Ui, row: egui::Response, choice: LocalProfileChoice| {
+                        if !actual {
+                            return;
+                        }
+                        leaves.push(row.id);
+                        let live = (prior_live || continued) && state.leaves.contains(&row.id) && eligible;
+                        if profile_action_receipt(ui, row_scope, &row, raw, batch.as_ref(), live)
+                            && prior_live
+                            && profile_keyboard_fresh(document, &ctx, raw)
+                        {
+                            picks.push(choice);
+                        }
+                    };
+                    ui.separator();
+                    let row = local_profile_row(ui, tokens, i18n::t("Options"), UiIcon::Options, false, !compact, width);
+                    note(ui, row, LocalProfileChoice::Options);
+                    let row = local_profile_row(ui, tokens, i18n::t("Help"), UiIcon::Help, false, !compact, width);
+                    note(ui, row, LocalProfileChoice::Help);
+                    ui.separator();
+                    ui.allocate_ui_with_layout(egui::vec2(width, 28.0), Layout::left_to_right(Align::Center), |ui| {
+                        ui.add_space(14.0);
+                        ui.label(RichText::new(i18n::t("Open documents")).strong().size(theme::font::LABEL).color(tokens.text_secondary));
+                    });
+                    egui::ScrollArea::vertical().max_height(140.0).auto_shrink([false, true]).show(ui, |ui| {
+                        let row_width = ui.available_width();
+                        for entry in menu.entries() {
+                            let name = if entry.dirty { format!("{} *", entry.title) } else { entry.title.clone() };
+                            // The popup belongs to this concrete host window.
+                            // The global last app-routed focus can differ from
+                            // the user's native focus, and titles may repeat.
+                            let checked = document.workspace_window_id == Some(entry.id);
+                            let row = ui.push_id(entry.id, |ui| local_profile_row(ui, tokens, &name, UiIcon::File, checked, true, row_width)).inner;
+                            note(ui, row, LocalProfileChoice::Window(entry.id));
+                        }
+                    });
+                });
+            });
+    }
+    let choice = if let [choice] = picks.as_slice() { Some(*choice) } else { None };
+    if choice.is_some() {
+        egui::Popup::close_id(&ctx, response.id.with("popup"));
+    }
+    let open = egui::Popup::is_id_open(&ctx, response.id.with("popup"));
+    if !open {
+        ScopedPrimaryRelease::retire(&ctx, key.with(("rows-primary", state.epoch)));
+    }
+    state.frame = frame;
+    state.pass = pass;
+    state.leaves = if open { leaves } else { Vec::new() };
+    ctx.data_mut(|data| data.insert_temp(key, state));
+    let trigger = Some(response.rect);
+    let _ = office::tip(response, enabled, i18n::t("Local profile"));
+    LocalProfileReceipt {
+        choice,
+        owned: was_open || accepted || open,
+        rejected_trigger_tail: (rejected_tail_candidate || split_tail_candidate) && !accepted,
+        trigger,
+    }
+}
+
 fn show_document(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) -> Option<DocAction> {
     show_document_with_root_paste(document, ui, menu, None)
 }
@@ -4782,6 +5506,17 @@ fn show_document_with_root_paste(
         || ui.input(|input| input.viewport().close_requested())
     {
         cancel_unheld_canvas_primary(document, ui.ctx());
+    }
+    if document.backstage.is_none() {
+        let file_page = local_profile_id(document).with("file-profile-page");
+        if let Some(scope) = ui.ctx().data_mut(|data| {
+            let old = data.get_temp::<egui::Id>(file_page);
+            data.remove::<egui::Id>(file_page);
+            old
+        }) {
+            ScopedPrimaryRelease::retire(ui.ctx(), scope);
+        }
+        ScopedPrimaryRelease::retire(ui.ctx(), local_profile_id(document).with("file-profile-recent-primary"));
     }
     let fullscreen = ui.input(|input| input.viewport().fullscreen);
     document.sync_focus_viewport(ui.ctx(), fullscreen);
@@ -4841,12 +5576,23 @@ fn show_document_with_root_paste(
     document.command_search_pointer_capture = search_owned_before && ui.input(|i| i.pointer.any_down());
     let word_count_open_before = document.word_count_dialog;
     let backstage_open_before = document.backstage.is_some();
+    let profile_popup_before = local_profile_prior_live(document, ui.ctx());
+    let profile_escape = profile_popup_before
+        && focus_escape.as_ref().is_some_and(|batch| !batch.overflow && batch.edges.iter().any(|edge| edge.fresh && edge.plain))
+        && ui.input(|input| input.focused);
+    if profile_escape {
+        retire_local_profile(document, ui.ctx());
+    }
     let owned_popup = adaptive_ribbon_popup_open(document, ui.ctx()) || tab_popup_open;
     // The actual prior popup owns this pass, including dismissal/result AT
     // requests. Wide Home pickers are registered by their own owner, not
     // adaptive_ribbon_popup_open. Search cannot preempt either route.
-    let selection_competing_popup_before =
-        owned_popup || insert_popup_open || wide_paragraph.popup_shortcuts_before || wide_font.popup_shortcuts_before || status_input.popup_was_open;
+    let selection_competing_popup_before = owned_popup
+        || profile_popup_before
+        || insert_popup_open
+        || wide_paragraph.popup_shortcuts_before
+        || wide_font.popup_shortcuts_before
+        || status_input.popup_was_open;
     let search_popup_owned = selection_competing_popup_before || selection_overlay.popup_before || qat_quick.popup_before;
     let pager_had_focus = ui.ctx().data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).is_some_and(|page| {
         page.nav
@@ -4891,6 +5637,7 @@ fn show_document_with_root_paste(
             retire_compact_tabs(document, ui.ctx());
             qat_quick.retire(ui.ctx());
             qat_quick.persist(ui.ctx());
+            retire_local_profile(document, ui.ctx());
             wide_paragraph.retire(ui.ctx(), &status_input.events);
             wide_font.retire(ui.ctx(), &status_input.events);
             wide_clipboard.retire(ui.ctx(), &status_input.events);
@@ -4905,6 +5652,7 @@ fn show_document_with_root_paste(
         retire_compact_tabs(document, ui.ctx());
         qat_quick.retire(ui.ctx());
         qat_quick.persist(ui.ctx());
+        retire_local_profile(document, ui.ctx());
         wide_paragraph.retire(ui.ctx(), &status_input.events);
         wide_font.retire(ui.ctx(), &status_input.events);
         wide_clipboard.retire(ui.ctx(), &status_input.events);
@@ -4918,6 +5666,7 @@ fn show_document_with_root_paste(
         retire_compact_tabs(document, ui.ctx());
         qat_quick.retire(ui.ctx());
         qat_quick.persist(ui.ctx());
+        retire_local_profile(document, ui.ctx());
         wide_paragraph.retire(ui.ctx(), &status_input.events);
         wide_font.retire(ui.ctx(), &status_input.events);
         wide_clipboard.retire(ui.ctx(), &status_input.events);
@@ -4937,6 +5686,7 @@ fn show_document_with_root_paste(
         && !tab_popup_open
         && !insert_popup_open
         && !qat_quick.popup_before
+        && !profile_popup_before
         && !status_input.keyboard_before
         && !wide_paragraph.keyboard_before
         && !wide_font.keyboard_before
@@ -4981,6 +5731,7 @@ fn show_document_with_root_paste(
     if !tab_popup_open
         && !insert_popup_open
         && !qat_quick.popup_before
+        && !profile_popup_before
         && (!status_input.keyboard_before || status_focus_can_exit)
         && !wide_paragraph.keyboard_before
         && !wide_font.keyboard_before
@@ -5036,6 +5787,7 @@ fn show_document_with_root_paste(
     if !tab_popup_open
         && !insert_popup_open
         && !qat_quick.popup_before
+        && !profile_popup_before
         && !status_input.keyboard_before
         && !wide_paragraph.popup_shortcuts_before
         && !wide_font.popup_shortcuts_before
@@ -5076,6 +5828,7 @@ fn show_document_with_root_paste(
     }
     let ribbon_display = document.prefs.lock().unwrap_or_else(|poison| poison.into_inner()).ribbon_display;
     let mut ribbon_display_change: Option<RibbonDisplay> = None;
+    let mut local_profile = LocalProfileReceipt::default();
     let mut top_autosave_toggle = false;
     let hidden_tabs = document.prefs.lock().unwrap_or_else(|poison| poison.into_inner()).hidden_tabs.clone();
     let visible_tabs = visible_ribbon_tabs(&hidden_tabs);
@@ -5312,25 +6065,26 @@ fn show_document_with_root_paste(
                 {
                     office::caption_buttons_for(&mut right_ui, caps, plan, office::CaptionSide::Right, Some(document.viewport_id), maximized);
                 }
-                let help = IconButton::new(icons::spec(UiIcon::Help)).label(i18n::t("Help")).size(ControlSize::Sm).show(&mut right_ui);
-                let help_clicked = help.clicked();
-                help.response.on_hover_text(i18n::t("Help"));
-                if help_clicked && !compact_chrome {
-                    tab_request = Some(RibbonTab::Help);
-                }
-                office::account_placeholder(&mut right_ui, tokens, "PHO", i18n::t("Local profile placeholder (no account or cloud)"));
-                let (window_menu, _) = egui::containers::menu::MenuButton::from_button(
-                    egui::Button::new(RichText::new(i18n::t("Window")).size(theme::font::LABEL).color(tokens.text_primary)).frame(false),
-                )
-                .ui(&mut right_ui, |ui| {
-                    for entry in menu.entries() {
-                        let label = if entry.dirty { format!("{} *", entry.title) } else { entry.title.clone() };
-                        if ui.selectable_label(entry.active, label).clicked() {
-                            window_focus = Some(entry.id);
-                        }
-                    }
-                });
-                window_menu.on_hover_text(i18n::t("Window menu"));
+                local_profile = render_local_profile(
+                    document,
+                    &mut right_ui,
+                    menu,
+                    compact_chrome,
+                    !modal_overlay_open(document)
+                        && !search_owned_before
+                        && !document.command_search_open
+                        && !selection_overlay.popup_before
+                        && !qat_quick.popup_before
+                        && !qat_quick.foreground
+                        && !adaptive_ribbon_popup_open(document, ui.ctx())
+                        && !tab_popup_open
+                        && !insert_popup_open
+                        && !wide_paragraph.popup_shortcuts_before
+                        && !wide_font.popup_shortcuts_before
+                        && !status_input.popup_was_open,
+                    &status_input.events,
+                    profile_escape,
+                );
                 let trigger = if show_search {
                     wide_trigger
                 } else if let Some((slot, covered_separator)) = compact_search_slot(rect, left_ui.min_rect().right(), right_ui.min_rect().left())
@@ -5370,6 +6124,7 @@ fn show_document_with_root_paste(
                         && !search_owned_before
                         && !search_popup_owned
                         && !qat_quick.foreground
+                        && !local_profile.owned
                         && command_search_transition_clear(document, ui.ctx(), &status_input.events, Some(&trigger))
                     {
                         document.open_command_search();
@@ -5378,7 +6133,18 @@ fn show_document_with_root_paste(
                 }
                 // The titlebar helper also uses last-pass control bounds. A first frame after a resize can
                 // put either Search control where the previous frame had empty draggable background.
-                if !on_current_search && !search_owned_before && !document.command_search_open && !qat_quick.foreground && !qat_quick.trigger_hit {
+                let on_current_profile = local_profile.trigger.is_some_and(|rect| {
+                    ui.input(|input| input.pointer.press_origin().or(input.pointer.interact_pos()).is_some_and(|pos| rect.contains(pos)))
+                });
+                if !on_current_search
+                    && !on_current_profile
+                    && !profile_popup_before
+                    && !local_profile.owned
+                    && !search_owned_before
+                    && !document.command_search_open
+                    && !qat_quick.foreground
+                    && !qat_quick.trigger_hit
+                {
                     office::apply_titlebar_action(ui.ctx(), Some(document.viewport_id), title_action, maximized);
                 }
                 if tokens.ribbon_accent.a() > 0 {
@@ -5396,9 +6162,13 @@ fn show_document_with_root_paste(
     }
     qat_quick.persist(ui.ctx());
     let search_owns_background = search_owned_before || document.command_search_open;
+    if native_focus {
+        retire_local_profile(document, ui.ctx());
+    }
+    let profile_owns_background = profile_popup_before || local_profile.owned || local_profile_open(document, ui.ctx());
     // Fence competing GUI actions only for an actual QAT popup/trigger
     // receipt. Raw canvas generations still route through their own mask.
-    let foreground_owns_background = search_owns_background || qat_quick.foreground;
+    let foreground_owns_background = search_owns_background || qat_quick.foreground || profile_owns_background;
     if top_autosave_toggle && !foreground_owns_background && document.zoom_dialog.is_none() {
         let prefs = Arc::clone(&document.prefs);
         let root = document.file_root.clone();
@@ -5438,6 +6208,7 @@ fn show_document_with_root_paste(
                             || modal_overlay_open(document)
                             || search_owned_before
                             || qat_quick.foreground
+                            || profile_owns_background
                             || document.command_search_open
                             || ui.input(|i| key_tip_transition_pending(document.key_tips, &i.events));
                         let (file, tab) = render_compact_tabs(document, ui, tabs_width, plan, &contextual, retiring);
@@ -5489,29 +6260,70 @@ fn show_document_with_root_paste(
                             ribbon_display_change = Some(mode);
                         }
                         let state = CommandState::for_document(document);
+                        let scope = pho_ui::runtime::env::ThemeScope::new().theme(theme::profile_chip_theme(theme::active_theme(ui.ctx())));
                         let share_reason = i18n::t("Sharing uses cloud/account services, which are out of scope for this local-first v1.");
                         let share = ui.add_enabled_ui(false, |ui| {
-                            Button::new(i18n::t("Share")).icon(icons::spec(UiIcon::Share)).variant(Variant::PRIMARY).size(ControlSize::Sm).show(ui)
+                            pho_ui::layout_components::Stack::new()
+                                .theme(scope.clone())
+                                .show(ui, |ui, _| {
+                                    Button::new(i18n::t("Share"))
+                                        .icon(icons::spec(UiIcon::Share))
+                                        .variant(Variant::PRIMARY)
+                                        .size(ControlSize::Md)
+                                        .show(ui)
+                                })
+                                .inner
                         });
                         let _ = office::disabled_tip(share.response, share_reason);
                         let catch_reason = i18n::t("Catch up requires cloud/account services, which are out of scope for this local-first v1.");
                         let catch_up = ui.add_enabled_ui(false, |ui| {
-                            Button::new(i18n::t("Catch up")).icon(icons::spec(UiIcon::Refresh)).variant(Variant::GHOST).size(ControlSize::Sm).show(ui)
+                            pho_ui::layout_components::Stack::new()
+                                .theme(scope.clone())
+                                .show(ui, |ui, _| {
+                                    Button::new(i18n::t("Catch up"))
+                                        .icon(icons::spec(UiIcon::Refresh))
+                                        .variant(Variant::SECONDARY)
+                                        .size(ControlSize::Md)
+                                        .show(ui)
+                                })
+                                .inner
                         });
                         let _ = office::disabled_tip(catch_up.response, catch_reason);
-                        let editing =
-                            Button::new(i18n::t("Editing")).icon(icons::spec(UiIcon::Edit)).variant(Variant::GHOST).size(ControlSize::Sm).show(ui);
-                        let editing_clicked = editing.clicked();
-                        editing.response.on_hover_text(i18n::t("Switch between editing and Read Mode (local)"));
-                        if editing_clicked {
-                            toolbar = Some(ToolbarAction::ToggleReadMode);
+                        let editing = pho_ui::layout_components::Stack::new()
+                            .theme(scope.clone())
+                            .show(ui, |ui, _| {
+                                Button::new(i18n::t("Editing"))
+                                    .icon(icons::spec(UiIcon::Edit))
+                                    .variant(Variant::SECONDARY)
+                                    .size(ControlSize::Md)
+                                    .show(ui)
+                            })
+                            .inner;
+                        if let Some(editing) = editing {
+                            let editing_clicked = editing.clicked();
+                            CommandActivationInput::observe(
+                                document,
+                                &editing.response,
+                                ToolbarAction::ToggleReadMode,
+                                editing_clicked,
+                                editing.held,
+                            );
+                            editing.response.on_hover_text(i18n::t("Switch between editing and Read Mode (local)"));
+                            if editing_clicked {
+                                toolbar = Some(ToolbarAction::ToggleReadMode);
+                            }
                         }
                         let comments = ui.add_enabled_ui(false, |ui| {
-                            Button::new(i18n::t("Comments"))
-                                .icon(icons::spec(UiIcon::Comments))
-                                .variant(Variant::GHOST)
-                                .size(ControlSize::Sm)
-                                .show(ui)
+                            pho_ui::layout_components::Stack::new()
+                                .theme(scope)
+                                .show(ui, |ui, _| {
+                                    Button::new(i18n::t("Comments"))
+                                        .icon(icons::spec(UiIcon::Comments))
+                                        .variant(Variant::SECONDARY)
+                                        .size(ControlSize::Md)
+                                        .show(ui)
+                                })
+                                .inner
                         });
                         let _ = office::disabled_tip(comments.response, &command_tooltip(CommandId::ReviewComments, state));
                     });
@@ -5560,6 +6372,25 @@ fn show_document_with_root_paste(
         tab_request = None;
         backstage_request = None;
         window_focus = None;
+    }
+    if !search_owns_background
+        && !qat_quick.foreground
+        && !profile_escape
+        && !modal_overlay_open(document)
+        && !native_focus
+        && let Some(choice) = local_profile.choice
+    {
+        match choice {
+            LocalProfileChoice::Options if !compact_chrome => {
+                document.options_page = OptionsPage::General;
+                document.open_options_dialog();
+            }
+            LocalProfileChoice::Help if !compact_chrome => tab_request = Some(RibbonTab::Help),
+            LocalProfileChoice::Window(target) if menu.get(target).is_some() => window_focus = Some(target),
+            _ => {}
+        }
+        retire_local_profile(document, ui.ctx());
+        ui.ctx().request_repaint();
     }
     if let Some(mode) = ribbon_display_change {
         let prefs = Arc::clone(&document.prefs);
@@ -5969,7 +6800,7 @@ fn show_document_with_root_paste(
     let selection_status_popup = status_surface.as_ref().is_some_and(|surface| egui::Popup::is_id_open(ui.ctx(), surface.popup_id));
     let mut status_canvas = status_input.finish(ui.ctx(), status_surface);
 
-    if autosave_toggle && !qat_quick.foreground {
+    if autosave_toggle && !qat_quick.foreground && !profile_owns_background {
         let prefs = Arc::clone(&document.prefs);
         let root = document.file_root.clone();
         let mut status = document.status.clone();
@@ -5978,7 +6809,7 @@ fn show_document_with_root_paste(
         ui.ctx().request_repaint();
     }
     let language_competing = language_change.is_some();
-    if let Some(language) = language_change.filter(|_| !qat_quick.foreground) {
+    if let Some(language) = language_change.filter(|_| !qat_quick.foreground && !profile_owns_background) {
         let prefs = Arc::clone(&document.prefs);
         let root = document.file_root.clone();
         let mut status = document.status.clone();
@@ -6003,7 +6834,7 @@ fn show_document_with_root_paste(
             });
         pane_strips.push((pane.response.rect, pane.inner));
     }
-    if qat_quick.foreground {
+    if qat_quick.foreground || profile_owns_background {
         find_action = None;
     }
     let mut find_competing = find_action.is_some();
@@ -6028,7 +6859,7 @@ fn show_document_with_root_paste(
                 scope
             });
         pane_strips.push((pane.response.rect, pane.inner));
-        if qat_quick.foreground {
+        if qat_quick.foreground || profile_owns_background {
             find_action = None;
         }
         if let Some(action) = find_action.take() {
@@ -6129,6 +6960,7 @@ fn show_document_with_root_paste(
     // chrome, never bypasses the raw generation-matched Canvas release.
     let selection_competing_popup = selection_competing_popup_before
         || qat_quick.foreground
+        || profile_owns_background
         || selection_status_popup
         || paragraph_ownership.popup_shortcuts
         || font_ownership.popup_shortcuts
@@ -6157,6 +6989,15 @@ fn show_document_with_root_paste(
     }
     qat_quick.join(&mut status_canvas);
     status_canvas.include_command_search(document, search_owns_background);
+    include_local_profile_input(
+        document,
+        ui.ctx(),
+        profile_owns_background,
+        profile_popup_before,
+        local_profile.rejected_trigger_tail,
+        focus_escape.as_ref(),
+        &mut status_canvas,
+    );
     // A real strip receipt competes with a page scroll before filtering
     // either winner; a denied competing action must not fall through.
     let focus_strip_competing = focus_strip_action.is_some();
@@ -6294,6 +7135,7 @@ fn show_document_with_root_paste(
     // The real membership choice is local UI state, never a ToolbarAction.
     // Apply after native input routing so no accepted release is lost.
     if !search_owns_background
+        && !profile_owns_background
         && !find_competing
         && !focus_strip_competing
         && !top_autosave_toggle
@@ -6855,8 +7697,20 @@ fn apply_find_action(document: &mut DocumentWindow, action: FindAction) {
 fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut Ui, menu: &WindowMenu) -> Option<DocAction> {
     let tokens = theme::tokens(ui);
     let overlay_at_entry = document_modal_open(document);
+    let file_page = local_profile_id(document).with("file-profile-page");
+    let current_scope = local_profile_id(document).with(("file-profile-primary", page.label()));
+    if let Some(old) = ui.ctx().data(|data| data.get_temp::<egui::Id>(file_page))
+        && old != current_scope
+    {
+        ScopedPrimaryRelease::retire(ui.ctx(), old);
+    }
+    ui.ctx().data_mut(|data| data.insert_temp(file_page, current_scope));
+    if page != BackstagePage::Recent || overlay_at_entry {
+        ScopedPrimaryRelease::retire(ui.ctx(), local_profile_id(document).with("file-profile-recent-primary"));
+    }
     let mut leave = false;
     let mut new_page: Option<BackstagePage> = None;
+    let mut profile_options_requested = false;
     let mut focus: Option<WindowId> = None;
     let mut action: Option<DocAction> = None;
     let mut toggle_pin: Option<PathBuf> = None;
@@ -6901,7 +7755,8 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
                     {
                         office::caption_buttons_for(ui, caps, plan, office::CaptionSide::Right, Some(document.viewport_id), maximized);
                     }
-                    office::account_placeholder(ui, tokens, "PHO", i18n::t("Local profile placeholder (no account or cloud)"));
+                    let scope = local_profile_id(document).with(("file-profile-primary", page.label()));
+                    profile_options_requested = dashboard_profile_options(ui, tokens, scope, !overlay_at_entry);
                 });
             });
             office::apply_titlebar_action(ui.ctx(), Some(document.viewport_id), title_action, maximized);
@@ -7002,6 +7857,10 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
         // the pending error before it can actually be dismissed.
         leave = false;
         new_page = None;
+    }
+    if profile_options_requested && !overlay_at_entry && !leave && new_page.is_none() {
+        document.options_page = OptionsPage::General;
+        new_page = Some(BackstagePage::Options);
     }
     if leave {
         ui.ctx().data_mut(|d| d.remove::<BackstagePage>(rail_page_id));
@@ -7118,10 +7977,10 @@ fn show_backstage(document: &mut DocumentWindow, page: BackstagePage, ui: &mut U
                     ui.label(RichText::new(i18n::t("Open documents")).strong().color(tokens.text_primary));
                     for entry in menu.entries() {
                         let label = if entry.dirty { format!("{} *", entry.title) } else { entry.title.clone() };
-                        let variant = if entry.active { Variant::PRIMARY } else { Variant::GHOST };
-                        if button(ui, &label, variant) {
-                            focus = Some(entry.id);
-                        }
+                        let raw=ui.input(|input|input.events.clone());let batch=profile_batch(ui.ctx(),&raw);let width=ui.available_width();
+                        let row=ui.push_id(entry.id,|ui|local_profile_row(ui,tokens,&label,UiIcon::File,entry.active,!overlay_at_entry,width)).inner;
+                        let scope=local_profile_id(document).with("file-profile-recent-primary");
+                        if profile_action_receipt(ui,scope,&row,&raw,batch.as_ref(),!overlay_at_entry){focus=Some(entry.id);}
                     }
                     ui.add_space(theme::spacing::SM);
                 }
@@ -19381,6 +20240,727 @@ mod tests {
         assert_eq!(output.pixels_per_point, scale, "actual DPI");
         output.textures_delta.clear();
         output
+    }
+
+    #[test]
+    fn local_profile_real_existing_routes_and_right_tab_controls() {
+        let dir = TestDir::new("local-profile-routes");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("synthetic-profile.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        let before = dux1b_trace_counts(&trace);
+        for (lang, theme_name, width, scale) in
+            [("en", "white", 1920., 1.0), ("vi", "black", 1100., 1.25), ("en", "black", 640., 1.0), ("vi", "white", 640., 1.25)]
+        {
+            assert!(i18n::set_language(lang));
+            let ctx = dux1a_context();
+            theme::apply_preference(&ctx, Some(theme_name), true);
+            let mut time = 0.0;
+            let mut frame =
+                |doc: &mut DocumentWindow, events| dux1a_tree(dux1c_scaled_search_frame(&ctx, doc, &menu, width, scale, &mut time, events));
+            let locate = |tree: &egui::accesskit::TreeUpdate, label: &str, top: f32, bottom: f32| {
+                tree.nodes
+                    .iter()
+                    .find_map(|(id, node)| {
+                        let b = node.bounds()?;
+                        let y = b.y0 as f32;
+                        (node.role() == egui::accesskit::Role::Button && node.label() == Some(label) && y >= top && y < bottom).then_some((
+                            *id,
+                            b,
+                            node.is_disabled(),
+                        ))
+                    })
+                    .unwrap_or_else(|| panic!("missing {label} at {width}"))
+            };
+            let _ = frame(doc, vec![]);
+            let tree = frame(doc, vec![]);
+            let (avatar, r, disabled) = locate(&tree, i18n::t("Local profile"), 0., 40.);
+            assert!(!disabled);
+            assert!((r.x1 - r.x0 - 38.).abs() <= 1. && (r.y1 - r.y0 - 32.).abs() <= 1.);
+            {
+                let mut last = 0.;
+                for (label, expected) in [("Comments", true), ("Editing", false), ("Catch up", true), ("Share", true)] {
+                    let (_, r, disabled) = locate(&tree, i18n::t(label), 35., 83.);
+                    assert_eq!(disabled, expected);
+                    assert!((r.y1 - r.y0 - 24.).abs() <= 1., "{label}: {r:?}");
+                    assert!(r.x0 >= last && r.x1 <= f64::from(width));
+                    last = r.x1;
+                }
+            }
+            let _ = frame(doc, vec![dux1a_at(avatar, egui::accesskit::Action::Click)]);
+            let tree = frame(doc, vec![]);
+            assert!(local_profile_open(doc, &ctx));
+            let (options, _, disabled) = locate(&tree, i18n::t("Options"), 120., 500.);
+            assert!(!disabled);
+            if !disabled {
+                let _ = frame(doc, vec![dux1a_at(options, egui::accesskit::Action::Click)]);
+                let _ = frame(doc, vec![]);
+                assert!(doc.options_dialog);
+                assert_eq!(doc.options_page, OptionsPage::General);
+                doc.cancel_options_dialog();
+            } else {
+                retire_local_profile(doc, &ctx);
+            }
+            assert!(!local_profile_open(doc, &ctx));
+            let tree = frame(doc, vec![]);
+            let (avatar, _, _) = locate(&tree, i18n::t("Local profile"), 0., 40.);
+            let _ = frame(doc, vec![dux1a_at(avatar, egui::accesskit::Action::Click)]);
+            let tree = frame(doc, vec![]);
+            let (help, _, _) = locate(&tree, i18n::t("Help"), 135., 500.);
+            let previous = doc.active_tab;
+            let stale_help = help;
+            let _ = frame(doc, vec![dux1a_key(egui::Key::Escape, egui::Modifiers::NONE), dux1a_at(help, egui::accesskit::Action::Click)]);
+            let tree = frame(doc, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
+            assert_eq!(doc.active_tab, previous);
+            assert!(!local_profile_open(doc, &ctx));
+            let (avatar, _, _) = locate(&tree, i18n::t("Local profile"), 0., 40.);
+            let _ = frame(doc, vec![dux1a_at(avatar, egui::accesskit::Action::Click)]);
+            let tree = frame(doc, vec![]);
+            let (help, _, _) = locate(&tree, i18n::t("Help"), 135., 500.);
+            assert_ne!(help, stale_help, "actual menu epoch retires old leaf");
+            let _ = frame(doc, vec![dux1a_at(stale_help, egui::accesskit::Action::Click)]);
+            assert_eq!(doc.active_tab, previous);
+            // A stale click may dismiss the popup; realize a fresh actual leaf.
+            if !local_profile_open(doc, &ctx) {
+                let tree = frame(doc, vec![]);
+                let (avatar, _, _) = locate(&tree, i18n::t("Local profile"), 0., 40.);
+                let _ = frame(doc, vec![dux1a_at(avatar, egui::accesskit::Action::Click)]);
+            }
+            let tree = frame(doc, vec![]);
+            let (help, _, _) = locate(&tree, i18n::t("Help"), 135., 500.);
+            let _ = frame(doc, vec![dux1a_at(help, egui::accesskit::Action::Click)]);
+            let _ = frame(doc, vec![]);
+            assert_eq!(doc.active_tab, RibbonTab::Help);
+            assert!(!local_profile_open(doc, &ctx));
+            assert!(!doc.is_dirty());
+            doc.active_tab = RibbonTab::Home;
+        }
+        assert_eq!(dux1b_trace_counts(&trace), before, "profile routes never edit canvas");
+        assert_eq!(std::fs::read(&source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+        assert!(i18n::set_language("en"));
+    }
+
+    #[test]
+    fn local_profile_qat_competing_actual_launchers_and_retired_surface() {
+        use egui::accesskit::Action;
+        let dir = TestDir::new("profile-qat-owner");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("doc.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        let width = 1920.;
+        let before = dux1b_trace_counts(&trace);
+        let membership = doc.qat_commands();
+        for reverse in [false, true] {
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let (profile, _) = dux1b_named_node(&tree, "Local profile").unwrap_or_else(|| panic!("actual profile"));
+            let (qat, _) = qat_quick_actual_trigger(&ctx, doc, &tree);
+            let mut clicks = vec![dux1a_at(profile, Action::Click), dux1a_at(qat, Action::Click)];
+            if reverse {
+                clicks.reverse();
+            }
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, clicks);
+            assert!(!local_profile_open(doc, &ctx) && !qat_quick_menu_open(doc, &ctx), "competing actual AT launchers {reverse}");
+        }
+        for first_profile in [false, true] {
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let (profile, _) = dux1b_named_node(&tree, "Local profile").unwrap_or_else(|| panic!("actual profile"));
+            let (qat, _) = qat_quick_actual_trigger(&ctx, doc, &tree);
+            let (first, other) = if first_profile { (profile, qat) } else { (qat, profile) };
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(first, Action::Click)]);
+            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(local_profile_open(doc, &ctx), first_profile);
+            assert_eq!(qat_quick_menu_open(doc, &ctx), !first_profile);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(other, Action::Click)]);
+            assert!(!(local_profile_open(doc, &ctx) && qat_quick_menu_open(doc, &ctx)), "never two popup owners");
+            let competing_open = if first_profile { qat_quick_menu_open(doc, &ctx) } else { local_profile_open(doc, &ctx) };
+            assert!(!competing_open, "prior popup owns competing trigger");
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)]);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
+            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert!(!local_profile_open(doc, &ctx) && !qat_quick_menu_open(doc, &ctx), "fresh Escape retires popup");
+        }
+        assert_eq!(doc.qat_commands(), membership);
+        assert!(!doc.options_dialog && !doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
+        assert_eq!(dux1b_trace_counts(&trace), before);
+    }
+
+    #[test]
+    fn profile_actual_delayed_avatar_rows_and_dashboard_routes() {
+        use egui::accesskit::{Action, Role};
+        let dir = TestDir::new("profile-delayed-primary");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("profile.odt", source_bytes());
+        let second = dir.user_doc("second.odt", source_bytes());
+        let window = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let _ = ws.open_path(&second).unwrap_or_else(|e| panic!("{e}"));
+        let before = status_input_trace(&trace);
+        assert!(i18n::set_language("en"));
+        let width = 1920.;
+        let root = dux1a_context();
+        let mut time = 0.;
+        let burst = |p| vec![egui::Event::PointerMoved(p), status_input_button(p, true), status_input_button(p, false)];
+        let tree = recent_root_tree(&root, &mut ws, width, &mut time);
+        let (_, avatar, _) = recent_actual_node(&tree, "Local profile", Role::Button, 0.);
+        let _ = recent_root_frame(&root, &mut ws, width, &mut time, burst(avatar.center()));
+        assert!(ws.backstage_page != BackstagePage::Options);
+        let _ = recent_root_frame(&root, &mut ws, width, &mut time, vec![]);
+        assert_eq!(ws.backstage_page, BackstagePage::Options);
+        assert_eq!(ws.options_page, OptionsPage::General);
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(window).unwrap_or_else(|| panic!("document"));
+        let ctx = dux1a_context();
+        ctx.data_mut(|data| data.insert_temp(egui::Id::unique("pho-docs-test-root-paste-observe"), true));
+        let mut time = 0.;
+        doc.open_backstage(BackstagePage::Home);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let (_, avatar) = dux1b_named_node(&tree, "Local profile").unwrap_or_else(|| panic!("actual File avatar"));
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, burst(avatar.center()));
+        assert!(!doc.options_dialog);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![]);
+        assert!(doc.options_dialog && doc.backstage.is_none() && doc.options_page == OptionsPage::General);
+        doc.cancel_options_dialog();
+        for conflict in [0, 1, 2, 3] {
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let (_, avatar) = dux1b_named_node(&tree, "Local profile").unwrap_or_else(|| panic!("actual editor avatar"));
+            let mut events = burst(avatar.center());
+            if conflict == 1 {
+                events.push(egui::Event::Cut);
+            }
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, events);
+            assert!(!local_profile_open(doc, &ctx));
+            let next = if conflict == 2 {
+                vec![egui::Event::Paste("synthetic conflict".into())]
+            } else if conflict == 3 {
+                vec![egui::Event::Text("synthetic conflict".into())]
+            } else {
+                vec![]
+            };
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, next);
+            assert_eq!(local_profile_open(doc, &ctx), conflict == 0);
+            if conflict == 0 {
+                let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                let (_, options) = dux1b_named_node(&tree, "Options").unwrap_or_else(|| panic!("actual menu Options"));
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, burst(options.center()));
+                assert!(!doc.options_dialog);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![]);
+                assert!(doc.options_dialog && doc.options_page == OptionsPage::General);
+                doc.cancel_options_dialog();
+            }
+        }
+        // Fresh split pointer remains available after rejected generations.
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let (_, avatar) = dux1b_named_node(&tree, "Local profile").unwrap_or_else(|| panic!("fresh avatar"));
+        status_input_click(&ctx, doc, &menu, width, &mut time, avatar.center());
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        assert!(local_profile_open(doc, &ctx));
+        let (_, help) = dux1b_named_node(&tree, "Help").unwrap_or_else(|| panic!("actual menu Help"));
+        let result = dux1b_frame(&ctx, doc, &menu, width, &mut time, burst(help.center()));
+        drop(result);
+        let _ = dux1b_frame(
+            &ctx,
+            doc,
+            &menu,
+            width,
+            &mut time,
+            vec![dux1a_at(dux1b_named_node(&tree, "Options").unwrap_or_else(|| panic!("actual Options")).0, Action::Click)],
+        );
+        assert!(!doc.options_dialog && doc.active_tab != RibbonTab::Help, "competing row cannot select either");
+        retire_local_profile(doc, &ctx);
+        assert_eq!(status_input_trace(&trace), before);
+        assert!(
+            !doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes() && fs::read(&second).unwrap_or_default() == source_bytes()
+        );
+        let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let canvas = ctx
+            .data(|data| data.get_temp::<RootPasteTestCanvas>(root_paste_test_canvas_key(egui::ViewportId::ROOT)))
+            .unwrap_or_else(|| panic!("actual canvas"));
+        status_input_click(&ctx, doc, &menu, width, &mut time, canvas.visible.center());
+        let after_click = status_input_trace(&trace);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::Text("fresh canvas".into())]);
+        let after = status_input_trace(&trace);
+        assert_eq!(&after[after_click.len()..], ["ext_text_input|input||||fresh canvas||", "ext_text_input|end||||||"]);
+        assert!(fs::read(&source).unwrap_or_default() == source_bytes());
+    }
+
+    fn profile_actual_split_conflict(outside: bool) {
+        let dir = TestDir::new("profile-split-conflict");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("split.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        ctx.data_mut(|data| data.insert_temp(egui::Id::unique("pho-docs-test-root-paste-observe"), true));
+        let mut time = 0.;
+        let width = 1920.;
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let point = dux1b_named_node(&tree, "Local profile").unwrap_or_else(|| panic!("actual avatar")).1.center();
+        let canvas = ctx
+            .data(|data| data.get_temp::<RootPasteTestCanvas>(root_paste_test_canvas_key(egui::ViewportId::ROOT)))
+            .unwrap_or_else(|| panic!("actual canvas"))
+            .visible
+            .center();
+        status_input_click(&ctx, doc, &menu, width, &mut time, canvas);
+        let before = status_input_trace(&trace);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(point), status_input_button(point, true)]);
+        assert!(!local_profile_open(doc, &ctx));
+        assert_eq!(status_input_trace(&trace), before);
+        let held = ctx.data(|data| data.get_temp::<LocalProfileSplitHold>(local_profile_id(doc).with("split-primary-hold")));
+        assert!(held.is_some_and(|held| held.down == point), "actual same leaf physical Down captured");
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![]);
+        let held_after_idle = ctx.data(|data| data.get_temp::<LocalProfileSplitHold>(local_profile_id(doc).with("split-primary-hold")));
+        assert!(held_after_idle.is_some_and(|held| held.down == point), "same physical held leaf reconfirmed across idle frame");
+        let up = if outside { canvas } else { point };
+        let _ = dux1b_frame(
+            &ctx,
+            doc,
+            &menu,
+            width,
+            &mut time,
+            vec![egui::Event::PointerMoved(up), status_input_button(up, false), egui::Event::Text("split conflict".into())],
+        );
+        assert!(!local_profile_open(doc, &ctx));
+        assert!(
+            ctx.data(|data| data.get_temp::<LocalProfileSplitHold>(local_profile_id(doc).with("split-primary-hold"))).is_none(),
+            "terminal release retires receipt"
+        );
+        let after = status_input_trace(&trace);
+        if outside {
+            assert_eq!(
+                &after[before.len()..],
+                ["ext_text_input|input||||split conflict||", "ext_text_input|end||||||"],
+                "outside actual avatar Up has no local payload grant"
+            );
+        } else {
+            assert_eq!(after, before, "same actual avatar Up owns only co-delivered payload");
+            assert!(!doc.is_dirty());
+        }
+        status_input_click(&ctx, doc, &menu, width, &mut time, canvas);
+        let before_fresh = status_input_trace(&trace);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::Text("fresh canvas".into())]);
+        let after_fresh = status_input_trace(&trace);
+        assert_eq!(&after_fresh[before_fresh.len()..], ["ext_text_input|input||||fresh canvas||", "ext_text_input|end||||||"]);
+        assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+    }
+
+    #[test]
+    fn profile_actual_split_same_leaf_conflict() {
+        profile_actual_split_conflict(false);
+    }
+
+    #[test]
+    fn profile_actual_split_outside_release_has_no_payload_grant() {
+        profile_actual_split_conflict(true);
+    }
+
+    #[test]
+    fn profile_qat_foreground_competing_pointer_preserves_actual_native_key_release() {
+        let dir = TestDir::new("profile-qat-native-held");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("native.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        ctx.data_mut(|data| data.insert_temp(egui::Id::unique("pho-docs-test-root-paste-observe"), true));
+        let mut time = 0.;
+        let width = 1920.;
+        for qat in [false, true] {
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let rect = if qat {
+                qat_quick_actual_trigger(&ctx, doc, &tree).1
+            } else {
+                dux1b_named_node(&tree, "Local profile").unwrap_or_else(|| panic!("actual avatar")).1
+            };
+            let canvas = ctx
+                .data(|data| data.get_temp::<RootPasteTestCanvas>(root_paste_test_canvas_key(egui::ViewportId::ROOT)))
+                .unwrap_or_else(|| panic!("actual canvas"));
+            status_input_click(&ctx, doc, &menu, width, &mut time, canvas.visible.center());
+            let before = status_input_trace(&trace);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::ArrowLeft, true, egui::Modifiers::NONE)]);
+            assert!(doc.command_search_canvas_keys.contains(&egui::Key::ArrowLeft));
+            let point = rect.center();
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(point), status_input_button(point, true)]);
+            let _ = dux1b_frame(
+                &ctx,
+                doc,
+                &menu,
+                width,
+                &mut time,
+                vec![status_input_button(point, false), status_input_key(egui::Key::ArrowLeft, false, egui::Modifiers::NONE)],
+            );
+            assert!(!local_profile_open(doc, &ctx) && !qat_quick_menu_open(doc, &ctx));
+            assert!(doc.command_search_canvas_keys.is_empty());
+            let after = status_input_trace(&trace);
+            assert_eq!(
+                &after[before.len()..],
+                ["key|key_input||||||1026", "key|key_up||||||1026"],
+                "exact accepted native pair survives competing pointer qat={qat}"
+            );
+        }
+        assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
+    }
+
+    #[test]
+    fn local_profile_start_and_file_options_general_real_routes() {
+        use egui::accesskit::{Action, Role};
+        let dir = TestDir::new("profile-root-file");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        assert!(i18n::set_language("en"));
+        let rootctx = dux1a_context();
+        let mut rtime = 0.0;
+        ws.options_page = OptionsPage::Save;
+        let tree = recent_root_tree(&rootctx, &mut ws, 1920.0, &mut rtime);
+        let (avatar, _, _) = recent_actual_node(&tree, i18n::t("Local profile"), Role::Button, 0.0);
+        let _ = recent_root_frame(&rootctx, &mut ws, 1920.0, &mut rtime, vec![dux1a_at(avatar, Action::Click)]);
+        assert_eq!(ws.backstage_page, BackstagePage::Options);
+        assert_eq!(ws.options_page, OptionsPage::General);
+        let source = dir.user_doc("profile-file.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        let before = dux1b_trace_counts(&trace);
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        doc.open_backstage(BackstagePage::Home);
+        doc.options_page = OptionsPage::Save;
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 1920., &mut time);
+        let (avatar, _, _) = recent_actual_node(&tree, i18n::t("Local profile"), Role::Button, 0.0);
+        let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![dux1a_at(avatar, Action::Click)]);
+        assert!(doc.backstage.is_none() && doc.options_dialog);
+        assert_eq!(doc.options_page, OptionsPage::General);
+        assert_eq!(dux1b_trace_counts(&trace), before);
+        assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
+    }
+
+    #[test]
+    fn local_profile_actual_competing_input_and_window_identity() {
+        use egui::accesskit::Action;
+        let dir = TestDir::new("profile-owner");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("profile-first.odt", source_bytes());
+        let second = dir.user_doc("profile-second.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let other = ws.open_path(&second).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        assert_eq!(ws.windows.active(), Some(other), "other window is app-routed active");
+        assert!(menu.get(other).is_some_and(|entry| entry.active));
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        ctx.data_mut(|data| data.insert_temp(egui::Id::unique("pho-docs-test-root-paste-observe"), true));
+        let mut time = 0.0;
+        let width = 1920.0;
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let (avatar, _) = dux1b_named_node(&tree, "Local profile").unwrap_or_else(|| panic!("actual avatar"));
+        let canvas = ctx
+            .data(|data| data.get_temp::<RootPasteTestCanvas>(root_paste_test_canvas_key(egui::ViewportId::ROOT)))
+            .unwrap_or_else(|| panic!("actual canvas"));
+        status_input_click(&ctx, doc, &menu, width, &mut time, canvas.visible.center());
+        let before = status_input_trace(&trace);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::ArrowLeft, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(
+            &ctx,
+            doc,
+            &menu,
+            width,
+            &mut time,
+            vec![dux1a_at(avatar, Action::Click), status_input_key(egui::Key::ArrowLeft, false, egui::Modifiers::NONE)],
+        );
+        assert!(!local_profile_open(doc, &ctx));
+        let after = status_input_trace(&trace);
+        assert_eq!(&after[before.len()..], ["key|key_input||||||1026", "key|key_up||||||1026"]);
+        let open = |doc: &mut DocumentWindow, time: &mut f64| {
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, time);
+            let (avatar, _) = dux1b_named_node(&tree, "Local profile").unwrap_or_else(|| panic!("actual avatar"));
+            let _ = dux1b_frame(&ctx, doc, &menu, width, time, vec![dux1a_at(avatar, Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, time);
+            assert!(local_profile_open(doc, &ctx));
+            tree
+        };
+        for reverse in [false, true] {
+            let tree = open(doc, &mut time);
+            let (options, _) = dux1b_named_node(&tree, "Options").unwrap_or_else(|| panic!("actual Options"));
+            let (help, _) = dux1b_named_node(&tree, "Help").unwrap_or_else(|| panic!("actual Help"));
+            let mut events = vec![dux1a_at(options, Action::Click), dux1a_at(help, Action::Click)];
+            if reverse {
+                events.reverse();
+            }
+            let original = doc.active_tab;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, events);
+            assert!(!doc.options_dialog && doc.active_tab == original);
+            retire_local_profile(doc, &ctx);
+        }
+        let tree = open(doc, &mut time);
+        let (options, _) = dux1b_named_node(&tree, "Options").unwrap_or_else(|| panic!("actual Options"));
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(options, Action::Click), egui::Event::Paste("unrelated".into())]);
+        assert!(!doc.options_dialog);
+        retire_local_profile(doc, &ctx);
+        let tree = open(doc, &mut time);
+        for (name, selected) in [("profile-first.odt", true), ("profile-second.odt", false)] {
+            let (_, row) = tree
+                .nodes
+                .iter()
+                .find(|(_, node)| node.label() == Some(name) && node.supports_action(Action::Click))
+                .unwrap_or_else(|| panic!("actual {name} row"));
+            let expected = if selected { egui::accesskit::Toggled::True } else { egui::accesskit::Toggled::False };
+            assert_eq!(row.toggled(), Some(expected), "checkmark identifies exact host, not last app-routed active window");
+        }
+        let (target, _) = tree
+            .nodes
+            .iter()
+            .find_map(|(id, node)| {
+                let name = node.label()?;
+                (name == "profile-second.odt" && node.supports_action(Action::Click)).then_some((*id, node.bounds()?))
+            })
+            .unwrap_or_else(|| panic!("real open WindowId row"));
+        time += 0.045;
+        let mut realized = None;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1032.0))),
+                time: Some(time),
+                events: vec![dux1a_at(target, Action::Click)],
+                ..Default::default()
+            },
+            |ui| {
+                realized = show_document(doc, ui, &menu);
+            },
+        );
+        out.textures_delta.clear();
+        assert!(matches!(realized,Some(DocAction::Focus(target)) if target==other));
+        assert_eq!(status_input_trace(&trace), after, "profile input never leaks native requests");
+        assert!(
+            !doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes() && fs::read(&second).unwrap_or_default() == source_bytes()
+        );
+    }
+
+    #[test]
+    fn local_profile_actual_duplicate_titles_check_only_exact_host_window() {
+        use egui::accesskit::Action;
+        let dir = TestDir::new("profile-same-title-first");
+        let other_dir = TestDir::new("profile-same-title-other");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("same.odt", source_bytes());
+        let second = other_dir.user_doc("same.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let other = ws.open_path(&second).unwrap_or_else(|e| panic!("{e}"));
+        let before = status_input_trace(&trace);
+        let menu = ws.window_menu();
+        assert_eq!(ws.windows.active(), Some(other));
+        assert_eq!(
+            menu.entries().iter().map(|entry| (entry.id, entry.title.as_str())).collect::<Vec<_>>(),
+            vec![(id, "same.odt"), (other, "same.odt")]
+        );
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert_eq!(doc.workspace_window_id, Some(id));
+        let mut time = 0.;
+        let width = 1920.;
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let (avatar, _) = dux1b_named_node(&tree, "Local profile").unwrap_or_else(|| panic!("actual avatar"));
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(avatar, Action::Click)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let mut rows = tree
+            .nodes
+            .iter()
+            .filter_map(|(id, node)| {
+                (node.label() == Some("same.odt") && node.supports_action(Action::Click)).then_some((*id, node.bounds()?, node.toggled()?))
+            })
+            .collect::<Vec<_>>();
+        rows.sort_by(|a, b| a.1.y0.total_cmp(&b.1.y0));
+        assert_eq!(rows.len(), 2);
+        assert_ne!(rows[0].0, rows[1].0);
+        assert_eq!(rows[0].2, egui::accesskit::Toggled::True, "first exact host checked despite duplicate title");
+        assert_eq!(rows[1].2, egui::accesskit::Toggled::False, "other exact WindowId unchecked despite last active window");
+        assert!(!doc.is_dirty());
+        assert_eq!(status_input_trace(&trace), before);
+        assert_eq!(fs::read(source).unwrap_or_default(), source_bytes());
+        assert_eq!(fs::read(second).unwrap_or_default(), source_bytes());
+    }
+
+    #[test]
+    fn local_profile_installed_escape_stripped_held_release_and_clickaway() {
+        use egui::accesskit::Action;
+        let dir = TestDir::new("profile-physical-owner");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("profile-physical.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        ctx.data_mut(|data| data.insert_temp(egui::Id::unique("pho-docs-test-root-paste-observe"), true));
+        let mut time = 0.0;
+        let width = 1920.0;
+        let open = |doc: &mut DocumentWindow, time: &mut f64| {
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, time);
+            let (avatar, _) = dux1b_named_node(&tree, "Local profile").unwrap_or_else(|| panic!("actual avatar"));
+            let _ = dux1b_frame(&ctx, doc, &menu, width, time, vec![dux1a_at(avatar, Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, time);
+            assert!(local_profile_open(doc, &ctx));
+            tree
+        };
+        let _ = open(doc, &mut time);
+        let before = status_input_trace(&trace);
+        time += 0.045;
+        let down = status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE);
+        let up = status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE);
+        let mut pre_fresh = false;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1032.))),
+                time: Some(time),
+                events: vec![down.clone()],
+                ..Default::default()
+            },
+            |ui| {
+                if ctx.current_pass_index() == 0 {
+                    pre_fresh |= FocusEscapeBatch::actual(doc, &ctx).is_some_and(|batch| batch.edges.iter().any(|edge| edge.fresh && edge.plain));
+                    // Deterministic host-stripped variant, retaining the
+                    // installed passive pre-Craft receipt (not fabricated).
+                    ui.input_mut(|input| input.events.retain(|event| event != &down));
+                    ctx.request_discard("profile stripped dismissal crosses discard");
+                }
+                let _ = show_document(doc, ui, &menu);
+            },
+        );
+        out.textures_delta.clear();
+        assert!(pre_fresh && out.platform_output.num_completed_passes >= 2);
+        assert!(!local_profile_open(doc, &ctx));
+        let route_id = local_profile_id(doc).with("input");
+        assert!(ctx.data(|data| data.get_temp::<LocalProfileInputRoute>(route_id)).is_some_and(|route| route.escape_owned));
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![]);
+        time += 0.045;
+        let mut pre_up = false;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1032.))),
+                time: Some(time),
+                events: vec![up.clone()],
+                ..Default::default()
+            },
+            |ui| {
+                pre_up |= FocusEscapeBatch::actual(doc, &ctx).is_some_and(|batch| batch.edges.iter().any(|edge| !edge.pressed));
+                ui.input_mut(|input| input.events.retain(|event| event != &up));
+                let _ = show_document(doc, ui, &menu);
+            },
+        );
+        out.textures_delta.clear();
+        assert!(pre_up);
+        let route = ctx.data(|data| data.get_temp::<LocalProfileInputRoute>(route_id)).unwrap_or_default();
+        assert!(!route.escape_owned && route.stripped_release[2], "exact pre-Up stripped; delayed raw release remains owed");
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![]);
+        time += 0.045;
+        let mut delayed_raw = false;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1032.))),
+                time: Some(time),
+                events: vec![up.clone()],
+                ..Default::default()
+            },
+            |ui| {
+                delayed_raw |= FocusEscapeBatch::actual(doc, &ctx).is_some_and(|batch| batch.edges.iter().any(|edge| !edge.pressed))
+                    && ui.input(|input| input.events.contains(&up));
+                let _ = show_document(doc, ui, &menu);
+            },
+        );
+        out.textures_delta.clear();
+        assert!(delayed_raw, "delayed physical Up actually survives host before editor");
+        let route = ctx.data(|data| data.get_temp::<LocalProfileInputRoute>(route_id)).unwrap_or_default();
+        assert!(!route.escape_owned && !route.stripped_release[2]);
+        assert_eq!(status_input_trace(&trace), before, "stripped dismiss and delayed matching Up remain local");
+        let _ = open(doc, &mut time);
+        let canvas = ctx
+            .data(|data| data.get_temp::<RootPasteTestCanvas>(root_paste_test_canvas_key(egui::ViewportId::ROOT)))
+            .unwrap_or_else(|| panic!("actual canvas"));
+        let point = canvas.visible.center();
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(point), status_input_button(point, true)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_button(point, false)]);
+        assert!(!local_profile_open(doc, &ctx));
+        assert_eq!(status_input_trace(&trace), before, "actual click-away Down/Up stays local");
+        status_input_click(&ctx, doc, &menu, width, &mut time, point);
+        let before_fresh = status_input_trace(&trace);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![down, up]);
+        assert_eq!(
+            &status_input_trace(&trace)[before_fresh.len()..],
+            ["key|key_input||||||1281", "key|key_up||||||1281"],
+            "fresh genuine canvas Escape remains native"
+        );
+        assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
+    }
+
+    #[test]
+    fn local_profile_installed_stripped_and_repeated_space_never_arm_companion() {
+        use egui::accesskit::Action;
+        let dir = TestDir::new("profile-space-owner");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("profile-space.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        let width = 1920.;
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let (avatar, _) = dux1b_named_node(&tree, "Local profile").unwrap_or_else(|| panic!("actual avatar"));
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(avatar, Action::Click)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let (options, _) = dux1b_named_node(&tree, "Options").unwrap_or_else(|| panic!("actual Options"));
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(options, Action::Focus)]);
+        let before = status_input_trace(&trace);
+        let down = status_input_key(egui::Key::Space, true, egui::Modifiers::NONE);
+        time += 0.045;
+        let mut pre = false;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1032.))),
+                time: Some(time),
+                events: vec![down.clone()],
+                ..Default::default()
+            },
+            |ui| {
+                pre |= ActivationBatch::actual(doc, &ctx).is_some_and(|batch| {
+                    batch.edges.iter().any(|edge| matches!(edge, ActivationEdge::Key { key: egui::Key::Space, pressed: true, .. }))
+                });
+                ui.input_mut(|input| input.events.retain(|event| event != &down));
+                let _ = show_document(doc, ui, &menu);
+            },
+        );
+        out.textures_delta.clear();
+        assert!(pre);
+        let route_id = local_profile_id(doc).with("input");
+        let route = ctx.data(|data| data.get_temp::<LocalProfileInputRoute>(route_id)).unwrap_or_default();
+        assert!(route.activation_down[0] && !route.activation_owned[0] && route.space_frame.is_none());
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![down]);
+        let route = ctx.data(|data| data.get_temp::<LocalProfileInputRoute>(route_id)).unwrap_or_default();
+        assert!(route.activation_down[0] && !route.activation_owned[0] && route.space_frame.is_none(), "repeat:false cannot mint local companion");
+        assert!(!doc.options_dialog);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Space, false, egui::Modifiers::NONE)]);
+        assert_eq!(status_input_trace(&trace), before);
+        assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
     }
 
     #[test]

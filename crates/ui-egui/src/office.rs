@@ -158,19 +158,6 @@ pub(crate) fn search_box(ui: &mut Ui, tokens: theme::Tokens, label: &str, toolti
     tip(response, enabled, tooltip)
 }
 
-/// Local profile/account placeholder chip (no account or cloud identity).
-pub(crate) fn account_placeholder(ui: &mut Ui, tokens: theme::Tokens, label: &str, tooltip: &str) {
-    let profile = ui.add(
-        egui::Button::new(RichText::new(label).size(theme::font::CAPTION).strong().color(tokens.accent_text))
-            .fill(tokens.selected)
-            .stroke(egui::Stroke::new(1.0, tokens.accent_border))
-            .corner_radius(12.0)
-            .min_size(egui::vec2(34.0, 24.0)),
-    );
-    profile.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tooltip.to_owned()));
-    profile.on_hover_text(tooltip);
-}
-
 /// An inset Word-style Ribbon card within the existing fixed-height band.
 pub(crate) fn ribbon_surface(ui: &mut Ui, tokens: theme::Tokens, add: impl FnOnce(&mut Ui)) {
     let width = ui.available_width();
