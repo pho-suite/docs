@@ -1118,6 +1118,7 @@ fn ordered_command_completion_uncertain_blocks_further_writes_and_preserves_reco
         ".uno:CenterPara",
         ".uno:RightPara",
         ".uno:JustifyPara",
+        ".uno:StyleApply",
     ] {
         for code in ["ordered_completion_timeout", "ordered_completion_unavailable", "disconnect"] {
             let dir = TestDir::new(&format!("{code}-{command}"));
@@ -1151,6 +1152,7 @@ fn ordered_command_completion_uncertain_blocks_further_writes_and_preserves_reco
                 ".uno:AttributePageSize" => Some(r#"{"PaperFormat":{"type":"long","value":"5"}}"#.to_owned()),
                 ".uno:Orientation" => Some(r#"{"isLandscape":{"type":"boolean","value":"true"}}"#.to_owned()),
                 ".uno:InsertTable" => Some(r#"{"Columns":{"type":"long","value":"3"},"Rows":{"type":"long","value":"2"}}"#.to_owned()),
+                ".uno:StyleApply" => Some(r#"{"Style":{"type":"string","value":"Title"},"FamilyName":{"type":"string","value":"ParagraphStyles"}}"#.to_owned()),
                 _ => None,
             },
         }).expect_err("command completion must be uncertain");
@@ -1181,7 +1183,7 @@ fn ordered_command_completion_uncertain_blocks_further_writes_and_preserves_reco
 }
 
 #[test]
-fn ordered_spacing_and_alignment_clean_failure_is_quarantined_and_keeps_prior_draft() {
+fn ordered_spacing_alignment_and_style_clean_failure_is_quarantined_and_keeps_prior_draft() {
     for command in [
         ".uno:SpacePara1",
         ".uno:SpacePara115",
@@ -1191,6 +1193,7 @@ fn ordered_spacing_and_alignment_clean_failure_is_quarantined_and_keeps_prior_dr
         ".uno:CenterPara",
         ".uno:RightPara",
         ".uno:JustifyPara",
+        ".uno:StyleApply",
     ] {
         for code in ["ordered_completion_timeout", "ordered_completion_unavailable", "disconnect"] {
             let dir = TestDir::new(&format!("clean-{code}-{command}"));
@@ -1219,8 +1222,9 @@ fn ordered_spacing_and_alignment_clean_failure_is_quarantined_and_keeps_prior_dr
             assert_eq!(original_private, recovery_source_bytes());
             assert!(!session.is_dirty() && session.recovery_draft_exists());
             assert!(session.destination_baseline_verified() && session.recovery_ownership_verified() && session.source_cache_current());
-            let error =
-                session.forward(BridgeRequest::Command { command: command.to_owned(), args: None }).expect_err("spacing completion uncertain");
+            let args = (command == ".uno:StyleApply")
+                .then(|| r#"{"Style":{"type":"string","value":"Title"},"FamilyName":{"type":"string","value":"ParagraphStyles"}}"#.to_owned());
+            let error = session.forward(BridgeRequest::Command { command: command.to_owned(), args }).expect_err("format completion uncertain");
             assert!(matches!(error, EngineError::OrderedCommandCompletionUncertain));
             assert!(session.ordered_command_completion_uncertain() && session.is_dirty());
             assert!(session.destination_baseline_verified() && session.recovery_ownership_verified() && session.source_cache_current());
@@ -1635,6 +1639,7 @@ fn ordered_response_identity_wrong_complete_replies_quarantine_before_publicatio
         ".uno:CenterPara",
         ".uno:RightPara",
         ".uno:JustifyPara",
+        ".uno:StyleApply",
     ] {
         for dirty in [false, true] {
             for fault in [
@@ -1727,6 +1732,9 @@ fn ordered_response_identity_wrong_complete_replies_quarantine_before_publicatio
                     ".uno:AttributePageSize" => Some(r#"{"PaperFormat":{"type":"long","value":"5"}}"#.to_owned()),
                     ".uno:Orientation" => Some(r#"{"isLandscape":{"type":"boolean","value":"true"}}"#.to_owned()),
                     ".uno:InsertTable" => Some(r#"{"Columns":{"type":"long","value":"3"},"Rows":{"type":"long","value":"2"}}"#.to_owned()),
+                    ".uno:StyleApply" => {
+                        Some(r#"{"Style":{"type":"string","value":"Title"},"FamilyName":{"type":"string","value":"ParagraphStyles"}}"#.to_owned())
+                    }
                     _ => None,
                 };
                 let result = session.forward(BridgeRequest::Command { command: command.to_owned(), args });
@@ -1793,7 +1801,7 @@ fn ordered_response_identity_wrong_complete_replies_quarantine_before_publicatio
             }
         }
     }
-    assert_eq!(controls, 108);
+    assert_eq!(controls, 114);
     println!("P03B_SUMMARY controls={controls} violations={}", violations.len());
     assert!(violations.is_empty(), "ordered responses must be exact: {violations:?}");
 }

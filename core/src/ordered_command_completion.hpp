@@ -73,7 +73,8 @@ enum class OrderedCommand : std::uint8_t {
     LeftPara,
     CenterPara,
     RightPara,
-    JustifyPara
+    JustifyPara,
+    StyleApply
 };
 
 inline std::optional<OrderedCommand> ordered_command(std::string_view name) {
@@ -113,6 +114,8 @@ inline std::optional<OrderedCommand> ordered_command(std::string_view name) {
         return OrderedCommand::RightPara;
     if (name == ".uno:JustifyPara")
         return OrderedCommand::JustifyPara;
+    if (name == ".uno:StyleApply")
+        return OrderedCommand::StyleApply;
     return std::nullopt;
 }
 
