@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import runpy
 import selectors
 import shutil
 import struct
@@ -19,6 +20,8 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
+from fractions import Fraction
 import zipfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -41,6 +44,12 @@ HARD_FAILURES = {
     "reopen_text_markers",
     "edited_marker_present",
     "undo_marker_removed",
+    "semantic_golden_hash_coverage",
+    "source_paragraph_semantics",
+    "edited_paragraph_semantics",
+    "undo_paragraph_semantics",
+    "redo_paragraph_semantics",
+    "reopen_semantic_selection",
 }
 
 def require_pillow():
@@ -247,11 +256,22 @@ def validate_entry(entry, root, seen):
             return f"invalid structure tokens for {fid}.{fmt} part {part}"
     if not isinstance(expected.get("known_loss", []), list) or not all(isinstance(x, str) for x in expected.get("known_loss", [])):
         return f"invalid expected.known_loss for {fid}.{fmt}"
+    if "semantics" in expected:
+        error = validate_semantics(expected["semantics"], fmt)
+        if error:
+            return f"{fid}.{fmt}: {error}"
     golden = expected.get("golden", {})
     if not isinstance(golden, dict) or not isinstance(golden.get("files", {}), dict):
         return f"invalid expected.golden for {fid}.{fmt}"
     if not all(isinstance(k, str) and isinstance(v, str) and SHA256_RE.fullmatch(v) for k, v in golden.get("files", {}).items()):
         return f"invalid golden file hashes for {fid}.{fmt}"
+    if "semantics" in expected:
+        pages = golden.get("pages")
+        files = golden.get("files", {})
+        if type(pages) is not int or not 1 <= pages <= 32:
+            return f"invalid semantic fixture golden page count for {fid}.{fmt}"
+        if files and set(files) != {f"{fid}-{fmt}-p{i}.png" for i in range(1, pages + 1)}:
+            return f"invalid semantic fixture golden coverage for {fid}.{fmt}"
     key = (fid, fmt)
     if key in seen:
         return f"duplicate fixture {fid}.{fmt}"
@@ -268,6 +288,333 @@ def validate_entry(entry, root, seen):
     if sha256_file(path) != sha:
         return f"sha256 mismatch for {path_name}"
     return None
+
+SEMANTIC_MAX_PART = 2 * 1024 * 1024
+SEMANTIC_FIELDS = {"alignment", "left_indent_twips", "line_spacing_percent"}
+W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+O = "{urn:oasis:names:tc:opendocument:xmlns:office:1.0}"
+T = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
+S = "{urn:oasis:names:tc:opendocument:xmlns:style:1.0}"
+FO = "{urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0}"
+
+
+def validate_semantics(value, fmt):
+    """Optional, deliberately small semantics schema for plain paragraph fixtures."""
+    if fmt not in ("docx", "odt") or not isinstance(value, dict) or set(value) != {"paragraphs"}:
+        return "semantics must describe DOCX/ODT paragraphs"
+    paragraphs = value["paragraphs"]
+    if not isinstance(paragraphs, list) or not 1 <= len(paragraphs) <= 32:
+        return "semantic paragraph count out of bounds"
+    total = 0
+    for row in paragraphs:
+        if not isinstance(row, dict) or set(row) - {"text", "normalization", "properties"} or not {"text", "normalization"} <= set(row):
+            return "invalid semantic paragraph fields"
+        text = row["text"]
+        if not isinstance(text, str) or not 1 <= len(text) <= 2048 or EDIT_MARKER in text:
+            return "invalid semantic paragraph text"
+        if any(ord(c) < 32 and c not in "\t\n" or 0xd800 <= ord(c) <= 0xdfff for c in text):
+            return "invalid semantic paragraph codepoint"
+        total += len(text.encode("utf-8"))
+        if row["normalization"] not in ("exact", "nfc"):
+            return "invalid semantic normalization"
+        props = row.get("properties", {})
+        if not isinstance(props, dict) or set(props) - SEMANTIC_FIELDS:
+            return "unknown semantic paragraph property"
+        for key, prop in props.items():
+            if key == "alignment":
+                if prop not in ("left", "center", "right"):
+                    return "invalid semantic alignment"
+            elif type(prop) is not int or not (0 <= prop <= 14400 if key == "left_indent_twips" else 1 <= prop <= 1000):
+                return "semantic paragraph property out of bounds"
+    if total > 16384:
+        return "semantic text byte cap exceeded"
+    return None
+
+
+def semantic_xml_parts(path, fmt):
+    names = ("word/document.xml", "word/styles.xml") if fmt == "docx" else ("content.xml", "styles.xml")
+    with zipfile.ZipFile(path) as archive:
+        if len(archive.infolist()) > 512:
+            raise ValueError("semantic package member cap exceeded")
+        parts = []
+        for name in names:
+            entries = [item for item in archive.infolist() if item.filename == name]
+            if len(entries) != 1 or entries[0].file_size > SEMANTIC_MAX_PART:
+                raise ValueError(f"semantic XML part missing, ambiguous or over cap: {name}")
+            raw = archive.read(entries[0])
+            if b"<!DOCTYPE" in raw or b"<!ENTITY" in raw:
+                raise ValueError("DTD/entity not allowed in semantic XML")
+            parts.append(ET.fromstring(raw))
+        return parts
+
+
+def semantic_docx_text(paragraph):
+    out = []
+    # Actual run children only: a formatting tab stop in w:pPr/w:tabs
+    # is not a character in the document.
+    for run in paragraph.iter(W + "r"):
+        for node in run:
+            if node.tag == W + "t":
+                out.append(node.text or "")
+            elif node.tag == W + "tab":
+                out.append("\t")
+            elif node.tag == W + "br":
+                if node.get(W + "type", "textWrapping") != "textWrapping":
+                    raise ValueError("unexpected non-text break in semantic paragraph")
+                out.append("\n")
+    return "".join(out)
+
+
+def semantic_odt_text(paragraph):
+    out = []
+    total = 0
+
+    def append(text):
+        nonlocal total
+        total += len(text.encode("utf-8"))
+        if total > 16384 + len(EDIT_MARKER):
+            raise ValueError("semantic paragraph byte cap exceeded")
+        out.append(text)
+
+    def visible(node, depth=0):
+        if depth > 16:
+            raise ValueError("semantic inline depth cap")
+        append(node.text or "")
+        for child in node:
+            if child.tag == T + "tab":
+                append("\t")
+            elif child.tag == T + "line-break":
+                append("\n")
+            elif child.tag == T + "s":
+                count = child.get(T + "c", "1")
+                if not re.fullmatch(r"[1-9][0-9]{0,3}", count) or int(count) > 2048:
+                    raise ValueError("invalid semantic ODT space count")
+                append(" " * int(count))
+            elif child.tag == T + "span":
+                visible(child, depth + 1)
+            else:
+                raise ValueError(f"unexpected inline semantic ODT element {child.tag}")
+            append(child.tail or "")
+    visible(paragraph)
+    return "".join(out)
+
+
+def resolved_style(name, styles, parents, properties, defaults, seen=()):
+    if name is None:
+        return dict(defaults)
+    if name in seen or len(seen) >= 32 or name not in styles:
+        raise ValueError(f"missing, cyclic or over-depth paragraph style: {name}")
+    result = resolved_style(parents(styles[name]), styles, parents, properties, defaults, (*seen, name))
+    result.update(properties(styles[name]))
+    return result
+
+
+def index_styles(nodes, name_attr):
+    result = {}
+    for node in nodes:
+        name = node.get(name_attr)
+        if not name or name in result:
+            raise ValueError("missing or duplicate semantic paragraph style name")
+        result[name] = node
+    return result
+
+
+def value_at(node, path, attr):
+    found = node.find(path) if node is not None else None
+    return found.get(attr) if found is not None else None
+
+
+def alignment(value):
+    return {"start": "left", "end": "right"}.get(value, value)
+
+
+def docx_properties(ppr):
+    result = {}
+    val = value_at(ppr, W + "jc", W + "val")
+    if val is not None:
+        result["alignment"] = alignment(val)
+    indent = ppr.find(W + "ind") if ppr is not None else None
+    if indent is not None:
+        values = [indent.get(W + key) for key in ("left", "start") if indent.get(W + key) is not None]
+        if values:
+            if len(set(values)) != 1:
+                raise ValueError("ambiguous DOCX left/start indentation")
+            result["left_indent_twips"] = int(values[0])
+    spacing = ppr.find(W + "spacing") if ppr is not None else None
+    if spacing is not None and spacing.get(W + "line") is not None:
+        result["line_spacing_percent"] = Fraction(int(spacing.get(W + "line")) * 100, 240) if spacing.get(W + "lineRule", "auto") == "auto" else None
+    return result
+
+
+def odt_properties(ppr):
+    result = {}
+    if ppr is None:
+        return result
+    val = ppr.get(FO + "text-align")
+    if val is not None:
+        result["alignment"] = alignment(val)
+    val = ppr.get(FO + "margin-left")
+    if val is not None:
+        match = re.fullmatch(r"(-?\d+(?:\.\d+)?)(in|cm|mm|pt)", val)
+        units = {"in": Fraction(1440), "cm": Fraction(72000, 127), "mm": Fraction(7200, 127), "pt": Fraction(20)}
+        result["left_indent_twips"] = Fraction(match[1]) * units[match[2]] if match else None
+    val = ppr.get(FO + "line-height")
+    if val is not None:
+        result["line_spacing_percent"] = Fraction(val[:-1]) if re.fullmatch(r"\d+(?:\.\d+)?%", val) else None
+    return result
+
+
+def semantic_paragraphs(path, fmt):
+    document, styles_root = semantic_xml_parts(path, fmt)
+    if fmt == "docx":
+        body = document.find(W + "body")
+        if body is None or any(node.tag not in (W + "p", W + "sectPr") for node in body):
+            raise ValueError("semantic fixture must contain only body paragraphs")
+        style_nodes = [node for node in styles_root.findall(W + "style") if node.get(W + "type") == "paragraph"]
+        styles = index_styles(style_nodes, W + "styleId")
+        default_names = [node.get(W + "styleId") for node in style_nodes if node.get(W + "default") in ("1", "true", "on")]
+        if len(default_names) > 1:
+            raise ValueError("ambiguous default paragraph style")
+        defaults = docx_properties(styles_root.find(W + "docDefaults/" + W + "pPrDefault/" + W + "pPr"))
+        rows = []
+        paragraphs = body.findall(W + "p")
+        if len(paragraphs) > 32:
+            raise ValueError("semantic paragraph count cap exceeded")
+        for paragraph in paragraphs:
+            ppr = paragraph.find(W + "pPr")
+            name = value_at(ppr, W + "pStyle", W + "val") or (default_names[0] if default_names else None)
+            props = resolved_style(name, styles, lambda node: value_at(node, W + "basedOn", W + "val"),
+                                   lambda node: docx_properties(node.find(W + "pPr")), defaults)
+            props.update(docx_properties(ppr))
+            rows.append((semantic_docx_text(paragraph), props))
+    elif fmt == "odt":
+        body = document.find(O + "body/" + O + "text")
+        if body is None:
+            raise ValueError("semantic fixture has no ODT body")
+        # LibreOffice may include sequence declarations before visible paragraphs.
+        if any(node.tag not in (T + "p", T + "h", T + "sequence-decls") for node in body):
+            raise ValueError("semantic fixture must contain only body paragraphs")
+        style_nodes = [node for root in (styles_root, document) for node in root.iter(S + "style") if node.get(S + "family") == "paragraph"]
+        styles = index_styles(style_nodes, S + "name")
+        default_nodes = [node for node in styles_root.iter(S + "default-style") if node.get(S + "family") == "paragraph"]
+        if len(default_nodes) > 1:
+            raise ValueError("ambiguous default paragraph style")
+        defaults = odt_properties(default_nodes[0].find(S + "paragraph-properties") if default_nodes else None)
+        rows = []
+        paragraphs = [node for node in body if node.tag in (T + "p", T + "h")]
+        if len(paragraphs) > 32:
+            raise ValueError("semantic paragraph count cap exceeded")
+        for paragraph in paragraphs:
+            props = resolved_style(paragraph.get(T + "style-name"), styles, lambda node: node.get(S + "parent-style-name"),
+                                   lambda node: odt_properties(node.find(S + "paragraph-properties")), defaults)
+            rows.append((semantic_odt_text(paragraph), props))
+    else:
+        raise ValueError("semantic fixture format is not DOCX/ODT")
+    if len(rows) > 32 or sum(len(text.encode("utf-8")) for text, _ in rows) > 16384 + len(EDIT_MARKER):
+        raise ValueError("semantic output cap exceeded")
+    return rows
+
+
+def semantic_mismatches(path, fmt, semantics, edited=False):
+    rows = semantic_paragraphs(path, fmt)
+    expected = semantics["paragraphs"]
+    if len(rows) != len(expected):
+        return [f"paragraph count {len(rows)} != {len(expected)}"]
+    mismatches = []
+    for index, ((text, props), row) in enumerate(zip(rows, expected)):
+        wanted = row["text"] + (EDIT_MARKER if edited and index == len(expected) - 1 else "")
+        if row["normalization"] == "nfc":
+            text, wanted = unicodedata.normalize("NFC", text), unicodedata.normalize("NFC", wanted)
+        if text != wanted:
+            mismatches.append(f"paragraph {index + 1}: text differs")
+        for key, expected_value in row.get("properties", {}).items():
+            if props.get(key) != expected_value:
+                mismatches.append(f"paragraph {index + 1}: {key} differs ({props.get(key)} != {expected_value})")
+    return mismatches
+
+
+def semantic_self_tests(tmp):
+    """Pure, bounded mutation cases using only our original fixture recipe."""
+    generator = runpy.run_path(str(Path(__file__).with_name("build-fidelity-vi-fixtures.py")))
+    directory = tmp / "semantic-self-test"
+    directory.mkdir()
+    rows = [{"text": text, "normalization": "nfc" if index == 1 else "exact"} for index, text in enumerate(generator["TEXT"])]
+    rows[3]["properties"] = {"alignment": "center", "left_indent_twips": 360, "line_spacing_percent": 115}
+    rows[4]["properties"] = {"alignment": "right", "left_indent_twips": 360, "line_spacing_percent": 115}
+    expected = {"paragraphs": rows}
+    if validate_semantics(expected, "docx") or validate_semantics(expected, "odt"):
+        raise RuntimeError("semantic positive manifest rejected")
+    invalid = [
+        {"paragraphs": rows * 6},
+        {"paragraphs": [{"text": "x", "normalization": "casefold"}]},
+        {"paragraphs": [{"text": "x", "normalization": "exact", "properties": {"alignment": "center", "unknown": 1}}]},
+        {"paragraphs": [{"text": "x", "normalization": "exact", "properties": {"left_indent_twips": True}}]},
+        {"paragraphs": [{"text": "\x00", "normalization": "exact"}]},
+        {"paragraphs": [{"text": EDIT_MARKER, "normalization": "exact"}]},
+    ]
+    if any(validate_semantics(value, "docx") is None for value in invalid) or validate_semantics(expected, "txt") is None:
+        raise RuntimeError("invalid semantic manifest accepted")
+    for fmt in ("docx", "odt"):
+        baseline = directory / f"baseline.{fmt}"
+        generator[fmt](baseline)
+        if semantic_mismatches(baseline, fmt, expected):
+            raise RuntimeError(f"original semantic fixture failed: {fmt}")
+        document_name = "word/document.xml" if fmt == "docx" else "content.xml"
+        styles_name = "word/styles.xml" if fmt == "docx" else "styles.xml"
+
+        def mutated(label, part, transform):
+            out = directory / f"{fmt}-{label}.{fmt}"
+            with zipfile.ZipFile(baseline) as source, zipfile.ZipFile(out, "x") as target:
+                for item in source.infolist():
+                    raw = source.read(item)
+                    target.writestr(item, transform(raw) if item.filename == part else raw)
+            return out
+
+        def exchange(raw, old, new):
+            old, new = old.encode("utf-8"), new.encode("utf-8")
+            if raw.count(old) != 1:
+                raise RuntimeError(f"semantic mutation seam changed: {old!r}")
+            return raw.replace(old, new)
+
+        def reorder(raw):
+            root = ET.fromstring(raw)
+            body = root.find(W + "body") if fmt == "docx" else root.find(O + "body/" + O + "text")
+            first = body[0]
+            body.remove(first)
+            body.insert(1, first)
+            return ET.tostring(root, encoding="utf-8")
+
+        cases = [
+            ("tone-loss", document_name, lambda raw: exchange(raw, "Ắ", "A")),
+            ("combining-loss", document_name, lambda raw: exchange(raw, "Tie\u0302\u0301ng", "Tie\u0302ng")),
+            ("reorder", document_name, reorder),
+            ("spaces", document_name, lambda raw: exchange(raw, "12  34", "12 34") if fmt == "docx" else exchange(raw, 'text:c="2"', 'text:c="1"')),
+            ("tab", document_name, lambda raw: exchange(raw, "<w:tab/>" if fmt == "docx" else "<text:tab/>", "")),
+            ("break", document_name, lambda raw: exchange(raw, "<w:br/>" if fmt == "docx" else "<text:line-break/>", "")),
+            ("unused-style", document_name, lambda raw: exchange(raw, '<w:pStyle w:val="PHOChild"/>' + '</w:pPr>', '<w:pStyle w:val="Normal"/></w:pPr>') if fmt == "docx" else exchange(raw, 'text:style-name="PHOChild"', 'text:style-name="PHOParent"')),
+            ("wrong-parent", styles_name, lambda raw: exchange(raw, 'w:basedOn w:val="PHOParent"', 'w:basedOn w:val="Normal"') if fmt == "docx" else exchange(raw, ' style:parent-style-name="PHOParent"', "")),
+            ("cycle", styles_name, lambda raw: exchange(raw, 'w:basedOn w:val="PHOParent"', 'w:basedOn w:val="PHOChild"') if fmt == "docx" else exchange(raw, 'style:parent-style-name="PHOParent"', 'style:parent-style-name="PHOChild"')),
+            ("direct-override", document_name, lambda raw: exchange(raw, '<w:jc w:val="right"/>', '<w:jc w:val="left"/>') if fmt == "docx" else exchange(raw, 'fo:text-align="end"', 'fo:text-align="start"')),
+        ]
+        for label, part, transform in cases:
+            path = mutated(label, part, transform)
+            try:
+                mismatch = semantic_mismatches(path, fmt, expected)
+            except ValueError:
+                mismatch = ["invalid semantic structure"]
+            if not mismatch:
+                raise RuntimeError(f"semantic negative passed unexpectedly: {fmt}/{label}")
+        normalized = mutated("nfc", document_name, lambda raw: unicodedata.normalize("NFC", raw.decode("utf-8")).encode("utf-8"))
+        if semantic_mismatches(normalized, fmt, expected):
+            raise RuntimeError("explicit combining-row canonical equivalence refused")
+        correct_edit = mutated("end-edit", document_name, lambda raw: exchange(raw, "Đoạn cuối.", "Đoạn cuối." + EDIT_MARKER))
+        if semantic_mismatches(correct_edit, fmt, expected, edited=True) or not semantic_mismatches(correct_edit, fmt, expected):
+            raise RuntimeError("exact end-edit/undo identity not enforced")
+        wrong_edit = mutated("wrong-edit", document_name, lambda raw: exchange(raw, "Ắ", "Ắ" + EDIT_MARKER))
+        if not semantic_mismatches(wrong_edit, fmt, expected, edited=True):
+            raise RuntimeError("marker inserted in wrong paragraph was accepted")
+    return "SEMANTIC SELF-TEST PASS: exact paragraphs, tone/combining, order, spaces, tab/break, style inheritance/unused styles/direct overrides, exact marker position"
+
 
 def load_manifest(fixtures_dir, update_golden=False):
     manifest_path = fixtures_dir / "manifest.json"
@@ -478,6 +825,7 @@ def run_negative_tests(bridge_bin, lo_program, fixtures_dir, tmp):
     colored_diff = image_diff(low_a, low_c)
     if colored_diff.get("status") != "compared" or colored_diff.get("differing_pixel_percent", 0.0) <= 0.0:
         raise RuntimeError(f"1/255 channel diff test failed: {colored_diff}")
+    print(semantic_self_tests(tmp))
     # Malformed documents must be rejected by the bridge (no crash/acceptance).
     bad_session = tmp / "negative-bridge-session"
     bad_session.mkdir(mode=0o700)
@@ -572,6 +920,10 @@ def run_fixture(entry, data, fixtures_dir, bridge_bin, lo_program, out_dir, tmp,
         result["checks"][name] = {"ok": bool(ok), "detail": detail}
         if not ok:
             failures.append(name)
+    semantics = expected.get("semantics")
+    if semantics is not None:
+        failures_source = semantic_mismatches(session / source_name, fmt, semantics)
+        check("source_paragraph_semantics", not failures_source, {"mismatches": failures_source})
     bridge = Bridge(bridge_bin, lo_program, session, tmp / f"profile-{fid}-{fmt}")
     try:
         reply, _, _ = bridge.request({"type": "hello", "protocol": 1, "client": "pho-docs-fidelity/0.1.0"})
@@ -603,6 +955,15 @@ def run_fixture(entry, data, fixtures_dir, bridge_bin, lo_program, out_dir, tmp,
             golden_dir = fixtures_dir / "golden"
             golden_dir.mkdir(exist_ok=True)
             golden_files = expected.get("golden", {}).get("files", {})
+            if semantics is not None and not update_golden:
+                # Source-preparation may have no goldens yet, but normal
+                # fidelity validation must fail rather than silently passing
+                # a locally present unpinned PNG.
+                pages = expected["golden"]["pages"]
+                check("semantic_golden_hash_coverage",
+                      len(golden_files) == pages == len(base_pages),
+                      {"expected_pages": pages, "hashed_pages": len(golden_files), "actual_pages": len(base_pages)})
+
             if update_golden:
                 for stale in golden_dir.glob(f"{fid}-{fmt}-p*.png"):
                     stale.unlink()
@@ -646,13 +1007,13 @@ def run_fixture(entry, data, fixtures_dir, bridge_bin, lo_program, out_dir, tmp,
         # Only the five previously verified native TEXT->NONE fixtures
         # require this receipt. Mixed/non-TEXT fixtures retain the original
         # raw path and the same strict persisted integrity checks.
-        verify_collapse = fid == "basic-text" or (fid == "tables" and fmt == "odt")
+        verify_collapse = fid == "basic-text" or (fid == "tables" and fmt == "odt") or semantics is not None
         collapse_callbacks, collapse_observations = right_callbacks, []
         if verify_collapse:
             collapse_callbacks, collapse_observations = observe_right_collapse(bridge, right_callbacks)
         for kind, text in (("input", EDIT_MARKER), ("end", "")):
             reply, callbacks, _ = bridge.request({"type": "ext_text_input", "event": kind, "text": text})
-            if reply.get("type") != "accepted":
+            if reply.get("type") != "accepted" or (semantics is not None and reply.get("operation") != "ext_text_input"):
                 raise RuntimeError(f"edit failed: {reply}; phase={kind}, Right callback kinds={[e.get('kind') for e in right_callbacks]}, "
                                    f"collapse observations={collapse_observations}")
             if kind == "input" and verify_collapse:
@@ -697,14 +1058,24 @@ def run_fixture(entry, data, fixtures_dir, bridge_bin, lo_program, out_dir, tmp,
         else:
             check(f"{stage}_marker_present", has_marker, {"has_marker": has_marker})
         check(f"{stage}_text_markers", not missing_markers, {"missing": missing_markers})
+        if semantics is not None:
+            mismatches = semantic_mismatches(path, fmt, semantics, edited=stage != "undo")
+            check(f"{stage}_paragraph_semantics", not mismatches, {"mismatches": mismatches})
         if original_xml is not None:
             paragraphs, counts = full_xml_document(path, fmt)
             original_paragraphs, original_counts = original_xml
-            expected_text = normalize(original_text) + (normalize(EDIT_MARKER) if stage != "undo" else "")
-            same_paragraphs = [(tag, value.replace(EDIT_MARKER, "")) for tag, value in paragraphs] == original_paragraphs
-            check(f"{stage}_full_text_and_structure", norm == expected_text and same_paragraphs and counts == original_counts,
-                  {"full_text_equal": norm == expected_text, "paragraphs_equal": same_paragraphs,
-                   "structure_counts": counts, "original_counts": original_counts})
+            if semantics is None:
+                expected_text = normalize(original_text) + (normalize(EDIT_MARKER) if stage != "undo" else "")
+                same_paragraphs = [(tag, value.replace(EDIT_MARKER, "")) for tag, value in paragraphs] == original_paragraphs
+                check(f"{stage}_full_text_and_structure", norm == expected_text and same_paragraphs and counts == original_counts,
+                      {"full_text_equal": norm == expected_text, "paragraphs_equal": same_paragraphs,
+                       "structure_counts": counts, "original_counts": original_counts})
+            else:
+                # The semantic rows compare every body text character, tabs,
+                # line breaks and repeated spaces (including one explicit NFC
+                # allowance). Preserve the existing structural count gate.
+                check(f"{stage}_full_text_and_structure", not mismatches and counts == original_counts,
+                      {"paragraph_semantics_equal": not mismatches, "structure_counts": counts, "original_counts": original_counts})
         elif fmt == "txt":
             original = (session / source_name).read_text(encoding="utf-8-sig")
             expected_text = original if stage == "undo" else original.rstrip("\n") + EDIT_MARKER + "\n" * (len(original) - len(original.rstrip("\n")))
@@ -728,6 +1099,16 @@ def run_fixture(entry, data, fixtures_dir, bridge_bin, lo_program, out_dir, tmp,
         missing_reopen = [m for m in markers if normalize(m) not in norm_reopen]
         check("reopen_text_markers", not missing_reopen, {"missing": missing_reopen})
         check("reopen_has_marker", EDIT_MARKER in reopen_text, {"has_marker": EDIT_MARKER in reopen_text})
+        if semantics is not None:
+            wanted = "\n".join(row["text"] for row in semantics["paragraphs"]) + EDIT_MARKER
+            # Selection may use CRLF or one terminal paragraph break; keep
+            # all internal spaces, line breaks, accents, and logical order.
+            actual = reopen_text.replace("\r\n", "\n")
+            if actual.endswith("\n"):
+                actual = actual[:-1]
+            logical_equal = state.get("truncated") is False and unicodedata.normalize("NFC", actual) == unicodedata.normalize("NFC", wanted)
+            check("reopen_semantic_selection", logical_equal, {"logical_text_equal": logical_equal})
+
         tile, _, pixels = verify.request({"type": "paint_tile", "width": 128, "height": 128, "x_twips": 0, "y_twips": 0})
         check("reopen_tile_nonempty", tile.get("type") == "tile" and pixels is not None and any(pixels), {"byte_len": len(pixels or b"")})
         verify.save("reopened.pdf", "pdf")

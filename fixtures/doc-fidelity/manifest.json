@@ -486,6 +486,158 @@
           }
         }
       }
+    },
+    {
+      "fixture_id": "unicode-vi-paragraph",
+      "format": "docx",
+      "path": "unicode-vi-paragraph.docx",
+      "constructs": [
+        "unicode-vietnamese-multitone",
+        "unicode-combining-marks",
+        "tabs",
+        "line-break",
+        "preserved-spaces",
+        "effective-paragraph-style-inheritance",
+        "direct-paragraph-alignment-override"
+      ],
+      "license": "MIT OR Apache-2.0 (original PHO Docs fixture; no Microsoft template/asset)",
+      "sha256": "8f12d8c1b05117958975f8fa6c8c6dccaaa987574691cd3774af4d7367ab2f15",
+      "expected": {
+        "status": "pass",
+        "text_markers": [
+          "Tiếng Việt: Ắ ằ ẵ ẳ ặ ỗ ộ ự Đ đ.",
+          "Kiểu con: Căn giữa và giãn dòng.",
+          "Kiểu ghi đè: Căn phải.",
+          "Đoạn cuối."
+        ],
+        "structure_tokens": {
+          "document": [
+            "w:tab",
+            "w:br"
+          ]
+        },
+        "known_loss": [],
+        "golden": {
+          "pages": 1,
+          "files": {
+            "unicode-vi-paragraph-docx-p1.png": "bcdabf1135fb2fa72d7de814d0eee4b537661f7526f7178748bb3aae53e3d47d"
+          }
+        },
+        "semantics": {
+          "paragraphs": [
+            {
+              "text": "Tiếng Việt: Ắ ằ ẵ ẳ ặ ỗ ộ ự Đ đ.",
+              "normalization": "exact"
+            },
+            {
+              "text": "Dấu tổ hợp: Tiếng Việt — ắ ệ.",
+              "normalization": "nfc"
+            },
+            {
+              "text": "Mốc cách:\t12  34\nDòng tiếp: 56 — ?",
+              "normalization": "exact"
+            },
+            {
+              "text": "Kiểu con: Căn giữa và giãn dòng.",
+              "normalization": "exact",
+              "properties": {
+                "alignment": "center",
+                "left_indent_twips": 360,
+                "line_spacing_percent": 115
+              }
+            },
+            {
+              "text": "Kiểu ghi đè: Căn phải.",
+              "normalization": "exact",
+              "properties": {
+                "alignment": "right",
+                "left_indent_twips": 360,
+                "line_spacing_percent": 115
+              }
+            },
+            {
+              "text": "Đoạn cuối.",
+              "normalization": "exact"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "fixture_id": "unicode-vi-paragraph",
+      "format": "odt",
+      "path": "unicode-vi-paragraph.odt",
+      "constructs": [
+        "unicode-vietnamese-multitone",
+        "unicode-combining-marks",
+        "tabs",
+        "line-break",
+        "preserved-spaces",
+        "effective-paragraph-style-inheritance",
+        "direct-paragraph-alignment-override"
+      ],
+      "license": "MIT OR Apache-2.0 (original PHO Docs fixture; no Microsoft template/asset)",
+      "sha256": "d118cab30d2006aad94c47b8632c360f36db40bf3235653e848f15600517da3c",
+      "expected": {
+        "status": "pass",
+        "text_markers": [
+          "Tiếng Việt: Ắ ằ ẵ ẳ ặ ỗ ộ ự Đ đ.",
+          "Kiểu con: Căn giữa và giãn dòng.",
+          "Kiểu ghi đè: Căn phải.",
+          "Đoạn cuối."
+        ],
+        "structure_tokens": {
+          "document": [
+            "text:tab",
+            "text:line-break"
+          ]
+        },
+        "known_loss": [],
+        "golden": {
+          "pages": 1,
+          "files": {
+            "unicode-vi-paragraph-odt-p1.png": "f296484e2337c53fc8fd90df82f6628c3b736390848a34583e6b4dd4104b7a9a"
+          }
+        },
+        "semantics": {
+          "paragraphs": [
+            {
+              "text": "Tiếng Việt: Ắ ằ ẵ ẳ ặ ỗ ộ ự Đ đ.",
+              "normalization": "exact"
+            },
+            {
+              "text": "Dấu tổ hợp: Tiếng Việt — ắ ệ.",
+              "normalization": "nfc"
+            },
+            {
+              "text": "Mốc cách:\t12  34\nDòng tiếp: 56 — ?",
+              "normalization": "exact"
+            },
+            {
+              "text": "Kiểu con: Căn giữa và giãn dòng.",
+              "normalization": "exact",
+              "properties": {
+                "alignment": "center",
+                "left_indent_twips": 360,
+                "line_spacing_percent": 115
+              }
+            },
+            {
+              "text": "Kiểu ghi đè: Căn phải.",
+              "normalization": "exact",
+              "properties": {
+                "alignment": "right",
+                "left_indent_twips": 360,
+                "line_spacing_percent": 115
+              }
+            },
+            {
+              "text": "Đoạn cuối.",
+              "normalization": "exact"
+            }
+          ]
+        }
+      }
     }
   ]
 }
