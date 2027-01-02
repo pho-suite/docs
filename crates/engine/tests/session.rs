@@ -1929,3 +1929,145 @@ fn recovery_restore_refuses_invalid_legacy_packages_before_cache_or_core_changes
     println!("P03C_SUMMARY controls={controls} violations={}", violations.len());
     assert!(violations.is_empty(), "invalid old drafts must refuse restoration before cache/core changes: {violations:?}");
 }
+
+#[path = "fixtures/ext_text_fault.rs"]
+mod ext_text_fault;
+
+#[test]
+fn ext_text_input_transport_and_identity_uncertainty_fences_publication() {
+    use pho_docs_protocol::ExtTextInputKind;
+    const PRIOR: &[u8] = include_bytes!("../../../fixtures/doc-fidelity/basic-text.odt");
+    let mut violations = Vec::new();
+    let mut controls = 0;
+    for fail_at in [1, 2, 3] {
+        for initial_dirty in [false, true] {
+            for prior_present in [false, true] {
+                for fault in [
+                    "generic",
+                    "sibling",
+                    "case",
+                    "state",
+                    "opened",
+                    "tile",
+                    "eof",
+                    "partial",
+                    "exact",
+                    "selection_collapse_unconfirmed",
+                    "bad_ext_text_input",
+                    "unsupported",
+                    "no_document",
+                ] {
+                    let dir = TestDir::new("ext-text-uncertainty");
+                    let config = dir.config();
+                    let trace = dir.path().join("text-trace");
+                    let base = fs::read_to_string(&config.bridge).expect("fixture");
+                    write_executable(&config.bridge, ext_text_fault::inject(&base, &trace, fail_at, fault)).expect("inject");
+                    let source = dir.user_doc("source.odt", recovery_source_bytes());
+                    let target = dir.path().join("new.odt");
+                    let pdf = dir.path().join("new.pdf");
+                    let mut session = Session::open(config.clone(), "text-fault", &source).expect("open");
+                    if initial_dirty {
+                        session.mark_dirty();
+                    }
+                    let key = session.recovery_key().to_owned();
+                    let draft = session.recovery().draft_path(&key).expect("valid recovery key");
+                    if prior_present {
+                        assert_eq!(session.recovery().write_draft(&key, PRIOR, true).expect("prior draft"), draft);
+                    }
+                    let private = session.session_dir().join(session.source_name());
+                    let mut result = None;
+                    let mut expected_marker = "fake".to_owned();
+                    let steps = [(ExtTextInputKind::Input, "first"), (ExtTextInputKind::End, ""), (ExtTextInputKind::Input, "later")];
+                    for (index, (event, text)) in steps.iter().take(fail_at).enumerate() {
+                        let reply = session.forward(BridgeRequest::ExtTextInput { event: *event, text: (*text).to_owned() });
+                        if index + 1 == fail_at {
+                            result = Some(reply);
+                            break;
+                        }
+                        assert!(
+                            matches!(reply.expect("prior exact reply").response, BridgeResponse::Accepted {operation} if operation == "ext_text_input")
+                        );
+                        if *event == ExtTextInputKind::Input {
+                            session.mark_dirty(); // document's P0.3a accepted-Input behavior
+                        }
+                        expected_marker.push_str(&format!("|{}:{text}", if *event == ExtTextInputKind::Input { "input" } else { "end" }));
+                    }
+                    let result = result.expect("fault result");
+                    let draft_unchanged = || if prior_present { fs::read(&draft).ok().as_deref() == Some(PRIOR) } else { !draft.exists() };
+                    let authority_ok = session.destination() == source.as_path()
+                        && session.recovery_key() == key
+                        && session.destination_baseline_verified()
+                        && session.source_cache_current()
+                        && session.recovery_ownership_verified()
+                        && !session.publication_durability_unconfirmed();
+                    assert!(authority_ok && draft_unchanged() && !target.exists() && !pdf.exists());
+                    assert_eq!(fs::read(&source).expect("source"), recovery_source_bytes());
+                    assert_eq!(fs::read(&private).expect("cache"), recovery_source_bytes());
+                    let before = fs::read_to_string(&trace).expect("exact trace");
+                    let expected_count = if matches!(fault, "selection_collapse_unconfirmed" | "bad_ext_text_input" | "unsupported" | "no_document") {
+                        fail_at - 1
+                    } else {
+                        fail_at
+                    };
+                    assert_eq!(before.lines().filter(|l| l.starts_with("post|")).count(), expected_count);
+                    assert_eq!(before.lines().filter(|l| l.contains("|ext_text_input|")).count(), fail_at);
+                    assert_eq!(before.lines().filter(|l| l.starts_with("open|")).count(), 1);
+                    if fault == "exact" || expected_count != fail_at {
+                        if fault == "exact" {
+                            assert!(matches!(result.expect("exact").response, BridgeResponse::Accepted {operation} if operation == "ext_text_input"));
+                            let (event, text) = steps[fail_at - 1];
+                            expected_marker.push_str(&format!("|{}:{text}", if event == ExtTextInputKind::Input { "input" } else { "end" }));
+                        } else {
+                            assert!(matches!(result, Err(EngineError::Bridge{code,..}) if code == fault));
+                        }
+                        assert!(!session.ordered_command_completion_uncertain() && !session.text_input_completion_uncertain());
+                        assert_eq!(session.is_dirty(), initial_dirty || fail_at > 1);
+                        let response = session.forward(BridgeRequest::State).expect("same live process");
+                        assert!(matches!(response.response, BridgeResponse::State{selection,..} if selection == expected_marker));
+                        assert_eq!(fs::read_to_string(&trace).expect("trace").lines().filter(|l| l.starts_with("open|")).count(), 1);
+                        controls += 1;
+                        continue;
+                    }
+                    let quarantined = matches!(&result, Err(EngineError::TextInputCompletionUncertain))
+                        && session.is_dirty()
+                        && session.text_input_completion_uncertain()
+                        && !session.ordered_command_completion_uncertain();
+                    println!(
+                        "P03D_FAULT at={fail_at} initial_dirty={initial_dirty} prior={prior_present} fault={fault} result={result:?} dirty={} quarantine={quarantined} source/cache/draft/authority=true",
+                        session.is_dirty()
+                    );
+                    if !quarantined {
+                        violations.push(format!("{fail_at}/{initial_dirty}/{prior_present}/{fault}"));
+                        continue;
+                    }
+                    assert!(matches!(session.save(), Err(EngineError::TextInputCompletionUncertain)));
+                    assert!(matches!(session.save_as(&target), Err(EngineError::TextInputCompletionUncertain)));
+                    assert!(matches!(session.export_pdf(&pdf), Err(EngineError::TextInputCompletionUncertain)));
+                    assert!(matches!(session.generate_print_preview(), Err(EngineError::TextInputCompletionUncertain)));
+                    assert!(matches!(session.autosave(), Err(EngineError::TextInputCompletionUncertain)));
+                    assert!(matches!(session.restart_core(), Err(EngineError::TextInputCompletionUncertain)));
+                    assert!(matches!(session.restore_draft(), Err(EngineError::TextInputCompletionUncertain)));
+                    assert!(matches!(session.forward(BridgeRequest::State), Err(EngineError::TextInputCompletionUncertain)));
+                    assert!(matches!(session.discard_draft(), Err(EngineError::TextInputCompletionUncertain)));
+                    assert_eq!(fs::read_to_string(&trace).expect("no dispatch"), before);
+                    assert!(draft_unchanged() && !target.exists() && !pdf.exists());
+                    assert_eq!(fs::read(&private).expect("cache"), recovery_source_bytes());
+                    assert_eq!(fs::read(&source).expect("source"), recovery_source_bytes());
+                    session.close().expect("explicit close");
+                    let mut fresh = Session::open(config, "text-fresh", &source).expect("explicit reopen");
+                    assert!(!fresh.ordered_command_completion_uncertain() && !fresh.text_input_completion_uncertain());
+                    assert_eq!(fresh.recovery_draft_exists(), prior_present);
+                    if prior_present {
+                        assert!(fresh.restore_draft().expect("explicit restore from valid prior"));
+                        assert_eq!(fs::read(fresh.session_dir().join(fresh.source_name())).expect("restored cache"), PRIOR);
+                        assert!(fresh.is_dirty());
+                    }
+                    assert!(draft_unchanged());
+                }
+            }
+        }
+    }
+    assert_eq!(controls, 60);
+    println!("P03D_SUMMARY controls={controls} violations={}", violations.len());
+    assert!(violations.is_empty(), "uncertain text input must fence publication: {violations:?}");
+}

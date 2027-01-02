@@ -471,3 +471,116 @@ fn partial_input_acceptance_marks_dirty_and_arms_recovery() {
         }
     }
 }
+
+mod ext_text_fault {
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/tests/fixtures/ext_text_fault.rs"));
+}
+
+#[test]
+fn ext_text_input_uncertainty_does_not_automatically_reopen_older_document() {
+    let mut violations = Vec::new();
+    for (fault, fail_at, prior_present, untitled) in [
+        ("eof", 1, false, false),
+        ("partial", 2, false, false),
+        ("eof", 2, true, false),
+        ("state", 2, true, false),
+        ("generic", 1, true, false),
+        ("case", 3, true, false),
+        ("eof", 1, false, true),
+    ] {
+        let dir = TestDir::new("uncertain-text-ui");
+        let mut config = dir.config();
+        let trace = dir.path().join("text-fault-trace");
+        let base = fs::read_to_string(&config.bridge).expect("fixture");
+        let script = ext_text_fault::inject(&base, &trace, fail_at, fault);
+        let input = dir.path().join("text-fault.input");
+        let bridge = dir.path().join("text-fault.py");
+        fs::write(&input, script).expect("nonexecutable fixture");
+        fs::set_permissions(&input, fs::Permissions::from_mode(0o600)).expect("mode");
+        assert!(std::process::Command::new("/bin/cp").args(["-T", "--"]).arg(&input).arg(&bridge).status().expect("fixture copy").success());
+        fs::set_permissions(&bridge, fs::Permissions::from_mode(0o700)).expect("executable");
+        fs::remove_file(input).expect("remove input");
+        config.bridge = bridge;
+        let original = include_bytes!("../../../sample/p0/hello.odt");
+        let prior = include_bytes!("../../../fixtures/doc-fidelity/basic-text.odt");
+        let named_source = (!untitled).then(|| dir.user_doc("uncertain.odt", original));
+        let recovery = pho_docs_engine::RecoveryStore::new(&config.state_root, config.recovery_limits);
+        if prior_present {
+            let key = pho_docs_engine::RecoveryStore::key_for_path(named_source.as_ref().expect("named prior draft"));
+            let draft = recovery.draft_path(&key).expect("valid key");
+            assert_eq!(recovery.write_draft(&key, prior, true).expect("valid prior draft"), draft);
+        }
+        let state = config.state_root.clone();
+        let mut ws = Workspace::new(None, Some(config));
+        let id = if let Some(source) = &named_source { ws.open_path_from_root(source).expect("open") } else { ws.open_blank().expect("new untitled") };
+        let doc = ws.windows.get_mut(id).expect("document");
+        assert_eq!(doc.is_untitled(), untitled);
+        let source = doc.destination_path().to_owned();
+        let original = fs::read(&source).expect("actual saved source or private blank seed");
+        if let Some(named) = named_source {
+            assert_eq!(source, named);
+            assert_eq!(original, include_bytes!("../../../sample/p0/hello.odt"));
+        }
+        let draft = recovery.draft_path(&pho_docs_engine::RecoveryStore::key_for_path(&source)).expect("valid key");
+        doc.recovery_dialog = false;
+        assert!(!doc.is_dirty() && doc.last_edit.is_none());
+        let lang = if fault == "case" { "vi" } else { "en" };
+        assert!(i18n::set_language(lang));
+        let private = state.join("pho-docs/session").join(&doc.session_id).join(if untitled { "source.rtf" } else { "source.odt" });
+        assert_eq!(fs::read(&private).expect("private source"), original);
+        doc.generate_print_preview().expect("prior preview");
+        assert!(doc.print_preview.as_ref().is_some_and(|preview| preview.is_current()));
+        let text = if fail_at == 3 { format!("{}later", "a".repeat(4000)) } else { "first".to_owned() };
+        let result = doc.insert_text(&text);
+        let notice = match result {
+            Ok(()) => "false success".to_owned(),
+            Err(error) => {
+                assert!(matches!(error, EngineError::TextInputCompletionUncertain));
+                doc.handle_error(error).title
+            },
+        };
+        let events = fs::read_to_string(&trace).expect("trace");
+        let opened = events.lines().filter(|l| l.starts_with("open|")).collect::<Vec<_>>();
+        let posts = events.lines().filter(|l| l.starts_with("post|")).count();
+        assert!(posts >= fail_at, "fault requested post occurred before reply");
+        let old_cache_reopened = opened.len() > 1 && opened[0].split('|').next_back() != opened[opened.len()-1].split('|').next_back();
+        assert_eq!(fs::read(&source).expect("source"), original);
+        assert!(if prior_present { fs::read(&draft).ok().as_deref() == Some(prior) } else { !draft.exists() });
+        let fenced = doc.core_crashed && doc.is_dirty() && doc.save_authority_warning() && doc.last_edit.is_none() && opened.len() == 1 && posts == fail_at;
+        println!("P03D_UI fault={fault} fail_at={fail_at} prior={prior_present} untitled={untitled} notice={notice:?} open_count={} reopened_different_cache={old_cache_reopened} posts={posts} core_stopped={} dirty={} fenced={fenced}", opened.len(), doc.core_crashed, doc.is_dirty());
+        if !fenced {
+            violations.push(format!("{fault}/{fail_at}/{prior_present}/{untitled}"));
+            continue;
+        }
+        assert!(doc.text_input_completion_uncertain() && !doc.ordered_command_completion_uncertain());
+        assert!(!doc.can_create_snapshot() && !doc.save_authority_status().can_snapshot(false, false));
+        assert_eq!(notice, i18n::t("Text input completion uncertain"));
+        let dialog = doc.dialog.as_ref().expect("actual notice");
+        assert_eq!(dialog.body, i18n::t("The last text input may not have completed. The document core has been stopped. Recent typing and other unsaved edits may not be recoverable. Saving and automatic recovery are paused; any previous recovery drafts were kept. Close the document after checking recovery. If it was previously saved, reopen it to choose recovery. A new unsaved document may not be recoverable."));
+        assert!(doc.print_preview.as_ref().is_some_and(|preview| preview.stale));
+        assert_eq!(fs::read(&private).expect("private source unchanged"), original);
+        // The actual autosave timer remains paused rather than publishing from
+        // an older core, even with autosave configured.
+        assert!(!doc.autosave_if_due(Instant::now() + AUTOSAVE_DELAY).expect("paused autosave"));
+        let target = dir.path().join("new.odt");
+        let pdf = dir.path().join("new.pdf");
+        if untitled {
+            assert!(matches!(doc.save(), Err(EngineError::InvalidDocument(_))), "untitled requires Save As");
+        } else {
+            assert!(matches!(doc.save(), Err(EngineError::TextInputCompletionUncertain)));
+        }
+        assert!(matches!(doc.save_as(&target, None), Err(EngineError::TextInputCompletionUncertain)));
+        assert!(matches!(doc.export_pdf(&pdf, None), Err(EngineError::TextInputCompletionUncertain)));
+        assert!(matches!(doc.generate_print_preview(), Err(EngineError::TextInputCompletionUncertain)));
+        assert!(matches!(doc.restore_recovery_draft(), Err(EngineError::TextInputCompletionUncertain)));
+        assert!(matches!(doc.discard_draft(), Err(EngineError::TextInputCompletionUncertain)));
+        assert!(!target.exists() && !pdf.exists());
+        assert_eq!(fs::read_to_string(&trace).expect("no further dispatch"), events);
+        assert_eq!(fs::read(&source).expect("source"), original);
+        assert_eq!(fs::read(&private).expect("private source unchanged"), original);
+        assert!(if prior_present { fs::read(&draft).ok().as_deref() == Some(prior) } else { !draft.exists() });
+    }
+    assert!(i18n::set_language("en"));
+    println!("P03D_UI_SUMMARY violations={}", violations.len());
+    assert!(violations.is_empty(), "typing ambiguity must stop automatic reopen: {violations:?}");
+}
