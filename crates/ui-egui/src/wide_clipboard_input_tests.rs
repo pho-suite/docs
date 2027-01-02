@@ -11,6 +11,7 @@ struct ClipboardProbeReceipt {
     keyed: Vec<bool>,
     read_mode_exit_fences: Vec<(u64, bool)>,
     force_read_exit_discard: bool,
+    force_canvas_drag_discard: bool,
 }
 
 fn clipboard_probe_frame(
@@ -39,6 +40,9 @@ fn clipboard_probe_frame(
             receipt.read_mode_exit_fences.push((ctx.cumulative_frame_nr(), read_mode_canvas_exit_fenced(doc,ctx)));
             if std::mem::take(&mut receipt.force_read_exit_discard) {
                 ctx.request_discard("actual checked Read Mode exit across discarded pass");
+            }
+            if std::mem::take(&mut receipt.force_canvas_drag_discard) {
+                ctx.request_discard("actual canvas drag focus across discarded pass");
             }
             receipt.focus.push(ctx.memory(|m| m.focused()).map(|id| id.accesskit_id()));
         },
@@ -2836,4 +2840,313 @@ fn native_read_mode_exit_old_view_same_batch_input_is_not_editable() {
         }
     }
     assert!(violations.is_empty(),"old Read View input crossed accepted mode transition: {violations:?}");
+}
+
+#[test]
+#[ignore = "actual pinned native synthetic drag-to-copy regression"]
+fn native_canvas_drag_acquires_focus_for_later_copy() {
+    use egui::accesskit::{Action,Role};
+    use std::collections::BTreeMap;
+    fn enter_read_mode(
+        ctx: &egui::Context,
+        doc: &mut DocumentWindow,
+        menu: &WindowMenu,
+        time: &mut f64,
+        receipt: &mut ClipboardProbeReceipt,
+    ) -> egui::FullOutput {
+        let out = clipboard_probe_drain(ctx, doc, menu, time, 1920., receipt);
+        let tree = dux1a_tree(out);
+        let (node, hit) = status_input_node(&tree, Role::Button, "Read Mode", &status_input_surface(ctx, doc));
+        assert!(tree.nodes.iter().any(|(id, node_data)| *id == node && node_data.supports_action(Action::Click)));
+        let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![egui::Event::PointerMoved(hit), status_input_button(hit, true)], receipt);
+        let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![status_input_button(hit, false)], receipt);
+        let out = clipboard_probe_drain(ctx, doc, menu, time, 1920., receipt);
+        assert!(doc.read_only_view && !doc.focus_mode && !doc.outline_view && !doc.draft_view, "actual status Read Mode activated");
+        out
+    }
+
+    fn text_line_points(doc: &DocumentWindow, page: egui::Rect, clip: egui::Rect) -> (egui::Pos2, egui::Pos2) {
+        let mut rows = BTreeMap::<u32, (u32, u32, usize)>::new();
+        for tile in &doc.tiles {
+            for (index, pixel) in tile.pixels.as_chunks::<4>().0.iter().enumerate() {
+                let x = tile.x_px + index as u32 % tile.width;
+                let y = tile.y_px + index as u32 / tile.width;
+                if x < 45 || y < 45 || pixel[0] > 80 || pixel[1] > 80 || pixel[2] > 80 || pixel[3] < 220 {
+                    continue;
+                }
+                let point = page.min + egui::vec2(x as f32, y as f32) * doc.zoom;
+                if !page.intersect(clip).contains(point) {
+                    continue;
+                }
+                let row = rows.entry(y).or_insert((x, x, 0));
+                row.0 = row.0.min(x);
+                row.1 = row.1.max(x);
+                row.2 += 1;
+            }
+        }
+        let (&first, _) = rows.iter().find(|(_, row)| row.2 >= 5).unwrap_or_else(|| panic!("native text line pixels"));
+        let mut last = first;
+        let mut left = u32::MAX;
+        let mut right = 0;
+        for (&y, &(lo, hi, _)) in rows.range(first..) {
+            if y > last + 2 || y > first + 40 {
+                break;
+            }
+            last = y;
+            left = left.min(lo);
+            right = right.max(hi);
+        }
+        assert!(right > left + 20 && last > first + 2, "actual glyph bounds {left}..{right}, {first}..{last}");
+        let y = (first + last) as f32 / 2.;
+        let start = page.min + egui::vec2(left.saturating_sub(3) as f32, y) * doc.zoom;
+        let end = page.min + egui::vec2((right + 4) as f32, y) * doc.zoom;
+        assert!(page.intersect(clip).contains(start) && page.intersect(clip).contains(end));
+        (start, end)
+    }
+
+
+    let dir = TestDir::new("read-mode-copy-focus-native");
+    let bridge = std::env::var("PHO_LEGACY_CORE").unwrap_or_else(|error| panic!("bridge: {error}"));
+    let program = std::env::var("PHO_LEGACY_LO").unwrap_or_else(|error| panic!("program: {error}"));
+    let bytes = include_bytes!("../../../sample/p0/hello.odt");
+    let source = dir.user_doc("synthetic-copy-base.odt", bytes);
+    let config = EngineConfig::new(dir.path().join("state"), bridge, program);
+    assert!(i18n::set_language("en"));
+    let mut violations = Vec::new();
+    for mode in ["read", "edit"] {
+        for burst in [false, true] {
+            let mut ws=Workspace::new(None,Some(config.clone()));
+            let id=ws.open_path_from_root(&source).unwrap_or_else(|error| panic!("open: {error}"));
+            let menu=ws.window_menu();
+            let doc=ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+            let ctx=dux1a_context();
+            theme::apply_preference(&ctx,Some("white"),true);
+            doc.zoom=1.;
+            doc.zoom_preset=None;
+            let mut receipt=ClipboardProbeReceipt::default();
+            let mut time=0.;
+            let mut out=clipboard_probe_drain(&ctx,doc,&menu,&mut time,1920.,&mut receipt);
+            if mode=="read" {
+                out=enter_read_mode(&ctx,doc,&menu,&mut time,&mut receipt);
+            }
+            let tree=dux1a_tree(out.clone());
+            let canvas=tree.nodes.iter().find(|(_,n)|n.label()==Some("Document canvas")).unwrap_or_else(|| panic!("actual canvas")).0;
+            let initial_focus=ctx.memory(|m|m.focused()).map(|id|id.accesskit_id());
+            assert_ne!(initial_focus, Some(canvas), "fresh actual canvas has no prior keyboard focus");
+            let (page,clip)=clipboard_probe_geometry(&out,doc);
+            let (start,end)=text_line_points(doc,page,clip);
+            let midpoint=start+(end-start)*0.5;
+            let down_focus;
+            if burst {
+                let _=clipboard_probe_frame(&ctx,doc,&menu,&mut time,1920.,vec![
+                    egui::Event::PointerMoved(start),status_input_button(start,true),
+                    egui::Event::PointerMoved(midpoint),egui::Event::PointerMoved(end),
+                    status_input_button(end,false)],&mut receipt);
+                down_focus=ctx.memory(|m|m.focused()).map(|id|id.accesskit_id());
+            } else {
+                let _=clipboard_probe_frame(&ctx,doc,&menu,&mut time,1920.,vec![egui::Event::PointerMoved(start),status_input_button(start,true)],&mut receipt);
+                assert!(doc.canvas_primary_active(), "actual split native Down");
+                down_focus=ctx.memory(|m|m.focused()).map(|id|id.accesskit_id());
+                let _=clipboard_probe_frame(&ctx,doc,&menu,&mut time,1920.,vec![egui::Event::PointerMoved(midpoint)],&mut receipt);
+                let _=clipboard_probe_frame(&ctx,doc,&menu,&mut time,1920.,vec![egui::Event::PointerMoved(end)],&mut receipt);
+                let _=clipboard_probe_frame(&ctx,doc,&menu,&mut time,1920.,vec![status_input_button(end,false)],&mut receipt);
+            }
+            let out=clipboard_probe_drain(&ctx,doc,&menu,&mut time,1920.,&mut receipt);
+            assert!(!doc.canvas_primary_active(), "actual complete native gesture after bounded drain");
+            let after_focus=dux1a_tree(out).focus;
+            let selected=doc.selected_text().unwrap_or_else(|error| panic!("selected text: {error}"));
+            assert_eq!(selected.as_deref(),Some("PHO Docs P0 sample"));
+            let copy_at=receipt.copies.len();
+            let raw_at=receipt.raw.len();
+            let _=clipboard_probe_frame(&ctx,doc,&menu,&mut time,1920.,vec![egui::Event::Copy],&mut receipt);
+            let _=clipboard_probe_drain(&ctx,doc,&menu,&mut time,1920.,&mut receipt);
+            let copies=receipt.copies[copy_at..].to_vec();
+            println!("COPY_DRAG mode={mode} burst={burst} canvas={canvas:?} initial={initial_focus:?} down={down_focus:?} after={after_focus:?} raw={:?} result={copies:?} dirty={}", &receipt.raw[raw_at..],doc.is_dirty());
+            assert!(!doc.is_dirty());
+            if down_focus != Some(canvas) || after_focus != canvas || copies != ["PHO Docs P0 sample"] {
+                violations.push((mode,burst,down_focus,after_focus,copies));
+            }
+            // Separate actual accessibility focus control, not synthetic memory insertion.
+            let _=clipboard_probe_frame(&ctx,doc,&menu,&mut time,1920.,vec![dux1a_at(canvas,Action::Focus)],&mut receipt);
+            let out=clipboard_probe_drain(&ctx,doc,&menu,&mut time,1920.,&mut receipt);
+            assert_eq!(dux1a_tree(out).focus,canvas);
+            assert_eq!(doc.selected_text().unwrap_or_else(|error| panic!("selected after focus: {error}")).as_deref(),Some("PHO Docs P0 sample"));
+            let copy_at=receipt.copies.len();
+            let _=clipboard_probe_frame(&ctx,doc,&menu,&mut time,1920.,vec![egui::Event::Copy],&mut receipt);
+            let _=clipboard_probe_drain(&ctx,doc,&menu,&mut time,1920.,&mut receipt);
+            println!("COPY_FOCUSED mode={mode} burst={burst} result={:?}", &receipt.copies[copy_at..]);
+            assert_eq!(&receipt.copies[copy_at..],["PHO Docs P0 sample"]);
+            assert!(!doc.is_dirty() && doc.last_edit.is_none());
+        }
+    }
+    assert_eq!(fs::read(source).unwrap_or_else(|error| panic!("source: {error}")),bytes);
+    assert!(violations.is_empty(), "direct drag must focus canvas and fresh Copy must succeed: {violations:?}");
+}
+
+#[test]
+fn canvas_drag_focus_transfer_does_not_adopt_stale_clipboard_or_ui_origin() {
+    use egui::accesskit::Action;
+    for mode in ["native-before", "logical-after", "ui-origin", "modal", "lost-tail", "popup-clickaway", "fresh-discard"] {
+        clipboard_probe_fixture(&format!("canvas-drag-focus-{mode}"), |ctx, doc, menu, trace, time| {
+            let (tree, page, clip) = clipboard_probe_wide(ctx, doc, menu, time);
+            let canvas = tree.nodes.iter().find(|(_, n)| n.label() == Some("Document canvas")).unwrap_or_else(|| panic!("actual canvas")).0;
+            let status = status_input_node(&tree, egui::accesskit::Role::Button, "Zoom out", &status_input_surface(ctx, doc)).0;
+            let (_, outside) = status_input_node(&tree, egui::accesskit::Role::Button, "Zoom out", &status_input_surface(ctx, doc));
+            let start = page.intersect(clip).center();
+            let end = start + egui::vec2(24., 12.);
+            assert!(page.intersect(clip).contains(end) && !clip.contains(outside));
+            let mut receipt = ClipboardProbeReceipt::default();
+            let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![dux1a_at(status, Action::Focus)], &mut receipt);
+            let tree = dux1a_tree(clipboard_probe_drain(ctx, doc, menu, time, 1920., &mut receipt));
+            assert_eq!(tree.focus, status, "actual other owner before gesture");
+            let before = status_input_trace(trace).len();
+            let gesture = || vec![egui::Event::PointerMoved(start), status_input_button(start,true), egui::Event::PointerMoved(end), status_input_button(end,false)];
+            match mode {
+                "native-before" | "logical-after" => {
+                    let mut stale = gesture();
+                    if mode == "native-before" {
+                        stale.insert(0, egui::Event::Cut);
+                    } else {
+                        stale.push(status_input_key(egui::Key::X,true,egui::Modifiers::COMMAND));
+                    }
+                    let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., stale, &mut receipt);
+                    if mode == "logical-after" {
+                        let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![status_input_key(egui::Key::X,false,egui::Modifiers::COMMAND)], &mut receipt);
+                    }
+                }
+                "ui-origin" => {
+                    let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![egui::Event::PointerMoved(outside),status_input_button(outside,true)], &mut receipt);
+                    assert!(!doc.canvas_primary_active());
+                    let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![egui::Event::PointerMoved(start),egui::Event::PointerMoved(end),status_input_button(end,false)], &mut receipt);
+                }
+                "popup-clickaway" => {
+                    let (tree, _, _) = clipboard_probe_wide(ctx, doc, menu, time);
+                    let combo = FontProbePicker::Family.combo(ctx, doc, &tree).0;
+                    let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![dux1a_at(combo.accesskit_id(),Action::Click)],&mut receipt);
+                    let (tree, _, _) = clipboard_probe_wide(ctx, doc, menu, time);
+                    let (_, _, popup) = wide_para_popup_node(ctx,combo,&tree,"STIXGeneral");
+                    assert!(egui::ComboBox::is_open(ctx,combo) && !popup.contains(start) && !popup.contains(end));
+                    assert_ne!(tree.focus,canvas,"actual competing popup");
+                    let _=clipboard_probe_frame(ctx,doc,menu,time,1920.,gesture(),&mut receipt);
+                    let _=clipboard_probe_drain(ctx,doc,menu,time,1920.,&mut receipt);
+                    assert!(!egui::ComboBox::is_open(ctx,combo),"actual click-away dismisses popup");
+                }
+                "fresh-discard" => {
+                    // A genuine pointer batch can trigger a discarded pass.
+                    // Exactly one native gesture may acquire focus; replay
+                    // must not redispatch its edges. A later fresh Copy
+                    // should use the settled canvas owner.
+                    receipt.force_canvas_drag_discard = true;
+                    let first=receipt.real_frames.len();
+                    let _=clipboard_probe_frame(ctx,doc,menu,time,1920.,gesture(),&mut receipt);
+                    assert!(receipt.real_frames[first..].windows(2).any(|f|f[0]==f[1]), "actual discarded pass replay");
+                }
+                "modal" => {
+                    doc.options_dialog = true;
+                    let _ = clipboard_probe_drain(ctx, doc, menu, time, 1920., &mut receipt);
+                    assert!(doc.options_dialog);
+                    let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., gesture(), &mut receipt);
+                }
+                "lost-tail" => {
+                    let _=clipboard_probe_frame(ctx,doc,menu,time,1920.,vec![egui::Event::PointerMoved(start),status_input_button(start,true)],&mut receipt);
+                    assert!(doc.canvas_primary_active());
+                    *time += 0.045;
+                    let mut out = ctx.run_ui(egui::RawInput {
+                        screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1920.,1032.))),
+                        focused:false,time:Some(*time),events:vec![egui::Event::PointerGone,egui::Event::WindowFocused(false)],
+                        ..Default::default()
+                    },|ui|{let _=show_document(doc,ui,menu);});
+                    out.textures_delta.clear();
+                    assert!(!doc.canvas_primary_active(), "actual focus loss cancels accepted holder");
+                    let _=clipboard_probe_frame(ctx,doc,menu,time,1920.,vec![egui::Event::WindowFocused(true),dux1a_at(status,Action::Focus)],&mut receipt);
+                    let tree=dux1a_tree(clipboard_probe_drain(ctx,doc,menu,time,1920.,&mut receipt));
+                    assert_eq!(tree.focus,status);
+                    let _=clipboard_probe_frame(ctx,doc,menu,time,1920.,vec![egui::Event::PointerMoved(end),status_input_button(end,false)],&mut receipt);
+                }
+                _ => unreachable!(),
+            }
+            let out=clipboard_probe_drain(ctx,doc,menu,time,1920.,&mut receipt);
+            let tree=dux1a_tree(out);
+            let rows=clipboard_probe_trace(trace,before,mode,&receipt,doc);
+            let down=rows.iter().filter(|r|r.starts_with("mouse|button_down|")).count();
+            let up=rows.iter().filter(|r|r.starts_with("mouse|button_up|")).count();
+            println!("CANVAS_FOCUS_COMPETING mode={mode} focus={:?} canvas={canvas:?} down={down} up={up}",tree.focus);
+            assert!(receipt.copies.is_empty() && receipt.requests.is_empty());
+            assert!(!doc.is_dirty() && doc.last_edit.is_none() && !doc.canvas_primary_active());
+            assert_eq!(wide_para_command_count(&rows,".uno:Cut"),0,"stale clipboard cannot mutate document");
+            assert!(!rows.iter().any(|r|r.starts_with("ext_text_input|")), "no stale clipboard text");
+            if matches!(mode,"native-before"|"logical-after") {
+                assert_ne!(tree.focus,canvas,"competing clipboard batch cannot acquire keyboard owner");
+            } else if matches!(mode,"ui-origin"|"modal") {
+                assert_eq!((down,up),(0,0), "noncanvas/modal owner cannot create native gesture");
+                assert_ne!(tree.focus,canvas,"noncanvas origin cannot acquire keyboard owner");
+            } else if mode=="popup-clickaway" {
+                assert_eq!((down,up),(0,0),"actual Font popup shield retains dismissal edges");
+                assert_ne!(tree.focus,canvas,"popup dismissal cannot acquire canvas keyboard owner");
+            } else if mode=="fresh-discard" {
+                assert_eq!((down,up),(1,1),"same real gesture executes exactly once across discard");
+                assert_eq!(tree.focus,canvas,"genuine coherent accepted drag acquires focus across discard");
+                let mut copy=ClipboardProbeReceipt::default();
+                let before=status_input_trace(trace).len();
+                let _=clipboard_probe_frame(ctx,doc,menu,time,1920.,vec![egui::Event::Copy],&mut copy);
+                let rows=clipboard_probe_trace(trace,before,"fresh-after-discard",&copy,doc);
+                clipboard_probe_expect_effect("Copy",&copy,&rows,doc);
+            } else if mode=="lost-tail" {
+                assert_eq!((down,up),(1,1),"actual prior Down canceled exactly once");
+                assert_eq!(tree.focus,status,"delayed tail cannot acquire keyboard owner");
+            }
+        });
+    }
+}
+
+#[test]
+fn canvas_drag_focus_requires_accepted_native_down() {
+    use egui::accesskit::Action;
+    let dir = TestDir::new("canvas-focus-refused-down");
+    let (mut config, trace) = partial_input_trace_config(&dir, "none", 0);
+    let source = dir.user_doc("synthetic-focus-rejection.odt", source_bytes());
+    let marker = "    elif mtype == \"mouse\":\n";
+    let script = fs::read_to_string(&config.bridge).unwrap_or_else(|error| panic!("fake bridge: {error}"));
+    assert_eq!(script.matches(marker).count(), 1);
+    let replacement = format!(r#"{marker}        if message.get("event") == "button_down":
+            send({{"type":"error","code":"mouse_failed","message":"synthetic Down refused before acceptance"}})
+            continue
+"#);
+    let input = dir.path().join("rejected-down.input");
+    let bridge = dir.path().join("rejected-down.py");
+    fs::write(&input, script.replace(marker,&replacement)).unwrap_or_else(|error| panic!("private fixture staging: {error}"));
+    fs::set_permissions(&input,fs::Permissions::from_mode(0o600)).unwrap_or_else(|error| panic!("private fixture mode: {error}"));
+    assert!(std::process::Command::new("/bin/cp").args(["-T","--"]).arg(&input).arg(&bridge).status().unwrap_or_else(|error| panic!("awaited copy: {error}")).success());
+    fs::set_permissions(&bridge,fs::Permissions::from_mode(0o700)).unwrap_or_else(|error| panic!("executable fixture: {error}"));
+    fs::remove_file(input).unwrap_or_else(|error| panic!("staging cleanup: {error}"));
+    config.bridge=bridge;
+    let mut ws=Workspace::new(None,Some(config));
+    let id=ws.open_path_from_root(&source).unwrap_or_else(|error| panic!("open: {error}"));
+    let menu=ws.window_menu();
+    let doc=ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+    let ctx=dux1a_context();
+    theme::apply_preference(&ctx,Some("white"),true);
+    assert!(i18n::set_language("en"));
+    let mut time=0.;
+    let mut receipt=ClipboardProbeReceipt::default();
+    let out=clipboard_probe_drain(&ctx,doc,&menu,&mut time,1920.,&mut receipt);
+    let tree=dux1a_tree(out.clone());
+    let (page,clip)=clipboard_probe_geometry(&out,doc);
+    let canvas=tree.nodes.iter().find(|(_,node)|node.label()==Some("Document canvas")).unwrap_or_else(|| panic!("actual canvas")).0;
+    let (status,_)=status_input_node(&tree,egui::accesskit::Role::Button,"Zoom out",&status_input_surface(&ctx,doc));
+    let _=clipboard_probe_frame(&ctx,doc,&menu,&mut time,1920.,vec![dux1a_at(status,Action::Focus)],&mut receipt);
+    let tree=dux1a_tree(clipboard_probe_drain(&ctx,doc,&menu,&mut time,1920.,&mut receipt));
+    assert_eq!(tree.focus,status);
+    let point=page.intersect(clip).center();
+    let before=status_input_trace(&trace).len();
+    let _=clipboard_probe_frame(&ctx,doc,&menu,&mut time,1920.,vec![egui::Event::PointerMoved(point),status_input_button(point,true)],&mut receipt);
+    let rows=status_input_trace(&trace);
+    assert_eq!(rows[before..].iter().filter(|r|r.starts_with("mouse|button_down|")).count(),1,"actual native request reached refusal seam");
+    assert!(!doc.canvas_primary_active() && !doc.is_dirty() && doc.last_edit.is_none() && doc.dialog.is_some());
+    assert_ne!(ctx.memory(|m|m.focused()).map(|id|id.accesskit_id()),Some(canvas),"a refused Down must not transfer focus");
+    let _=clipboard_probe_frame(&ctx,doc,&menu,&mut time,1920.,vec![egui::Event::PointerMoved(point+egui::vec2(24.,12.)),status_input_button(point+egui::vec2(24.,12.),false)],&mut receipt);
+    let rows=status_input_trace(&trace);
+    assert!(!rows[before..].iter().any(|r|r.starts_with("mouse|button_up|") || r.starts_with("mouse|move|")), "rejected Down cannot create active gesture");
+    assert_eq!(fs::read(source).unwrap_or_else(|error| panic!("source bytes: {error}")),source_bytes());
+    assert!(receipt.copies.is_empty() && receipt.requests.is_empty());
 }

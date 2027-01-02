@@ -2349,6 +2349,9 @@ struct StatusCanvasInput {
     shortcut_blocked: bool,
     restore_paragraph_canvas_focus: bool,
     actual_canvas: Option<egui::Id>,
+    // Current pass's actual enabled canvas response and coherent unowned
+    // physical Down. This proposes focus only after native acceptance.
+    drag_focus_owner: Option<(egui::Pos2, egui::Response)>,
     root_paste_capture: bool,
     root_paste_canvas: Option<RootPasteCanvas>,
 }
@@ -17080,6 +17083,13 @@ fn render_canvas_with_overlay(
             };
             let primary_active = document.canvas_primary_active();
             let pre = ActivationBatch::actual(document, &ctx);
+            // Reuse the existing exact passive pre-Craft primary receipts.
+            // A stripped key/clipboard competitor, missing/overflowed batch,
+            // or a deferred Up alone cannot grant a new keyboard owner.
+            let drag_focus_down = pre
+                .as_ref()
+                .filter(|batch| !batch.overflow && !batch.mini_competing)
+                .and_then(|batch| batch.profile_primary_down.or_else(|| batch.zoom_primary_pair.map(|pair| pair[0])));
             let canvas_down = |event: &egui::Event| {
                 matches!(event, egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. }
                     if visible_page.intersect(ui.clip_rect()).contains(*pos))
@@ -17282,6 +17292,36 @@ fn render_canvas_with_overlay(
             };
             let mini_rect = mini.as_ref().map(|shown| shown.rect);
             let action = overlay.finish(&ctx, menu.as_ref().or(mini.as_ref()), menu.as_ref().map(|_| popup_id));
+            // A quiet prior status/ribbon focus is not a competing pointer
+            // owner. The actual owned Down (and all other input) still follow
+            // the old router; this receipt only proposes a focus transfer.
+            status.drag_focus_owner = drag_focus_down
+                .filter(|pos| {
+                    upcoming_canvas
+                        && !primary_active
+                        && !competing_raw
+                        && !ui.input(|input| input.events.iter().any(|event| classify(event).1))
+                        && !competing_popup
+                        && !status.primary_owned
+                        && !overlay.primary_owned
+                        && !overlay.popup_before
+                        && !overlay.secondary_owned
+                        && action.is_none()
+                        && !blocked
+                        && !document.ribbon_pointer_input
+                        && !document.key_tips
+                        && !(document.find_open && (document.find_text_focused || document.find_focus_query))
+                        && !egui::Popup::is_any_open(&ctx)
+                        && ctx.viewport_id() == document.viewport_id
+                        && ui.input(|input| input.focused && !input.viewport().close_requested())
+                        && ui.is_visible()
+                        && !ui.is_sizing_pass()
+                        && !pho_ui::runtime::measure::active(&ctx)
+                        && response.enabled()
+                        && response.interact_rect.contains(*pos)
+                        && visible_page.intersect(ui.clip_rect()).contains(*pos)
+                })
+                .map(|pos| (pos, response.clone()));
             // No newly positioned popup claims the opening secondary gesture.
             // The prior raw origin mask owns only matching UI-origin edges.
             if !blocked {
@@ -17559,7 +17599,25 @@ fn process_canvas_input(
                 let event = if pressed { MouseEventKind::ButtonDown } else { MouseEventKind::ButtonUp };
                 let modifiers = mouse_modifiers(modifiers);
                 if button == egui::PointerButton::Primary {
-                    document.send_canvas_primary(event, x, y, modifiers)
+                    let result = document.send_canvas_primary(event, x, y, modifiers);
+                    if result.is_ok()
+                        && pressed
+                        && modifiers == 0
+                        && document.canvas_primary_active()
+                        && let Some((down, response)) = status.drag_focus_owner.take()
+                        && pos == down
+                        && status.actual_canvas == Some(response.id)
+                        && !response.has_focus()
+                    {
+                        // The real native Down was accepted. Fence clipboard
+                        // authority before transferring focus, even if egui
+                        // discards the pass. Never reacquire on Move/Up.
+                        let frame = ui.ctx().cumulative_frame_nr();
+                        let fence_id = egui::Id::unique(("pho-docs-clipboard-focus-transfer", &document.session_id));
+                        ui.ctx().data_mut(|data| data.insert_temp(fence_id, frame));
+                        response.request_focus();
+                    }
+                    result
                 } else {
                     document.send_mouse(event, x, y, 1, logical_button, modifiers)
                 }
