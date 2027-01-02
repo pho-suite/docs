@@ -168,6 +168,39 @@ int main() {
     require(!table_completion.wait_for(1ms));
     require(!table_completion.observe(receipt(now_micros(), ".uno:InsertTable")));
     require(!table_completion.begin(OrderedCommand::InsertTable));
+    // All four verified line-spacing operations share the exact-name fence.
+    const std::pair<std::string_view, OrderedCommand> spacing[] = {
+        {".uno:SpacePara1", OrderedCommand::SpacePara1},
+        {".uno:SpacePara115", OrderedCommand::SpacePara115},
+        {".uno:SpacePara15", OrderedCommand::SpacePara15},
+        {".uno:SpacePara2", OrderedCommand::SpacePara2},
+    };
+    require(!pho::ordered_command(".uno:SpacePara"));
+    require(!pho::ordered_command(".uno:SpacePara11"));
+    require(!pho::ordered_command(".uno:SpacePara150"));
+    for (const auto &[name, command] : spacing) {
+        const auto parsed_spacing = ordered_receipt(receipt(12, name));
+        require(parsed_spacing && parsed_spacing->command == command && parsed_spacing->stamp == 12);
+        pho::OrderedCommandCompletion spacing_completion;
+        const auto stale_spacing = receipt(now_micros() - 1, name);
+        require(spacing_completion.begin(command));
+        require(!spacing_completion.begin(command));
+        require(!spacing_completion.observe(stale_spacing));
+        for (const auto &[wrong_name, wrong_command] : spacing) {
+            if (wrong_command != command)
+                require(!spacing_completion.observe(receipt(now_micros(), wrong_name)));
+        }
+        require(!spacing_completion.observe(receipt(now_micros() + 1000000, name)));
+        const auto spacing_done = receipt(now_micros(), name);
+        require(spacing_completion.observe(spacing_done));
+        require(!spacing_completion.observe(spacing_done));
+        require(spacing_completion.wait_for(1ms));
+        require(spacing_completion.begin(command));
+        require(!spacing_completion.observe(spacing_done));
+        require(!spacing_completion.wait_for(1ms));
+        require(!spacing_completion.observe(receipt(now_micros(), name)));
+        require(!spacing_completion.begin(command));
+    }
     using Guard = pho::SelectionCollapseGuard;
     using Text = Guard::TextEvent;
     Guard guard;

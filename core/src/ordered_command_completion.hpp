@@ -65,7 +65,11 @@ enum class OrderedCommand : std::uint8_t {
     Orientation,
     DefaultBullet,
     InsertPagebreak,
-    InsertTable
+    InsertTable,
+    SpacePara1,
+    SpacePara115,
+    SpacePara15,
+    SpacePara2
 };
 
 inline std::optional<OrderedCommand> ordered_command(std::string_view name) {
@@ -89,6 +93,14 @@ inline std::optional<OrderedCommand> ordered_command(std::string_view name) {
         return OrderedCommand::InsertPagebreak;
     if (name == ".uno:InsertTable")
         return OrderedCommand::InsertTable;
+    if (name == ".uno:SpacePara1")
+        return OrderedCommand::SpacePara1;
+    if (name == ".uno:SpacePara115")
+        return OrderedCommand::SpacePara115;
+    if (name == ".uno:SpacePara15")
+        return OrderedCommand::SpacePara15;
+    if (name == ".uno:SpacePara2")
+        return OrderedCommand::SpacePara2;
     return std::nullopt;
 }
 
