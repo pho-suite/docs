@@ -255,6 +255,38 @@ int main() {
     require(!style_completion.wait_for(1ms));
     require(!style_completion.observe(receipt(now_micros(), ".uno:StyleApply")));
     require(!style_completion.begin(OrderedCommand::StyleApply));
+    // Pinned Paraspace listeners report success=false even when the exact
+    // saved paragraph spacing changed. The receipt is completion, not
+    // semantic success (verified independently by the native save matrix).
+    const std::pair<std::string_view, OrderedCommand> paraspace[] = {
+        {".uno:ParaspaceIncrease", OrderedCommand::ParaspaceIncrease},
+        {".uno:ParaspaceDecrease", OrderedCommand::ParaspaceDecrease},
+    };
+    require(!pho::ordered_command(".uno:ParaspaceIncreaseExtra"));
+    require(!pho::ordered_command(".uno:paraspaceDecrease"));
+    for (const auto &[name, command] : paraspace) {
+        const auto parsed_paraspace = ordered_receipt(receipt(12, name));
+        require(parsed_paraspace && parsed_paraspace->command == command && parsed_paraspace->stamp == 12);
+        pho::OrderedCommandCompletion completion;
+        const auto stale = receipt(now_micros() - 1, name);
+        require(completion.begin(command));
+        require(!completion.begin(command));
+        require(!completion.observe(stale));
+        for (const auto &[wrong_name, wrong_command] : paraspace) {
+            if (wrong_command != command)
+                require(!completion.observe(receipt(now_micros(), wrong_name)));
+        }
+        require(!completion.observe(receipt(now_micros() + 1000000, name)));
+        const auto done = receipt(now_micros(), name);
+        require(completion.observe(done));
+        require(!completion.observe(done));
+        require(completion.wait_for(1ms));
+        require(completion.begin(command));
+        require(!completion.observe(done));
+        require(!completion.wait_for(1ms));
+        require(!completion.observe(receipt(now_micros(), name)));
+        require(!completion.begin(command));
+    }
     using Guard = pho::SelectionCollapseGuard;
     using Text = Guard::TextEvent;
     Guard guard;
