@@ -115,6 +115,18 @@ fn qat_quick_allowed(document: &DocumentWindow, ctx: &egui::Context) -> bool {
         && !modal_overlay_open(document)
 }
 
+// Consult only the prior actually registered QAT surface, not popup
+// memory, before a competing Ribbon Display foreground can be granted.
+fn qat_quick_prior_popup_live(document: &DocumentWindow, ctx: &egui::Context) -> bool {
+    let frame = ctx.cumulative_frame_nr();
+    let route = ctx.data(|data| data.get_temp::<QatQuickRoute>(qat_quick_id(document))).unwrap_or_default();
+    if route.frame == Some(frame) {
+        route.entry.is_some_and(|surface| surface.popup.is_some())
+    } else {
+        route.live.is_some_and(|surface| surface.fresh(ctx) && surface.popup.is_some())
+    }
+}
+
 impl QatQuickFrame {
     /// Pointer/AT authority must also agree with the exact passive pre-Craft
     /// receipt. Craft can strip clipboard/text/foreign edges before our raw
@@ -175,7 +187,13 @@ impl QatQuickFrame {
         at_clicks != usize::from(matches!(activation, QatQuickActivation::At(_))) || raw_boundaries != boundaries || raw_releases != releases
     }
 
-    fn begin(document: &DocumentWindow, ctx: &egui::Context, events: &[egui::Event], escape_batch: Option<&FocusEscapeBatch>) -> Self {
+    fn begin(
+        document: &DocumentWindow,
+        ctx: &egui::Context,
+        events: &[egui::Event],
+        escape_batch: Option<&FocusEscapeBatch>,
+        display_prior: bool,
+    ) -> Self {
         let id = qat_quick_id(document);
         ScopedPrimaryRelease::begin(ctx, id);
         let mut route = ctx.data(|d| d.get_temp::<QatQuickRoute>(id)).unwrap_or_default();
@@ -189,7 +207,7 @@ impl QatQuickFrame {
         }
         // Prior popup retains this pass's dismissal authority, even when egui
         // has already closed its memory on the raw input hook.
-        let visible = qat_quick_allowed(document, ctx);
+        let visible = qat_quick_allowed(document, ctx) && !display_prior;
         let popup_before = route.entry.as_ref().is_some_and(|surface| surface.popup.is_some());
         let prior = route.entry.clone().filter(|_| visible && !route.dismissed);
         let focused = prior

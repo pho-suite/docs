@@ -5640,7 +5640,15 @@ fn show_document_with_root_paste(
     let pane_focused_before = WorkspacePaneRoute::focused_before(document, ui.ctx()) || document.find_open && document.find_text_focused;
     let mut status_input = StatusInputFrame::begin(document, ui, focus_escape.as_ref());
     CommandActivationInput::begin(document, ui.ctx(), &status_input.events);
-    let mut qat_quick = QatQuickFrame::begin(document, ui.ctx(), &status_input.events, focus_escape.as_ref());
+    ScopedPrimaryRelease::begin(ui.ctx(), ribbon_display_primary_scope(document));
+    // Keep the QAT's existing pre-native-cleanup entry semantics, but
+    // refuse new QAT authority behind a prior actually drawn Display popup.
+    let display_prior_at_entry = !document.canvas_primary_active()
+        && document.command_search_canvas_keys.is_empty()
+        && !local_profile_prior_live(document, ui.ctx())
+        && !qat_quick_prior_popup_live(document, ui.ctx())
+        && (ribbon_display_prior_live(document, ui.ctx()) || ribbon_display_owned(document, ui.ctx()));
+    let mut qat_quick = QatQuickFrame::begin(document, ui.ctx(), &status_input.events, focus_escape.as_ref(), display_prior_at_entry);
     ZoomLaunchReceipt::begin(document, ui.ctx());
     let mut selection_overlay = SelectionOverlayInput::begin(document, ui.ctx(), &status_input.events);
     // Retire stale receipts (e.g. platform focus was lost) without inventing a
@@ -5683,7 +5691,28 @@ fn show_document_with_root_paste(
     if profile_escape {
         retire_local_profile(document, ui.ctx());
     }
-    let owned_popup = adaptive_ribbon_popup_open(document, ui.ctx()) || tab_popup_open;
+    let display_native_hold = document.canvas_primary_active() || !document.command_search_canvas_keys.is_empty();
+    let prior_title_popup = profile_popup_before || qat_quick_prior_popup_live(document, ui.ctx());
+    if (display_native_hold || prior_title_popup) && ribbon_display_popup_placement(document, ui.ctx()).is_some() {
+        retire_ribbon_display_menu(document, ui.ctx());
+    }
+    let display_popup_before = !display_native_hold && !prior_title_popup && display_prior_at_entry;
+    if display_popup_before {
+        let mut live = ribbon_display_live(document, ui.ctx());
+        live.owned_frame = Some(ui.ctx().cumulative_frame_nr());
+        ui.ctx().data_mut(|d| d.insert_temp(ribbon_display_menu_id(document), live));
+    }
+    let display_escape = display_popup_before
+        && focus_escape.as_ref().is_some_and(|batch| {
+            !batch.overflow && batch.edges.iter().filter(|edge| edge.fresh).count() == 1 && batch.edges.iter().any(|edge| edge.fresh && edge.plain)
+        })
+        && ui.input(|input| input.focused);
+    if display_escape {
+        retire_ribbon_display_menu(document, ui.ctx());
+    }
+    let display_focus_before = (!display_native_hold && !prior_title_popup).then(|| ribbon_display_prior_focus(document, ui.ctx())).flatten();
+    let other_popup_before = adaptive_ribbon_popup_open(document, ui.ctx()) || tab_popup_open;
+    let owned_popup = other_popup_before || display_popup_before;
     // The actual prior popup owns this pass, including dismissal/result AT
     // requests. Wide Home pickers are registered by their own owner, not
     // adaptive_ribbon_popup_open. Search cannot preempt either route.
@@ -5705,7 +5734,7 @@ fn show_document_with_root_paste(
     let navigation_key = |key: egui::Key| matches!(key, egui::Key::Enter | egui::Key::Space | egui::Key::Tab | egui::Key::Escape);
     let navigation_key_event =
         ui.input(|input| input.events.iter().any(|event| matches!(event, egui::Event::Key { key, .. } if navigation_key(*key))));
-    document.ribbon_navigation_input = owned_popup
+    document.ribbon_navigation_input = other_popup_before
         || search_owned_before
         || pager_had_focus
         || tab_had_focus
@@ -5715,7 +5744,7 @@ fn show_document_with_root_paste(
     document.ribbon_keyboard_capture = document.ribbon_navigation_input
         && ui.input(|input| [egui::Key::Enter, egui::Key::Space, egui::Key::Tab, egui::Key::Escape].into_iter().any(|key| input.key_down(key)));
     document.ribbon_pointer_input =
-        owned_popup || search_owned_before || word_count_open_before || backstage_open_before || document.ribbon_pointer_capture;
+        other_popup_before || search_owned_before || word_count_open_before || backstage_open_before || document.ribbon_pointer_capture;
     document.ribbon_pointer_capture = document.ribbon_pointer_input && ui.input(|input| input.pointer.any_down());
     let tokens = theme::tokens(ui);
     if !search_owned_before {
@@ -5735,6 +5764,7 @@ fn show_document_with_root_paste(
         } else {
             retire_ribbon_page(document, ui.ctx());
             retire_compact_tabs(document, ui.ctx());
+            retire_ribbon_display_hidden(document, ui.ctx(), &status_input.events, display_popup_before, focus_escape.as_ref());
             qat_quick.retire(ui.ctx());
             qat_quick.persist(ui.ctx());
             retire_local_profile(document, ui.ctx());
@@ -5750,6 +5780,7 @@ fn show_document_with_root_paste(
     if document.text_fallback {
         retire_ribbon_page(document, ui.ctx());
         retire_compact_tabs(document, ui.ctx());
+        retire_ribbon_display_hidden(document, ui.ctx(), &status_input.events, display_popup_before, focus_escape.as_ref());
         qat_quick.retire(ui.ctx());
         qat_quick.persist(ui.ctx());
         retire_local_profile(document, ui.ctx());
@@ -5764,6 +5795,7 @@ fn show_document_with_root_paste(
     if let Some(page) = document.backstage {
         retire_ribbon_page(document, ui.ctx());
         retire_compact_tabs(document, ui.ctx());
+        retire_ribbon_display_hidden(document, ui.ctx(), &status_input.events, display_popup_before, focus_escape.as_ref());
         qat_quick.retire(ui.ctx());
         qat_quick.persist(ui.ctx());
         retire_local_profile(document, ui.ctx());
@@ -5787,6 +5819,7 @@ fn show_document_with_root_paste(
         && !insert_popup_open
         && !qat_quick.popup_before
         && !profile_popup_before
+        && !display_popup_before
         && !status_input.keyboard_before
         && !wide_paragraph.keyboard_before
         && !wide_font.keyboard_before
@@ -5838,6 +5871,7 @@ fn show_document_with_root_paste(
         && !insert_popup_open
         && !qat_quick.popup_before
         && !profile_popup_before
+        && !display_popup_before
         && (!status_input.keyboard_before || status_focus_can_exit)
         && !wide_paragraph.keyboard_before
         && !wide_font.keyboard_before
@@ -5894,6 +5928,7 @@ fn show_document_with_root_paste(
         && !insert_popup_open
         && !qat_quick.popup_before
         && !profile_popup_before
+        && !display_popup_before
         && !status_input.keyboard_before
         && !wide_paragraph.popup_shortcuts_before
         && !wide_font.popup_shortcuts_before
@@ -6180,6 +6215,7 @@ fn show_document_with_root_paste(
                         && !search_owned_before
                         && !document.command_search_open
                         && !selection_overlay.popup_before
+                        && !display_popup_before
                         && !qat_quick.popup_before
                         && !qat_quick.foreground
                         && !adaptive_ribbon_popup_open(document, ui.ctx())
@@ -6245,6 +6281,7 @@ fn show_document_with_root_paste(
                 if !on_current_search
                     && !on_current_profile
                     && !profile_popup_before
+                    && !display_popup_before
                     && !local_profile.owned
                     && !search_owned_before
                     && !document.command_search_open
@@ -6275,7 +6312,7 @@ fn show_document_with_root_paste(
     // Fence competing GUI actions only for an actual QAT popup/trigger
     // receipt. Raw canvas generations still route through their own mask.
     let foreground_owns_background = search_owns_background || qat_quick.foreground || profile_owns_background;
-    if top_autosave_toggle && !foreground_owns_background && document.zoom_dialog.is_none() {
+    if top_autosave_toggle && !foreground_owns_background && !display_popup_before && document.zoom_dialog.is_none() {
         let prefs = Arc::clone(&document.prefs);
         let root = document.file_root.clone();
         let mut status = document.status.clone();
@@ -6287,15 +6324,33 @@ fn show_document_with_root_paste(
     // Ribbon tab row: reference tab order plus local-equivalent truthful chips and display-options menu.
     let pointer_over_top =
         ui.ctx().pointer_hover_pos().is_some_and(|p| p.y <= theme::size::TOP_BAR + theme::size::TAB_BAR + theme::size::RIBBON + 8.0);
+    let display_blocked = display_escape
+        || foreground_owns_background
+        || document_modal_open(document)
+        || other_popup_before
+        || insert_popup_open
+        || wide_paragraph.popup_shortcuts_before
+        || wide_font.popup_shortcuts_before
+        || status_input.popup_was_open
+        || selection_overlay.popup_before;
+    if compact_chrome || display_blocked {
+        retire_ribbon_display_menu(document, ui.ctx());
+    }
+    let display_placement = ribbon_display_popup_placement(document, ui.ctx());
     let show_ribbon = !compact_chrome
-        && ribbon_visible(
-            ribbon_display,
-            document.ribbon_collapsed,
-            pointer_over_top
-                || owned_popup
-                || (wide_paragraph.popup_was_open && !wide_paragraph.retiring)
-                || (wide_font.popup_was_open && !wide_font.retiring),
-            document.ribbon_reveal,
+        && display_placement.map_or_else(
+            || {
+                ribbon_visible(
+                    ribbon_display,
+                    document.ribbon_collapsed,
+                    pointer_over_top
+                        || other_popup_before
+                        || (wide_paragraph.popup_was_open && !wide_paragraph.retiring)
+                        || (wide_font.popup_was_open && !wide_font.retiring),
+                    document.ribbon_reveal,
+                )
+            },
+            |placement| placement == RibbonDisplayPlacement::Body,
         );
     if !compact_chrome && ribbon_display == RibbonDisplay::AutoHide && !show_ribbon {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
@@ -6315,6 +6370,7 @@ fn show_document_with_root_paste(
                             || search_owned_before
                             || qat_quick.foreground
                             || profile_owns_background
+                            || display_popup_before
                             || document.command_search_open
                             || ui.input(|i| key_tip_transition_pending(document.key_tips, &i.events));
                         let (file, tab) = render_compact_tabs(document, ui, tabs_width, plan, &contextual, retiring);
@@ -6362,7 +6418,17 @@ fn show_document_with_root_paste(
                             });
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if !show_ribbon && let Some(mode) = ribbon_display_menu(ui, tokens, ribbon_display) {
+                        if !show_ribbon
+                            && let Some(mode) = ribbon_display_menu(
+                                document,
+                                ui,
+                                tokens,
+                                ribbon_display,
+                                RibbonDisplayPlacement::Tabs,
+                                &status_input.events,
+                                display_blocked,
+                            )
+                        {
                             ribbon_display_change = Some(mode);
                         }
                         let state = CommandState::for_document(document);
@@ -6464,7 +6530,7 @@ fn show_document_with_root_paste(
             &mut toolbar,
             ribbon_display,
             retiring,
-            (&mut wide_paragraph, &mut wide_font, &mut wide_clipboard, &mut root_paste_origin),
+            (&mut wide_paragraph, &mut wide_font, &mut wide_clipboard, &mut root_paste_origin, &status_input.events, display_blocked),
         ) {
             ribbon_display_change = Some(mode);
         }
@@ -6472,8 +6538,13 @@ fn show_document_with_root_paste(
     } else {
         retire_ribbon_page(document, ui.ctx());
     }
-    if foreground_owns_background || document.zoom_dialog.is_some() {
-        ribbon_display_change = None;
+    // Prior or newly accepted Display alone owns this foreground. Other
+    // actual titlebar owners retain their independently accepted raw tails.
+    let display_owned = !display_native_hold && !foreground_owns_background && (display_popup_before || ribbon_display_owned(document, ui.ctx()));
+    if foreground_owns_background || document.zoom_dialog.is_some() || display_owned {
+        if foreground_owns_background || document.zoom_dialog.is_some() || display_blocked {
+            ribbon_display_change = None;
+        }
         toolbar = None;
         tab_request = None;
         backstage_request = None;
@@ -6482,6 +6553,7 @@ fn show_document_with_root_paste(
     if !search_owns_background
         && !qat_quick.foreground
         && !profile_escape
+        && !display_owned
         && !modal_overlay_open(document)
         && !native_focus
         && let Some(choice) = local_profile.choice
@@ -6534,6 +6606,7 @@ fn show_document_with_root_paste(
     if let Some(page) = backstage_request {
         retire_ribbon_page(document, ui.ctx());
         retire_compact_tabs(document, ui.ctx());
+        retire_ribbon_display_hidden(document, ui.ctx(), &status_input.events, display_popup_before, focus_escape.as_ref());
         qat_quick.retire(ui.ctx());
         qat_quick.persist(ui.ctx());
         document.open_backstage(page);
@@ -6595,7 +6668,7 @@ fn show_document_with_root_paste(
                     let items = status_metadata(document, proofing_reason, predictions_reason, accessibility_reason);
                     let plan = status_layout_plan(ui, tokens, &items);
                     let (mut responsive, status_fenced) = StatusResponsiveState::begin(ui.ctx(), &status_input, &plan);
-                    let status_fenced = status_fenced || foreground_owns_background || document.zoom_dialog.is_some();
+                    let status_fenced = status_fenced || foreground_owns_background || display_owned || document.zoom_dialog.is_some();
                     let dismiss_status_popup = dismiss_status_popup || status_fenced;
                     let compact_scope = status_responsive_id(status_input.id).with(responsive.epoch);
                     if plan.compact {
@@ -6906,7 +6979,7 @@ fn show_document_with_root_paste(
     let selection_status_popup = status_surface.as_ref().is_some_and(|surface| egui::Popup::is_id_open(ui.ctx(), surface.popup_id));
     let mut status_canvas = status_input.finish(ui.ctx(), status_surface);
 
-    if autosave_toggle && !qat_quick.foreground && !profile_owns_background {
+    if autosave_toggle && !qat_quick.foreground && !profile_owns_background && !display_owned {
         let prefs = Arc::clone(&document.prefs);
         let root = document.file_root.clone();
         let mut status = document.status.clone();
@@ -6915,7 +6988,7 @@ fn show_document_with_root_paste(
         ui.ctx().request_repaint();
     }
     let language_competing = language_change.is_some();
-    if let Some(language) = language_change.filter(|_| !qat_quick.foreground && !profile_owns_background) {
+    if let Some(language) = language_change.filter(|_| !qat_quick.foreground && !profile_owns_background && !display_owned) {
         let prefs = Arc::clone(&document.prefs);
         let root = document.file_root.clone();
         let mut status = document.status.clone();
@@ -6926,7 +6999,7 @@ fn show_document_with_root_paste(
     let mut pane_strips = Vec::new();
     let mut pane_leaves = Vec::new();
     let (left_width, style_width) = workspace_pane_widths(ui.available_width(), document.find_open || document.nav_open, document.styles_open);
-    let pane_enabled = !canvas_input_blocked(document) && !foreground_owns_background;
+    let pane_enabled = !canvas_input_blocked(document) && !foreground_owns_background && !display_owned;
     if !compact_chrome && document.find_open {
         let pane = egui::Panel::left(("pho-docs-find-pane", &document.session_id))
             .exact_size(left_width)
@@ -6940,7 +7013,7 @@ fn show_document_with_root_paste(
             });
         pane_strips.push((pane.response.rect, pane.inner));
     }
-    if qat_quick.foreground || profile_owns_background {
+    if qat_quick.foreground || profile_owns_background || display_owned {
         find_action = None;
     }
     let mut find_competing = find_action.is_some();
@@ -6965,7 +7038,7 @@ fn show_document_with_root_paste(
                 scope
             });
         pane_strips.push((pane.response.rect, pane.inner));
-        if qat_quick.foreground || profile_owns_background {
+        if qat_quick.foreground || profile_owns_background || display_owned {
             find_action = None;
         }
         if let Some(action) = find_action.take() {
@@ -6982,7 +7055,7 @@ fn show_document_with_root_paste(
         // A preceding Find or Refresh action can open a real Notice in this
         // same pass. Do not accept a style mutation behind the newer modal or
         // concurrently with a search which is changing the selection.
-        let styles_enabled = !canvas_input_blocked(document) && !foreground_owns_background && !find_competing;
+        let styles_enabled = !canvas_input_blocked(document) && !foreground_owns_background && !display_owned && !find_competing;
         let pane = egui::Panel::right(("pho-docs-styles-pane", &document.session_id))
             .exact_size(style_width)
             .resizable(false)
@@ -6996,7 +7069,7 @@ fn show_document_with_root_paste(
         pane_strips.push((pane.response.rect, pane.inner));
     }
     WorkspacePaneRoute::include(document, ui.ctx(), pane_focused_before, pane_strips, pane_leaves, &mut status_canvas);
-    if foreground_owns_background || selection_overlay.popup_before || document.zoom_dialog.is_some() {
+    if foreground_owns_background || display_owned || selection_overlay.popup_before || document.zoom_dialog.is_some() {
         toolbar = None;
     }
     // Only the actual root Workspace caller opts into the deferred route.
@@ -7067,6 +7140,7 @@ fn show_document_with_root_paste(
     let selection_competing_popup = selection_competing_popup_before
         || qat_quick.foreground
         || profile_owns_background
+        || display_owned
         || selection_status_popup
         || paragraph_ownership.popup_shortcuts
         || font_ownership.popup_shortcuts
@@ -7093,6 +7167,15 @@ fn show_document_with_root_paste(
     {
         toolbar = None;
     }
+    include_ribbon_display_input(
+        document,
+        ui.ctx(),
+        display_owned,
+        display_popup_before,
+        if compact_chrome || display_blocked { None } else { display_focus_before },
+        focus_escape.as_ref(),
+        &mut status_canvas,
+    );
     qat_quick.join(&mut status_canvas);
     status_canvas.include_command_search(document, search_owns_background);
     include_local_profile_input(
@@ -7242,6 +7325,7 @@ fn show_document_with_root_paste(
     // Apply after native input routing so no accepted release is lost.
     if !search_owns_background
         && !profile_owns_background
+        && !display_owned
         && !find_competing
         && !focus_strip_competing
         && !top_autosave_toggle
@@ -9435,23 +9519,662 @@ fn ribbon_display_label(mode: RibbonDisplay) -> &'static str {
     }
 }
 
-fn ribbon_display_menu(ui: &mut Ui, tokens: theme::Tokens, current: RibbonDisplay) -> Option<RibbonDisplay> {
-    let mut chosen = None;
-    let (response, _) =
-        egui::containers::menu::MenuButton::from_button(egui::Button::new("").min_size(egui::vec2(20.0, 20.0)).frame(false)).ui(ui, |ui| {
-            ui.label(RichText::new(i18n::t("Ribbon Display Options")).strong().size(theme::font::CAPTION).color(tokens.text_secondary));
-            for mode in RibbonDisplay::ALL {
-                if ui.selectable_label(mode == current, ribbon_display_label(mode)).clicked() {
-                    chosen = Some(mode);
-                    ui.close();
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RibbonDisplayPlacement {
+    Tabs,
+    Body,
+}
+
+#[derive(Clone, Default)]
+struct RibbonDisplayLive {
+    trigger: Option<(egui::Id, RibbonDisplayPlacement)>,
+    epoch: u64,
+    frame: u64,
+    pass: u64,
+    opened_frame: Option<u64>,
+    owned_frame: Option<u64>,
+    rows: Vec<egui::Id>,
+}
+
+fn ribbon_display_menu_id(document: &DocumentWindow) -> egui::Id {
+    egui::Id::unique(("pho-docs-ribbon-display", document.viewport_id, &document.session_id))
+}
+
+fn ribbon_display_primary_scope(document: &DocumentWindow) -> egui::Id {
+    ribbon_display_menu_id(document).with("primary")
+}
+
+fn ribbon_display_live(document: &DocumentWindow, ctx: &egui::Context) -> RibbonDisplayLive {
+    ctx.data(|d| d.get_temp::<RibbonDisplayLive>(ribbon_display_menu_id(document))).unwrap_or_default()
+}
+
+fn ribbon_display_popup_placement(document: &DocumentWindow, ctx: &egui::Context) -> Option<RibbonDisplayPlacement> {
+    if ctx.viewport_id() != document.viewport_id {
+        return None;
+    }
+    ribbon_display_live(document, ctx).trigger.and_then(|(id, placement)| egui::Popup::is_id_open(ctx, id.with("popup")).then_some(placement))
+}
+
+// Craft may close popup memory before shell rendering. Ownership instead
+// comes from the prior actually drawn, clipped rows in this document viewport.
+fn ribbon_display_prior_live(document: &DocumentWindow, ctx: &egui::Context) -> bool {
+    let live = ribbon_display_live(document, ctx);
+    ctx.viewport_id() == document.viewport_id
+        && live.trigger.is_some()
+        && !live.rows.is_empty()
+        && live.frame.checked_add(1) == Some(ctx.cumulative_frame_nr())
+        && live.pass.checked_add(1) == Some(ctx.cumulative_pass_nr())
+}
+
+fn ribbon_display_owned(document: &DocumentWindow, ctx: &egui::Context) -> bool {
+    ctx.viewport_id() == document.viewport_id && ribbon_display_live(document, ctx).owned_frame == Some(ctx.cumulative_frame_nr())
+}
+
+fn retire_ribbon_display_menu(document: &DocumentWindow, ctx: &egui::Context) {
+    ScopedPrimaryRelease::retire(ctx, ribbon_display_primary_scope(document));
+    let mut live = ribbon_display_live(document, ctx);
+    if let Some((id, _)) = live.trigger.take() {
+        egui::Popup::close_id(ctx, id.with("popup"));
+    }
+    live.rows.clear();
+    live.opened_frame = None;
+    ctx.data_mut(|d| d.insert_temp(ribbon_display_menu_id(document), live));
+}
+
+fn ribbon_display_prior_focus(document: &DocumentWindow, ctx: &egui::Context) -> Option<egui::Id> {
+    if ctx.viewport_id() != document.viewport_id {
+        return None;
+    }
+    let live = ribbon_display_live(document, ctx);
+    if live.frame.checked_add(1) != Some(ctx.cumulative_frame_nr()) || live.pass.checked_add(1) != Some(ctx.cumulative_pass_nr()) {
+        return None;
+    }
+    live.trigger.map(|(id, _)| id).filter(|id| {
+        ctx.memory(|m| m.has_focus(*id) && m.had_focus_last_frame(*id))
+            && ctx.widget_rect_last_pass(*id).is_some_and(|rect| rect.enabled && rect.sense.interactive())
+    })
+}
+
+#[derive(Clone, Default)]
+struct RibbonDisplayCapture {
+    frame: Option<u64>,
+    // Physical pre-Craft history distinguishes repeated false-repeat downs
+    // from a new press. Local ownership is separately granted, never inferred
+    // from native history or from the presence of text alone.
+    activation_down: [bool; 2],
+    activation_owned: [bool; 2],
+    escape_owned: bool,
+    // A physically observed local Up that Craft stripped is not yet a
+    // surviving raw Up. Keep one tombstone per exact key generation.
+    stripped_release: [bool; 3],
+    // A real raw press at an actual popup can be fenced without claiming
+    // logical activation or granting a delayed Space companion.
+    raw_popup_keys: [bool; 3],
+    keys: Vec<egui::Key>,
+    buttons: [bool; egui::NUM_POINTER_BUTTONS],
+    space_frame: Option<u64>,
+}
+
+fn ribbon_display_capture_id(document: &DocumentWindow) -> egui::Id {
+    ribbon_display_menu_id(document).with("capture")
+}
+
+fn ribbon_display_keyboard_fresh(document: &DocumentWindow, ctx: &egui::Context, raw: &[egui::Event]) -> bool {
+    let route = ctx.data(|data| data.get_temp::<RibbonDisplayCapture>(ribbon_display_capture_id(document))).unwrap_or_default();
+    !raw.iter().any(|event| {
+        matches!(event, egui::Event::Key { key, pressed:true, .. }
+        if (*key==egui::Key::Space && route.activation_down[0]) || (*key==egui::Key::Enter && route.activation_down[1]))
+    })
+}
+
+fn include_ribbon_display_input(
+    document: &DocumentWindow,
+    ctx: &egui::Context,
+    active: bool,
+    prior: bool,
+    focus: Option<egui::Id>,
+    escape: Option<&FocusEscapeBatch>,
+    canvas: &mut StatusCanvasInput,
+) {
+    if ctx.viewport_id() != document.viewport_id {
+        return;
+    }
+    let id = ribbon_display_capture_id(document);
+    let mut route = ctx.data(|data| data.get_temp::<RibbonDisplayCapture>(id)).unwrap_or_default();
+    let frame = ctx.cumulative_frame_nr();
+    if route.frame == Some(frame) {
+        return;
+    }
+    let batch = ActivationBatch::actual(document, ctx).or_else(|| {
+        ctx.plugin_opt::<CommandActivationPreInput>()
+            .is_none()
+            .then(|| ActivationBatch::capture(frame, ctx.cumulative_pass_nr(), canvas.events.iter().map(|(event, _)| event)))
+    });
+    let focused = ctx.input(|input| input.focused && !input.viewport().close_requested());
+    // Trigger-only ownership must be the same actual previous/current leaf;
+    // a click or AT transfer to another control is not a keyboard grant.
+    let live = ribbon_display_live(document, ctx);
+    let local_focus = focus.is_some_and(|id| {
+        live.frame == frame
+            && live.trigger.is_some_and(|(actual, _)| actual == id)
+            && ctx.memory(|m| m.has_focus(id) && m.had_focus_last_frame(id))
+            && batch.as_ref().is_some_and(|batch| {
+                !batch.overflow && batch.edges.iter().all(|edge| matches!(edge, ActivationEdge::Key { .. } | ActivationEdge::LiteralSpace))
+            })
+            && !canvas.events.iter().any(|(event, _)| {
+                matches!(
+                    event,
+                    egui::Event::PointerButton { .. }
+                        | egui::Event::AccessKitActionRequest(_)
+                        | egui::Event::WindowFocused(_)
+                        | egui::Event::PointerGone
+                        | egui::Event::Touch { .. }
+                )
+            })
+    });
+    let local = focused && (active || local_focus) && document.command_search_canvas_keys.is_empty() && !document.canvas_primary_active();
+    let key_slot = |key: egui::Key| if key == egui::Key::Space { 0 } else { 1 };
+    let mut owners = [Vec::<bool>::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+    let key_index = |key: egui::Key, pressed: bool| (if key == egui::Key::Escape { 2 } else { key_slot(key) }) * 2 + usize::from(!pressed);
+    let mut literals = Vec::new();
+    let mut pending_release = [None; 3];
+    let mut popup_release_owners = [Vec::<bool>::new(), Vec::new(), Vec::new()];
+    let mut pending =
+        route.space_frame == Some(frame) && focused && document.command_search_canvas_keys.is_empty() && !document.canvas_primary_active();
+    if !focused {
+        route.activation_down = [false; 2];
+        route.space_frame = None;
+    }
+    let mut fresh_space = false;
+    if let Some(batch) = &batch
+        && !batch.overflow
+    {
+        // A surviving unique plain physical press establishes the activation
+        // grant. Stripped or repeat-only presses cannot mint a companion.
+        if batch
+            .edges
+            .iter()
+            .any(|edge| !matches!(edge, ActivationEdge::LiteralSpace | ActivationEdge::Key { key: egui::Key::Space, pressed: false, plain: true }))
+        {
+            pending = false;
+        }
+        for edge in &batch.edges {
+            match *edge {
+                ActivationEdge::Key { key, pressed: true, plain } => {
+                    let slot = key_slot(key);
+                    let was = route.activation_down[slot];
+                    let raw_fresh = canvas
+                        .events
+                        .iter()
+                        .filter(|(event, _)| {
+                            matches!(event,
+                        egui::Event::Key { key: event_key, pressed: true, repeat: false, modifiers,.. }
+                        if *event_key == key && modifiers.is_none())
+                        })
+                        .count()
+                        == 1
+                        && batch
+                            .edges
+                            .iter()
+                            .filter(|edge| matches!(edge,ActivationEdge::Key{key:event_key,pressed:true,..} if *event_key==key))
+                            .count()
+                            == 1;
+                    let fresh = !was && plain && local && raw_fresh && !document.command_search_canvas_keys.contains(&key);
+                    if !was {
+                        // A genuine new generation supersedes an old
+                        // stripped release; never adopt a native held key.
+                        route.stripped_release[slot] = false;
+                        route.raw_popup_keys[slot] = false;
+                        pending_release[slot] = None;
+                        route.activation_owned[slot] = fresh;
+                    }
+                    route.activation_down[slot] = true;
+                    owners[key_index(key, true)].push(route.activation_owned[slot]);
+                    let companion_batch =
+                        batch.edges.iter().all(|edge| {
+                            matches!(edge, ActivationEdge::Key { key: egui::Key::Space, plain: true, .. } | ActivationEdge::LiteralSpace)
+                        }) && batch.edges.iter().filter(|edge| matches!(edge, ActivationEdge::LiteralSpace)).count() <= 1
+                            && batch
+                                .edges
+                                .iter()
+                                .filter(|edge| matches!(edge, ActivationEdge::Key { key: egui::Key::Space, pressed: false, .. }))
+                                .count()
+                                <= 1;
+                    pending = fresh && key == egui::Key::Space && companion_batch;
+                    fresh_space = pending;
+                }
+                ActivationEdge::Key { key, pressed: false, .. } => {
+                    let slot = key_slot(key);
+                    let kind = key_index(key, false);
+                    let owned = !document.command_search_canvas_keys.contains(&key) && (route.activation_owned[slot] || route.stripped_release[slot]);
+                    owners[kind].push(owned);
+                    popup_release_owners[slot].push(route.raw_popup_keys[slot]);
+                    route.stripped_release[slot] = owned;
+                    pending_release[slot] = owned.then_some(owners[kind].len() - 1);
+                    route.activation_down[slot] = false;
+                    route.activation_owned[slot] = false;
+                    pending = false;
+                }
+                ActivationEdge::LiteralSpace => {
+                    literals.push(pending);
+                    pending = false;
+                }
+                _ => pending = false,
+            }
+        }
+    } else {
+        pending = false;
+    }
+    if let Some(escape) = escape
+        && !escape.overflow
+    {
+        for edge in &escape.edges {
+            if edge.fresh {
+                route.stripped_release[2] = false;
+                route.raw_popup_keys[2] = false;
+                pending_release[2] = None;
+                route.escape_owned = prior
+                    && focused
+                    && edge.plain
+                    && !document.canvas_primary_active()
+                    && !document.command_search_canvas_keys.contains(&egui::Key::Escape);
+            }
+            let kind = key_index(egui::Key::Escape, edge.pressed);
+            let owns = if edge.pressed {
+                route.escape_owned
+            } else {
+                !document.command_search_canvas_keys.contains(&egui::Key::Escape) && (route.escape_owned || route.stripped_release[2])
+            };
+            owners[kind].push(owns);
+            if !edge.pressed {
+                popup_release_owners[2].push(route.raw_popup_keys[2]);
+                route.stripped_release[2] = owns;
+                pending_release[2] = owns.then_some(owners[kind].len() - 1);
+                route.escape_owned = false;
+            }
+        }
+    }
+    let mut counts = [0; 6];
+    let literal_count = canvas.events.iter().filter(|(event, _)| matches!(event,egui::Event::Text(text) if text==" ")).count();
+    for (event, _) in &canvas.events {
+        if let egui::Event::Key { key, pressed, .. } = event
+            && matches!(key, egui::Key::Space | egui::Key::Enter | egui::Key::Escape)
+        {
+            counts[key_index(*key, *pressed)] += 1;
+        }
+    }
+    let mut indices = [0; 6];
+    let mut literal_index = 0;
+    for (event, owned) in &mut canvas.events {
+        let captured = match event {
+            egui::Event::Key { key, pressed, .. } if matches!(key, egui::Key::Space | egui::Key::Enter | egui::Key::Escape) => {
+                let i = key_index(*key, *pressed);
+                let slot = i / 2;
+                let native = document.command_search_canvas_keys.contains(key);
+                let own = !native && CommandActivationInput::mapped(&owners[i], indices[i], counts[i]);
+                let popup_raw = active && local && !native;
+                let matching_popup_up = !*pressed && CommandActivationInput::mapped(&popup_release_owners[slot], indices[i], counts[i]);
+                if native {
+                    route.raw_popup_keys[slot] = false;
+                } else if *pressed {
+                    if popup_raw && !own {
+                        route.raw_popup_keys[slot] = true;
+                    }
+                } else {
+                    if popup_raw || matching_popup_up && popup_release_owners[slot].len() == counts[i] {
+                        route.raw_popup_keys[slot] = false;
+                    }
+                    // Only the exact surviving ordinal, or the sole
+                    // possible release, can retire the pending tombstone.
+                    if own && pending_release[slot] == Some(indices[i]) && owners[i].len() == counts[i] {
+                        route.stripped_release[slot] = false;
+                    }
+                }
+                indices[i] += 1;
+                own || !native && (popup_raw || matching_popup_up)
+            }
+            egui::Event::Key { key, pressed, repeat, .. } => {
+                let was = route.keys.contains(key);
+                let native = document.command_search_canvas_keys.contains(key);
+                if *pressed {
+                    let own = !native && ((active && local && !*repeat) || was);
+                    if native {
+                        route.keys.retain(|held| held != key);
+                    } else if own && !was {
+                        route.keys.push(*key);
+                    }
+                    own
+                } else {
+                    route.keys.retain(|held| *held != *key);
+                    was && !native
                 }
             }
-        });
-    let mut icon_ui = ui.new_child(egui::UiBuilder::new().max_rect(response.rect));
-    icon_ui.set_clip_rect(response.rect.intersect(ui.clip_rect()));
-    let _ = Icon::new(icons::spec(UiIcon::ChevronDown)).show(&mut icon_ui);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::t("Ribbon Display Options")));
-    response.on_hover_text(i18n::t("Ribbon Display Options"));
+            egui::Event::WindowFocused(false) => {
+                route.keys.clear();
+                false
+            }
+            egui::Event::PointerButton { button, pressed, .. } => {
+                let held = &mut route.buttons[*button as usize];
+                if *pressed {
+                    *held = active && local;
+                    *held
+                } else {
+                    std::mem::take(held)
+                }
+            }
+            egui::Event::Text(text) if text == " " => {
+                let own = CommandActivationInput::mapped(&literals, literal_index, literal_count);
+                literal_index += 1;
+                own || active && local
+            }
+            egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Paste(_) | egui::Event::Copy | egui::Event::Cut => active && local,
+            _ => false,
+        };
+        *owned |= captured;
+        canvas.shortcut_blocked |= captured && matches!(event, egui::Event::Key { pressed: true, .. });
+    }
+    route.space_frame = (fresh_space && pending).then_some(frame.saturating_add(1));
+    route.frame = Some(frame);
+    canvas.shortcut_blocked |= active && local;
+    ctx.data_mut(|data| data.insert_temp(id, route));
+}
+
+fn retire_ribbon_display_hidden(document: &DocumentWindow, ctx: &egui::Context, raw: &[egui::Event], prior: bool, escape: Option<&FocusEscapeBatch>) {
+    retire_ribbon_display_menu(document, ctx);
+    let mut canvas = StatusCanvasInput { events: raw.iter().cloned().map(|event| (event, false)).collect(), ..Default::default() };
+    include_ribbon_display_input(document, ctx, false, prior, None, escape, &mut canvas);
+}
+
+// An opening or mode change is a local preference action, not authority to
+// adopt another actual native key/drag or a competing UI activation.
+fn ribbon_display_activation(
+    document: &DocumentWindow,
+    response: &egui::Response,
+    raw: &[egui::Event],
+    primary_input: Option<&ScopedPrimaryInput>,
+) -> bool {
+    let ctx = &response.ctx;
+    if !response.clicked()
+        || !zoom_actual_leaf(response)
+        || ctx.viewport_id() != document.viewport_id
+        || !ctx.input(|i| i.focused && !i.viewport().close_requested() && !i.pointer.any_down())
+        || !document.command_search_canvas_keys.is_empty()
+        || document.canvas_primary_active()
+    {
+        return false;
+    }
+    let batch = ActivationBatch::actual(document, ctx).or_else(|| {
+        ctx.plugin_opt::<CommandActivationPreInput>()
+            .is_none()
+            .then(|| ActivationBatch::capture(ctx.cumulative_frame_nr(), ctx.cumulative_pass_nr(), raw))
+    });
+    let Some(batch) = batch else {
+        return false;
+    };
+    if batch.overflow || !ribbon_display_keyboard_fresh(document, ctx, raw) {
+        return false;
+    }
+    // Compare the post-Craft surviving input to the actual pre-Craft
+    // receipt. Never let a stripped competitor become a valid click/key.
+    let post = ActivationBatch::capture(ctx.cumulative_frame_nr(), ctx.cumulative_pass_nr(), raw);
+    if response.clicked_by(egui::PointerButton::Primary) {
+        return primary_input.is_some_and(|input| ScopedPrimaryRelease::allows(ctx, ribbon_display_primary_scope(document), response, input));
+    }
+    if raw.iter().any(|event| matches!(event, egui::Event::PointerButton { .. })) {
+        return false;
+    }
+    let at_counts = |edges: &[ActivationEdge]| -> Option<(usize, usize)> {
+        let mut clicks = 0;
+        let mut focuses = 0;
+        for edge in edges {
+            match edge {
+                ActivationEdge::AtFocusOrClick { target, click } if *target == response.id.accesskit_id() => {
+                    if *click {
+                        clicks += 1;
+                    } else {
+                        focuses += 1;
+                    }
+                }
+                _ => return None,
+            }
+        }
+        Some((clicks, focuses))
+    };
+    if let Some(counts) = at_counts(&batch.edges) {
+        return counts.0 == 1 && counts.1 <= 1 && at_counts(&post.edges) == Some(counts);
+    }
+    if !ctx.memory(|m| m.has_focus(response.id) && m.had_focus_last_frame(response.id)) {
+        return false;
+    }
+    // Exactly one fresh Enter or Space down, at most one matching release
+    // and single Space companion while that generation is alive. Raw
+    // surviving down must agree; a pre-only stripped activation is not a
+    // preference change, and repeated false-repeat reports are not fresh.
+    let physical = |edges: &[ActivationEdge]| -> Option<(egui::Key, bool, bool)> {
+        let mut pressed = None;
+        let mut released = false;
+        let mut literal = false;
+        for edge in edges {
+            match edge {
+                ActivationEdge::Key { key, pressed: true, plain: true } if pressed.is_none() => pressed = Some(*key),
+                ActivationEdge::Key { key, pressed: false, plain: true } if pressed == Some(*key) && !released => released = true,
+                ActivationEdge::LiteralSpace if pressed == Some(egui::Key::Space) && !released && !literal => literal = true,
+                _ => return None,
+            }
+        }
+        pressed.map(|key| (key, released, literal))
+    };
+    let Some((key, released, literal)) = physical(&batch.edges) else { return false };
+    let Some((raw_key, raw_released, raw_literal)) = physical(&post.edges) else { return false };
+    raw_key == key && (!raw_released || released) && (!raw_literal || literal)
+        && raw.iter().filter(|event| matches!(event, egui::Event::Key { key: actual, pressed: true, repeat: false, modifiers, .. } if *actual == key && modifiers.is_none())).count() == 1
+        && !raw.iter().any(|event| matches!(event, egui::Event::Key { pressed: true, repeat: true, .. }))
+}
+
+fn ribbon_display_menu(
+    document: &DocumentWindow,
+    ui: &mut Ui,
+    tokens: theme::Tokens,
+    current: RibbonDisplay,
+    placement: RibbonDisplayPlacement,
+    raw: &[egui::Event],
+    blocked: bool,
+) -> Option<RibbonDisplay> {
+    let label = i18n::t("Ribbon Display Options");
+    let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(20.0), egui::Sense::click());
+    response.widget_info(|| {
+        let mut info = egui::WidgetInfo::labeled(egui::Role::Button, response.enabled() && !blocked, label);
+        info.current_text_value = Some(ribbon_display_label(current).to_owned());
+        info
+    });
+    let ctx = ui.ctx().clone();
+    let actual = !ui.is_sizing_pass() && !pho_ui::runtime::measure::active(&ctx) && ctx.viewport_id() == document.viewport_id;
+    let frame = ctx.cumulative_frame_nr();
+    let pass = ctx.cumulative_pass_nr();
+    let mut live = ribbon_display_live(document, &ctx);
+    let primary_scope = ribbon_display_primary_scope(document);
+    let primary_batch = ActivationBatch::actual(document, &ctx);
+    let primary_input = ScopedPrimaryInput::capture(&ctx, primary_batch.as_ref(), raw);
+    let same = live.trigger == Some((response.id, placement));
+    if actual && !same {
+        if let Some((old, _)) = live.trigger {
+            ScopedPrimaryRelease::retire(&ctx, primary_scope);
+            egui::Popup::close_id(&ctx, old.with("popup"));
+        }
+        live.trigger = Some((response.id, placement));
+        live.rows.clear();
+        live.opened_frame = None;
+    }
+    let popup_id = response.id.with("popup");
+    let was_open = same && egui::Popup::is_id_open(&ctx, popup_id);
+    let prior = same && live.frame.checked_add(1) == Some(frame) && live.pass.checked_add(1) == Some(pass);
+    let continued = same && live.frame == frame && live.pass.checked_add(1) == Some(pass);
+    if actual && was_open && prior && !live.rows.is_empty() {
+        live.owned_frame = Some(frame);
+    }
+    let escape = was_open
+        && FocusEscapeBatch::actual(document, &ctx)
+            .or_else(|| ctx.plugin_opt::<CommandActivationPreInput>().is_none().then(|| FocusEscapeBatch::capture(frame, pass, false, raw)))
+            .is_some_and(|batch| {
+                !batch.overflow
+                    && batch.edges.iter().filter(|edge| edge.fresh).count() == 1
+                    && batch.edges.iter().any(|edge| edge.fresh && edge.plain)
+            });
+    let available = actual
+        && !blocked
+        && ui.is_enabled()
+        && ctx.input(|i| i.focused && !i.viewport().close_requested())
+        && !document.canvas_primary_active()
+        && document.command_search_canvas_keys.is_empty();
+    let visible_trigger = ui.is_visible() && !ui.is_sizing_pass() && ui.clip_rect().contains_rect(response.rect);
+    ScopedPrimaryRelease::observe(
+        &ctx,
+        primary_scope,
+        &response,
+        available && !escape && (prior || continued),
+        visible_trigger,
+        primary_input.as_ref(),
+    );
+    let activated = available && prior && !escape && visible_trigger && ribbon_display_activation(document, &response, raw, primary_input.as_ref());
+    if activated && !was_open {
+        live.epoch = live.epoch.wrapping_add(1);
+        live.opened_frame = Some(frame);
+        live.rows.clear();
+        live.owned_frame = Some(frame);
+    }
+    if actual && (escape || was_open && !available) {
+        egui::Popup::close_id(&ctx, popup_id);
+        if escape {
+            response.request_focus();
+        }
+    }
+    let visual_open = was_open && !escape && available && !activated || activated && !was_open;
+    ui.ctx().accesskit_node_builder(response.id, |node| node.set_expanded(visual_open));
+    if response.enabled() && !blocked && (visual_open || response.hovered() || response.has_focus() || response.is_pointer_button_down_on()) {
+        ui.painter_at(rect).rect_filled(rect, 2.0, if response.is_pointer_button_down_on() { tokens.pressed } else { tokens.hover });
+    }
+    if response.enabled() && !blocked && (visual_open || response.has_focus()) {
+        ui.painter_at(rect).rect_stroke(
+            rect,
+            2.0,
+            egui::Stroke::new(1.0, if response.has_focus() { tokens.focus_ring } else { tokens.text_secondary }),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let glyph = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(12.0));
+    paint_ribbon_picker_glyph(
+        ui,
+        glyph,
+        UiIcon::ChevronDown,
+        if response.enabled() && !blocked { tokens.text_primary } else { tokens.text_secondary },
+    );
+    let font = egui::FontId::proportional(theme::font::LABEL);
+    let width = RibbonDisplay::ALL
+        .into_iter()
+        .map(ribbon_display_label)
+        .chain([label])
+        .map(|name| ui.painter().layout_no_wrap(name.to_owned(), font.clone(), tokens.text_primary).size().x)
+        .fold(0.0_f32, f32::max);
+    let width = (width + 46.0).max(204.0).min((ctx.content_rect().width() - 16.0).max(1.0));
+    let mut chosen = None;
+    let mut competing = false;
+    let mut rows = Vec::new();
+    if available && !escape {
+        egui::Popup::menu(&response)
+            .open_memory(activated.then_some(egui::SetOpenCommand::Toggle))
+            .width(width)
+            .frame(egui::Frame::new().fill(tokens.raised).stroke(egui::Stroke::new(1.0, tokens.text_secondary)).corner_radius(3.0))
+            .show(|ui| {
+                ui.set_min_width(width);
+                ui.set_max_width(width);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.allocate_ui_with_layout(egui::vec2(width, 28.0), Layout::left_to_right(Align::Center), |ui| {
+                    ui.add_space(14.0);
+                    ui.label(RichText::new(label).strong().size(theme::font::LABEL).color(tokens.text_primary));
+                });
+                ui.separator();
+                ui.push_id(("ribbon-display-epoch", live.epoch), |ui| {
+                    for mode in RibbonDisplay::ALL {
+                        let selected = mode == current;
+                        let name = ribbon_display_label(mode);
+                        let (rect, row) = ui.allocate_exact_size(egui::vec2(width, 28.0), egui::Sense::click());
+                        row.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, name));
+                        ui.ctx().accesskit_node_builder(row.id, |node| {
+                            node.set_toggled(if selected { egui::accesskit::Toggled::True } else { egui::accesskit::Toggled::False })
+                        });
+                        if row.hovered() || row.has_focus() || row.is_pointer_button_down_on() {
+                            ui.painter_at(rect).rect_filled(rect, 2.0, if row.is_pointer_button_down_on() { tokens.pressed } else { tokens.hover });
+                        }
+                        if row.has_focus() {
+                            ui.painter_at(rect).rect_stroke(
+                                rect.shrink(1.0),
+                                2.0,
+                                egui::Stroke::new(1.0, tokens.focus_ring),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+                        if selected {
+                            let check = egui::Rect::from_center_size(egui::pos2(rect.left() + 20.0, rect.center().y), egui::Vec2::splat(16.0));
+                            paint_ribbon_picker_glyph(ui, check, UiIcon::Check, tokens.text_primary);
+                        }
+                        let text_rect = egui::Rect::from_min_max(egui::pos2(rect.left() + 38.0, rect.top()), rect.right_bottom());
+                        ui.painter_at(text_rect).text(
+                            egui::pos2(text_rect.left(), rect.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            name,
+                            font.clone(),
+                            tokens.text_primary,
+                        );
+                        let real_row = !ui.is_sizing_pass() && !pho_ui::runtime::measure::active(ui.ctx()) && ui.clip_rect().contains_rect(row.rect);
+                        if real_row {
+                            rows.push(row.id);
+                        }
+                        let prior_row = was_open && live.opened_frame.is_some_and(|opened| opened < frame) && live.rows.contains(&row.id);
+                        ScopedPrimaryRelease::observe(
+                            &ctx,
+                            primary_scope,
+                            &row,
+                            available && !escape && prior_row && (prior || continued),
+                            real_row && ui.is_visible(),
+                            primary_input.as_ref(),
+                        );
+                        if real_row && prior && prior_row && ribbon_display_activation(document, &row, raw, primary_input.as_ref()) {
+                            competing |= chosen.is_some_and(|old| old != mode);
+                            chosen = Some(mode);
+                        }
+                    }
+                });
+                if chosen.is_some() && !competing {
+                    ui.close();
+                }
+            });
+    }
+    if competing {
+        chosen = None;
+    }
+    if chosen.is_some() {
+        egui::Popup::close_id(&ctx, popup_id);
+    }
+    if actual {
+        live.frame = frame;
+        live.pass = pass;
+        if egui::Popup::is_id_open(&ctx, popup_id) {
+            if !rows.is_empty() && (activated || prior || live.owned_frame == Some(frame)) {
+                live.rows = rows;
+                live.owned_frame = Some(frame);
+            } else {
+                live.rows.clear();
+            }
+        } else {
+            if !live.rows.is_empty() || was_open {
+                ScopedPrimaryRelease::retire(&ctx, primary_scope);
+            }
+            live.rows.clear();
+            live.opened_frame = None;
+        }
+        ctx.data_mut(|d| d.insert_temp(ribbon_display_menu_id(document), live));
+    }
+    let _ = response.on_hover_text(label);
     chosen
 }
 
@@ -14698,11 +15421,13 @@ fn render_ribbon(
     action: &mut Option<ToolbarAction>,
     display: RibbonDisplay,
     retiring: bool,
-    (wide_paragraph, wide_font, wide_clipboard, root_paste_origin): (
+    (wide_paragraph, wide_font, wide_clipboard, root_paste_origin, display_raw, display_blocked): (
         &mut WideParagraphInputFrame,
         &mut WideFontInputFrame,
         &mut WideClipboardInputFrame,
         &mut Option<RootRibbonPasteOrigin>,
+        &[egui::Event],
+        bool,
     ),
 ) -> Option<RibbonDisplay> {
     let tokens = theme::tokens(ui);
@@ -15023,7 +15748,7 @@ fn render_ribbon(
             }
 
             ui.with_layout(Layout::right_to_left(Align::Max), |ui| {
-                chosen = ribbon_display_menu(ui, tokens, display);
+                chosen = ribbon_display_menu(document, ui, tokens, display, RibbonDisplayPlacement::Body, display_raw, display_blocked);
             });
             let combos = ui.ctx().data(|data| data.get_temp::<Vec<egui::Id>>(ribbon_combo_id(document))).unwrap_or_default();
             if (adaptive || matches!(tab, RibbonTab::Layout | RibbonTab::Insert)) && combos.iter().any(|id| egui::ComboBox::is_open(ui.ctx(), *id)) {
@@ -30523,6 +31248,902 @@ mod tests {
         assert_eq!(RibbonDisplay::ALL.len(), 3);
         assert_eq!(RibbonDisplay::from_key("tabs"), Some(RibbonDisplay::TabsOnly));
         assert_eq!(RibbonDisplay::from_key("bogus"), None);
+    }
+
+    fn ribbon_display_test_row(
+        tree: &egui::accesskit::TreeUpdate,
+        mode: RibbonDisplay,
+    ) -> (egui::accesskit::NodeId, egui::Rect, bool, Option<egui::accesskit::Toggled>) {
+        let mut matches = tree.nodes.iter().filter_map(|(id, node)| {
+            let b = node.bounds()?;
+            (node.role() == egui::accesskit::Role::RadioButton && node.label() == Some(ribbon_display_label(mode))).then_some((
+                *id,
+                egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)),
+                node.is_disabled(),
+                node.toggled(),
+            ))
+        });
+        let row = matches.next().unwrap_or_else(|| panic!("actual mode {mode:?}"));
+        assert!(matches.next().is_none());
+        row
+    }
+
+    #[test]
+    fn ribbon_display_menu_actual_mode_rows_and_temporary_reveal() {
+        use egui::accesskit::{Action, Role, Toggled};
+        for (width, language, chrome, scale) in [(1920., "en", "white", 1.), (640., "vi", "black", 1.25)] {
+            let dir = TestDir::new("ribbon-display-visual");
+            let (config, trace) = status_input_trace_config(&dir);
+            let state_root = config.state_root.clone();
+            let mut workspace = Workspace::new(None, Some(config));
+            workspace.prefs.lock().unwrap_or_else(|e| e.into_inner()).autosave = false;
+            let path = dir.user_doc("ribbon-display.odt", source_bytes());
+            let id = workspace.open_path_from_root(&path).unwrap_or_else(|e| panic!("{e}"));
+            let menu = workspace.window_menu();
+            let doc = workspace.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+            let ctx = dux1a_context();
+            theme::apply_preference(&ctx, Some(chrome), false);
+            assert!(i18n::set_language(language));
+            let mut time = 0.;
+            // Feed the actual viewport's native DPI, not a global UI zoom.
+            // status_geometry_frame also asserts returned ppp and logical dimensions.
+            let dims = egui::vec2(width, if width <= 640. { 480. } else { 1032. });
+            let frame = |doc: &mut DocumentWindow, time: &mut f64, events| status_geometry_frame(&ctx, doc, &menu, dims, scale, time, events);
+            let settle = |doc: &mut DocumentWindow, time: &mut f64| {
+                for _ in 0..2 {
+                    let _ = frame(doc, time, vec![]);
+                }
+                dux1a_tree(frame(doc, time, vec![]))
+            };
+            let trace_before = status_input_trace(&trace);
+            let tree = settle(doc, &mut time);
+            let trigger = dux1b_named_node(&tree, "Ribbon Display Options").unwrap_or_else(|| panic!("display trigger"));
+            let _ = frame(doc, &mut time, vec![dux1a_at(trigger.0, Action::Click)]);
+            let tree = settle(doc, &mut time);
+            assert_eq!(trigger.1.size(), egui::Vec2::splat(20.0));
+            let row = ribbon_display_test_row;
+            let palette = theme::Tokens::from_theme(
+                if chrome == "black" { theme::ThemeChoice::Black } else { theme::ThemeChoice::White },
+                false,
+                chrome == "black",
+            );
+            let out = frame(doc, &mut time, vec![]);
+            assert!(out.shapes.iter().any(|cs|matches!(&cs.shape,egui::Shape::Rect(r) if r.rect==trigger.1&&r.corner_radius==egui::CornerRadius::same(2)&&r.fill==palette.hover&&cs.clip_rect.contains_rect(r.rect))),"actual opened trigger plate");
+            fn has_glyph(shape: &egui::Shape, clip: egui::Rect, center: egui::Pos2, side: f32, scale: f32) -> bool {
+                match shape {
+                    egui::Shape::Mesh(mesh) => {
+                        let r = mesh.calc_bounds();
+                        mesh.texture_id != egui::TextureId::default()
+                            && (r.center() - center).length() <= 1. / scale
+                            && (r.size() - egui::Vec2::splat(side)).length() <= 1. / scale
+                            && clip.expand(0.5 / scale).contains_rect(r)
+                            && clip.intersect(r).is_positive()
+                    }
+                    egui::Shape::Vec(children) => children.iter().any(|s| has_glyph(s, clip, center, side, scale)),
+                    _ => false,
+                }
+            }
+            assert!(out.shapes.iter().any(|cs| has_glyph(&cs.shape, cs.clip_rect, trigger.1.center(), 12., scale)), "actual centered glyph texture");
+            let selected = row(&tree, RibbonDisplay::Always).1;
+            let check = egui::pos2(selected.left() + 20., selected.center().y);
+            assert!(out.shapes.iter().any(|cs| has_glyph(&cs.shape, cs.clip_rect, check, 16., scale)), "actual selected check texture");
+            let mut prev: Option<egui::Rect> = None;
+            for mode in RibbonDisplay::ALL {
+                let (_, rect, disabled, checked) = row(&tree, mode);
+                assert!(!disabled && rect.height() == 28. && rect.width() >= 204. && rect.left() >= 0. && rect.right() <= width);
+                assert_eq!(checked, Some(if mode == RibbonDisplay::Always { Toggled::True } else { Toggled::False }));
+                if let Some(prev) = prev {
+                    assert_eq!(rect.top(), prev.bottom());
+                }
+                prev = Some(rect);
+            }
+            let tabs = row(&tree, RibbonDisplay::TabsOnly);
+            let _ = frame(doc, &mut time, vec![egui::Event::PointerMoved(tabs.1.center())]);
+            let out = frame(doc, &mut time, vec![]);
+            assert!(out.shapes.iter().any(|cs|matches!(&cs.shape,egui::Shape::Rect(r) if r.rect==tabs.1&&r.corner_radius==egui::CornerRadius::same(2)&&r.fill==palette.hover&&cs.clip_rect.contains_rect(r.rect))),"actual hover row plate");
+            let _ = frame(doc, &mut time, vec![dux1a_at(tabs.0, Action::Click)]);
+            let tree = settle(doc, &mut time);
+            assert_eq!(state::load_preferences(&state_root).ribbon_display, RibbonDisplay::TabsOnly);
+            assert!(!doc.ribbon_reveal && !doc.ribbon_collapsed);
+            assert!(tree.nodes.iter().all(|(_, node)| node.role() != Role::RadioButton));
+            let trigger = dux1b_named_node(&tree, "Ribbon Display Options").unwrap_or_else(|| panic!("collapsed display trigger"));
+            let _ = frame(doc, &mut time, vec![dux1a_at(trigger.0, Action::Click)]);
+            let tree = settle(doc, &mut time);
+            assert_eq!(row(&tree, RibbonDisplay::TabsOnly).3, Some(Toggled::True));
+            let _ = frame(doc, &mut time, vec![dux1a_key(egui::Key::Escape, egui::Modifiers::NONE)]);
+            let _ = frame(doc, &mut time, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
+            let tree = settle(doc, &mut time);
+            assert!(tree.nodes.iter().all(|(_, node)| node.role() != Role::RadioButton));
+            let tab = dux1b_named_node(&tree, "Home").unwrap_or_else(|| panic!("visible tab"));
+            let _ = frame(doc, &mut time, vec![dux1a_at(tab.0, Action::Click)]);
+            let tree = settle(doc, &mut time);
+            assert!(doc.ribbon_reveal && !doc.ribbon_collapsed, "actual tab selection temporarily reveals same ribbon");
+            assert_eq!(state::load_preferences(&state_root).ribbon_display, RibbonDisplay::TabsOnly);
+            let trigger = dux1b_named_node(&tree, "Ribbon Display Options").unwrap_or_else(|| panic!("revealed display trigger"));
+            let _ = frame(doc, &mut time, vec![dux1a_at(trigger.0, Action::Click)]);
+            let tree = settle(doc, &mut time);
+            let always = row(&tree, RibbonDisplay::Always).1.center();
+            let _ = frame(doc, &mut time, vec![egui::Event::PointerMoved(always), status_input_button(always, true)]);
+            let _ = frame(doc, &mut time, vec![status_input_button(always, false)]);
+            let _ = settle(doc, &mut time);
+            assert_eq!(state::load_preferences(&state_root).ribbon_display, RibbonDisplay::Always);
+            assert!(!doc.ribbon_reveal && !doc.ribbon_collapsed);
+            // The third real mode remains available; AutoHide is not a fake
+            // extra preference or an implicit modification to the document.
+            let tree = settle(doc, &mut time);
+            let trigger = dux1b_named_node(&tree, "Ribbon Display Options").unwrap_or_else(|| panic!("actual Always trigger"));
+            let _ = frame(doc, &mut time, vec![dux1a_at(trigger.0, Action::Click)]);
+            let tree = settle(doc, &mut time);
+            let auto = row(&tree, RibbonDisplay::AutoHide).0;
+            let _ = frame(doc, &mut time, vec![dux1a_at(auto, Action::Click)]);
+            assert_eq!(state::load_preferences(&state_root).ribbon_display, RibbonDisplay::AutoHide);
+            assert!(!doc.ribbon_reveal && !doc.ribbon_collapsed);
+            assert_eq!(status_input_trace(&trace), trace_before, "display menu never edits the underlying document");
+            assert_eq!(fs::read(path).unwrap_or_else(|e| panic!("{e}")), source_bytes());
+            assert!(!doc.is_dirty());
+        }
+        assert!(i18n::set_language("en"));
+    }
+
+    #[test]
+    fn ribbon_display_actual_competing_clicks_keyboard_tail_and_stale_epoch() {
+        use egui::accesskit::Action;
+        let dir = TestDir::new("ribbon-display-owner");
+        let (config, trace) = status_input_trace_config(&dir);
+        let state_root = config.state_root.clone();
+        let mut ws = Workspace::new(None, Some(config));
+        ws.prefs.lock().unwrap_or_else(|e| e.into_inner()).autosave = false;
+        let source = dir.user_doc("display.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let width = 1920.;
+        let mut time = 0.;
+        let trace_before = status_input_trace(&trace);
+        let open = |doc: &mut DocumentWindow, time: &mut f64| {
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, time);
+            let trigger = dux1b_named_node(&tree, "Ribbon Display Options").unwrap_or_else(|| panic!("actual trigger"));
+            assert_eq!(trigger.1.size(), egui::Vec2::splat(20.));
+            let _ = dux1b_frame(&ctx, doc, &menu, width, time, vec![dux1a_at(trigger.0, Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, time);
+            assert!(ribbon_display_popup_placement(doc, &ctx).is_some());
+            tree
+        };
+        let escape = |doc: &mut DocumentWindow, time: &mut f64| {
+            let _ = dux1b_frame(&ctx, doc, &menu, width, time, vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)]);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, time, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
+            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, time);
+            assert!(ribbon_display_popup_placement(doc, &ctx).is_none());
+        };
+        for reverse in [false, true] {
+            let tree = open(doc, &mut time);
+            let a = ribbon_display_test_row(&tree, RibbonDisplay::TabsOnly).0;
+            let b = ribbon_display_test_row(&tree, RibbonDisplay::AutoHide).0;
+            let mut events = vec![dux1a_at(a, Action::Click), dux1a_at(b, Action::Click)];
+            if reverse {
+                events.reverse();
+            }
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, events);
+            assert_eq!(state::load_preferences(&state_root).ribbon_display, RibbonDisplay::Always, "distinct live AT modes cannot win");
+            if ribbon_display_popup_placement(doc, &ctx).is_some() {
+                escape(doc, &mut time);
+            }
+            let tree = open(doc, &mut time);
+            let duplicate_target = ribbon_display_test_row(&tree, RibbonDisplay::TabsOnly).0;
+            let _ = dux1b_frame(
+                &ctx,
+                doc,
+                &menu,
+                width,
+                &mut time,
+                vec![dux1a_at(duplicate_target, Action::Click), dux1a_at(duplicate_target, Action::Click)],
+            );
+            assert_eq!(
+                state::load_preferences(&state_root).ribbon_display,
+                RibbonDisplay::Always,
+                "two identical AT requests are not one exact click"
+            );
+            if ribbon_display_popup_placement(doc, &ctx).is_some() {
+                escape(doc, &mut time);
+            }
+            let tree = open(doc, &mut time);
+            let target = ribbon_display_test_row(&tree, RibbonDisplay::AutoHide).0;
+            time += 0.045;
+            let mut pre_conflict = false;
+            let mut events = vec![dux1a_at(target, Action::Click), egui::Event::Cut];
+            if reverse {
+                events.reverse();
+            }
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1032.))),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    pre_conflict |= ActivationBatch::actual(doc, &ctx)
+                        .is_some_and(|batch| batch.edges.iter().any(|edge| matches!(edge, ActivationEdge::ClipboardConflict)));
+                    // Explicitly exercise the host-stripped variant without
+                    // fabricating a receipt or performing an OS clipboard action.
+                    ui.input_mut(|input| input.events.retain(|event| !matches!(event, egui::Event::Cut)));
+                    let _ = show_document(doc, ui, &menu);
+                },
+            );
+            output.textures_delta.clear();
+            assert!(
+                pre_conflict && state::load_preferences(&state_root).ribbon_display == RibbonDisplay::Always,
+                "actual stripped competing Cut cannot validate a local AT row"
+            );
+            if ribbon_display_popup_placement(doc, &ctx).is_some() {
+                escape(doc, &mut time);
+            }
+            let tree = open(doc, &mut time);
+            let pointer = ribbon_display_test_row(&tree, RibbonDisplay::TabsOnly).1.center();
+            let at = ribbon_display_test_row(&tree, RibbonDisplay::AutoHide).0;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(pointer), status_input_button(pointer, true)]);
+            let mut events = vec![status_input_button(pointer, false), dux1a_at(at, Action::Click)];
+            if reverse {
+                events.reverse();
+            }
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, events);
+            assert_eq!(
+                state::load_preferences(&state_root).ribbon_display,
+                RibbonDisplay::Always,
+                "pointer release and distinct AT click cannot both choose"
+            );
+            if ribbon_display_popup_placement(doc, &ctx).is_some() {
+                escape(doc, &mut time);
+            }
+            let tree = open(doc, &mut time);
+            let row = ribbon_display_test_row(&tree, RibbonDisplay::TabsOnly).0;
+            let mut events = vec![dux1a_at(row, Action::Click), status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)];
+            if reverse {
+                events.reverse();
+            }
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, events);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
+            assert_eq!(state::load_preferences(&state_root).ribbon_display, RibbonDisplay::Always, "actual Escape wins both delivery orders");
+            assert!(ribbon_display_popup_placement(doc, &ctx).is_none());
+            // A prior epoch's AT request cannot choose a newly opened row.
+            let tree = open(doc, &mut time);
+            let fresh = ribbon_display_test_row(&tree, RibbonDisplay::TabsOnly).0;
+            assert_ne!(fresh, row);
+            let mut events = vec![dux1a_at(row, Action::Click), dux1a_at(fresh, Action::Click)];
+            if reverse {
+                events.reverse();
+            }
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, events);
+            assert_eq!(state::load_preferences(&state_root).ribbon_display, RibbonDisplay::Always);
+            if ribbon_display_popup_placement(doc, &ctx).is_some() {
+                escape(doc, &mut time);
+            }
+        }
+        // Actual keyboard trigger and focused row activation; a delayed
+        // literal Space and matching release must not become editor input.
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let trigger = dux1b_named_node(&tree, "Ribbon Display Options").unwrap_or_else(|| panic!("actual trigger"));
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(trigger.0, Action::Focus)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        assert_eq!(tree.focus, trigger.0);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let row = ribbon_display_test_row(&tree, RibbonDisplay::TabsOnly).0;
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(row, Action::Focus)]);
+        assert_eq!(dux1b_settled_tree(&ctx, doc, &menu, width, &mut time).focus, row);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Space, true, egui::Modifiers::NONE)]);
+        assert_eq!(state::load_preferences(&state_root).ribbon_display, RibbonDisplay::TabsOnly);
+        let _ = dux1b_frame(
+            &ctx,
+            doc,
+            &menu,
+            width,
+            &mut time,
+            vec![egui::Event::Text(" ".into()), status_input_key(egui::Key::Space, false, egui::Modifiers::NONE)],
+        );
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        assert!(ribbon_display_popup_placement(doc, &ctx).is_none());
+        assert_eq!(status_input_trace(&trace), trace_before, "all actual local menu/keyboard/dismissal input stays out of the document");
+        let canvas = tree.nodes.iter().find(|(_, n)| n.label() == Some("Document canvas")).unwrap_or_else(|| panic!("actual canvas")).0;
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(canvas, Action::Focus)]);
+        let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::ArrowLeft, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::ArrowLeft, false, egui::Modifiers::NONE)]);
+        let after = status_input_trace(&trace);
+        assert_eq!(&after[trace_before.len()..], ["key|key_input||||||1026", "key|key_up||||||1026"]);
+        assert!(!doc.is_dirty() && fs::read(source).unwrap_or_default() == source_bytes());
+    }
+
+    #[test]
+    fn ribbon_display_actual_launcher_preserves_held_native_key_and_primary() {
+        use egui::accesskit::Action;
+        let dir = TestDir::new("ribbon-display-native-hold");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("display.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("pho-docs-test-root-paste-observe"), true));
+        let width = 1920.;
+        let mut time = 0.;
+        for reverse in [false, true] {
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let trigger = dux1b_named_node(&tree, "Ribbon Display Options").unwrap_or_else(|| panic!("actual trigger")).0;
+            let point = ctx
+                .data(|d| d.get_temp::<RootPasteTestCanvas>(root_paste_test_canvas_key(egui::ViewportId::ROOT)))
+                .unwrap_or_else(|| panic!("actual canvas"))
+                .visible
+                .center();
+            status_input_click(&ctx, doc, &menu, width, &mut time, point);
+            let before = status_input_trace(&trace);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::ArrowLeft, true, egui::Modifiers::NONE)]);
+            assert!(doc.command_search_canvas_keys.contains(&egui::Key::ArrowLeft));
+            let mut events = vec![dux1a_at(trigger, Action::Click), status_input_key(egui::Key::ArrowLeft, false, egui::Modifiers::NONE)];
+            if reverse {
+                events.reverse();
+            }
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, events);
+            assert!(ribbon_display_popup_placement(doc, &ctx).is_none() && doc.command_search_canvas_keys.is_empty());
+            let after = status_input_trace(&trace);
+            assert_eq!(&after[before.len()..], ["key|key_input||||||1026", "key|key_up||||||1026"]);
+            status_input_click(&ctx, doc, &menu, width, &mut time, point);
+            let before = status_input_trace(&trace);
+            let mut events = vec![dux1a_at(trigger, Action::Click), status_input_key(egui::Key::ArrowLeft, true, egui::Modifiers::NONE)];
+            if reverse {
+                events.reverse();
+            }
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, events);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::ArrowLeft, false, egui::Modifiers::NONE)]);
+            assert!(ribbon_display_popup_placement(doc, &ctx).is_none());
+            let after = status_input_trace(&trace);
+            assert_eq!(&after[before.len()..], ["key|key_input||||||1026", "key|key_up||||||1026"]);
+            let before = status_input_trace(&trace);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(point), status_input_button(point, true)]);
+            assert!(doc.canvas_primary_active());
+            let mut events = vec![dux1a_at(trigger, Action::Click), status_input_button(point, false)];
+            if reverse {
+                events.reverse();
+            }
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, events);
+            assert!(ribbon_display_popup_placement(doc, &ctx).is_none() && !doc.canvas_primary_active());
+            let after = status_input_trace(&trace);
+            let native = after[before.len()..].iter().filter(|row| row.starts_with("mouse|button_")).collect::<Vec<_>>();
+            assert_eq!(native.len(), 2);
+            assert!(native[0].starts_with("mouse|button_down|") && native[1].starts_with("mouse|button_up|"));
+        }
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let trigger = dux1b_named_node(&tree, "Ribbon Display Options").unwrap_or_else(|| panic!("actual trigger")).0;
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(trigger, Action::Click)]);
+        assert!(ribbon_display_popup_placement(doc, &ctx).is_some(), "fresh trigger after genuine native release remains available");
+        assert!(!doc.is_dirty() && fs::read(source).unwrap_or_default() == source_bytes());
+    }
+
+    #[test]
+    fn ribbon_display_installed_escape_stripped_held_release_and_clickaway() {
+        use egui::accesskit::Action;
+        let dir = TestDir::new("ribbon-display-physical-owner");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("ribbon-display-physical.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        ctx.data_mut(|data| data.insert_temp(egui::Id::unique("pho-docs-test-root-paste-observe"), true));
+        let mut time = 0.0;
+        let width = 1920.0;
+        let open = |doc: &mut DocumentWindow, time: &mut f64| {
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, time);
+            let (trigger, _) = dux1b_named_node(&tree, "Ribbon Display Options").unwrap_or_else(|| panic!("actual trigger"));
+            let _ = dux1b_frame(&ctx, doc, &menu, width, time, vec![dux1a_at(trigger, Action::Click)]);
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, time);
+            assert!(ribbon_display_popup_placement(doc, &ctx).is_some());
+            tree
+        };
+        let _ = open(doc, &mut time);
+        let before = status_input_trace(&trace);
+        time += 0.045;
+        let down = status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE);
+        let up = status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE);
+        let mut pre_fresh = false;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1032.))),
+                time: Some(time),
+                events: vec![down.clone()],
+                ..Default::default()
+            },
+            |ui| {
+                if ctx.current_pass_index() == 0 {
+                    pre_fresh |= FocusEscapeBatch::actual(doc, &ctx).is_some_and(|batch| batch.edges.iter().any(|edge| edge.fresh && edge.plain));
+                    // Deterministic host-stripped variant, retaining the
+                    // installed passive pre-Craft receipt (not fabricated).
+                    ui.input_mut(|input| input.events.retain(|event| event != &down));
+                    ctx.request_discard("ribbon display stripped dismissal crosses discard");
+                }
+                let _ = show_document(doc, ui, &menu);
+            },
+        );
+        out.textures_delta.clear();
+        assert!(pre_fresh && out.platform_output.num_completed_passes >= 2);
+        assert!(ribbon_display_popup_placement(doc, &ctx).is_none());
+        let route_id = ribbon_display_capture_id(doc);
+        assert!(ctx.data(|data| data.get_temp::<RibbonDisplayCapture>(route_id)).is_some_and(|route| route.escape_owned));
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![]);
+        time += 0.045;
+        let mut pre_up = false;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1032.))),
+                time: Some(time),
+                events: vec![up.clone()],
+                ..Default::default()
+            },
+            |ui| {
+                pre_up |= FocusEscapeBatch::actual(doc, &ctx).is_some_and(|batch| batch.edges.iter().any(|edge| !edge.pressed));
+                ui.input_mut(|input| input.events.retain(|event| event != &up));
+                let _ = show_document(doc, ui, &menu);
+            },
+        );
+        out.textures_delta.clear();
+        assert!(pre_up);
+        let route = ctx.data(|data| data.get_temp::<RibbonDisplayCapture>(route_id)).unwrap_or_default();
+        assert!(!route.escape_owned && route.stripped_release[2], "exact pre-Up stripped; delayed raw release remains owed");
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![]);
+        time += 0.045;
+        let mut delayed_raw = false;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1032.))),
+                time: Some(time),
+                events: vec![up.clone()],
+                ..Default::default()
+            },
+            |ui| {
+                delayed_raw |= FocusEscapeBatch::actual(doc, &ctx).is_some_and(|batch| batch.edges.iter().any(|edge| !edge.pressed))
+                    && ui.input(|input| input.events.contains(&up));
+                let _ = show_document(doc, ui, &menu);
+            },
+        );
+        out.textures_delta.clear();
+        assert!(delayed_raw, "delayed physical Up actually survives host before editor");
+        let route = ctx.data(|data| data.get_temp::<RibbonDisplayCapture>(route_id)).unwrap_or_default();
+        assert!(!route.escape_owned && !route.stripped_release[2]);
+        assert_eq!(status_input_trace(&trace), before, "stripped dismiss and delayed matching Up remain local");
+        let _ = open(doc, &mut time);
+        let canvas = ctx
+            .data(|data| data.get_temp::<RootPasteTestCanvas>(root_paste_test_canvas_key(egui::ViewportId::ROOT)))
+            .unwrap_or_else(|| panic!("actual canvas"));
+        let point = canvas.visible.center();
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(point), status_input_button(point, true)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_button(point, false)]);
+        assert!(ribbon_display_popup_placement(doc, &ctx).is_none());
+        assert_eq!(status_input_trace(&trace), before, "actual click-away Down/Up stays local");
+        status_input_click(&ctx, doc, &menu, width, &mut time, point);
+        let before_fresh = status_input_trace(&trace);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![down, up]);
+        assert_eq!(
+            &status_input_trace(&trace)[before_fresh.len()..],
+            ["key|key_input||||||1281", "key|key_up||||||1281"],
+            "fresh genuine canvas Escape remains native"
+        );
+        assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
+    }
+
+    #[test]
+    fn ribbon_display_installed_stripped_and_repeated_space_never_arm_companion() {
+        use egui::accesskit::Action;
+        let dir = TestDir::new("ribbon-display-space-owner");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("ribbon-display-space.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        let width = 1920.;
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let (trigger, _) = dux1b_named_node(&tree, "Ribbon Display Options").unwrap_or_else(|| panic!("actual trigger"));
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(trigger, Action::Click)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let options = ribbon_display_test_row(&tree, RibbonDisplay::TabsOnly).0;
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(options, Action::Focus)]);
+        let before = status_input_trace(&trace);
+        let down = status_input_key(egui::Key::Space, true, egui::Modifiers::NONE);
+        time += 0.045;
+        let mut pre = false;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1032.))),
+                time: Some(time),
+                events: vec![down.clone()],
+                ..Default::default()
+            },
+            |ui| {
+                pre |= ActivationBatch::actual(doc, &ctx).is_some_and(|batch| {
+                    batch.edges.iter().any(|edge| matches!(edge, ActivationEdge::Key { key: egui::Key::Space, pressed: true, .. }))
+                });
+                ui.input_mut(|input| input.events.retain(|event| event != &down));
+                let _ = show_document(doc, ui, &menu);
+            },
+        );
+        out.textures_delta.clear();
+        assert!(pre);
+        let route_id = ribbon_display_capture_id(doc);
+        let route = ctx.data(|data| data.get_temp::<RibbonDisplayCapture>(route_id)).unwrap_or_default();
+        assert!(route.activation_down[0] && !route.activation_owned[0] && route.space_frame.is_none());
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![down]);
+        let route = ctx.data(|data| data.get_temp::<RibbonDisplayCapture>(route_id)).unwrap_or_default();
+        assert!(route.activation_down[0] && !route.activation_owned[0] && route.space_frame.is_none(), "repeat:false cannot mint local companion");
+        assert_eq!(doc.prefs.lock().unwrap_or_else(|e| e.into_inner()).ribbon_display, RibbonDisplay::Always);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Space, false, egui::Modifiers::NONE)]);
+        assert_eq!(status_input_trace(&trace), before);
+        let _ = dux1b_frame(
+            &ctx,
+            doc,
+            &menu,
+            width,
+            &mut time,
+            vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE), status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)],
+        );
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let canvas = tree.nodes.iter().find(|(_, node)| node.label() == Some("Document canvas")).unwrap_or_else(|| panic!("actual canvas")).0;
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(canvas, Action::Focus)]);
+        let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let before = status_input_trace(&trace);
+        let _ = dux1b_frame(
+            &ctx,
+            doc,
+            &menu,
+            width,
+            &mut time,
+            vec![
+                status_input_key(egui::Key::ArrowLeft, true, egui::Modifiers::NONE),
+                status_input_key(egui::Key::ArrowLeft, false, egui::Modifiers::NONE),
+            ],
+        );
+        assert_eq!(
+            &status_input_trace(&trace)[before.len()..],
+            ["key|key_input||||||1026", "key|key_up||||||1026"],
+            "fresh genuine canvas arrow stays native after local Space"
+        );
+        assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
+    }
+
+    #[test]
+    fn ribbon_display_actual_qat_profile_and_identity_modal_are_exclusive() {
+        use egui::accesskit::Action;
+        let dir = TestDir::new("ribbon-display-title-owners");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("display-title-owners.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+        let ctx = dux1a_context();
+        assert!(i18n::set_language("en"));
+        let width = 1920.;
+        let mut time = 0.;
+        let before = status_input_trace(&trace);
+        let prefs_before = doc.prefs.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let settle = |doc: &mut DocumentWindow, time: &mut f64| dux1b_settled_tree(&ctx, doc, &menu, width, time);
+        let click = |doc: &mut DocumentWindow, time: &mut f64, target| {
+            let _ = dux1b_frame(&ctx, doc, &menu, width, time, vec![dux1a_at(target, Action::Click)]);
+        };
+        let escape = |doc: &mut DocumentWindow, time: &mut f64| {
+            let _ = dux1b_frame(&ctx, doc, &menu, width, time, vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)]);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, time, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
+            let _ = settle(doc, time);
+        };
+        let ids = |tree: &egui::accesskit::TreeUpdate| {
+            let named = |label| dux1b_named_node(tree, label).unwrap_or_else(|| panic!("actual {label}")).0;
+            (named("Ribbon Display Options"), named("Customize Quick Access Toolbar"), named("Local profile"))
+        };
+        for reverse in [false, true] {
+            for peer_is_profile in [false, true] {
+                let tree = settle(doc, &mut time);
+                let (display, qat, profile) = ids(&tree);
+                click(doc, &mut time, display);
+                let tree = settle(doc, &mut time);
+                assert!(ribbon_display_popup_placement(doc, &ctx).is_some());
+                let row = ribbon_display_test_row(&tree, RibbonDisplay::TabsOnly).0;
+                let competing = if peer_is_profile { profile } else { qat };
+                let mut events = vec![dux1a_at(row, Action::Click), dux1a_at(competing, Action::Click)];
+                if reverse {
+                    events.reverse();
+                }
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, events);
+                assert!(!qat_quick_menu_open(doc, &ctx) && !local_profile_open(doc, &ctx));
+                assert_eq!(*doc.prefs.lock().unwrap_or_else(|e| e.into_inner()), prefs_before);
+                if ribbon_display_popup_placement(doc, &ctx).is_some() {
+                    escape(doc, &mut time);
+                }
+            }
+            let tree = settle(doc, &mut time);
+            let (display, qat, _) = ids(&tree);
+            click(doc, &mut time, qat);
+            let tree = settle(doc, &mut time);
+            assert!(qat_quick_menu_open(doc, &ctx), "fresh real QAT still opens");
+            let row = qat_quick_actual_row(&ctx, doc, &tree, CommandId::Save);
+            let mut events = vec![dux1a_at(row.0, Action::Click), dux1a_at(display, Action::Click)];
+            if reverse {
+                events.reverse();
+            }
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, events);
+            assert!(ribbon_display_popup_placement(doc, &ctx).is_none() && !local_profile_open(doc, &ctx));
+            assert_eq!(*doc.prefs.lock().unwrap_or_else(|e| e.into_inner()), prefs_before);
+            if qat_quick_menu_open(doc, &ctx) {
+                escape(doc, &mut time);
+            }
+            let tree = settle(doc, &mut time);
+            let (display, _, profile) = ids(&tree);
+            click(doc, &mut time, profile);
+            let tree = settle(doc, &mut time);
+            assert!(local_profile_open(doc, &ctx), "fresh real local profile still opens");
+            let options = dux1b_named_node(&tree, "Options").unwrap_or_else(|| panic!("actual Options row")).0;
+            let mut events = vec![dux1a_at(options, Action::Click), dux1a_at(display, Action::Click)];
+            if reverse {
+                events.reverse();
+            }
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, events);
+            assert!(!doc.options_dialog && ribbon_display_popup_placement(doc, &ctx).is_none() && !qat_quick_menu_open(doc, &ctx));
+            assert_eq!(*doc.prefs.lock().unwrap_or_else(|e| e.into_inner()), prefs_before);
+            if local_profile_open(doc, &ctx) {
+                escape(doc, &mut time);
+            }
+        }
+        // A genuine profile choice can open the actual identity options;
+        // stale background Display activation must not publish any setting.
+        let tree = settle(doc, &mut time);
+        let (display, _, profile) = ids(&tree);
+        click(doc, &mut time, profile);
+        let tree = settle(doc, &mut time);
+        let options = dux1b_named_node(&tree, "Options").unwrap_or_else(|| panic!("actual Options row")).0;
+        click(doc, &mut time, options);
+        let _ = settle(doc, &mut time);
+        assert!(doc.options_dialog && doc.options_page == OptionsPage::General);
+        click(doc, &mut time, display);
+        let _ = settle(doc, &mut time);
+        assert!(doc.options_dialog && ribbon_display_popup_placement(doc, &ctx).is_none() && !qat_quick_menu_open(doc, &ctx));
+        assert_eq!(*doc.prefs.lock().unwrap_or_else(|e| e.into_inner()), prefs_before);
+        assert_eq!(status_input_trace(&trace), before, "local foreground arbitration never edits the native document");
+        assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
+    }
+
+    #[test]
+    fn ribbon_display_actual_deferred_primary_trigger_and_all_mode_rows() {
+        use egui::accesskit::Action;
+        for width in [1920., 640.] {
+            let dir = TestDir::new("ribbon-display-deferred-primary");
+            let (config, trace) = status_input_trace_config(&dir);
+            let state_root = config.state_root.clone();
+            let mut ws = Workspace::new(None, Some(config));
+            let source = dir.user_doc("display-burst.odt", source_bytes());
+            let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+            let menu = ws.window_menu();
+            let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+            let ctx = dux1a_context();
+            assert!(i18n::set_language("en"));
+            let mut time = 0.;
+            let before = status_input_trace(&trace);
+            let settle = |doc: &mut DocumentWindow, time: &mut f64| dux1b_settled_tree(&ctx, doc, &menu, width, time);
+            let run = |doc: &mut DocumentWindow, time: &mut f64, events| dux1b_frame(&ctx, doc, &menu, width, time, events);
+            let burst = |doc: &mut DocumentWindow, time: &mut f64, rect: egui::Rect, hover: bool, current: RibbonDisplay| {
+                let point = rect.center();
+                if hover {
+                    let _ = run(doc, time, vec![egui::Event::PointerMoved(point)]);
+                }
+                let _ = run(doc, time, vec![egui::Event::PointerMoved(point), status_input_button(point, true), status_input_button(point, false)]);
+                assert_eq!(state::load_preferences(&state_root).ribbon_display, current, "the original Down cannot choose");
+                let receipt = ctx.data(|data| data.get_temp::<ScopedPrimaryRelease>(ScopedPrimaryRelease::id(ribbon_display_primary_scope(doc))));
+                assert!(receipt.is_some_and(|r| r.up == point && r.interact_rect.contains(point)), "actual held clipped Display leaf");
+                let _ = run(doc, time, vec![]);
+                let _ = settle(doc, time);
+                assert!(
+                    ctx.data(|data| data.get_temp::<ScopedPrimaryRelease>(ScopedPrimaryRelease::id(ribbon_display_primary_scope(doc)))).is_none()
+                );
+            };
+            for conflict in [1, 2] {
+                let tree = settle(doc, &mut time);
+                let (trigger, rect) = dux1b_named_node(&tree, "Ribbon Display Options").unwrap_or_else(|| panic!("actual trigger"));
+                let point = rect.center();
+                let mut events = vec![egui::Event::PointerMoved(point), status_input_button(point, true), status_input_button(point, false)];
+                if conflict == 1 {
+                    events.push(egui::Event::Copy);
+                }
+                let _ = run(doc, &mut time, events);
+                let held = ctx.data(|data| data.get_temp::<ScopedPrimaryRelease>(ScopedPrimaryRelease::id(ribbon_display_primary_scope(doc))));
+                assert_eq!(held.is_some(), conflict == 2);
+                let next = if conflict == 2 { vec![dux1a_at(trigger, Action::ScrollIntoView)] } else { vec![] };
+                let _ = run(doc, &mut time, next);
+                let _ = settle(doc, &mut time);
+                assert!(ribbon_display_popup_placement(doc, &ctx).is_none());
+                assert_eq!(state::load_preferences(&state_root).ribbon_display, RibbonDisplay::Always);
+            }
+            let mut current = RibbonDisplay::Always;
+            for (mode, hover, placement) in [
+                (RibbonDisplay::TabsOnly, false, RibbonDisplayPlacement::Body),
+                (RibbonDisplay::Always, true, RibbonDisplayPlacement::Tabs),
+                (RibbonDisplay::AutoHide, false, RibbonDisplayPlacement::Body),
+            ] {
+                let tree = settle(doc, &mut time);
+                let (_, trigger) = dux1b_named_node(&tree, "Ribbon Display Options").unwrap_or_else(|| panic!("actual trigger"));
+                burst(doc, &mut time, trigger, hover, current);
+                assert!(ribbon_display_popup_placement(doc, &ctx) == Some(placement), "actual placement at {width}");
+                let tree = settle(doc, &mut time);
+                let (_, row, disabled, _) = ribbon_display_test_row(&tree, mode);
+                assert!(!disabled);
+                burst(doc, &mut time, row, !hover, current);
+                assert_eq!(state::load_preferences(&state_root).ribbon_display, mode, "one actual delayed row choice");
+                assert!(ribbon_display_popup_placement(doc, &ctx).is_none());
+                current = mode;
+            }
+            assert_eq!(status_input_trace(&trace), before, "Display pointer actions never edit native document");
+            assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
+        }
+    }
+
+    #[test]
+    fn ribbon_display_deferred_primary_discard_requires_same_visible_leaf() {
+        let dir = TestDir::new("display-deferred-discard");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("display-discard.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+        let ctx = dux1a_context();
+        ctx.options_mut(|options| options.max_passes = std::num::NonZeroUsize::new(2).unwrap());
+        assert!(i18n::set_language("en"));
+        let width = 1920.;
+        let mut time = 0.;
+        let before = status_input_trace(&trace);
+        for retire in [false, true] {
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let (_, rect) = dux1b_named_node(&tree, "Ribbon Display Options").unwrap_or_else(|| panic!("actual trigger"));
+            let point = rect.center();
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(point)]);
+            let owner = ribbon_display_primary_scope(doc);
+            let mut first = None;
+            let mut passes = 0;
+            time += 0.045;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1032.))),
+                    time: Some(time),
+                    events: vec![status_input_button(point, true), status_input_button(point, false)],
+                    ..Default::default()
+                },
+                |ui| {
+                    passes += 1;
+                    if passes == 2 && retire {
+                        doc.backstage = Some(BackstagePage::Home);
+                    }
+                    let _ = show_document(doc, ui, &menu);
+                    let receipt = ctx.data(|data| data.get_temp::<ScopedPrimaryRelease>(ScopedPrimaryRelease::id(owner)));
+                    if passes == 1 {
+                        first = receipt;
+                        ctx.request_discard("actual Display held pointer discard");
+                    } else if retire {
+                        assert!(receipt.is_none(), "hidden Display owner retired exact gesture authority");
+                    } else {
+                        assert!(receipt.is_some_and(|r| first.is_some_and(|old: ScopedPrimaryRelease| r.pass == old.pass + 1
+                            && r.leaf == old.leaf
+                            && r.interact_rect == old.interact_rect)));
+                    }
+                },
+            );
+            out.textures_delta.clear();
+            assert_eq!(passes, 2);
+            assert!(first.is_some());
+            doc.backstage = None;
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![]);
+            let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            assert_eq!(ribbon_display_popup_placement(doc, &ctx).is_some(), !retire, "only exact visible held leaf accepts delayed Up");
+            if !retire {
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)]);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
+                let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            }
+            assert!(ribbon_display_popup_placement(doc, &ctx).is_none());
+        }
+        assert_eq!(status_input_trace(&trace), before);
+        assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
+    }
+
+    #[test]
+    fn ribbon_display_raw_popup_repeat_tail_without_blanket_canvas_mask() {
+        use egui::accesskit::Action;
+        let dir = TestDir::new("display-popup-raw-key");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("display-raw-tail.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("doc"));
+        let ctx = dux1a_context();
+        assert!(i18n::set_language("en"));
+        let width = 1920.;
+        let mut time = 0.;
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let (trigger, _) = dux1b_named_node(&tree, "Ribbon Display Options").unwrap_or_else(|| panic!("actual trigger"));
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(trigger, Action::Click)]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let row = ribbon_display_test_row(&tree, RibbonDisplay::TabsOnly).0;
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(row, Action::Focus)]);
+        let before = status_input_trace(&trace);
+        let down = status_input_key(egui::Key::Space, true, egui::Modifiers::NONE);
+        let up = status_input_key(egui::Key::Space, false, egui::Modifiers::NONE);
+        let strip = |doc: &mut DocumentWindow, time: &mut f64, event: &egui::Event| {
+            *time += 0.045;
+            let mut actual = false;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1032.))),
+                    time: Some(*time),
+                    events: vec![event.clone()],
+                    ..Default::default()
+                },
+                |ui| {
+                    actual |= ActivationBatch::actual(doc, &ctx)
+                        .is_some_and(|batch| batch.edges.iter().any(|edge| matches!(edge, ActivationEdge::Key { key: egui::Key::Space, .. })));
+                    ui.input_mut(|input| input.events.retain(|raw| raw != event));
+                    let _ = show_document(doc, ui, &menu);
+                },
+            );
+            output.textures_delta.clear();
+            assert!(actual);
+        };
+        strip(doc, &mut time, &down);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![down]);
+        let route_id = ribbon_display_capture_id(doc);
+        let route = ctx.data(|data| data.get_temp::<RibbonDisplayCapture>(route_id)).unwrap_or_default();
+        assert!(
+            route.raw_popup_keys[0] && !route.activation_owned[0] && route.space_frame.is_none(),
+            "observed popup-origin raw repeat, no logical activation or companion"
+        );
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE)]);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE)]);
+        assert!(ribbon_display_popup_placement(doc, &ctx).is_none());
+        strip(doc, &mut time, &up);
+        assert!(
+            ctx.data(|data| data.get_temp::<RibbonDisplayCapture>(route_id)).is_some_and(|route| route.raw_popup_keys[0]),
+            "stripped Up does not erase the exact raw popup tail"
+        );
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![]);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![up]);
+        assert!(ctx.data(|data| data.get_temp::<RibbonDisplayCapture>(route_id)).is_some_and(|route| !route.raw_popup_keys[0]));
+        assert_eq!(status_input_trace(&trace), before);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let canvas = tree.nodes.iter().find(|(_, n)| n.label() == Some("Document canvas")).unwrap_or_else(|| panic!("actual canvas")).0;
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(canvas, Action::Focus)]);
+        let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let _ = dux1b_frame(
+            &ctx,
+            doc,
+            &menu,
+            width,
+            &mut time,
+            vec![
+                status_input_key(egui::Key::ArrowLeft, true, egui::Modifiers::NONE),
+                status_input_key(egui::Key::ArrowLeft, false, egui::Modifiers::NONE),
+            ],
+        );
+        assert_eq!(
+            &status_input_trace(&trace)[before.len()..],
+            ["key|key_input||||||1026", "key|key_up||||||1026"],
+            "fresh native key remains available"
+        );
+        assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
     }
 
     #[test]
