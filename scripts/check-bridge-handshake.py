@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import runpy
 import selectors
 import shutil
 import struct
@@ -1643,6 +1644,7 @@ def main():
             opened = run_handshake_and_open(bridge_bin, lo_program, session, tmp)
             run_pointer_selection_test(bridge_bin, lo_program, session, tmp)
             run_graphic_selection_test(bridge_bin, lo_program, session, tmp)
+            runpy.run_path(str(Path(__file__).with_name("check-bridge-read-mode.py")))["run_native_read_mode_test"](Bridge, bridge_bin, lo_program, tmp)
             run_selected_right_test(bridge_bin, lo_program, session, tmp)
             run_page_geometry_test(bridge_bin, lo_program, session, tmp)
             run_pagebreak_persistence_test(bridge_bin, lo_program, session, tmp)

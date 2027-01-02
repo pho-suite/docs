@@ -419,7 +419,7 @@
 	Maximize	Phóng to
 	Share	Chia sẻ
 	Catch up	Cập nhật
-	Switch between editing and Read Mode (local)	Chuyển giữa chế độ sửa và Chế độ Đọc (cục bộ)
+	Switch between editing and native Read Mode	Chuyển giữa chế độ sửa và Chế độ Đọc gốc
 	Sharing uses cloud/account services, which are out of scope for this local-first v1.	Chia sẻ dùng dịch vụ đám mây/tài khoản, nằm ngoài phạm vi bản local-first v1.
 	Catch up requires cloud/account services, which are out of scope for this local-first v1.	Cập nhật cần dịch vụ đám mây/tài khoản, nằm ngoài phạm vi bản local-first v1.
 	Local dictation is not implemented in this prototype; network dictation is out of scope for v1.	Đọc chính tả cục bộ chưa triển khai trong bản thử nghiệm; đọc chính tả qua mạng ngoài phạm vi v1.
@@ -706,3 +706,13 @@
 	Cancel profile changes	Hủy thay đổi hồ sơ
 	Local profile was changed in another window. Cancel and reopen to avoid overwriting.	Hồ sơ cục bộ đã thay đổi ở cửa sổ khác. Hủy và mở lại để tránh ghi đè.
 	Local profile saved on this device.	Đã lưu hồ sơ cục bộ trên thiết bị này.
+	Recovery draft restored; Read Mode ended.	Đã khôi phục bản nháp; đã thoát chế độ Đọc.
+	The reopened document starts in Print Layout; Read Mode ended.	Tài liệu mở lại ở Bố cục In; đã thoát chế độ Đọc.
+	Read Mode unavailable	Chế độ Đọc không khả dụng
+	The native document view does not support this mode request. The previous confirmed view is unchanged.	Chế độ xem gốc không hỗ trợ yêu cầu này. Chế độ xem đã xác nhận trước đó không thay đổi.
+	The native view rejected the request. Editing remains paused until the view mode can be confirmed.	Chế độ xem gốc đã từ chối yêu cầu. Tạm dừng chỉnh sửa cho đến khi xác nhận được chế độ xem.
+	View mode unconfirmed	Chưa xác nhận chế độ xem
+	The native view mode could not be confirmed. Editing and pointer input are paused; live changes and recovery were kept. Retry Read Mode or Return to Print Layout before editing.	Không thể xác nhận chế độ xem gốc. Tạm dừng chỉnh sửa và thao tác con trỏ; các thay đổi đang mở và bản khôi phục vẫn được giữ. Thử lại chế độ Đọc hoặc trở về Bố cục In trước khi chỉnh sửa.
+	The native document view is unavailable. Editing is paused. Close and reopen the document after checking recovery.	Chế độ xem gốc không khả dụng. Tạm dừng chỉnh sửa. Đóng và mở lại tài liệu sau khi kiểm tra bản khôi phục.
+	Retry Read Mode	Thử lại chế độ Đọc
+	Return to Print Layout	Trở về Bố cục In

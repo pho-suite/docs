@@ -9,6 +9,8 @@ struct ClipboardProbeReceipt {
     focus: Vec<Option<egui::accesskit::NodeId>>,
     real_frames: Vec<u64>,
     keyed: Vec<bool>,
+    read_mode_exit_fences: Vec<(u64, bool)>,
+    force_read_exit_discard: bool,
 }
 
 fn clipboard_probe_frame(
@@ -34,6 +36,10 @@ fn clipboard_probe_frame(
             receipt.keyed.push(pho_ui::runtime::keys::keyed(ctx));
             receipt.raw.push(ui.input(|i| i.events.clone()));
             let _ = show_document(doc, ui, menu);
+            receipt.read_mode_exit_fences.push((ctx.cumulative_frame_nr(), read_mode_canvas_exit_fenced(doc,ctx)));
+            if std::mem::take(&mut receipt.force_read_exit_discard) {
+                ctx.request_discard("actual checked Read Mode exit across discarded pass");
+            }
             receipt.focus.push(ctx.memory(|m| m.focused()).map(|id| id.accesskit_id()));
         },
     );
@@ -2314,4 +2320,520 @@ fn native_writer_graphic_immediate_save_ordering() {
         assert_eq!(fs::read(&original).unwrap_or_else(|e|panic!("{e}")),fixture_bytes);
         assert_eq!(fs::read(&fixture).unwrap_or_else(|e|panic!("{e}")),fixture_bytes);
     }
+}
+
+// Native Read Mode regression based on the preserved expanded RED diagnostic.
+// Enter Read Mode via its actual status button; derive graphic/text points
+// from the rendered native tiles, and preserve all saved artifact bytes.
+#[test]
+#[ignore = "Requires pinned native LibreOffice and disposable synthetic PNG"]
+fn native_read_mode_protects_graphic_and_text() {
+    use egui::accesskit::{Action, Role};
+    use std::collections::BTreeMap;
+
+    fn enter_read_mode(
+        ctx: &egui::Context,
+        doc: &mut DocumentWindow,
+        menu: &WindowMenu,
+        time: &mut f64,
+        receipt: &mut ClipboardProbeReceipt,
+    ) -> egui::FullOutput {
+        let out = clipboard_probe_drain(ctx, doc, menu, time, 1920., receipt);
+        let tree = dux1a_tree(out);
+        let (node, hit) = status_input_node(&tree, Role::Button, "Read Mode", &status_input_surface(ctx, doc));
+        assert!(tree.nodes.iter().any(|(id, node_data)| *id == node && node_data.supports_action(Action::Click)));
+        let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![egui::Event::PointerMoved(hit), status_input_button(hit, true)], receipt);
+        let _ = clipboard_probe_frame(ctx, doc, menu, time, 1920., vec![status_input_button(hit, false)], receipt);
+        let out = clipboard_probe_drain(ctx, doc, menu, time, 1920., receipt);
+        assert!(doc.read_only_view && !doc.focus_mode && !doc.outline_view && !doc.draft_view, "actual status Read Mode activated");
+        out
+    }
+
+    fn selected_picture_point(doc: &DocumentWindow, page: egui::Rect, clip: egui::Rect) -> egui::Pos2 {
+        let mut bounds = egui::Rect::NOTHING;
+        let mut count = 0;
+        for tile in &doc.tiles {
+            for (index, pixel) in tile.pixels.as_chunks::<4>().0.iter().enumerate() {
+                if pixel[0] >= 240 && pixel[1] <= 20 && pixel[2] >= 240 && pixel[3] >= 220 {
+                    let x = tile.x_px + index as u32 % tile.width;
+                    let y = tile.y_px + index as u32 / tile.width;
+                    bounds = bounds.union(egui::Rect::from_min_size(egui::pos2(x as f32, y as f32), egui::vec2(1., 1.)));
+                    count += 1;
+                }
+            }
+        }
+        assert!(count > 1000 && bounds.width() > 20. && bounds.height() > 20.);
+        let point = page.min + bounds.center().to_vec2() * doc.zoom;
+        assert!(page.intersect(clip).contains(point));
+        point
+    }
+
+    // Plain text-only original: locate the first rendered dark glyph line
+    // within the document body rather than guessing a screen coordinate.
+    fn text_line_points(doc: &DocumentWindow, page: egui::Rect, clip: egui::Rect) -> (egui::Pos2, egui::Pos2) {
+        let mut rows = BTreeMap::<u32, (u32, u32, usize)>::new();
+        for tile in &doc.tiles {
+            for (index, pixel) in tile.pixels.as_chunks::<4>().0.iter().enumerate() {
+                let x = tile.x_px + index as u32 % tile.width;
+                let y = tile.y_px + index as u32 / tile.width;
+                if x < 45 || y < 45 || pixel[0] > 80 || pixel[1] > 80 || pixel[2] > 80 || pixel[3] < 220 {
+                    continue;
+                }
+                let point = page.min + egui::vec2(x as f32, y as f32) * doc.zoom;
+                if !page.intersect(clip).contains(point) {
+                    continue;
+                }
+                let row = rows.entry(y).or_insert((x, x, 0));
+                row.0 = row.0.min(x);
+                row.1 = row.1.max(x);
+                row.2 += 1;
+            }
+        }
+        let (&first, _) = rows.iter().find(|(_, row)| row.2 >= 5).unwrap_or_else(|| panic!("native text line pixels"));
+        let mut last = first;
+        let mut left = u32::MAX;
+        let mut right = 0;
+        for (&y, &(lo, hi, _)) in rows.range(first..) {
+            if y > last + 2 || y > first + 40 {
+                break;
+            }
+            last = y;
+            left = left.min(lo);
+            right = right.max(hi);
+        }
+        assert!(right > left + 20 && last > first + 2, "actual glyph bounds {left}..{right}, {first}..{last}");
+        let y = (first + last) as f32 / 2.;
+        let start = page.min + egui::vec2(left.saturating_sub(3) as f32, y) * doc.zoom;
+        let end = page.min + egui::vec2((right + 4) as f32, y) * doc.zoom;
+        assert!(page.intersect(clip).contains(start) && page.intersect(clip).contains(end));
+        (start, end)
+    }
+
+    let dir = TestDir::new("read-mode-graphic-native");
+    let bridge = std::env::var("PHO_LEGACY_CORE").unwrap_or_else(|e| panic!("{e}"));
+    let program = std::env::var("PHO_LEGACY_LO").unwrap_or_else(|e| panic!("{e}"));
+    let output = PathBuf::from(std::env::var("PHO_GRAPHIC_NATIVE_OUTPUT").unwrap_or_else(|e| panic!("{e}")));
+    let image = PathBuf::from(std::env::var("PHO_GRAPHIC_NATIVE_PNG").unwrap_or_else(|e| panic!("{e}")));
+    assert!(output.is_dir());
+    let baseline = output.join("graphic-before.odt");
+    let text_baseline = output.join("text-before.odt");
+    let bytes = include_bytes!("../../../sample/p0/hello.odt");
+    assert!(!baseline.exists() && !text_baseline.exists());
+    let source = dir.user_doc("synthetic-base.odt", bytes);
+    fs::write(&text_baseline, bytes).unwrap_or_else(|e| panic!("{e}"));
+    let config = EngineConfig::new(dir.path().join("state"), bridge, program);
+    let mut creation = Workspace::new(None, Some(config.clone()));
+    let id = creation.open_path(&source).unwrap_or_else(|e| panic!("open synthetic source: {e}"));
+    let doc = creation.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+    doc.insert_picture(&image).unwrap_or_else(|e| panic!("native picture insertion: {e}"));
+    doc.save_as(&baseline, None).unwrap_or_else(|e| panic!("save synthetic graphic fixture: {e}"));
+    assert_eq!(fs::read(&source).unwrap_or_else(|e| panic!("{e}")), bytes);
+    drop(creation);
+    let original = fs::read(&baseline).unwrap_or_else(|e| panic!("{e}"));
+    assert!(i18n::set_language("en"));
+
+    for mode in ["read-selected-before", "read-selected-inside", "read-select-only", "read-text-drag", "edit-graphic-drag", "read-unselected-burst", "read-unselected-split", "read-held-stationary-toggle", "read-held-moved-toggle", "edit-restore"] {
+        let text = mode == "read-text-drag";
+        let input = if text { &source } else { &baseline };
+        let saved = output.join(format!("{mode}.odt"));
+        assert!(!saved.exists());
+        let mut ws = Workspace::new(None, Some(config.clone()));
+        let id = ws.open_path_from_root(input).unwrap_or_else(|e| panic!("native open: {e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(!doc.is_dirty() && doc.last_edit.is_none());
+        let ctx = dux1a_context();
+        theme::apply_preference(&ctx, Some("white"), true);
+        doc.zoom = 1.0;
+        doc.zoom_preset = None;
+        let mut receipt = ClipboardProbeReceipt::default();
+        let mut time = 0.;
+        let mut out = clipboard_probe_drain(&ctx, doc, &menu, &mut time, 1920., &mut receipt);
+        if !matches!(mode, "read-selected-before" | "edit-graphic-drag" | "read-held-stationary-toggle" | "read-held-moved-toggle") {
+            out = enter_read_mode(&ctx, doc, &menu, &mut time, &mut receipt);
+        }
+        let (page, clip) = clipboard_probe_geometry(&out, doc);
+        if text {
+            let (start, end) = text_line_points(doc, page, clip);
+            let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920., vec![egui::Event::PointerMoved(start), status_input_button(start, true)], &mut receipt);
+            assert!(doc.canvas_primary_active(), "actual Read Mode text down");
+            let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920., vec![egui::Event::PointerMoved(start + (end - start) * 0.5)], &mut receipt);
+            let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920., vec![egui::Event::PointerMoved(end)], &mut receipt);
+            let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920., vec![status_input_button(end, false)], &mut receipt);
+            let _ = clipboard_probe_drain(&ctx, doc, &menu, &mut time, 1920., &mut receipt);
+            let selected = doc.selected_text().unwrap_or_else(|e| panic!("native text: {e}"));
+            println!("READ_MODE_TEXT mode={mode} selected={selected:?} dirty={} last_edit={}", doc.is_dirty(), doc.last_edit.is_some());
+            assert!(doc.read_only_view && selected.as_ref().is_some_and(|s| s.contains("PHO Docs P0 sample")), "actual original native text selection");
+            // Drag alone does not acquire canvas keyboard focus in the
+            // original or fixed build. Establish genuine accessibility
+            // focus for Copy, preserving the actual native drag selection.
+            let tree = dux1a_tree(clipboard_probe_drain(&ctx, doc, &menu, &mut time, 1920., &mut receipt));
+            let canvas = tree.nodes.iter().find(|(_, node)| node.label() == Some("Document canvas")).expect("actual canvas").0;
+            let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920., vec![dux1a_at(canvas, Action::Focus)], &mut receipt);
+            let tree = dux1a_tree(clipboard_probe_drain(&ctx, doc, &menu, &mut time, 1920., &mut receipt));
+            assert_eq!(tree.focus, canvas, "actual Read Mode Canvas Copy owner");
+            assert_eq!(doc.selected_text().expect("native selection after focus"), selected, "actual drag selection preserved across focus");
+            let before_copy = receipt.copies.len();
+            let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920., vec![egui::Event::Copy], &mut receipt);
+            assert_eq!(&receipt.copies[before_copy..], ["PHO Docs P0 sample"], "actual Read Mode clipboard output");
+            assert!(!doc.is_dirty() && doc.last_edit.is_none() && !doc.canvas_primary_active());
+        } else if matches!(mode, "read-unselected-burst" | "read-unselected-split") {
+            let point = selected_picture_point(doc, page, clip);
+            let end = point + egui::vec2(80., 40.);
+            assert!(doc.read_only_view && page.intersect(clip).contains(end));
+            assert_ne!(doc.clipboard_selection, ClipboardSelectionVisual::Graphic);
+            doc.test_graphic_selection_payload = None;
+            if mode == "read-unselected-burst" {
+                let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920.,
+                    vec![egui::Event::PointerMoved(point), status_input_button(point, true),
+                         egui::Event::PointerMoved(point + egui::vec2(30., 15.)),
+                         egui::Event::PointerMoved(end), status_input_button(end, false)], &mut receipt);
+            } else {
+                let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920.,
+                    vec![egui::Event::PointerMoved(point), status_input_button(point, true)], &mut receipt);
+                assert!(doc.canvas_primary_active(), "actual unselected Down accepted");
+                println!("READ_UNSELECTED_DOWN mode={mode} native_receipt={:?}", doc.test_graphic_selection_payload);
+                let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920., vec![egui::Event::PointerMoved(point + egui::vec2(30., 15.))], &mut receipt);
+                let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920., vec![egui::Event::PointerMoved(end)], &mut receipt);
+                let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920., vec![status_input_button(end, false)], &mut receipt);
+            }
+            let _ = clipboard_probe_drain(&ctx, doc, &menu, &mut time, 1920., &mut receipt);
+            assert!(!doc.canvas_primary_active());
+            println!("READ_UNSELECTED_RESULT mode={mode} dirty={} last_edit={} selection={:?}", doc.is_dirty(), doc.last_edit.is_some(), doc.test_graphic_selection_payload);
+            assert!(!doc.is_dirty() && doc.last_edit.is_none(), "native Read Mode blocks first unselected drag");
+        } else {
+            let point = selected_picture_point(doc, page, clip);
+            doc.test_graphic_selection_payload = None;
+            let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920., vec![egui::Event::PointerMoved(point), status_input_button(point, true)], &mut receipt);
+            let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920., vec![status_input_button(point, false)], &mut receipt);
+            let _ = clipboard_probe_drain(&ctx, doc, &menu, &mut time, 1920., &mut receipt);
+            assert_eq!(doc.selected_text().unwrap_or_else(|e| panic!("native graphic: {e}")), None);
+            let selected = doc.test_graphic_selection_payload.clone().unwrap_or_else(|| panic!("genuine selected graphic"));
+            assert!(selected.contains("isWriterGraphic") && doc.clipboard_selection == ClipboardSelectionVisual::Graphic);
+            assert!(!doc.is_dirty() && doc.last_edit.is_none());
+            // Test both already-selected on entry and selected from inside Read Mode.
+            if mode == "read-selected-before" {
+                let _ = enter_read_mode(&ctx, doc, &menu, &mut time, &mut receipt);
+            }
+            if mode == "edit-restore" {
+                assert!(doc.read_only_view);
+                let current = clipboard_probe_drain(&ctx, doc, &menu, &mut time, 1920., &mut receipt);
+                let (read_page, read_clip) = clipboard_probe_geometry(&current, doc);
+                let point = selected_picture_point(doc, read_page, read_clip);
+                let end = point + egui::vec2(80., 40.);
+                assert!(read_page.intersect(read_clip).contains(end));
+                let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920., vec![egui::Event::PointerMoved(point), status_input_button(point, true)], &mut receipt);
+                let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920., vec![egui::Event::PointerMoved(end)], &mut receipt);
+                let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920., vec![status_input_button(end, false)], &mut receipt);
+                let out = clipboard_probe_drain(&ctx, doc, &menu, &mut time, 1920., &mut receipt);
+                assert!(!doc.is_dirty() && doc.last_edit.is_none(), "confirmed Read Mode graphic drag stays clean");
+                // No fresh graphic click between checked native exit and the
+                // next Edit Mode drag: the same selected receipt must survive.
+
+                let tree = dux1a_tree(out);
+                let (print_layout, _) = status_input_node(&tree, Role::Button, "Print Layout", &status_input_surface(&ctx, doc));
+                let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920., vec![dux1a_at(print_layout, Action::Click)], &mut receipt);
+                let _ = clipboard_probe_drain(&ctx, doc, &menu, &mut time, 1920., &mut receipt);
+                assert!(!doc.read_only_view && !doc.view_mode_unconfirmed());
+            }
+            let out = clipboard_probe_drain(&ctx, doc, &menu, &mut time, 1920., &mut receipt);
+            let (page, clip) = clipboard_probe_geometry(&out, doc);
+            let point = selected_picture_point(doc, page, clip);
+            assert_eq!(doc.selected_text().unwrap_or_else(|e| panic!("native graphic before drag: {e}")), None);
+            assert_eq!(doc.clipboard_selection, ClipboardSelectionVisual::Graphic, "still selected after actual mode transition");
+            let before = doc.test_graphic_selection_payload.clone().unwrap_or_else(|| panic!("prior native receipt"));
+            assert!(before.contains("isWriterGraphic"));
+            if matches!(mode, "read-held-stationary-toggle" | "read-held-moved-toggle") {
+                assert!(!doc.read_only_view);
+                let edit_point = if mode == "read-held-moved-toggle" { point + egui::vec2(30., 15.) } else { point };
+                let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920.,
+                    vec![egui::Event::PointerMoved(point), status_input_button(point, true)], &mut receipt);
+                assert!(doc.canvas_primary_active() && !doc.is_dirty());
+                if edit_point != point {
+                    let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920., vec![egui::Event::PointerMoved(edit_point)], &mut receipt);
+                    assert!(doc.graphic_drag_held() && doc.is_dirty());
+                }
+                let output_before_toggle = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920., vec![], &mut receipt);
+                let tree = dux1a_tree(output_before_toggle);
+                let (toggle, _) = status_input_node(&tree, Role::Button, "Read Mode", &status_input_surface(&ctx, doc));
+                assert!(ctx.input(|i| i.pointer.primary_down()));
+                let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920., vec![dux1a_at(toggle, Action::Click)], &mut receipt);
+                let out = clipboard_probe_drain(&ctx, doc, &menu, &mut time, 1920., &mut receipt);
+                println!("READ_HELD_TOGGLE mode={mode} entered={} native_held={} dirty={} native_receipt={:?}",doc.read_only_view,doc.canvas_primary_active(),doc.is_dirty(),doc.test_graphic_selection_payload);
+                assert!(doc.read_only_view && !doc.canvas_primary_active(), "accepted prior edit generation released before Read Mode");
+                assert_eq!(doc.is_dirty(), mode == "read-held-moved-toggle");
+                let (new_page,new_clip)=clipboard_probe_geometry(&out,doc);
+                let new_origin=selected_picture_point(doc,new_page,new_clip);
+                let end=new_origin+egui::vec2(80.,40.);
+                assert!(new_page.intersect(new_clip).contains(end));
+                let _=clipboard_probe_frame(&ctx,doc,&menu,&mut time,1920.,vec![egui::Event::PointerMoved(end)],&mut receipt);
+                let _=clipboard_probe_frame(&ctx,doc,&menu,&mut time,1920.,vec![status_input_button(end,false)],&mut receipt);
+                let _=clipboard_probe_drain(&ctx,doc,&menu,&mut time,1920.,&mut receipt);
+                assert!(!doc.canvas_primary_active());
+            } else if mode != "read-select-only" {
+                let end = point + egui::vec2(80., 40.);
+                assert!(page.intersect(clip).contains(end));
+                let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920., vec![egui::Event::PointerMoved(point), status_input_button(point, true)], &mut receipt);
+                assert!(doc.canvas_primary_active(), "actual down");
+                let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920., vec![egui::Event::PointerMoved(point + egui::vec2(30., 15.))], &mut receipt);
+                let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920., vec![egui::Event::PointerMoved(end)], &mut receipt);
+                let _ = clipboard_probe_frame(&ctx, doc, &menu, &mut time, 1920., vec![status_input_button(end, false)], &mut receipt);
+                assert!(!doc.canvas_primary_active(), "actual up retired");
+                let _ = clipboard_probe_drain(&ctx, doc, &menu, &mut time, 1920., &mut receipt);
+            }
+            println!("READ_MODE_GRAPHIC mode={mode} read_only={} dirty={} last_edit={} before={before:?} after={:?}", doc.read_only_view, doc.is_dirty(), doc.last_edit.is_some(), doc.test_graphic_selection_payload);
+            assert_eq!(doc.read_only_view, !matches!(mode, "edit-graphic-drag" | "edit-restore"));
+            let expected_dirty = matches!(mode, "edit-graphic-drag" | "edit-restore" | "read-held-moved-toggle");
+            assert_eq!(doc.is_dirty(), expected_dirty, "actual native Read Mode/edit dirty {mode}");
+            assert_eq!(doc.last_edit.is_some(), expected_dirty);
+            let original = pho_docs_protocol::parse_writer_graphic_selection(&before).expect("native selection before");
+            let actual = doc.test_graphic_selection_payload.as_deref().and_then(pho_docs_protocol::parse_writer_graphic_selection);
+            if expected_dirty {
+                assert!(actual.is_some_and(|receipt| receipt.rect != original.rect), "actual changed Writer geometry receipt {mode}");
+            }
+            if let Some(actual) = actual {
+                let delta = match mode {
+                    "edit-graphic-drag" => (1200, 600),
+                    "edit-restore" => (actual.rect[0]-original.rect[0],actual.rect[1]-original.rect[1]),
+                    "read-held-moved-toggle" => (450,225),
+                    _ => (0,0),
+                };
+                if mode == "edit-restore" {
+                    assert_ne!(actual.rect, original.rect, "actual native editing restored");
+                } else {
+                    assert_eq!(actual.rect,[original.rect[0]+delta.0,original.rect[1]+delta.1,original.rect[2],original.rect[3]],"actual native geometry {mode}");
+                }
+            }
+
+        }
+        assert!(!doc.core_crashed && doc.dialog.is_none());
+        // Explicit diagnostic Save As, independent of the UI dirty indicator;
+        // the original package remains untouched for semantic comparison.
+        doc.save_as(&saved, None).unwrap_or_else(|e| panic!("persist diagnostic {mode}: {e}"));
+        assert_eq!(fs::read(&baseline).unwrap_or_else(|e| panic!("{e}")), original);
+        assert_eq!(fs::read(&source).unwrap_or_else(|e| panic!("{e}")), bytes);
+        assert_eq!(fs::read(&text_baseline).unwrap_or_else(|e| panic!("{e}")), bytes);
+        println!("READ_MODE_SAVED mode={mode} bytes={}", fs::metadata(saved).unwrap_or_else(|e| panic!("{e}")).len());
+    }
+}
+
+#[test]
+fn native_read_mode_actual_ui_unknown_and_refused_receipts_preserve_live_work() {
+    use egui::accesskit::{Action, Role};
+    use pho_docs_engine::RecoveryStore;
+    const PRIOR: &[u8] = include_bytes!("../../../fixtures/doc-fidelity/basic-text.odt");
+    for (fault, fail_at, lang) in [("wrong",1,"en"),("wrong",2,"vi"),("unsupported",1,"vi"),("unsupported",2,"en")] {
+        assert!(i18n::set_language(lang));
+        let dir=TestDir::new("read-mode-ui-receipt");
+        let (mut config,trace)=partial_input_trace_config(&dir,"none",0);
+        let script=fs::read_to_string(&config.bridge).expect("private fake fixture");
+        let setup="session_dir = None\n";
+        let marker="    elif mtype == \"set_view_read_only\":\n";
+        assert_eq!(script.matches(setup).count(),1);
+        assert_eq!(script.matches(marker).count(),1);
+        let reply=if fault=="wrong" {r#"{"type":"accepted","operation":"foreign"}"#} else {r#"{"type":"error","code":"view_mode_unavailable","message":"predispatch"}"#};
+        let modes=dir.path().join("view-mode-trace.txt");
+        let injection=format!("{marker}        view_count += 1\n        with open({:?}, 'a', encoding='utf-8') as mode_trace:\n            print(message.get('enabled'),file=mode_trace)\n        if view_count == {fail_at}:\n            send({reply})\n            continue\n",modes.to_string_lossy());
+        let input=dir.path().join("read-mode-fixture.input");
+        let bridge=dir.path().join("read-mode-fixture.py");
+        fs::write(&input,script.replace(setup,&format!("{setup}view_count = 0\n")).replace(marker,&injection)).expect("write fixture");
+        fs::set_permissions(&input, fs::Permissions::from_mode(0o600)).expect("input mode");
+        assert!(std::process::Command::new("/bin/cp").args(["-T","--"]).arg(&input).arg(&bridge).status().expect("fixture copy").success());
+        fs::set_permissions(&bridge,fs::Permissions::from_mode(0o700)).expect("fixture mode");
+        fs::remove_file(input).expect("input cleanup");
+        config.bridge=bridge;
+        let source=dir.user_doc("source.odt",source_bytes());
+        let store=RecoveryStore::new(&config.state_root,config.recovery_limits);
+        let draft=store.write_draft(&RecoveryStore::key_for_path(&source),PRIOR,true).expect("old draft");
+        let mut ws=Workspace::new(None,Some(config));
+        let id=ws.open_path(&source).expect("open");
+        let menu=ws.window_menu();
+        let doc=ws.windows.get_mut(id).expect("document");
+        doc.recovery_dialog=false;
+        doc.insert_text("same live unsaved marker").expect("first live edit");
+        let before=doc.last_edit;
+        let ctx=dux1a_context();
+        theme::apply_preference(&ctx,Some("white"),true);
+        let mut receipt=ClipboardProbeReceipt::default();
+        let mut time=0.;
+        for request in 0..fail_at {
+            let out=clipboard_probe_drain(&ctx,doc,&menu,&mut time,1920.,&mut receipt);
+            let tree=dux1a_tree(out);
+            let (read,_)=status_input_node(&tree,Role::Button,i18n::t("Read Mode"),&status_input_surface(&ctx,doc));
+            let _=clipboard_probe_frame(&ctx,doc,&menu,&mut time,1920.,vec![dux1a_at(read,Action::Click)],&mut receipt);
+            let _=clipboard_probe_drain(&ctx,doc,&menu,&mut time,1920.,&mut receipt);
+            if request+1<fail_at {assert!(doc.read_only_view && doc.dialog.is_none());}
+        }
+        let notice=doc.dialog.as_ref().expect("exact mode notice");
+        assert_eq!(notice.title, i18n::t(if fault=="wrong" {"View mode unconfirmed"} else {"Read Mode unavailable"}));
+        assert_eq!(doc.view_mode_unconfirmed(),fault=="wrong");
+        assert_eq!(doc.read_only_view, fault=="unsupported" && fail_at==2);
+        assert!(!doc.core_crashed && doc.is_dirty() && doc.last_edit==before);
+        assert_eq!(fs::read(&source).expect("source"),source_bytes());
+        assert_eq!(fs::read(&draft).expect("draft"),PRIOR);
+        assert_eq!(fs::read_to_string(&modes).expect("actual mode trace").lines().collect::<Vec<_>>(),if fail_at==1 {vec!["True"]} else {vec!["True","False"]});
+        // The known notice was rendered; dismiss its authoritative fixture
+        // state so the subsequent actual canvas and status routes are visible.
+        doc.dialog=None;
+        if fault=="wrong" {
+            let out=clipboard_probe_drain(&ctx,doc,&menu,&mut time,1920.,&mut receipt);
+            let (page,clip)=clipboard_probe_geometry(&out,doc);
+            let hit=page.intersect(clip).center();
+            let raw_before=status_input_trace(&trace);
+            let _=clipboard_probe_frame(&ctx,doc,&menu,&mut time,1920.,vec![egui::Event::PointerMoved(hit),status_input_button(hit,true)],&mut receipt);
+            let _=clipboard_probe_frame(&ctx,doc,&menu,&mut time,1920.,vec![egui::Event::PointerMoved(hit+egui::vec2(30.,15.)),egui::Event::Text("must not reach native".into())],&mut receipt);
+            let _=clipboard_probe_frame(&ctx,doc,&menu,&mut time,1920.,vec![status_input_button(hit,false)],&mut receipt);
+            assert_eq!(status_input_trace(&trace),raw_before,"unconfirmed actual native raw/command fence");
+        }
+        let out=clipboard_probe_drain(&ctx,doc,&menu,&mut time,1920.,&mut receipt);
+        let tree=dux1a_tree(out);
+        let (print_layout,_)=status_input_node(&tree,Role::Button,i18n::t("Print Layout"),&status_input_surface(&ctx,doc));
+        let _=clipboard_probe_frame(&ctx,doc,&menu,&mut time,1920.,vec![dux1a_at(print_layout,Action::Click)],&mut receipt);
+        let _=clipboard_probe_drain(&ctx,doc,&menu,&mut time,1920.,&mut receipt);
+        assert!(!doc.read_only_view && !doc.view_mode_unconfirmed() && !doc.core_crashed);
+        assert!(doc.is_dirty() && doc.last_edit==before);
+        assert_eq!(fs::read(&draft).expect("old draft"),PRIOR);
+        doc.insert_text(" after explicit retry").expect("same live further edit");
+        doc.save().expect("actual save after retry");
+        let content=fs::read(&source).expect("saved source");
+        assert_ne!(content,source_bytes());
+        assert!(!doc.is_dirty());
+        println!("READ_MODE_UI fault={fault} fail_at={fail_at} lang={lang} retry=true prior_draft=true raw_fence=true");
+    }
+    let _=i18n::set_language("en");
+}
+
+// Mode action and pre-existing raw payload share one real egui pass. Record
+// every independent route before asserting; the old Read View has no edit
+// authority even if the UI accepts an exit earlier in rendering order.
+#[test]
+fn native_read_mode_exit_old_view_same_batch_input_is_not_editable() {
+    use egui::accesskit::{Action,Role};
+    assert!(i18n::set_language("en"));
+    let mut violations=Vec::new();
+    for route in ["status","title","escape"] {
+        for payload in ["text","paste","key","primary"] {
+            let dir=TestDir::new("read-mode-exit-input");
+            let (config,trace)=partial_input_trace_config(&dir,"none",0);
+            let source=dir.user_doc("source.odt",source_bytes());
+            let mut ws=Workspace::new(None,Some(config));
+            let id=ws.open_path(&source).expect("open");
+            let menu=ws.window_menu();
+            let doc=ws.windows.get_mut(id).expect("document");
+            let ctx=dux1a_context();
+            theme::apply_preference(&ctx,Some("white"),true);
+            let mut receipt=ClipboardProbeReceipt::default();
+            let mut time=0.;
+            let out=clipboard_probe_drain(&ctx,doc,&menu,&mut time,1920.,&mut receipt);
+            let tree=dux1a_tree(out);
+            let (read,_)=status_input_node(&tree,Role::Button,"Read Mode",&status_input_surface(&ctx,doc));
+            let _=clipboard_probe_frame(&ctx,doc,&menu,&mut time,1920.,vec![dux1a_at(read,Action::Click)],&mut receipt);
+            let out=clipboard_probe_drain(&ctx,doc,&menu,&mut time,1920.,&mut receipt);
+            assert!(doc.read_only_view);
+            let tree=dux1a_tree(out);
+            let canvas=tree.nodes.iter().find(|(_,n)|n.label()==Some("Document canvas")).expect("actual canvas").0;
+            let _=clipboard_probe_frame(&ctx,doc,&menu,&mut time,1920.,vec![dux1a_at(canvas,Action::Focus)],&mut receipt);
+            let out=clipboard_probe_drain(&ctx,doc,&menu,&mut time,1920.,&mut receipt);
+            let (page,clip)=clipboard_probe_geometry(&out,doc);
+            let tree=dux1a_tree(out);
+            assert_eq!(tree.focus,canvas,"actual old Read Mode canvas focus");
+            let point=page.intersect(clip).center();
+            let mut events=match payload {
+                "text"=>vec![egui::Event::Text("OLD_VIEW_TEXT".into())],
+                "paste"=>vec![egui::Event::Paste("OLD_VIEW_PASTE".into())],
+                "key"=>vec![status_input_key(egui::Key::Backspace,true,egui::Modifiers::NONE),status_input_key(egui::Key::Backspace,false,egui::Modifiers::NONE)],
+                "primary"=>vec![egui::Event::PointerMoved(point),status_input_button(point,true),status_input_button(point,false)],
+                _=>unreachable!(),
+            };
+            match route {
+                "status"=>{
+                    let (exit,_)=status_input_node(&tree,Role::Button,"Print Layout",&status_input_surface(&ctx,doc));
+                    events.push(dux1a_at(exit,Action::Click));
+                }
+                "title"=>{
+                    let exit_nodes: Vec<_> = tree.nodes.iter().filter_map(|(id,node)| {
+                        let name = node.label().or(node.value()).or_else(|| node.labelled_by().iter().find_map(|label_id| {
+                            tree.nodes.iter().find(|(other,_)|other==label_id).and_then(|(_,label)|label.label().or(label.value()))
+                        }));
+                        (name == Some("Exit Read Mode") && node.role() == Role::Button && node.supports_action(Action::Click)
+                            && node.bounds().is_some_and(|b| b.y0 >= 0. && b.y1 <= f64::from(theme::size::TOP_BAR) + 2.))
+                           .then_some(*id)
+                    }).collect();
+                    assert_eq!(exit_nodes.len(),1,"actual unique titlebar Exit Read Mode button");
+                    events.push(dux1a_at(exit_nodes[0],Action::Click));
+                }
+                "escape"=>{
+                    events.push(status_input_key(egui::Key::Escape,true,egui::Modifiers::NONE));
+                    events.push(status_input_key(egui::Key::Escape,false,egui::Modifiers::NONE));
+                }
+                _=>unreachable!(),
+            }
+            let before=status_input_trace(&trace);
+            let first_pass=receipt.read_mode_exit_fences.len();
+            let force_discard=route=="status" && payload=="text";
+            receipt.force_read_exit_discard=force_discard;
+            let _=clipboard_probe_frame(&ctx,doc,&menu,&mut time,1920.,events,&mut receipt);
+            let co_delivered = &receipt.read_mode_exit_fences[first_pass..];
+            assert!(!co_delivered.is_empty(), "actual transition frame recorded");
+            let accepted_this_frame = !doc.read_only_view;
+            let delivery_frame = co_delivered[0].0;
+            assert!(co_delivered.iter().all(|(frame,_)| *frame==delivery_frame));
+            assert_eq!(co_delivered.last().map(|(_,fenced)|*fenced),Some(accepted_this_frame),
+                "actual frame ownership {route}/{payload}: {co_delivered:?}");
+            if force_discard {
+                assert!(accepted_this_frame && co_delivered.len()>=2 && co_delivered.iter().all(|(_,fenced)|*fenced),
+                    "actual accepted exit remains fenced across discarded pass: {co_delivered:?}");
+            }
+            let delivered_trace = status_input_trace(&trace);
+            let following_pass=receipt.read_mode_exit_fences.len();
+            let _=clipboard_probe_frame(&ctx,doc,&menu,&mut time,1920.,vec![],&mut receipt);
+            let following=&receipt.read_mode_exit_fences[following_pass..];
+            let accepted_following_frame=!accepted_this_frame && !doc.read_only_view;
+            assert!(!following.is_empty() && following.iter().all(|(frame,_)| *frame==delivery_frame+1));
+            assert_eq!(following.last().map(|(_,fenced)|*fenced),Some(accepted_following_frame),
+                "stable Read/first following Edit must not inherit an old fence; a deferred actual exit must fence its own frame: {following:?}");
+            let following_trace=status_input_trace(&trace);
+            if accepted_following_frame {
+                let next_pass=receipt.read_mode_exit_fences.len();
+                let _=clipboard_probe_frame(&ctx,doc,&menu,&mut time,1920.,vec![],&mut receipt);
+                let next=&receipt.read_mode_exit_fences[next_pass..];
+                assert!(!next.is_empty() && next.iter().all(|(frame,fenced)|*frame==delivery_frame+2 && !*fenced),
+                    "first following actual Edit frame after deferred transition: {next:?}");
+            }
+            let _=clipboard_probe_drain(&ctx,doc,&menu,&mut time,1920.,&mut receipt);
+            let after=status_input_trace(&trace);
+            let leaked=&after[before.len()..];
+            // A native primary selection is legitimate in stable Read Mode.
+            // Only a Down in the actual editable transition frame violates
+            // ownership (AT competing with pointer may defer the exit).
+            let rejected=doc.read_only_view;
+            let harmful=leaked.iter().any(|r|r.starts_with("ext_text_input|")||r.starts_with("key|"))
+                || (accepted_this_frame && delivered_trace[before.len()..].iter().any(|r|r.starts_with("mouse|button_down|")))
+                || (accepted_following_frame && following_trace[delivered_trace.len()..].iter().any(|r|r.starts_with("mouse|button_down|")));
+            println!("READ_EXIT_OLD_BATCH route={route} payload={payload} exit_accepted={} deferred={accepted_following_frame} discarded={force_discard} dirty={} raw={leaked:?} first_following_edit_frame_unfenced=true",!rejected,doc.is_dirty());
+            if harmful || doc.is_dirty() {
+                violations.push(format!("{route}/{payload} raw={leaked:?} dirty={}",doc.is_dirty()));
+            }
+            if rejected {
+                let out=clipboard_probe_drain(&ctx,doc,&menu,&mut time,1920.,&mut receipt);
+                let tree=dux1a_tree(out);
+                let (exit,_)=status_input_node(&tree,Role::Button,"Print Layout",&status_input_surface(&ctx,doc));
+                let _=clipboard_probe_frame(&ctx,doc,&menu,&mut time,1920.,vec![dux1a_at(exit,Action::Click)],&mut receipt);
+                let _=clipboard_probe_drain(&ctx,doc,&menu,&mut time,1920.,&mut receipt);
+            }
+            assert!(!doc.read_only_view && !doc.view_mode_unconfirmed(),"actual explicit Edit restore");
+            let out=clipboard_probe_drain(&ctx,doc,&menu,&mut time,1920.,&mut receipt);
+            let tree=dux1a_tree(out);
+            let canvas=tree.nodes.iter().find(|(_,n)|n.label()==Some("Document canvas")).expect("fresh canvas").0;
+            let _=clipboard_probe_frame(&ctx,doc,&menu,&mut time,1920.,vec![dux1a_at(canvas,Action::Focus)],&mut receipt);
+            let _=clipboard_probe_drain(&ctx,doc,&menu,&mut time,1920.,&mut receipt);
+            let cursor=status_input_trace(&trace).len();
+            let _=clipboard_probe_frame(&ctx,doc,&menu,&mut time,1920.,vec![egui::Event::Text("FRESH_EDIT_TEXT".into())],&mut receipt);
+            let rows=status_input_trace(&trace);
+            assert_eq!(rows[cursor..].iter().filter(|r|r.starts_with("ext_text_input|input|")&&r.contains("FRESH_EDIT_TEXT")).count(),1);
+            assert!(doc.is_dirty(),"fresh next-frame Edit remains available");
+            assert_eq!(fs::read(&source).expect("source"),source_bytes());
+        }
+    }
+    assert!(violations.is_empty(),"old Read View input crossed accepted mode transition: {violations:?}");
 }

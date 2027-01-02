@@ -1086,11 +1086,11 @@ fn modal_overlay_open(document: &DocumentWindow) -> bool {
 }
 
 fn canvas_input_blocked(document: &DocumentWindow) -> bool {
-    modal_overlay_open(document) || document.command_search_open
+    modal_overlay_open(document) || document.command_search_open || document.view_mode_unconfirmed()
 }
 
 fn document_shortcuts_blocked(document: &DocumentWindow) -> bool {
-    document.read_only_view || document.outline_view || document.draft_view || modal_overlay_open(document)
+    document.read_only_view || document.outline_view || document.draft_view || document.view_mode_unconfirmed() || modal_overlay_open(document)
 }
 
 fn auxiliary_exit_blocked(document: &DocumentWindow) -> bool {
@@ -5603,12 +5603,38 @@ fn command_search_transition_clear(document: &DocumentWindow, ctx: &egui::Contex
     })
 }
 
+// Keep the old view's native input authority for this egui frame, including
+// discarded passes. A checked Read/Unknown -> Edit exit does not grant the
+// previously delivered event batch a new editable canvas generation.
+fn read_mode_canvas_frame_id(document: &DocumentWindow) -> egui::Id {
+    egui::Id::unique(("pho-docs-read-mode-canvas-frame", &document.session_id, document.viewport_id))
+}
+
+fn begin_read_mode_canvas_frame(document: &DocumentWindow, ctx: &egui::Context) {
+    let frame = ctx.cumulative_frame_nr();
+    let id = read_mode_canvas_frame_id(document);
+    ctx.data_mut(|data| {
+        if data.get_temp::<(u64, bool)>(id).is_none_or(|(previous, _)| previous != frame) {
+            data.insert_temp(id, (frame, document.read_only_view || document.view_mode_unconfirmed()));
+        }
+    });
+}
+
+fn read_mode_canvas_exit_fenced(document: &DocumentWindow, ctx: &egui::Context) -> bool {
+    !document.read_only_view
+        && !document.view_mode_unconfirmed()
+        && ctx
+            .data(|data| data.get_temp::<(u64, bool)>(read_mode_canvas_frame_id(document)))
+            .is_some_and(|(frame, old_read_owner)| frame == ctx.cumulative_frame_nr() && old_read_owner)
+}
+
 fn show_document_with_root_paste(
     document: &mut DocumentWindow,
     ui: &mut Ui,
     menu: &WindowMenu,
     root_paste_out: Option<&mut Option<RootPasteCandidate>>,
 ) -> Option<DocAction> {
+    begin_read_mode_canvas_frame(document, ui.ctx());
     // When this pass cannot render the canvas, still retire a known native
     // primary generation once its actual physical hold disappears. Opening a
     // modal while genuinely held does not adopt or cancel the active drag.
@@ -5896,7 +5922,7 @@ fn show_document_with_root_paste(
         && (!status_input.keyboard_before || status_focus_can_exit)
         && !wide_paragraph.keyboard_before
         && !wide_font.keyboard_before
-        && (document.read_only_view || document.focus_mode || document.outline_view || document.draft_view)
+        && (document.read_only_view || document.focus_mode || document.outline_view || document.draft_view || document.view_mode_unconfirmed())
         && !auxiliary_exit_blocked(document)
         && (!document.focus_mode
             || !focus_escape_blocked_before
@@ -5941,7 +5967,9 @@ fn show_document_with_root_paste(
             ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         }
     {
-        document.exit_auxiliary_views();
+        if let Err(error) = document.exit_auxiliary_views() {
+            document.handle_error(error);
+        }
         ui.ctx().request_repaint();
     }
 
@@ -5982,7 +6010,8 @@ fn show_document_with_root_paste(
     let mut window_focus: Option<WindowId> = None;
     let mut tab_request: Option<RibbonTab> = None;
     let mut backstage_request: Option<BackstagePage> = None;
-    let compact_chrome = document.read_only_view || document.focus_mode || document.outline_view || document.draft_view;
+    let compact_chrome =
+        document.read_only_view || document.focus_mode || document.outline_view || document.draft_view || document.view_mode_unconfirmed();
     // Only acknowledged native fullscreen in the exact document viewport.
     let native_focus = document.native_focus_strip_active(ui.ctx(), fullscreen);
     if compact_chrome && document.find_open {
@@ -6054,10 +6083,40 @@ fn show_document_with_root_paste(
                 if compact_chrome {
                     if document.read_only_view {
                         if button(&mut left_ui, i18n::t("Exit Read Mode"), Variant::PRIMARY) && !search_owned_before {
-                            document.read_only_view = false;
+                            if let Err(error) = document.set_read_only_view(false) {
+                                document.handle_error(error);
+                            }
                             ui.ctx().request_repaint();
                         }
+                    } else if document.view_mode_unconfirmed() {
+                        if button(&mut left_ui, i18n::t("Retry Read Mode"), Variant::PRIMARY) && !search_owned_before {
+                            if let Err(error) = document.set_read_only_view(true) {
+                                document.handle_error(error);
+                            } else {
+                                document.focus_mode = false;
+                                document.outline_view = false;
+                                document.draft_view = false;
+                                document.close_find();
+                                document.close_command_search();
+                            }
+                            ui.ctx().request_repaint();
+                        }
+                        if document.view_mode_unconfirmed()
+                            && button(&mut left_ui, i18n::t("Return to Print Layout"), Variant::SECONDARY)
+                            && !search_owned_before
+                        {
+                            if let Err(error) = document.exit_auxiliary_views() {
+                                document.handle_error(error);
+                            }
+                            ui.ctx().request_repaint();
+                        }
+                    }
+                    // Render the label from the post-action confirmed mode,
+                    // not from the titlebar branch selected before a click.
+                    if document.read_only_view {
                         left_ui.label(RichText::new(i18n::t("Read-only view")).size(theme::font::CAPTION).color(tokens.text_secondary));
+                    } else if document.view_mode_unconfirmed() {
+                        left_ui.label(RichText::new(i18n::t("View mode unconfirmed")).size(theme::font::CAPTION).color(tokens.text_secondary));
                     }
                     if document.focus_mode {
                         if button(&mut left_ui, i18n::t("Exit Focus"), Variant::PRIMARY) && !search_owned_before {
@@ -6501,7 +6560,7 @@ fn show_document_with_root_paste(
                                 editing_clicked,
                                 editing.held,
                             );
-                            editing.response.on_hover_text(i18n::t("Switch between editing and Read Mode (local)"));
+                            editing.response.on_hover_text(i18n::t("Switch between editing and native Read Mode"));
                             if editing_clicked {
                                 toolbar = Some(ToolbarAction::ToggleReadMode);
                             }
@@ -6810,15 +6869,22 @@ fn show_document_with_root_paste(
                         let web_layout =
                             ui.add_enabled_ui(false, |ui| status_view_button(ui, tokens, i18n::t("Web Layout"), UiIcon::WebLayout, false, false));
                         let _ = office::disabled_tip(web_layout.inner, &web_layout_reason);
-                        let print_layout_active = !document.read_only_view && !document.outline_view && !document.draft_view;
+                        let print_layout_active =
+                            !document.read_only_view && !document.outline_view && !document.draft_view && !document.view_mode_unconfirmed();
                         let print_layout = status_view_button(ui, tokens, i18n::t("Print Layout"), UiIcon::PrintPreview, print_layout_active, false);
                         responsive.remember(StatusFocus::Print, print_layout.id);
                         let print_clicked = !status_fenced && print_layout.clicked();
                         print_layout.on_hover_text(i18n::t("Print Layout"));
                         if print_clicked {
-                            let _ = document.exit_auxiliary_views();
-                            document.close_find();
-                            document.close_command_search();
+                            match document.exit_auxiliary_views() {
+                                Ok(_) => {
+                                    document.close_find();
+                                    document.close_command_search();
+                                }
+                                Err(error) => {
+                                    document.handle_error(error);
+                                }
+                            }
                             ui.ctx().request_repaint();
                         }
                         let read_mode = status_view_button(ui, tokens, i18n::t("Read Mode"), UiIcon::ReadMode, document.read_only_view, false);
@@ -7328,9 +7394,24 @@ fn show_document_with_root_paste(
         }
     });
 
-    WideParagraphInputFrame::note_actual_focus(ui.ctx(), paragraph_id, status_canvas.actual_canvas, canvas_input_blocked(document));
-    WideFontInputFrame::note_actual_focus(ui.ctx(), font_id, status_canvas.actual_canvas, canvas_input_blocked(document));
-    WideClipboardInputFrame::note_actual_focus(ui.ctx(), clipboard_id, status_canvas.actual_canvas, canvas_input_blocked(document));
+    WideParagraphInputFrame::note_actual_focus(
+        ui.ctx(),
+        paragraph_id,
+        status_canvas.actual_canvas,
+        canvas_input_blocked(document) || read_mode_canvas_exit_fenced(document, ui.ctx()),
+    );
+    WideFontInputFrame::note_actual_focus(
+        ui.ctx(),
+        font_id,
+        status_canvas.actual_canvas,
+        canvas_input_blocked(document) || read_mode_canvas_exit_fenced(document, ui.ctx()),
+    );
+    WideClipboardInputFrame::note_actual_focus(
+        ui.ctx(),
+        clipboard_id,
+        status_canvas.actual_canvas,
+        canvas_input_blocked(document) || read_mode_canvas_exit_fenced(document, ui.ctx()),
+    );
     if document.repaint_requested {
         document.repaint_requested = false;
         ui.ctx().request_repaint();
@@ -12859,20 +12940,33 @@ fn apply_toolbar_action(document: &mut DocumentWindow, action: ToolbarAction, ct
             ctx.request_repaint();
         }
         ToolbarAction::ToggleReadMode => {
-            document.read_only_view = !document.read_only_view;
-            if document.read_only_view {
-                document.focus_mode = false;
-                document.outline_view = false;
-                document.draft_view = false;
-                document.close_command_search();
-                document.close_find();
+            let enabled = !document.read_only_view;
+            match document.set_read_only_view(enabled) {
+                Ok(()) if enabled => {
+                    document.focus_mode = false;
+                    document.outline_view = false;
+                    document.draft_view = false;
+                    document.close_command_search();
+                    document.close_find();
+                }
+                Ok(()) => {}
+                Err(error) => {
+                    document.handle_error(error);
+                }
             }
             ctx.request_repaint();
         }
         ToolbarAction::ToggleFocusMode => {
+            if !document.focus_mode
+                && (document.read_only_view || document.view_mode_unconfirmed())
+                && let Err(error) = document.set_read_only_view(false)
+            {
+                document.handle_error(error);
+                ctx.request_repaint();
+                return None;
+            }
             document.focus_mode = !document.focus_mode;
             if document.focus_mode {
-                document.read_only_view = false;
                 document.outline_view = false;
                 document.draft_view = false;
                 document.close_find();
@@ -12887,7 +12981,6 @@ fn apply_toolbar_action(document: &mut DocumentWindow, action: ToolbarAction, ct
             if let Err(error) = document.toggle_outline_view() {
                 document.handle_error(error);
             } else if document.outline_view {
-                document.read_only_view = false;
                 document.focus_mode = false;
                 document.close_command_search();
                 document.close_find();
@@ -12898,7 +12991,6 @@ fn apply_toolbar_action(document: &mut DocumentWindow, action: ToolbarAction, ct
             if let Err(error) = document.toggle_draft_view() {
                 document.handle_error(error);
             } else if document.draft_view {
-                document.read_only_view = false;
                 document.focus_mode = false;
                 document.close_command_search();
                 document.close_find();
@@ -17048,7 +17140,7 @@ fn render_canvas_with_overlay(
             }
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Document, ui.is_enabled(), i18n::t("Document canvas")));
 
-            let blocked = search_owned || canvas_input_blocked(document);
+            let blocked = search_owned || canvas_input_blocked(document) || read_mode_canvas_exit_fenced(document, &ctx);
             #[cfg(test)]
             tests::root_paste_test_observe_canvas(&ctx, &response, page_rect, blocked);
             if blocked || competing_popup || response.context_menu_opened() || response.secondary_clicked() {
@@ -21193,8 +21285,8 @@ mod tests {
         let _ = apply_toolbar_action(document, ToolbarAction::ToggleOutlineView, &ctx);
         assert!(!document.outline_view);
         let _ = apply_toolbar_action(document, ToolbarAction::ToggleOutlineView, &ctx);
-        assert!(document.exit_auxiliary_views(), "Escape/exit helper leaves auxiliary view");
-        assert!(!document.outline_view && !document.exit_auxiliary_views());
+        assert!(document.exit_auxiliary_views().expect("exit auxiliary view"), "Escape/exit helper leaves auxiliary view");
+        assert!(!document.outline_view && !document.exit_auxiliary_views().expect("exit inactive view"));
 
         let _ = apply_toolbar_action(document, ToolbarAction::ToggleDraftView, &ctx);
         assert!(document.draft_view && !document.outline_view);

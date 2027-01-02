@@ -458,6 +458,9 @@ pub enum BridgeRequest {
     },
     State,
     PageGeometry,
+    SetViewReadOnly {
+        enabled: bool,
+    },
     Save {
         name: String,
         format: String,
@@ -502,6 +505,10 @@ pub enum BridgeResponse {
     },
     Accepted {
         operation: String,
+    },
+    ViewReadOnlySet {
+        enabled: bool,
+        view_id: i32,
     },
     State {
         selection: String,
@@ -573,6 +580,27 @@ impl FrameQueue {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn view_read_only_wire_requires_boolean_and_exact_typed_reply() {
+        for enabled in [false, true] {
+            let request = BridgeRequest::SetViewReadOnly { enabled };
+            let encoded = serde_json::to_string(&request).expect("view request");
+            assert_eq!(encoded, format!(r#"{{"type":"set_view_read_only","enabled":{enabled}}}"#));
+            assert_eq!(serde_json::from_str::<BridgeRequest>(&encoded).expect("request roundtrip"), request);
+            let response = BridgeResponse::ViewReadOnlySet { enabled, view_id: 0 };
+            let encoded = serde_json::to_string(&response).expect("view receipt");
+            assert_eq!(serde_json::from_str::<BridgeResponse>(&encoded).expect("receipt roundtrip"), response);
+        }
+        for invalid in [
+            r#"{"type":"set_view_read_only","enabled":"true"}"#,
+            r#"{"type":"set_view_read_only","enabled":1}"#,
+            r#"{"type":"set_view_read_only"}"#,
+            r#"{"type":"set_view_read_only","enabled":true,"enabled":false}"#,
+        ] {
+            assert!(serde_json::from_str::<BridgeRequest>(invalid).is_err());
+        }
+    }
 
     #[test]
     fn writer_graphic_selection_requires_exact_bounded_native_receipt() {

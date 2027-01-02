@@ -987,7 +987,8 @@ int main(int argc, char **argv) {
         }
         std::map<std::string, JsonScalar> request;
         JsonParser parser(incoming.payload);
-        if (!parser.parse_flat_object(request)) {
+        bool duplicate_request_keys = false;
+        if (!parser.parse_flat_object(request, &duplicate_request_keys)) {
             (void)send_error("bad_json", "request must be a flat JSON object");
             continue;
         }
@@ -1169,6 +1170,49 @@ int main(int argc, char **argv) {
                     state.doc->pClass->postKeyEvent(state.doc, event, static_cast<int>(char_code), static_cast<int>(combined_key));
                 });
             if (!flush_events() || !send_json("{\"type\":\"accepted\",\"operation\":\"key\"}"))
+                exit_code = 1;
+            if (exit_code != 0)
+                break;
+            continue;
+        }
+        if (type == "set_view_read_only") {
+            const auto enabled = request.find("enabled");
+            if (duplicate_request_keys || request.size() != 2 || enabled == request.end() || enabled->second.kind != ScalarKind::Bool) {
+                (void)send_error("view_mode_bad_request", "view mode requires only a boolean enabled field");
+                continue;
+            }
+            if (state.doc == nullptr || state.doc->pClass == nullptr) {
+                (void)send_error("view_mode_unavailable", "no native document view");
+                continue;
+            }
+            const auto size = state.doc->pClass->nSize;
+            if (!LIBREOFFICEKIT_DOCUMENT_HAS(state.doc, getDocumentType) ||
+                size < offsetof(LibreOfficeKitDocumentClass, getDocumentType) + sizeof(state.doc->pClass->getDocumentType) ||
+                !LIBREOFFICEKIT_DOCUMENT_HAS(state.doc, getView) ||
+                size < offsetof(LibreOfficeKitDocumentClass, getView) + sizeof(state.doc->pClass->getView) ||
+                !LIBREOFFICEKIT_DOCUMENT_HAS(state.doc, setViewReadOnly) ||
+                size < offsetof(LibreOfficeKitDocumentClass, setViewReadOnly) + sizeof(state.doc->pClass->setViewReadOnly) ||
+                state.doc->pClass->getDocumentType == nullptr || state.doc->pClass->getView == nullptr ||
+                state.doc->pClass->setViewReadOnly == nullptr || state.doc->pClass->getDocumentType(state.doc) != LOK_DOCTYPE_TEXT) {
+                (void)send_error("view_mode_unavailable", "native view read-only capability unavailable");
+                continue;
+            }
+            const int view_id = state.doc->pClass->getView(state.doc);
+            if (view_id < 0) {
+                (void)send_error("view_mode_unavailable", "native current view missing");
+                continue;
+            }
+            const bool read_only = enabled->second.text == "true";
+            state.doc->pClass->setViewReadOnly(state.doc, view_id, read_only);
+            if (state.doc->pClass->getView(state.doc) != view_id) {
+                (void)send_error("view_mode_unconfirmed", "native current view changed during mode request");
+                continue;
+            }
+            // The API is void. This receipt identifies the exact invoked
+            // setter/current view, not a queried read-only property.
+            const std::string reply = "{\"type\":\"view_read_only_set\",\"enabled\":" + std::string(read_only ? "true" : "false") +
+                                      ",\"view_id\":" + std::to_string(view_id) + "}";
+            if (!flush_events() || !send_json(reply))
                 exit_code = 1;
             if (exit_code != 0)
                 break;
