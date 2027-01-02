@@ -72,3 +72,23 @@ Yêu cầu và gate:
 - Giới hạn đã biết: đây chỉ là baseline Linux/LOK cache; chưa có oracle Word/Windows trực tiếp; chưa phủ
   headers/footers/fields/comments/revisions/equations/images phức tạp — các mục đó nằm trong
   `unsupported_constructs` và phải giữ disabled trung thực trong UI. Nối CI để sau vì đổi workflow là R3.
+
+
+## P1-A1 Ngữ nghĩa đoạn văn tiếng Việt Unicode (chuẩn bị nguồn)
+
+Hai fixture gốc `unicode-vi-paragraph.docx` và `.odt` được tạo tái lập bởi
+`scripts/build-fidelity-vi-fixtures.py`. Nội dung gồm nhiều dấu tiếng Việt,
+một đoạn sử dụng dấu tổ hợp, khoảng trắng lặp, tab, xuống dòng, kiểu đoạn
+kế thừa căn lề/thụt lề/giãn dòng và một ghi đè căn lề trực tiếp.
+`expected.semantics.paragraphs` kiểm tra thứ tự và nội dung đoạn thực tế,
+thuộc tính kiểu có hiệu lực, qua nguồn/sửa/hoàn tác/làm lại và đọc lại từ
+lõi mới. So sánh chính xác trừ đoạn tổ hợp được cho phép tương đương NFC;
+lựa chọn văn bản khi mở lại cho phép tương đương Unicode và chuẩn hoá CRLF
+cùng một dấu xuống dòng cuối. Không bỏ dấu, không đổi hoa/thường, không gộp
+khoảng trắng. Không thay đổi 12 fixture/golden cũ.
+
+**Chưa kiểm chứng bằng lõi native trong giai đoạn chuẩn bị này.** Bảng hash
+golden mới đang trống có chủ ý; kiểm tra thường phải thất bại cho đến khi
+bản renderer ghim tạo và xác minh các trang mới. Không cập nhật golden cũ,
+không tuyên bố hỗ trợ trật tự hiển thị bidi, fallback phông chữ, ghép chữ
+Ả Rập hoặc tiếng Hebrew trong phạm vi này.
