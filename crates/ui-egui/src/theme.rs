@@ -148,6 +148,9 @@ pub(crate) struct Tokens {
     pub hover: Color32,
     pub pressed: Color32,
     pub selected: Color32,
+    // Neutral selected inline ribbon/status controls, separate from dashboard cards.
+    pub ribbon_inline_selected: Color32,
+    pub ribbon_inline_edge: Color32,
     // Dashboard cards only: neutral selection independent of ribbon roles.
     pub dashboard_selected: Color32,
     pub dashboard_edge: Color32,
@@ -223,6 +226,8 @@ const WHITE: Tokens = Tokens {
     hover: rgb(0xE8E8E8),
     pressed: rgb(0xDDDDDD),
     selected: rgb(0xD7E8F7),
+    ribbon_inline_selected: rgb(0xEBEBEB),
+    ribbon_inline_edge: rgb(0x616161),
     dashboard_selected: rgb(0xEBEBEB),
     dashboard_edge: rgb(0x616161),
     accent_border: rgb(0xB5D5F0),
@@ -261,6 +266,8 @@ const DARK_GRAY: Tokens = Tokens {
     hover: rgb(0x494949),
     pressed: rgb(0x555555),
     selected: rgb(0x264A66),
+    ribbon_inline_selected: rgb(0x4A4A4A),
+    ribbon_inline_edge: rgb(0xB0B0B0),
     dashboard_selected: rgb(0x4A4A4A),
     dashboard_edge: rgb(0xB0B0B0),
     accent_border: rgb(0x2B6A9E),
@@ -299,6 +306,8 @@ const BLACK: Tokens = Tokens {
     hover: rgb(0x333333),
     pressed: rgb(0x3F3F3F),
     selected: rgb(0x273B57),
+    ribbon_inline_selected: rgb(0x383838),
+    ribbon_inline_edge: rgb(0xADADAD),
     dashboard_selected: rgb(0x383838),
     dashboard_edge: rgb(0xADADAD),
     accent_border: rgb(0x2B5F8A),
@@ -662,6 +671,7 @@ mod tests {
                     ("primary/workspace", t.text_primary, t.workspace),
                     ("primary/selected", t.text_primary, t.selected),
                     ("primary/dashboard selected", t.text_primary, t.dashboard_selected),
+                    ("primary/ribbon inline selected", t.text_primary, t.ribbon_inline_selected),
                 ] {
                     let ratio = contrast(fg, bg);
                     assert!(ratio >= 7.0, "{choice:?} {name} AAA contrast {ratio:.2}");
@@ -670,6 +680,7 @@ mod tests {
                     ("table grid cell/raised", t.table_grid_border, t.raised),
                     ("table grid selected edge/fill", t.focus_ring, t.selected),
                     ("dashboard edge/selected", t.dashboard_edge, t.dashboard_selected),
+                    ("ribbon inline edge/selected", t.ribbon_inline_edge, t.ribbon_inline_selected),
                 ] {
                     let ratio = contrast(fg, bg);
                     assert!(ratio >= 3.0, "{choice:?} {name} graphical contrast {ratio:.2}");

@@ -240,6 +240,15 @@ pub(crate) enum ZoomPreset {
     WholePage,
 }
 
+/// Local view-only draft. A fit choice is tied to the actual geometry
+/// revision at selection; a replacement layout requires a fresh choice.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ZoomDraft {
+    pub(crate) percent: String,
+    pub(crate) fit: Option<ZoomPreset>,
+    pub(crate) fit_revision: Option<u64>,
+}
+
 /// Modal insertion panels (minimal Office-style table grid/picture path prompts).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum InsertPanel {
@@ -1063,6 +1072,7 @@ pub(crate) struct DocumentWindow {
     #[cfg(test)]
     pub(crate) test_graphic_selection_payload: Option<String>,
     pub(crate) zoom_preset: Option<ZoomPreset>,
+    pub(crate) zoom_dialog: Option<ZoomDraft>,
     pub(crate) command_search_open: bool,
     pub(crate) command_search_query: String,
     pub(crate) command_search_focus: bool,
@@ -1229,6 +1239,7 @@ impl DocumentWindow {
             #[cfg(test)]
             test_graphic_selection_payload: None,
             zoom_preset: None,
+            zoom_dialog: None,
             command_search_open: false,
             command_search_query: String::new(),
             command_search_focus: false,

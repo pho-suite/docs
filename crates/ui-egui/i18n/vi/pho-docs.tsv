@@ -677,3 +677,10 @@
 	Find text: {query}	Tìm văn bản: {query}
 	Open text Find	Mở tìm văn bản
 	Find and Replace are unavailable in this view.	Tìm và thay thế không khả dụng trong chế độ này.
+	Zoom to	Thu phóng đến
+	Percent:	Phần trăm:
+	Enter 10–300 percent.	Nhập 10–300 phần trăm.
+	Increase zoom percent	Tăng phần trăm thu phóng
+	Decrease zoom percent	Giảm phần trăm thu phóng
+	Page geometry changed; select a Fit option again.	Bố cục trang đã thay đổi; chọn lại chế độ vừa trang.
+	Open Print Layout to use the Zoom dialog.	Mở Bố trí In để dùng hộp thoại Thu phóng.

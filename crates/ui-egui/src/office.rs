@@ -496,6 +496,61 @@ pub(crate) fn bounded_dialog_shell_receipt<R>(
     (result, live)
 }
 
+/// Zoom alone needs a live modal receipt for its staged local transaction.
+/// Keep the same bounded Office shell as bounded_dialog_shell, and expose
+/// only the actual non-measure resolved modal identity and close reason.
+pub(crate) struct ZoomDialogShellReceipt {
+    pub(crate) live: Option<egui::Id>,
+    pub(crate) closed: Option<pho_ui::runtime::overlay::CloseReason>,
+}
+
+pub(crate) fn zoom_dialog_shell(
+    ui: &mut Ui,
+    title: &'static str,
+    open: &mut bool,
+    dismiss_id: Option<egui::Id>,
+    mut body: impl FnMut(&mut Ui, bool),
+) -> ZoomDialogShellReceipt {
+    let mut live = None;
+    let mut closed = None;
+    let previous = theme::begin_dialog_theme(ui.ctx());
+    pho_ui::layout_components::Stack::new().theme(ThemeScope::new().theme(theme::dialog_theme())).show(ui, |ui, _cx| {
+        let mut ambient = ui.style().as_ref().clone();
+        ambient.visuals = egui::Visuals::light();
+        ui.set_style(ambient);
+        let shown = Dialog::new(title)
+            .least_width(pho_ui::contract::LeastWidth::Popup)
+            .pad(Pad::Control)
+            .backdrop(pho_ui::runtime::overlay::Backdrop::None)
+            .overlay(|overlay| {
+                overlay.fit(pho_ui::contract::overlay::OverlayFit::ContentCapped(pho_ui::contract::overlay::ViewportShare::new(0.94, 0.96)))
+            })
+            .opened(Bind::bound(open))
+            .show(ui, |ui, cx| {
+                let mut style = ui.style().as_ref().clone();
+                style.visuals = egui::Visuals::light();
+                ui.set_style(style);
+                ui.set_min_width(284.0);
+                ui.set_max_width(284.0);
+                let actual = !pho_ui::runtime::measure::active(ui.ctx()) && !ui.is_sizing_pass() && cx.is_open() && !cx.is_exiting();
+                if actual {
+                    live = Some(cx.resolved.id);
+                    if dismiss_id == live {
+                        cx.request_close_as(pho_ui::runtime::overlay::CloseReason::Escape);
+                    }
+                }
+                body(ui, actual);
+                let _ = ui.allocate_space(egui::vec2(1.0, theme::spacing::SM));
+            });
+        closed = shown.closed;
+        if closed.is_some() || !*open || live != Some(shown.response.id) {
+            live = None;
+        }
+    });
+    theme::end_dialog_theme(ui.ctx(), previous);
+    ZoomDialogShellReceipt { live, closed }
+}
+
 /// Preserve Craft's true AlertDialog role and close/default behavior, with
 /// the modern theme-specific rectangular Office button role. The existing
 /// pinned Alert API does not expose its own backdrop or header layout.
