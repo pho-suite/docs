@@ -1272,3 +1272,146 @@ fn explicit_odt_package_faults_never_publish_or_change_authority() {
     }
     assert!(violations.is_empty(), "explicit invalid ODT must refuse publication: {violations:?}");
 }
+
+#[test]
+fn p01c_docx_malformed_exports_never_publish_or_change_authority() {
+    use std::io::{Cursor, Write};
+    use zip::write::SimpleFileOptions;
+    use zip::{CompressionMethod, ZipWriter};
+    const DOCX: &[u8] = include_bytes!("../../../sample/p0/hello.docx");
+    const DOCX_REPLACEMENT: &[u8] = include_bytes!("../../../fixtures/doc-fidelity/basic-text.docx");
+    const RTF: &[u8] = include_bytes!("../../../sample/p0/hello.rtf");
+    const TYPES: &[u8] = br#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#;
+    const RELS: &str = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#;
+    const MAIN: &[u8] = br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p/></w:body></w:document>"#;
+    fn package(types: &[u8], rels: Option<&[u8]>, main: Option<&[u8]>, extra: Option<&[u8]>) -> Vec<u8> {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        let opt = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        for (name, data) in [("[Content_Types].xml", Some(types)), ("_rels/.rels", rels), ("word/document.xml", main), ("word/large.xml", extra)] {
+            if let Some(data) = data {
+                zip.start_file(name, opt).unwrap_or_else(|e| panic!("ZIP entry: {e}"));
+                zip.write_all(data).unwrap_or_else(|e| panic!("ZIP payload: {e}"));
+            }
+        }
+        zip.finish().unwrap_or_else(|e| panic!("ZIP finish: {e}")).into_inner()
+    }
+    let mut local_mismatch = DOCX_REPLACEMENT.to_vec();
+    assert_eq!(&local_mismatch[..4], b"PK\x03\x04");
+    local_mismatch[30] = b'X';
+    let wrong_type = String::from_utf8(TYPES.to_vec()).unwrap_or_else(|e| panic!("types: {e}")).replace(
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
+        "application/vnd.ms-word.document.macroEnabled.main+xml",
+    );
+    let external = RELS.replace("Target=\"word/document.xml\"", "Target=\"https://example.invalid/document.xml\" TargetMode=\"External\"");
+    let unsafe_target = RELS.replace("word/document.xml", "../word/document.xml");
+    let wrong_rel = RELS.replace("/officeDocument\"", "/styles\"");
+    let docx_faults = vec![
+        ("empty", Vec::new()),
+        ("wrong-format", RTF.to_vec()),
+        ("truncated", DOCX_REPLACEMENT[..DOCX_REPLACEMENT.len() - 22].to_vec()),
+        ("wrong-main-type", package(wrong_type.as_bytes(), Some(RELS.as_bytes()), Some(MAIN), None)),
+        ("missing-root-rels", package(TYPES, None, Some(MAIN), None)),
+        ("wrong-root-rel", package(TYPES, Some(wrong_rel.as_bytes()), Some(MAIN), None)),
+        ("external-main", package(TYPES, Some(external.as_bytes()), Some(MAIN), None)),
+        ("unsafe-main-target", package(TYPES, Some(unsafe_target.as_bytes()), Some(MAIN), None)),
+        ("missing-main", package(TYPES, Some(RELS.as_bytes()), None, None)),
+        ("malformed-main", package(TYPES, Some(RELS.as_bytes()), Some(b"<bad"), None)),
+        ("local-header-mismatch", local_mismatch),
+        ("expanded-cap", package(TYPES, Some(RELS.as_bytes()), Some(MAIN), Some(&vec![b' '; 32768]))),
+    ];
+    let mut violations = Vec::new();
+    let mut controls = 0usize;
+    for (format, original, replacement, faults) in [("docx", DOCX, DOCX_REPLACEMENT, docx_faults)] {
+        assert_ne!(original, replacement);
+        for route in ["save", "save-as-new", "save-as-existing"] {
+            for dirty in [false, true] {
+                for (fault, invalid) in faults.iter().map(|(n, b)| (*n, b.as_slice())).chain(std::iter::once(("valid-control", replacement))) {
+                    let dir = TestDir::new("p01cd-export");
+                    let mut config = dir.config();
+                    config.max_document_bytes = 16 * 1024;
+                    let script = fs::read_to_string(&config.bridge).unwrap_or_else(|e| panic!("fixture: {e}"));
+                    let receipt =
+                        "        send({\"type\": \"saved\", \"name\": name, \"format\": fmt, \"bytes\": (session_dir / name).stat().st_size})";
+                    assert_eq!(script.matches(receipt).count(), 1);
+                    let injection = r#"        control = Path(__file__).parent / 'next-export'
+        if fmt == 'docx' and control.is_file():
+            shutil.copyfile(control, session_dir / name)
+"#;
+                    fs::write(&config.bridge, script.replace(receipt, &format!("{injection}{receipt}"))).unwrap_or_else(|e| panic!("inject: {e}"));
+                    let source = dir.user_doc(&format!("source.{format}"), original);
+                    let target = match route {
+                        "save" => source.clone(),
+                        "save-as-new" => dir.path().join(format!("new.{format}")),
+                        _ => dir.user_doc(&format!("existing.{format}"), original),
+                    };
+                    let before = fs::read(&target).ok();
+                    let mut session = Session::open(config, "p01cd", &source).unwrap_or_else(|e| panic!("open: {e}"));
+                    let key = session.recovery_key().to_owned();
+                    let draft = session.recovery().draft_path(&key).unwrap_or_else(|| panic!("draft path"));
+                    if dirty {
+                        session.mark_dirty();
+                        session.recovery().write_draft(&key, recovery_source_bytes(), true).unwrap_or_else(|e| panic!("valid prior recovery: {e}"));
+                    }
+                    let private = session.session_dir().join(format!("source.{format}"));
+                    let confirmation = if route == "save-as-existing" {
+                        match session.save_as(&target) {
+                            Err(EngineError::OverwriteRequired(value)) => Some(value),
+                            other => panic!("confirmation: {other:?}"),
+                        }
+                    } else {
+                        None
+                    };
+                    const LIVE: &str = "live format export receipt marker";
+                    session.forward(BridgeRequest::Command { command: ".uno:ExecuteSearch".into(), args: Some(format!(r#"{{"SearchItem.SearchString":{{"type":"string","value":"{LIVE}"}},"SearchItem.Command":{{"type":"long","value":"0"}}}}"#)) }).unwrap_or_else(|e| panic!("live marker: {e}"));
+                    fs::write(dir.path().join("next-export"), invalid).unwrap_or_else(|e| panic!("export bytes: {e}"));
+                    let attempt = if route == "save" { session.save() } else { session.save_as_checked(&target, confirmation.as_deref()) };
+                    if fault == "valid-control" {
+                        assert_eq!(attempt.unwrap_or_else(|e| panic!("known valid {format}: {e}")), target);
+                        assert_eq!(fs::read(&target).unwrap_or_default(), replacement);
+                        assert!(!session.is_dirty() && !draft.exists());
+                        controls += 1;
+                        println!("P01C_CONTROL format={format} route={route} dirty={dirty} valid=true");
+                        continue;
+                    }
+                    let source_ok = fs::read(&source).ok().as_deref() == Some(original);
+                    let target_ok = fs::read(&target).ok() == before;
+                    let cache_ok = fs::read(&private).ok().as_deref() == Some(original);
+                    let draft_ok = if dirty { fs::read(&draft).ok().as_deref() == Some(recovery_source_bytes()) } else { !draft.exists() };
+                    let authority_ok = session.destination() == source.as_path()
+                        && session.recovery_key() == key
+                        && session.destination_baseline_verified()
+                        && session.source_cache_current()
+                        && session.recovery_ownership_verified()
+                        && !session.publication_durability_unconfirmed();
+                    let dirty_ok = session.is_dirty() == dirty;
+                    println!(
+                        "P01C_FAULT format={format} route={route} dirty={dirty} fault={fault} result={attempt:?} source={source_ok} target={target_ok} cache={cache_ok} draft={draft_ok} authority={authority_ok} dirty_preserved={dirty_ok}"
+                    );
+                    let typed = if fault == "expanded-cap" {
+                        matches!(attempt, Err(EngineError::ExportValidationLimit(_)))
+                    } else {
+                        matches!(attempt, Err(EngineError::InvalidExportPackage(_)))
+                    };
+                    let staged_clean = !fs::read_dir(session.session_dir())
+                        .unwrap_or_else(|e| panic!("session: {e}"))
+                        .filter_map(Result::ok)
+                        .any(|e| e.file_name().to_string_lossy().starts_with("pho-docs-export-"));
+                    if !typed || !(source_ok && target_ok && cache_ok && draft_ok && authority_ok && dirty_ok && staged_clean) {
+                        violations.push(format!("{format}/{route}/{dirty}/{fault}"));
+                        continue;
+                    }
+                    let live = session.forward(BridgeRequest::State).unwrap_or_else(|e| panic!("live core: {e}"));
+                    assert!(matches!(live.response,BridgeResponse::State { selection,.. } if selection==LIVE));
+                    fs::write(dir.path().join("next-export"), replacement).unwrap_or_else(|e| panic!("retry: {e}"));
+                    let saved = if route == "save" { session.save() } else { session.save_as_checked(&target, confirmation.as_deref()) };
+                    assert_eq!(saved.unwrap_or_else(|e| panic!("valid retry: {e}")), target);
+                    assert_eq!(fs::read(&target).unwrap_or_default(), replacement);
+                    assert!(!session.is_dirty() && !draft.exists());
+                }
+            }
+        }
+    }
+    assert_eq!(controls, 6);
+    println!("P01C_SUMMARY controls={controls} violations={}", violations.len());
+    assert!(violations.is_empty(), "malformed exports must refuse publication: {violations:?}");
+}

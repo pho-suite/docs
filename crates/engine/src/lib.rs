@@ -2,7 +2,12 @@
 //! PHO Docs document engine (P2 slice 3a): safe open/save/publish, session lifecycle,
 //! recovery drafts and bridge relay. UI multi-window integration is the next slice.
 
+mod bounded_zip;
 mod commands;
+mod docx_package_validation;
+#[cfg(test)]
+mod docx_package_validation_tests;
+mod docx_xml_validation;
 mod fs_safe;
 #[cfg(target_os = "linux")]
 mod handoff;
@@ -10,6 +15,7 @@ mod hash;
 mod odt_validation;
 mod recovery;
 mod session;
+mod validation_error;
 
 pub use commands::{Command, CommandResult};
 pub use fs_safe::{Baseline, FileIdentity, baseline_for_path, open_nofollow, verify_baseline};
