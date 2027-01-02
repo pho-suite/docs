@@ -7336,6 +7336,220 @@ fn theme_choice_label(choice: theme::ThemeChoice) -> &'static str {
     }
 }
 
+/// General/Language are the existing local preference form. Accept only a
+/// real visible prior/current matched leaf, never a measure-only/stale row.
+fn options_form_live_leaf(ui: &Ui, response: &egui::Response) -> bool {
+    response.enabled()
+        && response.interact_rect.is_positive()
+        && !pho_ui::runtime::measure::active(ui.ctx())
+        && !ui.is_sizing_pass()
+        && ui.ctx().widget_rect_last_pass(response.id).is_some_and(|hit| {
+            hit.enabled && hit.visible && hit.sense.interactive() && hit.interact_rect == response.interact_rect && hit.layer_id == response.layer_id
+        })
+}
+
+/// Fail closed on co-delivered distinct accessibility focus/click and on
+/// duplicate AT clicks, including those Craft removed before this form drew.
+fn options_form_at_unique(ui: &Ui, id: egui::Id, batch: Option<&ActivationBatch>) -> bool {
+    let target = id.accesskit_id();
+    let pre_ok = batch.is_none_or(|batch| {
+        !batch.overflow
+            && !batch.edges.iter().any(|edge| {
+                matches!(edge,
+                ActivationEdge::AtFocusOrClick { target: other, .. } if *other != target)
+            })
+            && batch.edges.iter().filter(|edge| matches!(edge, ActivationEdge::AtFocusOrClick { click: true, .. })).count() <= 1
+    });
+    pre_ok
+        && ui.input(|input| {
+            let mut clicks = 0;
+            for event in &input.events {
+                if let egui::Event::AccessKitActionRequest(request) = event {
+                    if matches!(request.action, egui::accesskit::Action::Click | egui::accesskit::Action::Focus) && request.target_node != target {
+                        return false;
+                    }
+                    if request.action == egui::accesskit::Action::Click {
+                        clicks += 1;
+                    }
+                }
+            }
+            clicks <= 1
+        })
+}
+
+fn options_form_batch(ctx: &egui::Context) -> Option<ActivationBatch> {
+    ctx.data(|data| data.get_temp::<ActivationBatch>(ActivationBatch::id(ctx.viewport_id())))
+        .filter(|batch| batch.frame == ctx.cumulative_frame_nr() && batch.pass == ctx.cumulative_pass_nr())
+}
+
+/// One actual live leaf, never an ambiguous preference publication, even if
+/// egui otherwise resolves only one clicked response.
+fn options_form_unique<T: Copy>(ui: &Ui, receipts: &[(T, egui::Id)]) -> Option<T> {
+    let [(value, id)] = receipts else { return None };
+    let ctx = ui.ctx();
+    let batch = options_form_batch(ctx);
+    (!pho_ui::runtime::measure::active(ctx)
+        && !ui.is_sizing_pass()
+        && (batch.is_some() || ctx.plugin_opt::<CommandActivationPreInput>().is_none())
+        && options_form_at_unique(ui, *id, batch.as_ref()))
+    .then_some(*value)
+}
+
+/// Only a prior and still-focused real Language row can own a fresh plain
+/// Arrow. The pre-Craft batch represents Arrow edges as Boundary; require
+/// exact parity with the surviving raw Arrow sequence, so a stripped text,
+/// paste, other key, or accessibility receipt cannot acquire this authority.
+fn options_language_arrow(ui: &Ui, response: &egui::Response) -> Option<egui::Key> {
+    if !response.has_focus() || !ui.memory(|memory| memory.had_focus_last_frame(response.id)) {
+        return None;
+    }
+    let (key, count) = ui.input(|input| {
+        let mut press = None;
+        let mut released = false;
+        for event in &input.events {
+            match event {
+                egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_) => {}
+                egui::Event::ModifiersChanged(modifiers) if modifiers.is_none() => {}
+                egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. }
+                    if matches!(key, egui::Key::ArrowUp | egui::Key::ArrowDown) && modifiers.is_none() && press.is_none() =>
+                {
+                    press = Some(*key);
+                }
+                egui::Event::Key { key, pressed: false, repeat: false, modifiers, .. } if Some(*key) == press && modifiers.is_none() && !released => {
+                    released = true;
+                }
+                _ => return None,
+            }
+        }
+        press.map(|key| (key, 1 + usize::from(released)))
+    })?;
+    let ctx = ui.ctx();
+    let batch = options_form_batch(ctx);
+    if !(batch.is_some() || ctx.plugin_opt::<CommandActivationPreInput>().is_none())
+        || batch.as_ref().is_some_and(|batch| {
+            batch.overflow || batch.edges.len() != count || !batch.edges.iter().all(|edge| matches!(edge, ActivationEdge::Boundary))
+        })
+    {
+        return None;
+    }
+    Some(key)
+}
+
+/// A Language click cannot win against a simultaneous Arrow or an unknown
+/// pre-Craft Boundary (which may contain a stripped Arrow/text key). This is
+/// local to the three Language rows; leave other Options routes untouched.
+fn options_language_click(ui: &Ui) -> bool {
+    let ctx = ui.ctx();
+    let batch = options_form_batch(ctx);
+    (batch.is_some() || ctx.plugin_opt::<CommandActivationPreInput>().is_none())
+        && batch.as_ref().is_none_or(|batch| {
+            !batch.overflow && !batch.edges.iter().any(|edge| matches!(edge, ActivationEdge::Boundary | ActivationEdge::ClipboardConflict))
+        })
+        && !ui.input(|input| {
+            input.events.iter().any(|event| {
+                matches!(event, egui::Event::Key { key: egui::Key::ArrowUp | egui::Key::ArrowDown, .. } | egui::Event::Paste(_) | egui::Event::Cut)
+            })
+        })
+}
+
+#[derive(Clone, Copy)]
+enum GeneralOptionChoice {
+    Theme(Option<&'static str>),
+    Paper(bool),
+}
+
+// The Options form has its own compact legacy input roles. Keep these
+// local to General; the ribbon, path dialogs, and other Options pages retain
+// their established controls.
+fn general_option_label(ui: &mut Ui, tokens: theme::Tokens, label: &str, width: f32) -> egui::Response {
+    ui.add_space(12.0);
+    ui.allocate_ui_with_layout(egui::vec2(width, 22.0), Layout::left_to_right(Align::Center), |ui| {
+        ui.set_width(width);
+        ui.label(RichText::new(label).size(theme::font::LABEL).color(tokens.text_primary))
+    })
+    .inner
+}
+
+fn general_option_input_style(ui: &mut Ui, tokens: theme::Tokens) {
+    ui.spacing_mut().interact_size.y = 22.0;
+    ui.spacing_mut().button_padding = egui::vec2(6.0, 2.0);
+    let visuals = ui.visuals_mut();
+    visuals.extreme_bg_color = tokens.options_inset;
+    visuals.widgets.inactive.bg_fill = tokens.options_inset;
+    visuals.widgets.inactive.weak_bg_fill = tokens.options_inset;
+    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, tokens.options_edge);
+    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, tokens.accent_border);
+    visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, tokens.options_focus);
+    for widget in [&mut visuals.widgets.inactive, &mut visuals.widgets.hovered, &mut visuals.widgets.active] {
+        widget.corner_radius = egui::CornerRadius::same(1);
+    }
+    visuals.menu_corner_radius = egui::CornerRadius::same(2);
+}
+
+fn general_option_combo(
+    ui: &mut Ui,
+    tokens: theme::Tokens,
+    id: &str,
+    selected: &str,
+    width: f32,
+    enabled: bool,
+    contents: impl FnOnce(&mut Ui),
+) -> egui::Response {
+    let text_width = ui.painter().layout_no_wrap(selected.to_owned(), egui::FontId::proportional(theme::font::LABEL), tokens.text_primary).size().x;
+    let width = width.max(text_width + 36.0).min(ui.available_width().max(80.0));
+    ui.scope(|ui| {
+        general_option_input_style(ui, tokens);
+        // ComboBox::width is a minimum, not a maximum. Bound the real
+        // child lane too so a localized disabled value wraps inside the
+        // Options scroll body instead of expanding or clipping its footer.
+        ui.set_max_width(width);
+        ui.add_enabled_ui(enabled, |ui| {
+            egui::ComboBox::from_id_salt(id)
+                .width(width)
+                .wrap_mode(egui::TextWrapMode::Wrap)
+                .selected_text(RichText::new(selected).size(theme::font::LABEL))
+                .icon(|ui, rect, visuals, _open| {
+                    let glyph = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(10.0));
+                    paint_ribbon_picker_glyph(ui, glyph, UiIcon::ChevronDown, visuals.fg_stroke.color);
+                })
+                .show_ui(ui, contents)
+                .response
+        })
+        .inner
+    })
+    .inner
+}
+
+fn general_option_text(ui: &mut Ui, tokens: theme::Tokens, value: &mut String, width: f32, label: egui::Id, reason: &str) {
+    let width = width.min(ui.available_width().max(80.0));
+    let response = ui
+        .scope(|ui| {
+            general_option_input_style(ui, tokens);
+            ui.set_max_width(width);
+            ui.add_enabled_ui(false, |ui| {
+                ui.add_sized(
+                    [width, 22.0],
+                    egui::TextEdit::singleline(value).align(egui::Align2::LEFT_CENTER).desired_width(width).margin(egui::Margin::symmetric(4, 2)),
+                )
+                .labelled_by(label)
+            })
+            .inner
+        })
+        .inner;
+    let _ = office::disabled_tip(response, reason);
+}
+
+fn general_disabled_check(ui: &mut Ui, checked: bool, label: &str, reason: &str) {
+    let shown = ui.add_enabled_ui(false, |ui| {
+        pho_ui::choice::Checkbox::new(Bind::given(checked))
+            .label(label.to_owned())
+            .id_salt(("pho-docs-disabled-option", label))
+            .size(ControlSize::Sm)
+            .show(ui)
+    });
+    let _ = office::disabled_tip(shown.response, reason);
+}
+
 fn render_theme_controls(
     ui: &mut Ui,
     prefs: &Arc<Mutex<UiPreferences>>,
@@ -7345,6 +7559,17 @@ fn render_theme_controls(
     commit: bool,
 ) {
     let tokens = theme::tokens(ui);
+    let previous_spacing = ui.spacing().item_spacing;
+    let previous_interact = ui.spacing().interact_size;
+    ui.spacing_mut().item_spacing.y = 2.0;
+    ui.spacing_mut().interact_size.y = 22.0;
+    let label_width = ["User name:", "Initials:", "Office Background:", "Office Theme:", "ScreenTip style:"]
+        .into_iter()
+        .map(|label| {
+            ui.painter().layout_no_wrap(i18n::t(label).to_owned(), egui::FontId::proportional(theme::font::LABEL), tokens.text_primary).size().x + 4.0
+        })
+        .fold(104.0_f32, f32::max)
+        .min((ui.available_width() * 0.42).max(104.0));
     let current = prefs.lock().unwrap_or_else(|poison| poison.into_inner()).clone();
     let not_configurable = i18n::t("This option is not configurable in this local-first prototype.");
     let background_reason = i18n::t("Office background images require network/cloud assets and are out of scope; No Background is used.");
@@ -7354,10 +7579,27 @@ fn render_theme_controls(
         let _ = Icon::new(icons::spec(UiIcon::Options)).show(ui);
         ui.label(RichText::new(i18n::t("General options for working with PHO Docs.")).color(tokens.text_primary));
     });
-    ui.add_space(theme::spacing::MD);
+    ui.add_space(theme::spacing::SM);
     office::section_heading(ui, tokens, i18n::t("User Interface options"));
     ui.separator();
-    ui.add_space(theme::spacing::XS);
+    // Word groups the existing fixed mutually exclusive display choices
+    // first. They are not configurable here, so both actual radios stay
+    // disabled and retain the old reason rather than implying a new option.
+    let multi_reason = i18n::t("Multiple-display optimization is not configurable in this local prototype; windows use the system scale.");
+    ui.horizontal(|ui| {
+        ui.add_space(12.0);
+        ui.label(RichText::new(i18n::t("When using multiple displays")).size(theme::font::LABEL).color(tokens.text_primary));
+    });
+    for (label, checked) in
+        [(i18n::t("Optimize for best appearance"), true), (i18n::t("Optimize for compatibility (application restart required)"), false)]
+    {
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(24.0);
+            ui.spacing_mut().interact_size.y = 20.0;
+            let shown = ui.add_enabled(false, egui::RadioButton::new(checked, label));
+            let _ = office::disabled_tip(shown, multi_reason);
+        });
+    }
     for (label, checked) in [
         (i18n::t("Show Mini Toolbar on selection"), true),
         (i18n::t("Enable Live Preview"), true),
@@ -7366,60 +7608,54 @@ fn render_theme_controls(
         (i18n::t("Collapse the Search box by default"), false),
         (i18n::t("Enable modern comments"), false),
     ] {
-        office::disabled_checkbox(ui, checked, label, not_configurable);
-    }
-    ui.horizontal_wrapped(|ui| {
-        ui.add_sized([100.0, 20.0], egui::Label::new(RichText::new(i18n::t("ScreenTip style:")).color(tokens.text_primary)));
-        let shown = ui.add_enabled_ui(false, |ui| {
-            egui::ComboBox::from_id_salt("pho-docs-options-screentip")
-                .width(ui.available_width().clamp(120.0, 230.0))
-                .selected_text(i18n::t("Show feature descriptions in ScreenTips"))
-                .show_ui(ui, |_ui| {});
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(12.0);
+            general_disabled_check(ui, checked, label, not_configurable);
         });
-        let _ = office::disabled_tip(shown.response, not_configurable);
+    }
+    ui.horizontal(|ui| {
+        let label = general_option_label(ui, tokens, i18n::t("ScreenTip style:"), label_width);
+        let shown = general_option_combo(
+            ui,
+            tokens,
+            "pho-docs-options-screentip",
+            i18n::t("Show feature descriptions in ScreenTips"),
+            266.0,
+            false,
+            |_ui| {},
+        )
+        .labelled_by(label.id);
+        let _ = office::disabled_tip(shown, not_configurable);
     });
-    ui.add_space(theme::spacing::MD);
-    office::section_heading(ui, tokens, i18n::t("When using multiple displays"));
-    ui.separator();
-    ui.add_space(theme::spacing::XS);
-    let multi_reason = i18n::t("Multiple-display optimization is not configurable in this local prototype; windows use the system scale.");
-    office::disabled_checkbox(ui, true, i18n::t("Optimize for best appearance"), multi_reason);
-    office::disabled_checkbox(ui, false, i18n::t("Optimize for compatibility (application restart required)"), multi_reason);
-    ui.add_space(theme::spacing::MD);
+    ui.add_space(theme::spacing::SM);
     office::section_heading(ui, tokens, i18n::t("Personalize your copy of PHO Docs"));
     ui.separator();
-    ui.add_space(theme::spacing::XS);
     let mut user_name = i18n::t("PHO Docs").to_owned();
-    let shown = ui.add_enabled_ui(false, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.add_sized([100.0, 20.0], egui::Label::new(RichText::new(i18n::t("User name:")).color(tokens.text_primary)));
-            ui.add(egui::TextEdit::singleline(&mut user_name).desired_width(170.0));
-        });
+    ui.horizontal(|ui| {
+        let label = general_option_label(ui, tokens, i18n::t("User name:"), label_width);
+        general_option_text(ui, tokens, &mut user_name, 224.0, label.id, not_configurable);
     });
-    let _ = office::disabled_tip(shown.response, not_configurable);
     let mut initials = i18n::t("PD").to_owned();
-    let shown = ui.add_enabled_ui(false, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.add_sized([100.0, 20.0], egui::Label::new(RichText::new(i18n::t("Initials:")).color(tokens.text_primary)));
-            ui.add(egui::TextEdit::singleline(&mut initials).desired_width(70.0));
-        });
+    ui.horizontal(|ui| {
+        let label = general_option_label(ui, tokens, i18n::t("Initials:"), label_width);
+        general_option_text(ui, tokens, &mut initials, 70.0, label.id, not_configurable);
     });
-    let _ = office::disabled_tip(shown.response, not_configurable);
-    office::disabled_checkbox(ui, true, i18n::t("Always use these values regardless of sign in to Office."), not_configurable);
     ui.horizontal_wrapped(|ui| {
-        ui.add_sized([110.0, 20.0], egui::Label::new(RichText::new(i18n::t("Office Background:")).color(tokens.text_primary)));
-        let shown = ui.add_enabled_ui(false, |ui| {
-            egui::ComboBox::from_id_salt("pho-docs-options-background").width(170.0).selected_text(i18n::t("No Background")).show_ui(ui, |_ui| {});
-        });
-        let _ = office::disabled_tip(shown.response, background_reason);
+        ui.add_space(12.0);
+        general_disabled_check(ui, true, i18n::t("Always use these values regardless of sign in to Office."), not_configurable);
+    });
+    ui.horizontal(|ui| {
+        let label = general_option_label(ui, tokens, i18n::t("Office Background:"), label_width);
+        let shown =
+            general_option_combo(ui, tokens, "pho-docs-options-background", i18n::t("No Background"), 126.0, false, |_ui| {}).labelled_by(label.id);
+        let _ = office::disabled_tip(shown, background_reason);
     });
     let current_choice = theme::ThemeChoice::from_preference(current.theme.as_deref());
-    let mut selected_theme: Option<Option<&'static str>> = None;
+    let mut receipts = Vec::new();
     let never = current.never_change_page_color;
-    let mut selected_never = never;
     ui.horizontal_wrapped(|ui| {
-        ui.add_sized([110.0, 20.0], egui::Label::new(RichText::new(i18n::t("Office Theme:")).color(tokens.text_primary)));
-        egui::ComboBox::from_id_salt("pho-docs-options-theme").width(170.0).selected_text(theme_choice_label(current_choice)).show_ui(ui, |ui| {
+        let label = general_option_label(ui, tokens, i18n::t("Office Theme:"), label_width);
+        let _ = general_option_combo(ui, tokens, "pho-docs-options-theme", theme_choice_label(current_choice), 126.0, true, |ui| {
             for (label, value) in [
                 (i18n::t("Use system setting"), None),
                 (i18n::t("White"), Some("white")),
@@ -7427,29 +7663,30 @@ fn render_theme_controls(
                 (i18n::t("Black"), Some("black")),
                 (i18n::t("Colorful"), Some("colorful")),
             ] {
-                if ui.selectable_label(current.theme.as_deref() == value, label).clicked() {
-                    selected_theme = Some(value);
+                let row = ui.selectable_label(current.theme.as_deref() == value, label);
+                if row.clicked() && options_form_live_leaf(ui, &row) {
+                    receipts.push((GeneralOptionChoice::Theme(value), row.id));
+                    ui.close();
                 }
             }
-        });
-        ui.add_space(theme::spacing::MD);
+        })
+        .labelled_by(label.id);
+        ui.add_space(theme::spacing::SM);
         let shown = pho_ui::choice::Checkbox::new(Bind::given(never))
             .label(i18n::t("Never change the document page color"))
             .id_salt("pho-docs-never-change-page-color")
+            .size(ControlSize::Sm)
             .show(ui);
-        selected_never = shown.value().copied().unwrap_or(never);
+        let selected = shown.value().copied().unwrap_or(never);
+        if selected != never && options_form_live_leaf(ui, &shown.response) {
+            receipts.push((GeneralOptionChoice::Paper(selected), shown.response.id));
+        }
     });
-    if let Some(value) = selected_theme
-        && let Some(updated) = change_option_preferences(prefs, file_root, status, commit, |next_prefs| {
-            next_prefs.theme = value.map(str::to_owned);
-        })
-        && commit
-    {
-        theme::apply_preference(ctx, updated.theme.as_deref(), updated.never_change_page_color);
-    }
-    if selected_never != never
-        && let Some(updated) = change_option_preferences(prefs, file_root, status, commit, |next_prefs| {
-            next_prefs.never_change_page_color = selected_never;
+    if let Some(change) = options_form_unique(ui, &receipts)
+        && let Some(updated) = change_option_preferences(prefs, file_root, status, commit, |next| match change {
+            GeneralOptionChoice::Theme(value) if next.theme == current.theme => next.theme = value.map(str::to_owned),
+            GeneralOptionChoice::Paper(value) if next.never_change_page_color == never => next.never_change_page_color = value,
+            _ => {}
         })
         && commit
     {
@@ -7474,13 +7711,15 @@ fn render_theme_controls(
     office::section_heading(ui, tokens, i18n::t("Privacy Settings"));
     ui.separator();
     ui.add_space(theme::spacing::XS);
-    let shown = ui.add_enabled_ui(false, |ui| Button::new(i18n::t("Privacy Settings...")).variant(Variant::GHOST).size(ControlSize::Sm).show(ui));
-    let _ = office::disabled_tip(shown.response, privacy_reason);
+    let shown = office::dialog_action_button(ui, tokens, i18n::t("Privacy Settings..."), 106.0, false, false);
+    let _ = office::disabled_tip(shown, privacy_reason);
     ui.add_space(theme::spacing::MD);
     office::section_heading(ui, tokens, i18n::t("Start up options"));
     ui.separator();
     ui.add_space(theme::spacing::XS);
-    office::disabled_checkbox(ui, true, i18n::t("Show the Start screen when this application starts"), start_reason);
+    general_disabled_check(ui, true, i18n::t("Show the Start screen when this application starts"), start_reason);
+    ui.spacing_mut().item_spacing = previous_spacing;
+    ui.spacing_mut().interact_size = previous_interact;
 }
 
 /// The Info properties panel reflects only state reported by the local core.
@@ -8610,19 +8849,116 @@ fn render_options_content(
             );
         }
         OptionsPage::Language => {
-            ui.label(RichText::new(i18n::t("Interface language")).strong().color(tokens.text_primary));
-            ui.horizontal_wrapped(|ui| {
-                for (label, value) in [(i18n::t("System"), None), (i18n::t("English"), Some("en")), (i18n::t("Tiếng Việt"), Some("vi"))] {
-                    let active = current.language.as_deref() == value;
-                    let variant = if active { Variant::PRIMARY } else { Variant::GHOST };
-                    if button(ui, label, variant)
-                        && change_option_preferences(prefs, file_root, status, commit, |next| next.language = value.map(str::to_owned)).is_some()
-                        && commit
-                    {
-                        apply_language_preference(value, ctx);
-                    }
-                }
+            ui.horizontal(|ui| {
+                let (glyph, _) = ui.allocate_exact_size(egui::Vec2::splat(28.0), egui::Sense::hover());
+                paint_ribbon_picker_glyph(ui, glyph, UiIcon::Language, tokens.text_primary);
+                ui.label(RichText::new(i18n::t("Language")).size(theme::font::LABEL).color(tokens.text_primary));
             });
+            ui.add_space(10.0);
+            ui.label(RichText::new(i18n::t("Interface language")).strong().color(tokens.text_primary));
+            ui.separator();
+            let full_width = ui.available_width();
+            let width = (full_width - 4.0).clamp(80.0, 476.0);
+            let height: f32 = if full_width >= 500.0 && ctx.content_rect().height() >= 700.0 { 180.0 } else { 78.0 };
+            let choices = [(i18n::t("System"), None), (i18n::t("English"), Some("en")), (i18n::t("Tiếng Việt"), Some("vi"))];
+            // This is a single persisted preference, not Word's reorderable
+            // installed-language list. Only the real three choices appear.
+            let mut receipts = Vec::new();
+            let mut keyboard = Vec::new();
+            let mut ids = Vec::with_capacity(choices.len());
+            ui.vertical(|ui| {
+                ui.set_width(width);
+                ui.set_max_width(width);
+                egui::Frame::new()
+                    .fill(tokens.options_inset)
+                    .stroke(egui::Stroke::new(1.0, tokens.options_edge))
+                    .corner_radius(2.0)
+                    .inner_margin(1.0)
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        for (index, (label, value)) in choices.iter().copied().enumerate() {
+                            ui.push_id(("pho-docs-language-choice", index), |ui| {
+                                let active = current.language.as_deref() == value;
+                                let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), egui::Sense::click());
+                                ids.push(response.id);
+                                response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
+                                ui.ctx().accesskit_node_builder(response.id, |node| node.set_selected(active));
+                                let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+                                let fill = if response.is_pointer_button_down_on() {
+                                    Some(tokens.pressed)
+                                } else if response.hovered() {
+                                    Some(tokens.hover)
+                                } else if active {
+                                    Some(tokens.raised)
+                                } else {
+                                    None
+                                };
+                                if let Some(fill) = fill {
+                                    painter.rect_filled(rect, 0.0, fill);
+                                }
+                                if active || response.has_focus() {
+                                    painter.rect_stroke(
+                                        rect.shrink(0.5),
+                                        1.0,
+                                        egui::Stroke::new(
+                                            if response.has_focus() { 2.0 } else { 1.0 },
+                                            if response.has_focus() { tokens.options_focus } else { tokens.options_edge },
+                                        ),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                }
+                                painter.text(
+                                    egui::pos2(rect.left() + 10.0, rect.center().y),
+                                    egui::Align2::LEFT_CENTER,
+                                    label,
+                                    egui::FontId::proportional(theme::font::LABEL),
+                                    tokens.text_primary,
+                                );
+                                if response.gained_focus() {
+                                    response.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
+                                }
+                                if options_form_live_leaf(ui, &response) {
+                                    if let Some(key) = options_language_arrow(ui, &response)
+                                        && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key))
+                                    {
+                                        let target =
+                                            if key == egui::Key::ArrowUp { index.saturating_sub(1) } else { (index + 1).min(choices.len() - 1) };
+                                        keyboard.push((target, response.id));
+                                    }
+                                    if response.clicked() && options_language_click(ui) {
+                                        if response.clicked_by(egui::PointerButton::Primary) {
+                                            response.request_focus();
+                                        }
+                                        receipts.push(((value, None), response.id));
+                                    }
+                                }
+                            });
+                        }
+                        ui.add_space((height - choices.len() as f32 * 24.0).max(0.0));
+                    });
+            });
+            for (index, origin) in keyboard {
+                receipts.push(((choices[index].1, Some(ids[index])), origin));
+            }
+            if let Some((value, focus)) = options_form_unique(ui, &receipts) {
+                if let Some(focus) = focus {
+                    ui.memory_mut(|memory| {
+                        memory.move_focus(egui::FocusDirection::None);
+                        memory.request_focus(focus);
+                    });
+                }
+                if current.language.as_deref() != value
+                    && change_option_preferences(prefs, file_root, status, commit, |next| {
+                        if next.language == current.language {
+                            next.language = value.map(str::to_owned);
+                        }
+                    })
+                    .is_some()
+                    && commit
+                {
+                    apply_language_preference(value, ctx);
+                }
+            }
             let language_note = if commit {
                 i18n::t("The language choice is saved locally and applied immediately.")
             } else {
@@ -23930,6 +24266,7 @@ mod tests {
     include!("layout_gallery_tests.rs");
     include!("orientation_dirty_tests.rs");
     include!("command_search_visual_tests.rs");
+    include!("options_general_language_tests.rs");
 
     fn status_input_trace_config(dir: &TestDir) -> (EngineConfig, PathBuf) {
         let config = dir.config();
