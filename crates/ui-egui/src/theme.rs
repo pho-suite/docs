@@ -475,7 +475,7 @@ fn built_def(choice: ThemeChoice) -> &'static Arc<ThemeDef> {
 
 /// Scope the rectangular Word notice button role to actual Alerts; the pinned
 /// Craft Alert API owns its alert-dialog, default action and focus semantics.
-fn notice_def(choice: ThemeChoice) -> Arc<ThemeDef> {
+fn rectangular_button_def(choice: ThemeChoice, radius: f32) -> Arc<ThemeDef> {
     let mut def = (**built_def(choice)).clone();
     let shape = def.shape.get_or_insert(pho_theme::ShapeSeed {
         radius: None,
@@ -487,22 +487,103 @@ fn notice_def(choice: ThemeChoice) -> Arc<ThemeDef> {
         grip: None,
         locator: None,
     });
-    shape.button_radius = Some(3.0);
+    shape.button_radius = Some(radius);
     Arc::new(def)
 }
 
 pub(crate) fn notice_theme(choice: ThemeChoice) -> Arc<ThemeDef> {
-    static SYSTEM: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| notice_def(ThemeChoice::System));
-    static WHITE: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| notice_def(ThemeChoice::White));
-    static DARK: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| notice_def(ThemeChoice::DarkGray));
-    static BLACK: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| notice_def(ThemeChoice::Black));
-    static COLORFUL: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| notice_def(ThemeChoice::Colorful));
+    static SYSTEM: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| rectangular_button_def(ThemeChoice::System, 3.0));
+    static WHITE: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| rectangular_button_def(ThemeChoice::White, 3.0));
+    static DARK: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| rectangular_button_def(ThemeChoice::DarkGray, 3.0));
+    static BLACK: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| rectangular_button_def(ThemeChoice::Black, 3.0));
+    static COLORFUL: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| rectangular_button_def(ThemeChoice::Colorful, 3.0));
     Arc::clone(match choice {
         ThemeChoice::System => &SYSTEM,
         ThemeChoice::White => &WHITE,
         ThemeChoice::DarkGray => &DARK,
         ThemeChoice::Black => &BLACK,
         ThemeChoice::Colorful => &COLORFUL,
+    })
+}
+
+/// Only the measured desktop ribbon button scopes opt into the 2pt radius.
+pub(crate) fn ribbon_button_theme(choice: ThemeChoice) -> Arc<ThemeDef> {
+    static SYSTEM: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| rectangular_button_def(ThemeChoice::System, 2.0));
+    static WHITE: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| rectangular_button_def(ThemeChoice::White, 2.0));
+    static DARK: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| rectangular_button_def(ThemeChoice::DarkGray, 2.0));
+    static BLACK: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| rectangular_button_def(ThemeChoice::Black, 2.0));
+    static COLORFUL: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| rectangular_button_def(ThemeChoice::Colorful, 2.0));
+    Arc::clone(match choice {
+        ThemeChoice::System => &SYSTEM,
+        ThemeChoice::White => &WHITE,
+        ThemeChoice::DarkGray => &DARK,
+        ThemeChoice::Black => &BLACK,
+        ThemeChoice::Colorful => &COLORFUL,
+    })
+}
+
+// Only actual Home inline IconButton leaves use this measured control
+// radius and neutral on plate. The normal theme's accent and other surfaces
+// remain unchanged; the toolkit still owns its true selected/access state.
+fn ribbon_inline_def(choice: ThemeChoice, light: Tokens, dark: Tokens) -> Arc<ThemeDef> {
+    let mut def = (*rectangular_button_def(choice, 2.0)).clone();
+    for (pins, t) in [(&mut def.pins.light, light), (&mut def.pins.dark, dark)] {
+        pin(pins, "accent.soft", t.ribbon_inline_selected);
+        pin(pins, "accent.border", t.ribbon_inline_edge);
+        pin(pins, "accent.on_soft", t.text_primary);
+    }
+    if let Some(shape) = &mut def.shape {
+        let mut radius = shape.radius.unwrap_or(pho_theme::sizes::builtin(pho_theme::Size::Comfortable).base.radius);
+        radius.control = 2.0;
+        shape.radius = Some(radius);
+        if let Some(offset) = &mut shape.radius_offset {
+            offset.control = 0.0;
+        }
+    }
+    Arc::new(def)
+}
+
+pub(crate) fn ribbon_inline_theme(choice: ThemeChoice) -> Arc<ThemeDef> {
+    static SYSTEM: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| ribbon_inline_def(ThemeChoice::System, WHITE, BLACK));
+    static WHITE_DEF: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| ribbon_inline_def(ThemeChoice::White, WHITE, WHITE));
+    static DARK_DEF: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| ribbon_inline_def(ThemeChoice::DarkGray, DARK_GRAY, DARK_GRAY));
+    static BLACK_DEF: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| ribbon_inline_def(ThemeChoice::Black, BLACK, BLACK));
+    static COLORFUL_DEF: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| ribbon_inline_def(ThemeChoice::Colorful, COLORFUL, COLORFUL));
+    Arc::clone(match choice {
+        ThemeChoice::System => &SYSTEM,
+        ThemeChoice::White => &WHITE_DEF,
+        ThemeChoice::DarkGray => &DARK_DEF,
+        ThemeChoice::Black => &BLACK_DEF,
+        ThemeChoice::Colorful => &COLORFUL_DEF,
+    })
+}
+
+// The View Show group keeps the pinned Craft checkbox semantics. Its
+// on-state is neutral rather than the suite's usual blue accent; the
+// selected well contrasts with the mark and the ribbon itself.
+fn ribbon_view_check_def(choice: ThemeChoice, light: Tokens, dark: Tokens) -> Arc<ThemeDef> {
+    let mut def = (*ribbon_inline_def(choice, light, dark)).clone();
+    for (pins, t) in [(&mut def.pins.light, light), (&mut def.pins.dark, dark)] {
+        pin(pins, "surface.sunken", t.ribbon);
+        pin(pins, "accent.solid", t.ribbon_inline_edge);
+        pin(pins, "accent.pressed", t.text_secondary);
+        pin(pins, "text.on_accent", t.ribbon);
+    }
+    Arc::new(def)
+}
+
+pub(crate) fn ribbon_view_check_theme(choice: ThemeChoice) -> Arc<ThemeDef> {
+    static SYSTEM: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| ribbon_view_check_def(ThemeChoice::System, WHITE, BLACK));
+    static WHITE_DEF: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| ribbon_view_check_def(ThemeChoice::White, WHITE, WHITE));
+    static DARK_DEF: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| ribbon_view_check_def(ThemeChoice::DarkGray, DARK_GRAY, DARK_GRAY));
+    static BLACK_DEF: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| ribbon_view_check_def(ThemeChoice::Black, BLACK, BLACK));
+    static COLORFUL_DEF: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| ribbon_view_check_def(ThemeChoice::Colorful, COLORFUL, COLORFUL));
+    Arc::clone(match choice {
+        ThemeChoice::System => &SYSTEM,
+        ThemeChoice::White => &WHITE_DEF,
+        ThemeChoice::DarkGray => &DARK_DEF,
+        ThemeChoice::Black => &BLACK_DEF,
+        ThemeChoice::Colorful => &COLORFUL_DEF,
     })
 }
 
@@ -701,6 +782,7 @@ mod tests {
                     ("table grid selected edge/fill", t.focus_ring, t.selected),
                     ("dashboard edge/selected", t.dashboard_edge, t.dashboard_selected),
                     ("ribbon inline edge/selected", t.ribbon_inline_edge, t.ribbon_inline_selected),
+                    ("ribbon check mark/well", t.ribbon, t.ribbon_inline_edge),
                 ] {
                     let ratio = contrast(fg, bg);
                     assert!(ratio >= 3.0, "{choice:?} {name} graphical contrast {ratio:.2}");

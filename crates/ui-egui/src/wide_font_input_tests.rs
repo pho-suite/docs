@@ -2045,11 +2045,31 @@ fn font_controls_actual_whole_picker_targets_geometry_semantics_and_compact_choi
                             assert_eq!(option_node.is_selected(),Some(current==value));
                             let b=option_node.bounds().unwrap_or_else(||panic!("actual row bounds"));
                             let rect=egui::Rect::from_min_max(egui::pos2(b.x0 as f32,b.y0 as f32),egui::pos2(b.x1 as f32,b.y1 as f32));
-                            assert!(popup.contains_rect(rect)&&rect.height()>=25.&&rect.width()>=130.);
+                            assert!(popup.contains_rect(rect));
+                            if matches!(picker,FontProbePicker::Family) { assert!(rect.height()>=28.-0.05&&rect.width()>=268.-0.05); }
+                            else if value=="None" { assert!(rect.height()>=28.-0.05&&rect.width()>=148.-0.05); }
+                            else { assert!((rect.size()-egui::Vec2::splat(28.)).length()<=0.05); }
                             rows.push((value,option,pos,rect));
                         }
                         assert_eq!(rows.len(),5);
-                        assert!(rows.windows(2).all(|pair|pair[0].3.bottom()<=pair[1].3.top()+0.05));
+                        if matches!(picker,FontProbePicker::Family) {
+                            assert!(rows.windows(2).all(|pair|pair[0].3.bottom()<=pair[1].3.top()+0.05));
+                        } else {
+                            let cells:Vec<_>=rows.iter().filter(|row|row.0!="None").collect();
+                            assert!(cells.windows(2).all(|pair|pair[0].3.right()<=pair[1].3.left()+0.05 && (pair[0].3.top()-pair[1].3.top()).abs()<0.05));
+                            if let Some(clear)=rows.iter().find(|row|row.0=="None") {
+                                assert!(cells.iter().all(|cell|cell.3.bottom()<=clear.3.top()));
+                            }
+                            // Wait for the real popup area fade to complete;
+                            // exact palette RGB must be tested at full opacity.
+                            for _ in 0..6 { let _=dux1b_frame(&ctx,doc,&menu,width,&mut time,vec![]); }
+                            let output=dux1b_frame(&ctx,doc,&menu,width,&mut time,vec![]);
+                            let palette=if matches!(picker,FontProbePicker::Color) {&TEXT_COLORS[..]} else {&HIGHLIGHTS[..]};
+                            for cell in cells {
+                                let (_,value)=palette.iter().find(|(label,_)|*label==cell.0).unwrap_or_else(||panic!("actual color"));
+                                assert!(output.shapes.iter().any(|cs|matches!(&cs.shape,egui::Shape::Rect(r) if (r.rect.size()-egui::Vec2::splat(24.)).length()<0.1 && r.fill==theme::palette_color(*value) && cell.3.contains_rect(r.rect))), "{lang}/{theme_name}/{scale}/{width}: {} {:?}; matching ink {:?}", cell.0, cell.3, output.shapes.iter().filter_map(|cs|if let egui::Shape::Rect(r)=&cs.shape { (r.fill==theme::palette_color(*value)).then_some(r.rect) } else {None}).collect::<Vec<_>>());
+                            }
+                        }
                         if lang=="en" && theme_name=="white" && scale==1.0 {
                             let (value,_,pos,_)=rows.iter().copied().find(|row|row.0!=current).unwrap_or_else(||panic!("different actual choice"));
                             status_input_click(&ctx,doc,&menu,width,&mut time,pos);
@@ -2072,4 +2092,70 @@ fn font_controls_actual_whole_picker_targets_geometry_semantics_and_compact_choi
     assert!(!fs::read_to_string(&trace).unwrap_or_else(|e|panic!("{e}")).lines().any(|line|line.starts_with("save|")),"geometry fixture must not request persistence");
     let _=i18n::set_language("en");
     assert_eq!(fs::read(source).unwrap_or_else(|e|panic!("{e}")),source_bytes());
+}
+
+#[test]
+fn font_palette_actual_every_rgb_and_clear_dispatch_exact_existing_commands() {
+    use egui::accesskit::Action;
+    let dir = TestDir::new("font-palette-payloads");
+    let (config, trace) = status_input_trace_config(&dir);
+    let args_trace = dir.path().join("palette-arguments.log");
+    let bridge = dir.path().join("fake_bridge.py");
+    let script = fs::read_to_string(&bridge).unwrap_or_else(|e| panic!("{e}"));
+    let marker = "    message = json.loads(payload)\n";
+    assert_eq!(script.matches(marker).count(), 1);
+    let replacement = format!(
+        "{marker}    if message.get('type') == 'command':\n        with open({:?}, 'a', encoding='utf-8') as args_trace:\n            print(message.get('command'), message.get('args'), sep='|', file=args_trace)\n",
+        args_trace.to_string_lossy()
+    );
+    fs::write(&bridge, script.replace(marker, &replacement)).unwrap_or_else(|e| panic!("{e}"));
+    let mut ws = Workspace::new(None, Some(config));
+    ws.prefs.lock().unwrap_or_else(|e| e.into_inner()).autosave = false;
+    let source = dir.user_doc("font-palette.odt", source_bytes());
+    let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+    let menu = ws.window_menu();
+    let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("synthetic doc"));
+    assert!(i18n::set_language("en"));
+    let ctx = dux1a_context();
+    theme::apply_preference(&ctx, Some("white"), true);
+    let mut time = 0.;
+    let _ = wide_para_scroll_page(&ctx, doc, &menu, &mut time);
+    let mut expected = Vec::new();
+    for (picker, values, property) in [
+        (FontProbePicker::Color, &TEXT_COLORS[..], "FontColor"),
+        (FontProbePicker::Highlight, &HIGHLIGHTS[..], "CharBackColor"),
+    ] {
+        // Put the real clear after every RGB so -1 actually retires an active highlight.
+        for (index, &(label, value)) in values.iter().filter(|(_, value)| *value >= 0).chain(values.iter().filter(|(_, value)| *value < 0)).enumerate() {
+            let (tree, _, _) = wide_para_snapshot(&ctx, doc, &menu, &mut time);
+            let (combo, hit) = picker.combo(&ctx, doc, &tree);
+            let before = status_input_trace(&trace);
+            status_input_click(&ctx, doc, &menu, 1920., &mut time, hit.center());
+            let (tree, _, _) = wide_para_snapshot(&ctx, doc, &menu, &mut time);
+            assert_eq!(status_input_trace(&trace), before, "opening gallery sends no native input");
+            let current_receipt = ctx.data(|d| d.get_temp::<WideFontRoute>(wide_font_input_id(doc))).and_then(|route| route.surface).and_then(|surface| surface.pickers.into_iter().find(|receipt| receipt.identity.combo == combo)).unwrap_or_else(|| panic!("live palette receipt"));
+            assert!(current_receipt.popup_scope.is_some());
+            assert_eq!(current_receipt.popup_leaves.len(), values.len(), "only real supported leaves, without fake Automatic/More Colors");
+            let (leaf, point, popup) = wide_para_popup_node(&ctx, combo, &tree, label);
+            assert!(current_receipt.popup_leaves.iter().any(|id| id.accesskit_id() == leaf));
+            assert!(popup.contains(point));
+            if index % 2 == 0 {
+                status_input_click(&ctx, doc, &menu, 1920., &mut time, point);
+            } else {
+                let _ = font_probe_delivery(&ctx, doc, &menu, &mut time, 1920., (leaf, Action::Click), vec![dux1a_at(leaf, Action::Click)]);
+            }
+            let _ = wide_para_snapshot(&ctx, doc, &menu, &mut time);
+            assert!(!egui::ComboBox::is_open(&ctx, combo));
+            assert_eq!(picker.current(doc), label);
+            let rows = wide_para_trace_observe(&trace, before.len(), "actual palette leaf");
+            assert_eq!(rows.len(), 1, "no duplicate or raw input from the real palette leaf");
+            assert_eq!(wide_para_command_count(&rows, picker.command()), 1);
+            expected.push(format!("{}|{}", picker.command(), crate::document::long_args(property, value)));
+        }
+    }
+    assert_eq!(doc.format.highlight, "None");
+    let actual = fs::read_to_string(args_trace).unwrap_or_else(|e| panic!("{e}")).lines().map(str::to_owned).collect::<Vec<_>>();
+    assert_eq!(actual, expected, "only the exact supported RGB values and existing -1 clear command may be sent");
+    assert_eq!(expected.len(), 10);
+    assert_eq!(fs::read(source).unwrap_or_else(|e| panic!("{e}")), source_bytes());
 }
