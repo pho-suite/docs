@@ -4449,10 +4449,12 @@ fn render_compact_tabs(
 }
 
 /// Reserve an actual editor strip at the compact desktop minimum; the
-/// Word reference uses a 270pt Navigation rail and ~200pt Styles list.
+/// Word reference has a 350pt Navigation rail on a wide desktop. Keep
+/// the narrower 270pt base at 1100 and proportionally adapt both panes.
 fn workspace_pane_widths(width: f32, left: bool, styles: bool) -> (f32, f32) {
     let budget = (width - 244.0).max(0.0);
-    let left_width = if left { theme::size::NAV } else { 0.0 };
+    let wide_fraction = ((width - 1100.0) / 820.0).clamp(0.0, 1.0);
+    let left_width = if left { theme::size::NAV + (theme::size::NAV_WIDE - theme::size::NAV) * wide_fraction } else { 0.0 };
     let styles_width = if styles { 200.0 } else { 0.0 };
     let total = left_width + styles_width;
     let scale = if total > 0.0 { (budget / total).min(1.0) } else { 1.0 };
@@ -5788,7 +5790,7 @@ fn show_document_with_root_paste(
             .exact_size(left_width)
             .resizable(false)
             .show_separator_line(true)
-            .frame(egui::Frame::new().fill(tokens.chrome).inner_margin(egui::Margin::symmetric(theme::spacing::SM as i8, theme::spacing::SM as i8)))
+            .frame(egui::Frame::new().fill(tokens.workspace_pane).inner_margin(egui::Margin::symmetric(14, theme::spacing::SM as i8)))
             .show(ui, |ui| {
                 let scope = ui.scope_id();
                 ui.add_enabled_ui(pane_enabled, |ui| render_find_pane(document, ui, &mut find_action, &mut pane_leaves));
@@ -5811,7 +5813,7 @@ fn show_document_with_root_paste(
             .exact_size(left_width)
             .resizable(false)
             .show_separator_line(true)
-            .frame(egui::Frame::new().fill(tokens.chrome).inner_margin(egui::Margin::symmetric(theme::spacing::SM as i8, theme::spacing::SM as i8)))
+            .frame(egui::Frame::new().fill(tokens.workspace_pane).inner_margin(egui::Margin::symmetric(14, theme::spacing::SM as i8)))
             .show(ui, |ui| {
                 let scope = ui.scope_id();
                 ui.add_enabled_ui(pane_enabled, |ui| render_navigation_pane(document, ui, &mut find_action, &mut pane_leaves));
@@ -5837,7 +5839,7 @@ fn show_document_with_root_paste(
             .exact_size(style_width)
             .resizable(false)
             .show_separator_line(true)
-            .frame(egui::Frame::new().fill(tokens.chrome).inner_margin(egui::Margin::symmetric(theme::spacing::SM as i8, theme::spacing::SM as i8)))
+            .frame(egui::Frame::new().fill(tokens.workspace_pane).inner_margin(egui::Margin::symmetric(14, theme::spacing::SM as i8)))
             .show(ui, |ui| {
                 let scope = ui.scope_id();
                 ui.add_enabled_ui(styles_enabled, |ui| render_styles_pane(document, ui, &mut toolbar, &mut pane_leaves));
@@ -6155,6 +6157,7 @@ fn command_search_row(
     id: CommandId,
     tokens: theme::Tokens,
     default_candidate: bool,
+    best_action: bool,
 ) -> (egui::Response, Option<CommandId>) {
     let spec = command_spec(id);
     let availability = if document.focus_mode && matches!(id, CommandId::Find | CommandId::Replace) {
@@ -6189,12 +6192,17 @@ fn command_search_row(
             let color = if enabled { tokens.text_primary } else { tokens.text_secondary };
             let env = pho_ui::runtime::env::Env::of(ui);
             let icon = icons::spec(icons::for_command_active(id, command_active(document, id))).color(pho_ui::style::StyleColor(color));
-            let glyph = egui::Rect::from_center_size(egui::pos2(rect.left() + 24.0, rect.center().y), egui::Vec2::splat(24.0));
+            let center = egui::pos2(rect.left() + 30.0, rect.center().y);
+            let glyph = egui::Rect::from_center_size(center, egui::Vec2::splat(24.0));
+            if best_action {
+                let well = egui::Rect::from_center_size(center, egui::Vec2::splat(28.0));
+                ui.painter().rect_stroke(well, 0.0, egui::Stroke::new(1.0, tokens.text_secondary), egui::StrokeKind::Inside);
+            }
             pho_ui::primitives::paint_icon(&ui.painter_at(glyph), &env.tokens, env.direction, glyph, &icon);
             let font = egui::FontId::proportional(theme::font::LABEL);
             let detail = if enabled { shortcut.as_str() } else { i18n::t("Unavailable") };
             let shortcut_width = ui.painter().layout_no_wrap(detail.to_owned(), font.clone(), tokens.text_secondary).size().x;
-            let left = rect.left() + 46.0;
+            let left = rect.left() + 54.0;
             let right = rect.right() - 12.0;
             let label_rect =
                 egui::Rect::from_min_max(egui::pos2(left, rect.top()), egui::pos2((right - shortcut_width - 12.0).max(left), rect.bottom()));
@@ -6239,16 +6247,16 @@ fn command_search_text_find_row(ui: &mut Ui, document: &DocumentWindow, tokens: 
                 ui.painter().rect_stroke(rect.shrink(1.0), 2.0, egui::Stroke::new(1.0, tokens.focus_ring), egui::StrokeKind::Inside);
             }
             let color = if enabled { tokens.text_primary } else { tokens.text_secondary };
-            let glyph = egui::Rect::from_center_size(egui::pos2(rect.left() + 24.0, rect.center().y), egui::Vec2::splat(24.0));
+            let glyph = egui::Rect::from_center_size(egui::pos2(rect.left() + 30.0, rect.center().y), egui::Vec2::splat(24.0));
             let env = pho_ui::runtime::env::Env::of(ui);
             let spec = icons::spec(UiIcon::Find).color(pho_ui::style::StyleColor(color));
             pho_ui::primitives::paint_icon(&ui.painter_at(glyph), &env.tokens, env.direction, glyph, &spec);
-            let left = rect.left() + 46.0;
+            let left = rect.left() + 62.0;
             let clip = egui::Rect::from_min_max(egui::pos2(left, rect.top()), egui::pos2(rect.right() - 10.0, rect.bottom()));
             ui.painter_at(clip).text(
                 egui::pos2(left, rect.top() + 13.0),
                 egui::Align2::LEFT_CENTER,
-                query,
+                format!("\"{query}\""),
                 egui::FontId::proportional(theme::font::LABEL),
                 color,
             );
@@ -6264,6 +6272,15 @@ fn command_search_text_find_row(ui: &mut Ui, document: &DocumentWindow, tokens: 
         .inner;
     let reason = if enabled { query.as_str() } else { i18n::t("Find and Replace are unavailable in this view.") };
     office::tip(response, enabled, reason)
+}
+
+fn command_search_section_header(ui: &mut Ui, heading: &str, tokens: theme::Tokens) {
+    // Compact 34pt real local section heading, not a separate fake action.
+    let width = ui.available_width();
+    ui.allocate_ui_with_layout(egui::vec2(width, 34.0), Layout::left_to_right(Align::Center), |ui| {
+        ui.add_space(14.0);
+        ui.label(RichText::new(heading).strong().size(theme::font::LABEL).color(tokens.text_primary));
+    });
 }
 
 fn render_command_search(document: &mut DocumentWindow, root: &mut Ui, anchor: Option<egui::Rect>) -> CommandSearchReceipt {
@@ -6308,6 +6325,7 @@ fn render_command_search(document: &mut DocumentWindow, root: &mut Ui, anchor: O
                     let query = ui.add_sized(
                         [(ui.available_width() - 32.0).max(1.0), 24.0],
                         egui::TextEdit::singleline(&mut document.command_search_query)
+                            .align(egui::Align2::LEFT_CENTER)
                             .id(query_id)
                             .frame(egui::Frame::NONE)
                             .hint_text(i18n::t("Search commands and shortcuts")),
@@ -6336,7 +6354,7 @@ fn render_command_search(document: &mut DocumentWindow, root: &mut Ui, anchor: O
             !(spec.label.to_lowercase() == needle || i18n::t(spec.label).to_lowercase() == needle)
         });
         results.truncate(12);
-        egui::Frame::new().fill(tokens.raised).stroke(egui::Stroke::new(1.0, tokens.border)).corner_radius(3.0).show(ui, |ui| {
+        egui::Frame::new().fill(tokens.raised).stroke(egui::Stroke::new(1.0, tokens.ribbon_inline_edge)).corner_radius(3.0).show(ui, |ui| {
             ui.set_width(width - 2.0);
             if results.is_empty() {
                 ui.add_space(12.0);
@@ -6358,19 +6376,14 @@ fn render_command_search(document: &mut DocumentWindow, root: &mut Ui, anchor: O
                             && !(document.focus_mode && matches!(id, CommandId::Find | CommandId::Replace))
                     });
                 let heading = if best { i18n::t("Best Action") } else { i18n::t("Commands") };
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(12.0);
-                    ui.label(RichText::new(heading).strong().color(tokens.text_primary));
-                });
-                ui.add_space(2.0);
+                command_search_section_header(ui, heading, tokens);
                 let mut first_enabled = None;
                 egui::ScrollArea::vertical().max_height((screen.height() - 210.0).clamp(84.0, 294.0)).auto_shrink([false, true]).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     for id in results {
                         let (row, action) = ui
                             .push_id(("search-result", document.command_search_epoch, id as u32), |ui| {
-                                command_search_row(ui, document, id, tokens, query_focused && first_enabled.is_none())
+                                command_search_row(ui, document, id, tokens, query_focused && first_enabled.is_none(), best)
                             })
                             .inner;
                         if let Some(action) = action {
@@ -6390,13 +6403,9 @@ fn render_command_search(document: &mut DocumentWindow, root: &mut Ui, anchor: O
                 }
             }
             if !needle.is_empty() {
-                ui.separator();
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(12.0);
-                    ui.label(RichText::new(i18n::t("Find in Document")).strong().color(tokens.text_primary));
-                });
-                ui.add_space(2.0);
+                let (divider, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
+                ui.painter().rect_filled(divider, 0.0, tokens.border);
+                command_search_section_header(ui, i18n::t("Find in Document"), tokens);
                 let row = ui
                     .push_id(("search-find-text", document.command_search_epoch, &document.command_search_query), |ui| {
                         command_search_text_find_row(ui, document, tokens)
@@ -6408,13 +6417,19 @@ fn render_command_search(document: &mut DocumentWindow, root: &mut Ui, anchor: O
                     receipt.find_text |= row.clicked();
                 }
             }
-            ui.separator();
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.add_space(12.0);
-                ui.label(RichText::new(i18n::t("Ctrl+F finds document text.")).size(theme::font::CAPTION).color(tokens.text_secondary));
-            });
-            ui.add_space(8.0);
+            // Typed queries already expose the genuine Find route. Keep the
+            // existing keyboard hint only in the empty-query state.
+            if needle.is_empty() {
+                ui.separator();
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(12.0);
+                    ui.label(RichText::new(i18n::t("Ctrl+F finds document text.")).size(theme::font::CAPTION).color(tokens.text_secondary));
+                });
+                ui.add_space(8.0);
+            } else {
+                ui.add_space(4.0);
+            }
         });
         if composing {
             receipt.actions.clear();
@@ -6466,7 +6481,8 @@ fn render_find_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Opt
         });
         (enter, input.key_pressed(egui::Key::Escape))
     });
-    let query = office::search_field(ui, tokens, &mut document.find_query, i18n::t("Find text"), ui.available_width(), id);
+    let query =
+        office::navigation_search_field(ui, tokens, &mut document.find_query, i18n::t("Find text"), (ui.available_width() - 6.0).max(1.0), id);
     leaves.push(query.id);
     if ui.is_enabled() && document.find_focus_query {
         query.request_focus();
@@ -6484,11 +6500,43 @@ fn render_find_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Opt
             focused = true;
         }
     }
-    ui.add_space(theme::spacing::SM);
+    // Keep the real search status and tab strip stable while switching
+    // Results/Headings/Pages. Only Results keeps its existing step actions.
+    let mut step_choice = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 3.0;
+        let status_width = (ui.available_width() - 46.0).max(0.0);
+        let (status_rect, _) = ui.allocate_exact_size(egui::vec2(status_width, 20.0), egui::Sense::hover());
+        // Always allocate this child, even before the first result. Adding
+        // it conditionally shifts the subsequent real step-button automatic
+        // IDs exactly when a search publishes its first status. An immediate
+        // Previous/Next pointer Down would then hit the retired leaf.
+        let mut status_ui = ui.new_child(egui::UiBuilder::new().max_rect(status_rect).layout(Layout::left_to_right(Align::Center)));
+        status_ui.set_clip_rect(status_rect.intersect(ui.clip_rect()));
+        if let Some(status) = &document.find_status {
+            status_ui.add(egui::Label::new(RichText::new(status).size(theme::font::CAPTION).color(tokens.text_primary)).truncate());
+        }
+        if document.find_pane_tab == FindPaneTab::Results {
+            ui.add_enabled_ui(!document.find_query.trim().is_empty(), |ui| {
+                ui.horizontal(|ui| {
+                    let previous = navigation_step_button(ui, tokens, i18n::t("Previous"), UiIcon::ChevronUp, leaves);
+                    let next = navigation_step_button(ui, tokens, i18n::t("Next"), UiIcon::ChevronDown, leaves);
+                    if previous != next {
+                        step_choice = Some(if previous { FindAction::Previous } else { FindAction::Next });
+                    }
+                });
+            });
+        } else {
+            ui.allocate_space(egui::vec2(43.0, 20.0));
+        }
+    });
+    ui.add_space(theme::spacing::XS);
+    let mut tab_clicked = false;
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = if ui.available_width() >= 250.0 { theme::spacing::MD } else { theme::spacing::XS };
+        ui.spacing_mut().item_spacing.x = if ui.available_width() >= 250.0 { 20.0 } else { theme::spacing::XS };
         for tab in FindPaneTab::ALL {
             if navigation_pane_tab(ui, tokens, tab, document.find_pane_tab == tab, leaves) {
+                tab_clicked = true;
                 document.find_pane_tab = tab;
                 if tab == FindPaneTab::Headings && !document.nav_loaded {
                     if let Err(error) = document.refresh_navigation_outline() {
@@ -6500,9 +6548,12 @@ fn render_find_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Opt
             }
         }
     });
-    ui.add_space(theme::spacing::XS);
-    ui.separator();
-    ui.add_space(theme::spacing::XS);
+    // The old Results actions were rendered only after the tabs. Preserve
+    // that authority: an actual tab request or an earlier Close/Enter wins.
+    if !tab_clicked && document.find_pane_tab == FindPaneTab::Results && action.is_none() {
+        *action = step_choice;
+    }
+    ui.add_space(theme::spacing::SM);
     match document.find_pane_tab {
         FindPaneTab::Headings => {
             ui.label(
@@ -6543,27 +6594,12 @@ fn render_find_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &mut Opt
         }
         FindPaneTab::Pages => render_page_view_list(document, ui, action, leaves),
         FindPaneTab::Results => {
-            if let Some(status) = &document.find_status {
-                ui.label(RichText::new(status).strong().size(theme::font::LABEL).color(tokens.text_primary));
-                ui.add_space(theme::spacing::XS);
-            }
             let hint = if document.find_query.trim().is_empty() {
                 i18n::t("Type in the search box to find text. Enter goes to the next match and Shift+Enter to the previous match.")
             } else {
                 i18n::t("Press Enter to find the next match or Shift+Enter for the previous match.")
             };
-            ui.label(RichText::new(hint).color(tokens.text_secondary));
-            ui.add_space(theme::spacing::SM);
-            ui.add_enabled_ui(!document.find_query.trim().is_empty(), |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    if workspace_pane_button(ui, i18n::t("Previous"), leaves) {
-                        *action = Some(FindAction::Previous);
-                    }
-                    if workspace_pane_button(ui, i18n::t("Next"), leaves) {
-                        *action = Some(FindAction::Next);
-                    }
-                });
-            });
+            ui.label(RichText::new(hint).size(theme::font::LABEL).color(tokens.text_secondary));
         }
     }
     document.find_text_focused = focused;
@@ -8415,7 +8451,7 @@ fn destination_field(ui: &mut Ui, tokens: theme::Tokens, value: &mut String, id:
         visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, tokens.focus_ring);
         ui.add_sized(
             [width, 26.0],
-            egui::TextEdit::singleline(value).id(id).desired_width(width).margin(egui::Margin::symmetric(6, 3)).hint_text(hint),
+            office::centered_singleline(value).id(id).desired_width(width).margin(egui::Margin::symmetric(6, 3)).hint_text(hint),
         )
         .labelled_by(label_id)
     });
@@ -8592,7 +8628,7 @@ fn table_dimension_row(
                 visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(1);
                 visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, tokens.accent_border);
                 visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, tokens.focus_ring);
-                ui.add_sized([58.0, 24.0], egui::TextEdit::singleline(value).id(field_id).desired_width(58.0).margin(egui::Margin::symmetric(4, 2)))
+                ui.add_sized([58.0, 24.0], office::centered_singleline(value).id(field_id).desired_width(58.0).margin(egui::Margin::symmetric(4, 2)))
             })
             .inner
             .labelled_by(label_response.id);
@@ -9814,7 +9850,7 @@ fn replace_field_row(ui: &mut Ui, tokens: theme::Tokens, label: &str, hint: &str
                     let width = (ui.available_width() - 2.0).max(80.0);
                     ui.add_sized(
                         [width, 24.0],
-                        egui::TextEdit::singleline(value).id(field_id).desired_width(width).margin(egui::Margin::symmetric(4, 2)).hint_text(hint),
+                        office::centered_singleline(value).id(field_id).desired_width(width).margin(egui::Margin::symmetric(4, 2)).hint_text(hint),
                     )
                 })
                 .inner;
@@ -13143,17 +13179,54 @@ fn workspace_pane_header<T: Copy>(
     .inner
 }
 
+fn navigation_step_button(ui: &mut Ui, tokens: theme::Tokens, label: &str, icon: UiIcon, leaves: &mut Vec<egui::Id>) -> bool {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
+    leaves.push(response.id);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), label));
+    let fill = if response.enabled() && response.is_pointer_button_down_on() {
+        tokens.pressed
+    } else if response.enabled() && response.hovered() {
+        tokens.hover
+    } else {
+        tokens.raised
+    };
+    let edge = if response.has_focus() { tokens.focus_ring } else { tokens.options_edge };
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    painter.rect(rect.shrink(0.5), 1.0, fill, egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+    paint_ribbon_picker_glyph(
+        ui,
+        egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(12.0)),
+        icon,
+        if response.enabled() { tokens.text_primary } else { tokens.options_disabled_ink },
+    );
+    let clicked = response.clicked();
+    let _ = office::tip(response, ui.is_enabled(), label);
+    clicked
+}
+
 fn navigation_pane_tab(ui: &mut Ui, tokens: theme::Tokens, tab: FindPaneTab, selected: bool, leaves: &mut Vec<egui::Id>) -> bool {
-    let color = if selected { tokens.accent_text } else { tokens.text_secondary };
-    let response = ui.add(egui::Button::new(RichText::new(tab.label()).size(theme::font::LABEL).color(color)).frame(false));
+    let color = if ui.is_enabled() { tokens.text_primary } else { tokens.text_secondary };
+    let galley = ui.painter().layout_no_wrap(tab.label().to_owned(), egui::FontId::proportional(theme::font::LABEL), color);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2((galley.size().x + 4.0).max(40.0), 27.0), egui::Sense::click());
     leaves.push(response.id);
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, response.enabled(), selected, tab.label()));
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    if response.enabled() && response.is_pointer_button_down_on() {
+        painter.rect_filled(rect, 0.0, tokens.pressed);
+    } else if response.enabled() && response.hovered() {
+        painter.rect_filled(rect, 0.0, tokens.hover);
+    }
+    let text_width = galley.size().x;
+    let pos = egui::pos2(rect.left() + 2.0, rect.center().y - galley.size().y / 2.0);
+    painter.galley(pos, galley, color);
     if selected {
-        let rect = response.rect;
-        ui.painter().line_segment(
-            [egui::pos2(rect.left() + 4.0, rect.bottom() - 1.0), egui::pos2(rect.right() - 4.0, rect.bottom() - 1.0)],
+        painter.line_segment(
+            [egui::pos2(rect.left(), rect.bottom() - 1.0), egui::pos2(rect.left() + text_width + 4.0, rect.bottom() - 1.0)],
             egui::Stroke::new(2.0, tokens.accent),
         );
+    }
+    if response.has_focus() {
+        painter.rect_stroke(rect.shrink(1.0), 0.0, egui::Stroke::new(1.0, tokens.focus_ring), egui::StrokeKind::Inside);
     }
     response.clicked()
 }
@@ -13178,76 +13251,83 @@ fn render_page_view_list(document: &DocumentWindow, ui: &mut Ui, action: &mut Op
     ui.add_space(theme::spacing::XS);
     let mut picked: Option<(FindAction, Option<egui::Id>)> = None;
     let mut competing = false;
-    egui::ScrollArea::vertical().id_salt("physical-page-list").auto_shrink([false, false]).show(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = 2.0;
-        for (index, page) in geometry.pages.iter().copied().enumerate() {
-            let in_view = document.viewport_visible_pages.binary_search(&index).is_ok();
-            let ordinal = (index + 1).to_string();
-            let label = i18n::tf("View page {page}", &[("page", &ordinal)]);
-            let accessible = if in_view { i18n::tf("View page {page} (in view)", &[("page", &ordinal)]) } else { label.clone() };
-            ui.push_id(("physical-page", revision, index, page.x, page.y, page.width, page.height), |ui| {
-                let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), egui::Sense::click());
-                leaves.push(response.id);
-                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), accessible.as_str()));
-                if response.clicked() && action.is_none() {
-                    let candidate = FindAction::ViewPage(revision, index, page, None);
-                    let pointer_focus = response.clicked_by(egui::PointerButton::Primary).then_some(response.id);
-                    if let Some((previous, focus)) = &mut picked {
-                        if *previous != candidate {
-                            competing = true;
-                        } else if pointer_focus.is_some() {
-                            *focus = pointer_focus;
+    egui::Frame::new().fill(tokens.workspace).inner_margin(4.0).show(ui, |ui| {
+        // Bound the real scrolled page list to the remaining pane viewport.
+        let remaining = ui.available_height().min(ui.clip_rect().bottom() - ui.cursor().min.y - 4.0).max(0.0);
+        egui::ScrollArea::vertical().id_salt("physical-page-list").max_height(remaining).min_scrolled_height(0.0).auto_shrink([false, false]).show(
+            ui,
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                for (index, page) in geometry.pages.iter().copied().enumerate() {
+                    let in_view = document.viewport_visible_pages.binary_search(&index).is_ok();
+                    let ordinal = (index + 1).to_string();
+                    let label = i18n::tf("View page {page}", &[("page", &ordinal)]);
+                    let accessible = if in_view { i18n::tf("View page {page} (in view)", &[("page", &ordinal)]) } else { label.clone() };
+                    ui.push_id(("physical-page", revision, index, page.x, page.y, page.width, page.height), |ui| {
+                        let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), egui::Sense::click());
+                        leaves.push(response.id);
+                        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), accessible.as_str()));
+                        if response.clicked() && action.is_none() {
+                            let candidate = FindAction::ViewPage(revision, index, page, None);
+                            let pointer_focus = response.clicked_by(egui::PointerButton::Primary).then_some(response.id);
+                            if let Some((previous, focus)) = &mut picked {
+                                if *previous != candidate {
+                                    competing = true;
+                                } else if pointer_focus.is_some() {
+                                    *focus = pointer_focus;
+                                }
+                            } else {
+                                picked = Some((candidate, pointer_focus));
+                            }
                         }
-                    } else {
-                        picked = Some((candidate, pointer_focus));
-                    }
+                        let fill = if response.is_pointer_button_down_on() {
+                            tokens.pressed
+                        } else if response.hovered() {
+                            tokens.hover
+                        } else if in_view {
+                            tokens.selected
+                        } else {
+                            tokens.raised
+                        };
+                        ui.painter().rect_filled(rect, 0.0, fill);
+                        let stroke = if response.has_focus() {
+                            egui::Stroke::new(2.0, tokens.focus_ring)
+                        } else if in_view {
+                            egui::Stroke::new(2.0, tokens.accent)
+                        } else {
+                            egui::Stroke::new(1.0, tokens.border)
+                        };
+                        ui.painter().rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Inside);
+                        let color = if response.enabled() { tokens.text_primary } else { tokens.text_secondary };
+                        let painter = ui.painter_at(rect.shrink(5.0));
+                        let main_width = painter.layout_no_wrap(label.clone(), egui::FontId::proportional(theme::font::LABEL), color).size().x;
+                        painter.text(
+                            rect.left_center() + egui::vec2(7.0, 0.0),
+                            egui::Align2::LEFT_CENTER,
+                            label,
+                            egui::FontId::proportional(theme::font::LABEL),
+                            color,
+                        );
+                        let visible_width = painter
+                            .layout_no_wrap(i18n::t("In view").to_owned(), egui::FontId::proportional(theme::font::CAPTION), tokens.text_secondary)
+                            .size()
+                            .x;
+                        if in_view && main_width + visible_width + 20.0 <= rect.width() {
+                            painter.text(
+                                rect.right_center() - egui::vec2(7.0, 0.0),
+                                egui::Align2::RIGHT_CENTER,
+                                i18n::t("In view"),
+                                egui::FontId::proportional(theme::font::CAPTION),
+                                tokens.text_secondary,
+                            );
+                        }
+                        if response.gained_focus() {
+                            response.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
+                        }
+                    });
                 }
-                let fill = if response.is_pointer_button_down_on() {
-                    tokens.pressed
-                } else if response.hovered() {
-                    tokens.hover
-                } else if in_view {
-                    tokens.selected
-                } else {
-                    tokens.raised
-                };
-                ui.painter().rect_filled(rect, 2.0, fill);
-                let stroke = if response.has_focus() {
-                    egui::Stroke::new(2.0, tokens.accent)
-                } else if in_view {
-                    egui::Stroke::new(1.0, tokens.accent_border)
-                } else {
-                    egui::Stroke::new(1.0, tokens.border)
-                };
-                ui.painter().rect_stroke(rect, 2.0, stroke, egui::StrokeKind::Inside);
-                let color = if response.enabled() { tokens.text_primary } else { tokens.text_secondary };
-                let painter = ui.painter_at(rect.shrink(5.0));
-                let main_width = painter.layout_no_wrap(label.clone(), egui::FontId::proportional(theme::font::LABEL), color).size().x;
-                painter.text(
-                    rect.left_center() + egui::vec2(7.0, 0.0),
-                    egui::Align2::LEFT_CENTER,
-                    label,
-                    egui::FontId::proportional(theme::font::LABEL),
-                    color,
-                );
-                let visible_width = painter
-                    .layout_no_wrap(i18n::t("In view").to_owned(), egui::FontId::proportional(theme::font::CAPTION), tokens.text_secondary)
-                    .size()
-                    .x;
-                if in_view && main_width + visible_width + 20.0 <= rect.width() {
-                    painter.text(
-                        rect.right_center() - egui::vec2(7.0, 0.0),
-                        egui::Align2::RIGHT_CENTER,
-                        i18n::t("In view"),
-                        egui::FontId::proportional(theme::font::CAPTION),
-                        tokens.text_secondary,
-                    );
-                }
-                if response.gained_focus() {
-                    response.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
-                }
-            });
-        }
+            },
+        );
     });
     // Preserve an earlier Find/Close intent. Multiple distinct actual page
     // receipts cannot choose an arbitrary scroll target or acquire focus.
@@ -13278,6 +13358,7 @@ fn render_navigation_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &m
         return;
     }
     ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = if ui.available_width() >= 250.0 { 20.0 } else { theme::spacing::XS };
         for tab in [FindPaneTab::Headings, FindPaneTab::Pages] {
             if navigation_pane_tab(ui, tokens, tab, document.nav_show_pages == (tab == FindPaneTab::Pages), leaves) {
                 document.nav_show_pages = tab == FindPaneTab::Pages;
@@ -13285,9 +13366,7 @@ fn render_navigation_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &m
             }
         }
     });
-    ui.add_space(theme::spacing::XS);
-    ui.separator();
-    ui.add_space(theme::spacing::XS);
+    ui.add_space(theme::spacing::SM);
     if document.nav_show_pages {
         render_page_view_list(document, ui, action, leaves);
         return;
@@ -13338,12 +13417,12 @@ fn render_styles_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &mut O
         document.styles_open = false;
         ui.ctx().request_repaint();
     }
-    ui.label(RichText::new(i18n::t("Paragraph styles")).size(theme::font::CAPTION).color(tokens.text_secondary));
-    ui.add_space(theme::spacing::XS);
+    ui.add_space(3.0);
+    let shell_tokens = tokens;
     // Word’s Black reference preserves a white style list with white paper.
     // Use the same explicit page-colour rule as the Home style gallery.
     let tokens = if tokens.page_recolor { tokens } else { theme::dialog_tokens() };
-    egui::Frame::new().fill(tokens.raised).stroke(egui::Stroke::new(1.0, tokens.border)).inner_margin(egui::Margin::same(3)).show(ui, |ui| {
+    egui::Frame::new().fill(tokens.raised).stroke(egui::Stroke::new(1.0, tokens.border)).inner_margin(egui::Margin::same(1)).show(ui, |ui| {
         egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             ui.add_enabled_ui(enabled, |ui| {
@@ -13352,7 +13431,7 @@ fn render_styles_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &mut O
                 {
                     let active = document.format.style == style;
                     let label = style.label();
-                    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 23.0), egui::Sense::click());
+                    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 20.0), egui::Sense::click());
                     leaves.push(response.id);
                     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, response.enabled(), active, label));
                     if response.clicked() {
@@ -13377,17 +13456,26 @@ fn render_styles_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &mut O
                         ui.painter().rect_stroke(
                             rect.shrink(0.5),
                             0.0,
-                            egui::Stroke::new(if response.has_focus() { 2.0 } else { 1.0 }, edge),
+                            egui::Stroke::new(if response.has_focus() || active { 2.0 } else { 1.0 }, edge),
                             egui::StrokeKind::Inside,
                         );
                     }
                     let color = if response.enabled() { tokens.text_primary } else { tokens.text_secondary };
-                    ui.painter_at(rect.shrink(4.0)).text(
-                        rect.left_center() + egui::vec2(5.0, 0.0),
-                        egui::Align2::LEFT_CENTER,
-                        label,
-                        egui::FontId::proportional(theme::font::LABEL),
-                        color,
+                    let painter = ui.painter_at(rect.shrink(2.0));
+                    let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), egui::FontId::proportional(theme::font::CAPTION), color);
+                    job.wrap.max_width = (rect.width() - 25.0).max(1.0);
+                    job.wrap.max_rows = 1;
+                    job.wrap.break_anywhere = true;
+                    let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+                    painter.galley(egui::pos2(rect.left() + 6.0, rect.center().y - galley.size().y * 0.5), galley, color);
+                    // All five implemented roles are paragraph styles, not
+                    // Word's unavailable linked or character style types.
+                    painter.text(
+                        rect.right_center() - egui::vec2(6.0, 0.0),
+                        egui::Align2::RIGHT_CENTER,
+                        "¶",
+                        egui::FontId::proportional(theme::font::CAPTION),
+                        tokens.text_secondary,
                     );
                     if response.gained_focus() {
                         response.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
@@ -13397,6 +13485,7 @@ fn render_styles_pane(document: &mut DocumentWindow, ui: &mut Ui, action: &mut O
             });
         });
     });
+    ui.label(RichText::new(i18n::t("Paragraph styles")).size(theme::font::CAPTION).color(shell_tokens.text_secondary));
 }
 
 fn show_text_fallback(document: &mut DocumentWindow, ui: &mut Ui, menu: &WindowMenu) -> Option<DocAction> {
@@ -16384,6 +16473,345 @@ mod tests {
         assert!(!document.styles_open);
         assert_eq!(dux1b_trace_counts(&trace), before, "pane closure leaked raw input");
         assert_eq!(fs::read(&source).unwrap_or_else(|e| panic!("source: {e}")), source_bytes());
+    }
+
+    #[test]
+    fn styles_pane_actual_compact_white_black_paint_focus_and_geometry() {
+        let dir = TestDir::new("styles-pane-reference");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("styles.odt", source_bytes());
+        let window = ws.open_path(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(window).unwrap_or_else(|| panic!("doc"));
+        doc.active_tab = RibbonTab::View;
+        doc.toggle_navigation_pane().unwrap_or_else(|e| panic!("{e}"));
+        doc.toggle_styles_pane();
+        let before = dux1b_trace_counts(&trace);
+        let styles = [ParagraphStyle::Normal, ParagraphStyle::Heading1, ParagraphStyle::Heading2, ParagraphStyle::Title, ParagraphStyle::Subtitle];
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for (name, choice, keep) in
+                [("white", theme::ThemeChoice::White, true), ("black", theme::ThemeChoice::Black, true), ("black", theme::ThemeChoice::Black, false)]
+            {
+                let shell = theme::Tokens::from_theme(choice, keep, name == "black");
+                let paper = if shell.page_recolor { shell } else { theme::dialog_tokens() };
+                for (width, height, scale) in [(640., 480., 1.), (1100., 800., 1.25), (1920., 1032., 1.)] {
+                    let ctx = dux1a_context();
+                    theme::apply_preference(&ctx, Some(name), keep);
+                    let mut time = 0.;
+                    let dims = egui::vec2(width, height);
+                    for _ in 0..2 {
+                        let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![]);
+                    }
+                    let output = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![]);
+                    let tree = output.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("tree"));
+                    let pane = ctx.data(|d| d.get_temp::<WorkspacePaneRoute>(WorkspacePaneRoute::id(doc))).unwrap_or_default().strips[1].0;
+                    // Vietnamese Headings (Navigation) and Title (Styles)
+                    // share a visible label. Identify the actual right leaf.
+                    let rows: Vec<_> = styles
+                        .iter()
+                        .map(|style| {
+                            tree.nodes
+                                .iter()
+                                .find_map(|(id, node)| {
+                                    let b = node.bounds()?;
+                                    let rect = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+                                    (node.role() == egui::accesskit::Role::Button && node.label() == Some(style.label()) && pane.contains_rect(rect))
+                                        .then_some((*id, rect))
+                                })
+                                .unwrap_or_else(|| panic!("style {style:?}"))
+                        })
+                        .collect();
+                    assert!(
+                        output
+                            .shapes
+                            .iter()
+                            .any(|cs| matches!(&cs.shape, egui::Shape::Rect(r) if r.fill == shell.workspace_pane && r.rect.contains_rect(rows[0].1) && cs.clip_rect.contains_rect(rows[0].1)))
+                    );
+                    let (_, caption) = tree
+                        .nodes
+                        .iter()
+                        .find_map(|(id, node)| {
+                            let b = node.bounds()?;
+                            let rect = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+                            (node.role() == egui::accesskit::Role::Label
+                                && node.label().or(node.value()) == Some(i18n::t("Paragraph styles"))
+                                && pane.contains_rect(rect))
+                            .then_some((*id, rect))
+                        })
+                        .unwrap_or_else(|| panic!("actual lower caption"));
+                    assert!(caption.top() >= rows.last().unwrap_or_else(|| panic!("last row")).1.bottom());
+                    let active = doc.format.style;
+                    let active_index = styles.iter().position(|style| *style == active).unwrap_or_else(|| panic!("active style"));
+                    for (idx, &(id, rect)) in rows.iter().enumerate() {
+                        let node = &tree.nodes.iter().find(|(nid, _)| *nid == id).unwrap_or_else(|| panic!("row node")).1;
+                        assert!(node.supports_action(egui::accesskit::Action::Click));
+                        assert_eq!(
+                            node.toggled() == Some(egui::accesskit::Toggled::True),
+                            idx == active_index,
+                            "{lang}/{name}/{width} actual {active:?} row {:?}",
+                            styles[idx]
+                        );
+                        assert_eq!(rect.height(), 20.);
+                        assert!(pane.contains_rect(rect));
+                        if idx > 0 {
+                            assert_eq!(rect.top(), rows[idx - 1].1.bottom());
+                        }
+                        assert!(output.shapes.iter().any(
+                            |cs| matches!(&cs.shape,egui::Shape::Rect(r) if r.fill==paper.raised && r.rect==rect && cs.clip_rect.contains_rect(rect))
+                        ));
+                        assert!(
+                            output.shapes.iter().any(|cs| matches!(&cs.shape,egui::Shape::Text(t) if t.galley.text()=="¶" && t.visual_bounding_rect().is_positive() && rect.contains_rect(t.visual_bounding_rect()) && cs.clip_rect.contains_rect(t.visual_bounding_rect())))
+                        );
+                    }
+                    let normal = rows[active_index].1;
+                    assert!(output.shapes.iter().any(|cs| matches!(&cs.shape,egui::Shape::Rect(r) if r.stroke == egui::Stroke::new(2.,paper.accent) && r.rect.center()==normal.center() && normal.contains_rect(r.rect) && cs.clip_rect.contains_rect(r.rect))));
+                    let focused = rows[(active_index + 1) % rows.len()];
+                    let _ =
+                        status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![dux1a_at(focused.0, egui::accesskit::Action::Focus)]);
+                    let output = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![]);
+                    assert!(output.shapes.iter().any(|cs| matches!(&cs.shape,egui::Shape::Rect(r) if r.stroke == egui::Stroke::new(2.,paper.focus_ring) && r.rect.center()==focused.1.center() && focused.1.contains_rect(r.rect) && cs.clip_rect.contains_rect(r.rect))));
+                    assert_eq!(doc.format.style, active);
+                    assert_eq!(dux1b_trace_counts(&trace), before);
+                }
+            }
+        }
+        assert!(i18n::set_language("en"));
+        assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
+        let ctx = dux1a_context();
+        let mut time = 0.0;
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640.0, &mut time);
+        let (_, heading) = dux1b_named_node(&tree, "Heading 1").unwrap_or_else(|| panic!("real Heading1 pointer leaf"));
+        status_input_click(&ctx, doc, &menu, 640.0, &mut time, heading.center());
+        assert_eq!(doc.format.style, ParagraphStyle::Heading1);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, 640.0, &mut time);
+        let (heading2, _) = dux1b_named_node(&tree, "Heading 2").unwrap_or_else(|| panic!("real Heading2 AT leaf"));
+        let _ = dux1b_frame(&ctx, doc, &menu, 640.0, &mut time, vec![dux1a_at(heading2, egui::accesskit::Action::Click)]);
+        assert_eq!(doc.format.style, ParagraphStyle::Heading2);
+        assert_eq!(dux1b_trace_counts(&trace), before, "actual pane selection must not leak raw input");
+        assert_eq!(fs::read_to_string(&trace).unwrap_or_default().lines().filter(|line| *line == "command|.uno:StyleApply").count(), 2);
+        assert!(doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
+    }
+
+    #[test]
+    fn navigation_pane_actual_reference_search_tabs_and_page_paint() {
+        let dir = TestDir::new("navigation-reference");
+        let (config, trace) = dux1b_traced_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("find.odt", source_bytes());
+        let window = ws.open_path(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(window).unwrap_or_else(|| panic!("doc"));
+        doc.active_tab = RibbonTab::View;
+        doc.send_command(".uno:TestMixedGeometrySameExtent", None).unwrap_or_else(|e| panic!("{e}"));
+        paint_if_needed(doc);
+        doc.toggle_styles_pane();
+        let before = dux1b_trace_counts(&trace);
+        for lang in ["en", "vi"] {
+            assert!(i18n::set_language(lang));
+            for (name, choice) in [("white", theme::ThemeChoice::White), ("black", theme::ThemeChoice::Black)] {
+                let palette = theme::Tokens::from_theme(choice, true, name == "black");
+                for (width, height, scale) in [(640., 480., 1.), (1100., 800., 1.25), (1920., 1032., 1.)] {
+                    let ctx = dux1a_context();
+                    theme::apply_preference(&ctx, Some(name), true);
+                    let dims = egui::vec2(width, height);
+                    let mut time = 0.;
+                    doc.close_find();
+                    doc.find_query.clear();
+                    doc.open_find(false);
+                    let settle = |doc: &mut DocumentWindow, time: &mut f64| {
+                        for _ in 0..2 {
+                            let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, time, vec![]);
+                        }
+                        status_geometry_frame(&ctx, doc, &menu, dims, scale, time, vec![])
+                    };
+                    let output = settle(doc, &mut time);
+                    let pane = ctx.data(|d| d.get_temp::<WorkspacePaneRoute>(WorkspacePaneRoute::id(doc))).unwrap_or_default().strips[0].0;
+                    assert_eq!(pane.width(), workspace_pane_widths(width, true, true).0);
+                    let strip = ctx.data(|d| d.get_temp::<WorkspacePaneRoute>(WorkspacePaneRoute::id(doc))).unwrap_or_default().strips[1].0;
+                    assert!(strip.left() - pane.right() >= 240.0, "real remaining editor floor");
+                    if width > 640. {
+                        assert_eq!(pane.width(), if width == 1100. { 270. } else { 350. });
+                    }
+                    let node = |tree: &egui::accesskit::TreeUpdate, label: &str, role| {
+                        let mut matches = tree.nodes.iter().filter_map(|(id, n)| {
+                            let b = n.bounds()?;
+                            let rect = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+                            (n.role() == role && n.label() == Some(label) && pane.contains_rect(rect)).then_some((
+                                *id,
+                                rect,
+                                n.is_disabled(),
+                                n.toggled(),
+                            ))
+                        });
+                        let r = matches.next().unwrap_or_else(|| panic!("{lang}/{name}/{width} actual {label}"));
+                        assert!(matches.next().is_none(), "unique actual pane leaf {label}");
+                        r
+                    };
+                    let tree = output.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("tree"));
+                    let query = node(tree, i18n::t("Find text"), egui::accesskit::Role::TextInput);
+                    assert_eq!(query.1.height(), 20.);
+                    assert!(output.shapes.iter().any(|cs| matches!(&cs.shape, egui::Shape::Rect(r) if r.rect.height()==24. && r.fill==palette.raised && r.rect.contains_rect(query.1) && r.corner_radius==egui::CornerRadius::ZERO && cs.clip_rect.contains_rect(r.rect))));
+                    assert!(
+                        output
+                            .shapes
+                            .iter()
+                            .any(|cs| matches!(&cs.shape, egui::Shape::Rect(r) if r.fill==palette.workspace_pane && r.rect.contains_rect(query.1) && cs.clip_rect.contains_rect(query.1)))
+                    );
+                    let prev = node(tree, i18n::t("Previous"), egui::accesskit::Role::Button);
+                    let next = node(tree, i18n::t("Next"), egui::accesskit::Role::Button);
+                    assert!(prev.2 && next.2);
+                    assert_eq!(prev.1.size(), egui::Vec2::splat(20.));
+                    assert_eq!(next.1.size(), egui::Vec2::splat(20.));
+                    assert!(prev.1.right() <= next.1.left() && query.1.bottom() < prev.1.top());
+                    assert_eq!(tree.focus, query.0);
+                    let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![egui::Event::Text("Hello".into())]);
+                    assert_eq!(doc.find_query, "Hello");
+                    let output = settle(doc, &mut time);
+                    let tree = output.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("tree"));
+                    let current_query = node(tree, i18n::t("Find text"), egui::accesskit::Role::TextInput);
+                    assert_eq!(query.0, current_query.0, "real query leaf remains stable");
+                    assert!(
+                        output.shapes.iter().any(|cs| matches!(&cs.shape, egui::Shape::Text(t)
+                        if t.galley.text()=="Hello" && t.visual_bounding_rect().is_positive()
+                        && query.1.contains_rect(t.visual_bounding_rect()) && cs.clip_rect.contains_rect(t.visual_bounding_rect())
+                        && (t.pos.y+t.galley.size().y/2.0-query.1.center().y).abs()<=1.0)),
+                        "actual centered unclipped query galley {lang}/{name}/{width}/{scale}"
+                    );
+                    let prev = node(tree, i18n::t("Previous"), egui::accesskit::Role::Button);
+                    let next = node(tree, i18n::t("Next"), egui::accesskit::Role::Button);
+                    assert!(!prev.2 && !next.2);
+                    let tabs: Vec<_> = FindPaneTab::ALL.into_iter().map(|tab| node(tree, tab.label(), egui::accesskit::Role::Button)).collect();
+                    assert!(tabs.iter().all(|t| t.1.height() == 27. && t.1.top() > next.1.bottom()));
+                    assert!(tabs.windows(2).all(|t| t[0].1.right() <= t[1].1.left()));
+                    assert_eq!(tabs[2].3, Some(egui::accesskit::Toggled::True));
+                    assert!(output.shapes.iter().any(|cs| matches!(&cs.shape, egui::Shape::LineSegment{points,stroke} if *stroke==egui::Stroke::new(2.,palette.accent) && (points[0].y-tabs[2].1.bottom()+1.).abs()<0.1 && tabs[2].1.contains(points[0]) && tabs[2].1.contains(points[1]) && cs.clip_rect.contains(points[0]) && cs.clip_rect.contains(points[1]))));
+                    let searches =
+                        || fs::read_to_string(&trace).unwrap_or_default().lines().filter(|line| *line == "command|.uno:ExecuteSearch").count();
+                    let count = searches();
+                    let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![dux1a_at(next.0, egui::accesskit::Action::Click)]);
+                    assert!(doc.find_status.is_some(), "real Next search command");
+                    assert_eq!(searches(), count + 1, "exact one actual Next");
+                    // No added settle/reacquisition between Next and this
+                    // real Previous Down: the same leaf must survive first status.
+                    let output = status_geometry_frame(
+                        &ctx,
+                        doc,
+                        &menu,
+                        dims,
+                        scale,
+                        &mut time,
+                        vec![egui::Event::PointerMoved(prev.1.center()), status_input_button(prev.1.center(), true)],
+                    );
+                    let tree = output.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("actual immediate Previous Down tree"));
+                    assert_eq!(node(tree, i18n::t("Previous"), egui::accesskit::Role::Button).0, prev.0);
+                    assert_eq!(node(tree, i18n::t("Next"), egui::accesskit::Role::Button).0, next.0);
+                    let _ = status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![status_input_button(prev.1.center(), false)]);
+                    assert!(doc.find_status.is_some(), "real Previous search command");
+                    assert_eq!(searches(), count + 2, "exact one immediate actual Previous");
+                    let _ =
+                        status_geometry_frame(&ctx, doc, &menu, dims, scale, &mut time, vec![dux1a_at(tabs[1].0, egui::accesskit::Action::Click)]);
+                    assert_eq!(doc.find_pane_tab, FindPaneTab::Pages);
+                    let output = settle(doc, &mut time);
+                    let tree = output.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("tree"));
+                    let pages = node(tree, FindPaneTab::Pages.label(), egui::accesskit::Role::Button);
+                    assert_eq!(pages.1.top(), tabs[1].1.top(), "{lang}/{name}/{width} tabs stay anchored across Results and Pages");
+                    let current_status = doc.find_status.as_deref().unwrap_or_else(|| panic!("real status"));
+                    assert!(output.shapes.iter().any(|cs| matches!(&cs.shape, egui::Shape::Text(t) if t.galley.text()==current_status && t.pos.x >= pane.left() && t.pos.x <= query.1.left()+1.0)));
+                    assert!(!tree.nodes.iter().any(|(_, n)| n.role() == egui::accesskit::Role::Button && n.label() == Some(i18n::t("Next"))));
+                    let (_, page, _) = page_view_node(tree, 1);
+                    assert_eq!(page.height(), 26.);
+                    assert!(pane.contains_rect(page));
+                    assert!(
+                        output
+                            .shapes
+                            .iter()
+                            .any(|cs| matches!(&cs.shape, egui::Shape::Rect(r) if r.fill==palette.workspace && r.rect.contains_rect(page) && cs.clip_rect.contains_rect(page)))
+                    );
+                    assert_eq!(dux1b_trace_counts(&trace), before);
+                    assert!(!doc.is_dirty());
+                }
+            }
+        }
+        assert!(i18n::set_language("en"));
+        assert_eq!(fs::read_to_string(&trace).unwrap_or_default().lines().filter(|line| *line == "command|.uno:ExecuteSearch").count(), 24);
+        assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+    }
+
+    #[test]
+    fn navigation_results_step_does_not_survive_competing_actual_tab() {
+        use egui::accesskit::Action;
+        let dir = TestDir::new("navigation-tab-step-owner");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("find.odt", source_bytes());
+        let window = ws.open_path(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(window).unwrap_or_else(|| panic!("doc"));
+        assert!(i18n::set_language("en"));
+        doc.active_tab = RibbonTab::View;
+        doc.open_find(false);
+        let mut expected = status_input_trace(&trace);
+        let searches = || status_input_trace(&trace).iter().filter(|line| line.starts_with("command||.uno:ExecuteSearch|")).count();
+        let prior = searches();
+        let ctx = dux1a_context();
+        let mut time = 0.0;
+        let width = 1100.0;
+        let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::Text("Hello".into())]);
+        assert_eq!(doc.find_query, "Hello");
+        for target in [FindPaneTab::Pages, FindPaneTab::Headings] {
+            for reverse in [false, true] {
+                let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                assert_eq!(doc.find_pane_tab, FindPaneTab::Results);
+                let (next, _) = dux1b_named_node(&tree, "Next").unwrap_or_else(|| panic!("actual Next"));
+                let (tab, _) = dux1b_named_node(
+                    &tree,
+                    match target {
+                        FindPaneTab::Pages => "Pages",
+                        FindPaneTab::Headings => "Headings",
+                        FindPaneTab::Results => unreachable!(),
+                    },
+                )
+                .unwrap_or_else(|| panic!("actual tab"));
+                let mut events = vec![dux1a_at(next, Action::Click), dux1a_at(tab, Action::Click)];
+                if reverse {
+                    events.reverse();
+                }
+                let first_outline = target == FindPaneTab::Headings && !doc.nav_loaded;
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, events);
+                assert_eq!(doc.find_pane_tab, target, "actual tab switched");
+                assert_eq!(searches(), prior, "competing old Results step must not survive {target:?}/{reverse}");
+                let actual = status_input_trace(&trace);
+                if first_outline {
+                    // The existing bounded outline read intentionally selects
+                    // all, reads, then collapses selection with exact Left
+                    // key pair. Assert this once, not arbitrary raw input.
+                    assert!(doc.nav_loaded);
+                    assert_eq!(actual.len(), expected.len() + 3);
+                    let tail = &actual[expected.len()..];
+                    assert_eq!(tail[0].split('|').take(3).collect::<Vec<_>>(), ["command", "", ".uno:SelectAll"]);
+                    assert!(tail[1].starts_with("key|key_input|") && tail[1].ends_with("|1026"));
+                    assert!(tail[2].starts_with("key|key_up|") && tail[2].ends_with("|1026"));
+                    expected = actual.clone();
+                }
+                assert_eq!(actual, expected, "no unintended pane keys, raw input or command");
+                let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                assert!(dux1b_named_node(&tree, "Next").is_none());
+                let (results, _) = dux1b_named_node(&tree, "Results").unwrap_or_else(|| panic!("actual Results tab"));
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(results, Action::Click)]);
+            }
+        }
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let (next, _) = dux1b_named_node(&tree, "Next").unwrap_or_else(|| panic!("fresh actual Next"));
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(next, Action::Click)]);
+        assert_eq!(searches(), prior + 1, "fresh Results action still works");
+        let actual = status_input_trace(&trace);
+        assert_eq!(actual.len(), expected.len() + 1);
+        assert_eq!(&actual[..expected.len()], expected.as_slice());
+        assert!(actual.last().is_some_and(|line| line.starts_with("command||.uno:ExecuteSearch|")));
+        assert!(!doc.is_dirty() && fs::read(&source).unwrap_or_default() == source_bytes());
     }
 
     #[test]
@@ -23103,6 +23531,7 @@ mod tests {
     include!("page_navigation_tests.rs");
     include!("layout_gallery_tests.rs");
     include!("orientation_dirty_tests.rs");
+    include!("command_search_visual_tests.rs");
 
     fn status_input_trace_config(dir: &TestDir) -> (EngineConfig, PathBuf) {
         let config = dir.config();
@@ -26418,6 +26847,11 @@ mod tests {
             (row.left() - anchor.left()).abs() <= 2. && row.top() >= 40. && row.top() < 82. && (row.height() - 46.).abs() < 1.,
             "{anchor:?} {row:?}"
         );
+        let area = egui::AreaState::load(&ctx, command_search_area_id(doc)).unwrap_or_else(|| panic!("actual command-search area")).rect();
+        assert!((area.width() - 368.).abs() <= 2. && (area.left() - anchor.left()).abs() <= 2.);
+        assert!((area.height() - 199.).abs() <= 8., "actual single-result compact panel {area:?}");
+        let (_, find) = dux1b_named_node(&tree, "Find text: Bold").unwrap_or_else(|| panic!("actual Find row"));
+        assert!(!row.intersects(find) && area.contains_rect(find));
         assert_eq!(canvas(&tree), original);
         assert_eq!(dux1b_trace_counts(&trace), before, "query must not leak input");
         let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::ArrowDown, true, egui::Modifiers::NONE)]);
@@ -26845,6 +27279,9 @@ mod tests {
                                 "{lang}/{theme_name}/{scale}/{width}: {rect:?}"
                             );
                         }
+                        let area = egui::AreaState::load(&ctx, command_search_area_id(doc)).unwrap_or_else(|| panic!("actual local palette")).rect();
+                        assert!((area.width() - 368.).abs() <= 2. && area.left() >= 4. && area.right() <= width - 4.);
+                        assert!(area.contains_rect(close_rect) && area.contains_rect(query.1) && area.contains_rect(row));
                         assert!(!row.intersects(close_rect) && !row.intersects(query.1) && !close_rect.intersects(query.1));
                         assert_eq!(tree.focus, query.0);
                         let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Tab, true, egui::Modifiers::NONE)]);
@@ -27849,6 +28286,10 @@ mod tests {
                             let tree = out.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("tree"));
                             let (_, q) = replace_modal_field(tree, "Find what");
                             let (_, r) = replace_modal_field(tree, "Replace with");
+                            if query.is_empty() {
+                                let _ = fixed_role_text_paint(&out, q, i18n::t("Find text"));
+                            }
+                            let _ = fixed_role_text_paint(&out, r, i18n::t("Replace with"));
                             assert!(
                                 (q.left() - r.left()).abs() < 1. && (q.width() - r.width()).abs() < 1. && q.width() > 300.,
                                 "fields {lang}/{theme_name}/{scale}/{width}: {q:?} {r:?}"
@@ -28528,6 +28969,214 @@ mod tests {
         assert!(doc.dialog.is_none());
     }
 
+    // Inspect actual clipped galley output rather than a recreated text layout.
+    // Long paths may scroll/clip horizontally; the visible line must still be centered.
+    fn fixed_role_text_paint(output: &egui::FullOutput, field: egui::Rect, value: &str) -> egui::Rect {
+        fn collect(shape: &egui::Shape, clip: egui::Rect, field: egui::Rect, value: &str, found: &mut Vec<egui::Rect>) {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text() == value => {
+                    let r = t.galley.rect.translate(t.pos.to_vec2());
+                    let visible = r.intersect(field).intersect(clip);
+                    if visible.is_positive()
+                        && field.expand(1.).contains(egui::pos2(visible.center().x, r.center().y))
+                        && clip.top() <= r.top()
+                        && clip.bottom() >= r.bottom()
+                        && field.top() <= r.top()
+                        && field.bottom() >= r.bottom()
+                    {
+                        found.push(r);
+                    }
+                }
+                egui::Shape::Vec(children) => {
+                    for child in children {
+                        collect(child, clip, field, value, found);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        for shape in &output.shapes {
+            collect(&shape.shape, shape.clip_rect, field, value, &mut found);
+        }
+        assert_eq!(found.len(), 1, "unique actual visible text {value:?} in {field:?}: {found:?}");
+        let text = found[0];
+        assert!((text.center().y - field.center().y).abs() <= 1.0, "actual line not centered {text:?} in {field:?}");
+        text
+    }
+
+    fn fixed_role_caret_paint(output: &egui::FullOutput, field: egui::Rect, text: egui::Rect) {
+        // In the pinned egui TextEdit paint_cursor_end path the real caret
+        // is a vertical segment at the cursor x, extending the row by 1.5pt.
+        // The pinned painter clips the inner row at +1pt, intentionally
+        // removing at most the outer 0.5pt of each 1.5pt raw caret end.
+        // Check exact raw endpoints and the visible intersection, not a
+        // fabricated fully unclipped line or a blinking-timing retry.
+        fn matches_caret(shape: &egui::Shape, clip: egui::Rect, field: egui::Rect, text: egui::Rect) -> bool {
+            match shape {
+                egui::Shape::LineSegment { points, stroke } => {
+                    let r = egui::Rect::from_two_pos(points[0], points[1]);
+                    let visible_top = r.top().max(clip.top()).max(field.top());
+                    let visible_bottom = r.bottom().min(clip.bottom()).min(field.bottom());
+                    (points[0].x - points[1].x).abs() < 0.1
+                        && stroke.width > 0.
+                        && (r.center().x - text.right()).abs() <= 2.
+                        && (r.center().y - text.center().y).abs() <= 1.
+                        && (r.center().y - field.center().y).abs() <= 1.
+                        && (r.top() - (text.top() - 1.5)).abs() <= 0.1
+                        && (r.bottom() - (text.bottom() + 1.5)).abs() <= 0.1
+                        && field.contains_rect(r)
+                        && clip.x_range().contains(r.center().x)
+                        && visible_top - r.top() <= 0.5 + 0.001
+                        && r.bottom() - visible_bottom <= 0.5 + 0.001
+                        && visible_top <= text.top()
+                        && visible_bottom >= text.bottom()
+                        && ((visible_top + visible_bottom) / 2. - field.center().y).abs() <= 1.
+                }
+                egui::Shape::Vec(children) => children.iter().any(|child| matches_caret(child, clip, field, text)),
+                _ => false,
+            }
+        }
+        assert!(
+            output.shapes.iter().any(|shape| matches_caret(&shape.shape, shape.clip_rect, field, text)),
+            "actual focused caret not centered with edited text {text:?} in {field:?}"
+        );
+    }
+
+    #[test]
+    fn fixed_role_actual_centered_edit_caret_cancel_and_fresh_canvas_input() {
+        use egui::accesskit::Action;
+        let dir = TestDir::new("centered-fixed-role-input");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        ws.prefs.lock().unwrap_or_else(|e| e.into_inner()).autosave = false;
+        let source = dir.user_doc("centered.odt", source_bytes());
+        let target = dir.path().join("unsubmitted.odt");
+        let pdf = dir.path().join("unsubmitted.pdf");
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        for (lang, theme_name, scale) in [("en", "white", 1.), ("vi", "black", 1.25)] {
+            assert!(i18n::set_language(lang));
+            for width in [640., 1920.] {
+                let ctx = dux1a_context();
+                theme::apply_preference(&ctx, Some(theme_name), true);
+                ctx.set_pixels_per_point(scale);
+                let mut time = 0.;
+                let before = status_input_trace(&trace);
+                let focus = |doc: &mut DocumentWindow, time: &mut f64, field: egui::accesskit::NodeId| {
+                    let _ = dux1b_frame(&ctx, doc, &menu, width, time, vec![dux1a_at(field, Action::Focus)]);
+                    let tree = dux1b_settled_tree(&ctx, doc, &menu, width, time);
+                    assert_eq!(tree.focus, field, "actual AT focus on fixed input");
+                };
+                let select_all = |doc: &mut DocumentWindow, time: &mut f64| {
+                    let _ = dux1b_frame(&ctx, doc, &menu, width, time, vec![status_input_key(egui::Key::A, true, egui::Modifiers::COMMAND)]);
+                    let _ = dux1b_frame(&ctx, doc, &menu, width, time, vec![status_input_key(egui::Key::A, false, egui::Modifiers::COMMAND)]);
+                };
+                let edit = |doc: &mut DocumentWindow, time: &mut f64, (field, rect): (egui::accesskit::NodeId, egui::Rect), value: &str| {
+                    focus(doc, time, field);
+                    select_all(doc, time);
+                    let out = dux1b_frame(&ctx, doc, &menu, width, time, vec![egui::Event::Text(value.to_owned())]);
+                    let tree = out.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("actual edited tree"));
+                    assert_eq!(tree.focus, field);
+                    let b = tree
+                        .nodes
+                        .iter()
+                        .find(|(id, _)| *id == field)
+                        .and_then(|(_, n)| n.bounds())
+                        .unwrap_or_else(|| panic!("actual edited field bounds"));
+                    let actual = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+                    assert_eq!(actual, rect, "edit cannot change the genuine fixed input rectangle");
+                    // The pinned TextEdit deliberately keeps the empty-field
+                    // hint galley for its first edit pass. The immediately
+                    // following no-event frame presents the backing edit,
+                    // without a retry loop or a blinking-caret search.
+                    let out = dux1b_frame(&ctx, doc, &menu, width, time, vec![]);
+                    let tree = out.platform_output.accesskit_update.as_ref().unwrap_or_else(|| panic!("actual following edited tree"));
+                    assert_eq!(tree.focus, field);
+                    let b = tree
+                        .nodes
+                        .iter()
+                        .find(|(id, _)| *id == field)
+                        .and_then(|(_, n)| n.bounds())
+                        .unwrap_or_else(|| panic!("actual following field bounds"));
+                    let following = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+                    assert_eq!(following, actual);
+                    let text = fixed_role_text_paint(&out, following, value);
+                    fixed_role_caret_paint(&out, following, text);
+                };
+                doc.close_find();
+                doc.find_query.clear();
+                doc.find_replacement.clear();
+                doc.open_find(true);
+                let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                edit(doc, &mut time, replace_modal_field(&tree, "Find what"), "Hà Nội");
+                assert_eq!(doc.find_query, "Hà Nội");
+                let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                edit(doc, &mut time, replace_modal_field(&tree, "Replace with"), "Đổi");
+                assert_eq!(doc.find_replacement, "Đổi");
+                let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                let cancel = replace_modal_button(&tree, "Cancel", false).0;
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(cancel, Action::Click)]);
+                assert!(!doc.replace_dialog);
+                doc.close_find();
+                doc.open_insert_table();
+                let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                edit(doc, &mut time, table_dialog_field(&tree, "Columns (1-20)"), "12");
+                let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                edit(doc, &mut time, table_dialog_field(&tree, "Rows (1-20)"), "7");
+                assert!(matches!(&doc.insert_panel, Some(InsertPanel::Table{columns,rows}) if columns=="12" && rows=="7"));
+                let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                let cancel = table_dialog_button(&tree, "Cancel").0;
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(cancel, Action::Click)]);
+                assert!(doc.insert_panel.is_none());
+                for (page, path) in [(BackstagePage::SaveAs, &target), (BackstagePage::ExportPdf, &pdf)] {
+                    doc.open_backstage(page);
+                    let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                    let field = destination_actual_field(&tree);
+                    focus(doc, &mut time, field.0);
+                    select_all(doc, &mut time);
+                    let _ =
+                        dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Backspace, true, egui::Modifiers::NONE)]);
+                    let out =
+                        dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Backspace, false, egui::Modifiers::NONE)]);
+                    assert!(doc.action_panel.as_ref().is_some_and(|p| p.text.is_empty()));
+                    let _ = fixed_role_text_paint(&out, field.1, i18n::t("Absolute destination path"));
+                    edit(doc, &mut time, field, &path.to_string_lossy());
+                    assert!(doc.action_panel.as_ref().is_some_and(|p| p.text == path.to_string_lossy()));
+                    let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                    let cancel = destination_actual_button(&tree, "Cancel").0;
+                    let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(cancel, Action::Click)]);
+                    assert!(doc.backstage.is_none());
+                }
+                assert_eq!(status_input_trace(&trace), before, "fixed fields/cancel never send editor raw input or command");
+                assert!(!doc.is_dirty() && !doc.recovery_draft_exists());
+                assert!(!target.exists() && !pdf.exists());
+                let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                let canvas = tree
+                    .nodes
+                    .iter()
+                    .find(|(_, node)| node.label() == Some(i18n::t("Document canvas")))
+                    .unwrap_or_else(|| panic!("actual document canvas"))
+                    .0;
+                focus(doc, &mut time, canvas);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::ArrowLeft, true, egui::Modifiers::NONE)]);
+                let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::ArrowLeft, false, egui::Modifiers::NONE)]);
+                let rows = status_input_trace(&trace);
+                let actual = &rows[before.len()..];
+                assert_eq!(actual.len(), 2, "fresh actual canvas key remains live after local input");
+                assert!(
+                    actual[0].starts_with("key|key_input|")
+                        && actual[1].starts_with("key|key_up|")
+                        && actual.iter().all(|row| row.ends_with("|1026"))
+                );
+            }
+        }
+        assert!(!fs::read_to_string(&trace).unwrap_or_default().lines().any(|line| line.starts_with("save|")));
+        assert!(!doc.is_dirty() && fs::read(source).unwrap_or_default() == source_bytes());
+        assert!(i18n::set_language("en"));
+    }
+
     #[test]
     fn destination_actual_geometry_and_paint() {
         let dir = TestDir::new("destination-geometry");
@@ -28584,6 +29233,7 @@ mod tests {
                                     buttons.push(destination_actual_button(tree, "Replace file"));
                                 } else {
                                     let field = destination_actual_field(tree).1;
+                                    let _ = fixed_role_text_paint(&out, field, &target.to_string_lossy());
                                     buttons.push(destination_actual_button(tree, submit));
                                     let action = buttons[1].1;
                                     assert!(
@@ -29161,6 +29811,8 @@ mod tests {
                         assert!(dialog.width() > 220. && dialog.width() < 285., "compact Table role {dialog:?}");
                         let (_, col) = table_dialog_field(tree, "Columns (1-20)");
                         let (_, row) = table_dialog_field(tree, "Rows (1-20)");
+                        let _ = fixed_role_text_paint(&out, col, "3");
+                        let _ = fixed_role_text_paint(&out, row, "2");
                         assert!(
                             (col.width() - 58.).abs() < 1.
                                 && (col.height() - 24.).abs() < 1.

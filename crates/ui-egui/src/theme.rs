@@ -40,6 +40,7 @@ pub(crate) mod size {
     pub const STATUS_BAR: f32 = 22.0;
     pub const RULER: f32 = 20.0;
     pub const NAV: f32 = 270.0;
+    pub const NAV_WIDE: f32 = 350.0;
     pub const BACKSTAGE_NAV: f32 = 160.0;
     pub const BACKSTAGE_ROW: f32 = 40.0;
     pub const BACKSTAGE_BACK: f32 = 48.0;
@@ -135,6 +136,7 @@ pub(crate) struct Tokens {
     pub status_separator: Color32,
     pub ribbon_accent: Color32,
     pub workspace: Color32,
+    pub workspace_pane: Color32,
     pub page: Color32,
     pub page_border: Color32,
     pub canvas_scroll_track: Color32,
@@ -221,6 +223,7 @@ const WHITE: Tokens = Tokens {
     status_separator: rgb(0xFFFFFF),
     ribbon_accent: TRANSPARENT,
     workspace: rgb(0xF0F0F0),
+    workspace_pane: rgb(0xF5F5F5),
     page: WHITE_PAPER,
     page_border: rgb(0xC6C6C6),
     canvas_scroll_track: rgb(0xF5F5F5),
@@ -266,6 +269,7 @@ const DARK_GRAY: Tokens = Tokens {
     status_separator: rgb(0x404040),
     ribbon_accent: TRANSPARENT,
     workspace: rgb(0x202020),
+    workspace_pane: rgb(0x2B2B2B),
     page: rgb(0x2C2C2C),
     page_border: rgb(0x777777),
     canvas_scroll_track: rgb(0x303030),
@@ -311,6 +315,7 @@ const BLACK: Tokens = Tokens {
     status_separator: rgb(0x3B3A39),
     ribbon_accent: TRANSPARENT,
     workspace: rgb(0x0A0A0A),
+    workspace_pane: rgb(0x181818),
     page: rgb(0x1C1C1C),
     page_border: rgb(0x8C8C8C),
     canvas_scroll_track: rgb(0x141414),
@@ -772,6 +777,7 @@ mod tests {
                     ("primary/titlebar", t.text_primary, t.titlebar),
                     ("primary/ribbon", t.text_primary, t.ribbon),
                     ("primary/workspace", t.text_primary, t.workspace),
+                    ("primary/workspace pane", t.text_primary, t.workspace_pane),
                     ("primary/selected", t.text_primary, t.selected),
                     ("primary/dashboard selected", t.text_primary, t.dashboard_selected),
                     ("primary/ribbon inline selected", t.text_primary, t.ribbon_inline_selected),
@@ -799,6 +805,7 @@ mod tests {
                     ("secondary/raised", t.text_secondary, t.raised),
                     ("secondary/ribbon", t.text_secondary, t.ribbon),
                     ("secondary/workspace", t.text_secondary, t.workspace),
+                    ("secondary/workspace pane", t.text_secondary, t.workspace_pane),
                     ("accent_text/raised", t.accent_text, t.raised),
                     ("accent_text/frame", t.accent_text, t.frame),
                     ("accent_text/ribbon", t.accent_text, t.ribbon),
