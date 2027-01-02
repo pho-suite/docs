@@ -29,6 +29,8 @@ struct ActivationBatch {
     // burst to the next frame; retain no other pointer or text payload.
     zoom_primary_pair: Option<[egui::Pos2; 2]>,
     zoom_primary_up: Option<egui::Pos2>,
+    // Passive exact standalone Down, used only by local Profile ownership.
+    profile_primary_down: Option<egui::Pos2>,
 }
 
 impl ActivationBatch {
@@ -46,11 +48,17 @@ impl ActivationBatch {
         for event in events {
             match event.borrow() {
                 egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers }
-                    if modifiers.is_none() && zoom_down.is_none() && zoom_up.is_none() => zoom_down = Some(*pos),
+                    if modifiers.is_none() && zoom_down.is_none() && zoom_up.is_none() =>
+                {
+                    zoom_down = Some(*pos)
+                }
                 egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers }
-                    if modifiers.is_none() && zoom_up.is_none() => zoom_up = Some(*pos),
-                egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_) => {},
-                egui::Event::ModifiersChanged(modifiers) if modifiers.is_none() => {},
+                    if modifiers.is_none() && zoom_up.is_none() =>
+                {
+                    zoom_up = Some(*pos)
+                }
+                egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_) => {}
+                egui::Event::ModifiersChanged(modifiers) if modifiers.is_none() => {}
                 _ => zoom_pair_conflict = true,
             }
             match event.borrow() {
@@ -98,6 +106,7 @@ impl ActivationBatch {
         if !batch.overflow && !zoom_pair_conflict {
             batch.zoom_primary_pair = zoom_down.zip(zoom_up).map(|(down, up)| [down, up]);
             batch.zoom_primary_up = zoom_down.is_none().then_some(zoom_up).flatten();
+            batch.profile_primary_down = zoom_up.is_none().then_some(zoom_down).flatten();
         }
         batch
     }

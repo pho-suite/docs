@@ -597,6 +597,25 @@ pub(crate) fn ribbon_view_check_theme(choice: ThemeChoice) -> Arc<ThemeDef> {
     })
 }
 
+fn profile_chip_def(choice: ThemeChoice) -> Arc<ThemeDef> {
+    rectangular_button_def(choice, 2.0)
+}
+
+pub(crate) fn profile_chip_theme(choice: ThemeChoice) -> Arc<ThemeDef> {
+    static SYSTEM: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| profile_chip_def(ThemeChoice::System));
+    static WHITE: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| profile_chip_def(ThemeChoice::White));
+    static DARK: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| profile_chip_def(ThemeChoice::DarkGray));
+    static BLACK: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| profile_chip_def(ThemeChoice::Black));
+    static COLORFUL: LazyLock<Arc<ThemeDef>> = LazyLock::new(|| profile_chip_def(ThemeChoice::Colorful));
+    Arc::clone(match choice {
+        ThemeChoice::System => &SYSTEM,
+        ThemeChoice::White => &WHITE,
+        ThemeChoice::DarkGray => &DARK,
+        ThemeChoice::Black => &BLACK,
+        ThemeChoice::Colorful => &COLORFUL,
+    })
+}
+
 /// The suite theme used by both the shell and craft-ui's own controls for an Office choice/mode.
 pub(crate) fn root_env(choice: ThemeChoice, mode: Mode) -> pho_ui::runtime::env::RootEnv {
     pho_ui::runtime::env::RootEnv::default().library_theme(Arc::clone(built_def(choice))).mode(mode)
