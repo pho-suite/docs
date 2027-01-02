@@ -3234,7 +3234,9 @@ impl WideParagraphInputFrame {
 include!("wide_font_input.rs");
 include!("wide_clipboard_input.rs");
 include!("command_activation_input.rs");
+include!("scoped_primary_release.rs");
 include!("selection_overlay_input.rs");
+include!("qat_quick_input.rs");
 include!("root_ribbon_paste.rs");
 
 // The status zoom control is a real number field and short slider, with
@@ -4645,6 +4647,7 @@ fn show_document_with_root_paste(
     let pane_focused_before = WorkspacePaneRoute::focused_before(document, ui.ctx()) || document.find_open && document.find_text_focused;
     let mut status_input = StatusInputFrame::begin(document, ui);
     CommandActivationInput::begin(document, ui.ctx(), &status_input.events);
+    let mut qat_quick = QatQuickFrame::begin(document, ui.ctx(), &status_input.events, focus_escape.as_ref());
     ZoomLaunchReceipt::begin(document, ui.ctx());
     let mut selection_overlay = SelectionOverlayInput::begin(document, ui.ctx(), &status_input.events);
     // Retire stale receipts (e.g. platform focus was lost) without inventing a
@@ -4686,7 +4689,7 @@ fn show_document_with_root_paste(
     // adaptive_ribbon_popup_open. Search cannot preempt either route.
     let selection_competing_popup_before =
         owned_popup || insert_popup_open || wide_paragraph.popup_shortcuts_before || wide_font.popup_shortcuts_before || status_input.popup_was_open;
-    let search_popup_owned = selection_competing_popup_before || selection_overlay.popup_before;
+    let search_popup_owned = selection_competing_popup_before || selection_overlay.popup_before || qat_quick.popup_before;
     let pager_had_focus = ui.ctx().data(|data| data.get_temp::<RibbonPage>(ribbon_page_id(document))).is_some_and(|page| {
         page.nav
             .into_iter()
@@ -4728,6 +4731,8 @@ fn show_document_with_root_paste(
         } else {
             retire_ribbon_page(document, ui.ctx());
             retire_compact_tabs(document, ui.ctx());
+            qat_quick.retire(ui.ctx());
+            qat_quick.persist(ui.ctx());
             wide_paragraph.retire(ui.ctx(), &status_input.events);
             wide_font.retire(ui.ctx(), &status_input.events);
             wide_clipboard.retire(ui.ctx(), &status_input.events);
@@ -4740,6 +4745,8 @@ fn show_document_with_root_paste(
     if document.text_fallback {
         retire_ribbon_page(document, ui.ctx());
         retire_compact_tabs(document, ui.ctx());
+        qat_quick.retire(ui.ctx());
+        qat_quick.persist(ui.ctx());
         wide_paragraph.retire(ui.ctx(), &status_input.events);
         wide_font.retire(ui.ctx(), &status_input.events);
         wide_clipboard.retire(ui.ctx(), &status_input.events);
@@ -4751,6 +4758,8 @@ fn show_document_with_root_paste(
     if let Some(page) = document.backstage {
         retire_ribbon_page(document, ui.ctx());
         retire_compact_tabs(document, ui.ctx());
+        qat_quick.retire(ui.ctx());
+        qat_quick.persist(ui.ctx());
         wide_paragraph.retire(ui.ctx(), &status_input.events);
         wide_font.retire(ui.ctx(), &status_input.events);
         wide_clipboard.retire(ui.ctx(), &status_input.events);
@@ -4768,6 +4777,7 @@ fn show_document_with_root_paste(
     if document.zoom_dialog.is_none()
         && !tab_popup_open
         && !insert_popup_open
+        && !qat_quick.popup_before
         && !status_input.keyboard_before
         && !wide_paragraph.keyboard_before
         && !wide_font.keyboard_before
@@ -4811,6 +4821,7 @@ fn show_document_with_root_paste(
             }));
     if !tab_popup_open
         && !insert_popup_open
+        && !qat_quick.popup_before
         && (!status_input.keyboard_before || status_focus_can_exit)
         && !wide_paragraph.keyboard_before
         && !wide_font.keyboard_before
@@ -4865,6 +4876,7 @@ fn show_document_with_root_paste(
 
     if !tab_popup_open
         && !insert_popup_open
+        && !qat_quick.popup_before
         && !status_input.keyboard_before
         && !wide_paragraph.popup_shortcuts_before
         && !wide_font.popup_shortcuts_before
@@ -5064,6 +5076,28 @@ fn show_document_with_root_paste(
                     .layout_no_wrap(state_label.to_owned(), egui::FontId::proportional(theme::font::LABEL), tokens.text_secondary)
                     .size()
                     .x;
+                // Add the real quick menu only in measured spare title space.
+                // Preserve the existing name/status and compact Search fallback.
+                let natural_title_width = left_ui
+                    .painter()
+                    .layout_no_wrap(document.name.clone(), egui::FontId::proportional(theme::font::TITLE), tokens.text_primary)
+                    .size()
+                    .x;
+                let minimum_after_trigger = theme::spacing::XXL + 9.0 + 18.0 + state_width + 18.0 + natural_title_width.max(24.0);
+                let enough = left_ui.available_width() >= (minimum_after_trigger + 28.0 + 6.0).max(170.0);
+                let competing_popup = selection_competing_popup_before || selection_overlay.popup_before;
+                if !compact_chrome
+                    && !search_owned_before
+                    && !document.command_search_open
+                    && !command_search_blocked
+                    && !competing_popup
+                    && enough
+                    && qat_quick_allowed(document, ui.ctx())
+                {
+                    render_qat_quick_menu(document, &mut left_ui, &mut qat_quick);
+                } else {
+                    qat_quick.retire(ui.ctx());
+                }
                 let title_gap = if left_ui.available_width() < 130.0 { 8.0 } else { theme::spacing::XXL };
                 let reserved = title_gap + 9.0 + 18.0 + state_width + 18.0;
                 let name_width = (left_ui.available_width() - reserved).max(0.0);
@@ -5175,6 +5209,7 @@ fn show_document_with_root_paste(
                     if picked
                         && !search_owned_before
                         && !search_popup_owned
+                        && !qat_quick.foreground
                         && command_search_transition_clear(document, ui.ctx(), &status_input.events, Some(&trigger))
                     {
                         document.open_command_search();
@@ -5183,7 +5218,7 @@ fn show_document_with_root_paste(
                 }
                 // The titlebar helper also uses last-pass control bounds. A first frame after a resize can
                 // put either Search control where the previous frame had empty draggable background.
-                if !on_current_search && !search_owned_before && !document.command_search_open {
+                if !on_current_search && !search_owned_before && !document.command_search_open && !qat_quick.foreground && !qat_quick.trigger_hit {
                     office::apply_titlebar_action(ui.ctx(), Some(document.viewport_id), title_action, maximized);
                 }
                 if tokens.ribbon_accent.a() > 0 {
@@ -5196,8 +5231,15 @@ fn show_document_with_root_paste(
             })
     });
     let _ = header_panel;
+    if native_focus {
+        qat_quick.retire(ui.ctx());
+    }
+    qat_quick.persist(ui.ctx());
     let search_owns_background = search_owned_before || document.command_search_open;
-    if top_autosave_toggle && !search_owns_background && document.zoom_dialog.is_none() {
+    // Fence competing GUI actions only for an actual QAT popup/trigger
+    // receipt. Raw canvas generations still route through their own mask.
+    let foreground_owns_background = search_owns_background || qat_quick.foreground;
+    if top_autosave_toggle && !foreground_owns_background && document.zoom_dialog.is_none() {
         let prefs = Arc::clone(&document.prefs);
         let root = document.file_root.clone();
         let mut status = document.status.clone();
@@ -5235,6 +5277,7 @@ fn show_document_with_root_paste(
                         let retiring = tab_request.is_some()
                             || modal_overlay_open(document)
                             || search_owned_before
+                            || qat_quick.foreground
                             || document.command_search_open
                             || ui.input(|i| key_tip_transition_pending(document.key_tips, &i.events));
                         let (file, tab) = render_compact_tabs(document, ui, tabs_width, plan, &contextual, retiring);
@@ -5332,7 +5375,7 @@ fn show_document_with_root_paste(
             || compact_tab_popup_open(document, ui.ctx())
             || tab_request.is_some_and(|tab| tab != active_tab)
             || modal_overlay_open(document)
-            || search_owns_background
+            || foreground_owns_background
             || document.command_search_open
             || backstage_request.is_some()
             || ribbon_display_change.is_some();
@@ -5351,7 +5394,7 @@ fn show_document_with_root_paste(
     } else {
         retire_ribbon_page(document, ui.ctx());
     }
-    if search_owns_background || document.zoom_dialog.is_some() {
+    if foreground_owns_background || document.zoom_dialog.is_some() {
         ribbon_display_change = None;
         toolbar = None;
         tab_request = None;
@@ -5394,6 +5437,8 @@ fn show_document_with_root_paste(
     if let Some(page) = backstage_request {
         retire_ribbon_page(document, ui.ctx());
         retire_compact_tabs(document, ui.ctx());
+        qat_quick.retire(ui.ctx());
+        qat_quick.persist(ui.ctx());
         document.open_backstage(page);
         ui.ctx().request_repaint();
         wide_paragraph.retire(ui.ctx(), &status_input.events);
@@ -5453,7 +5498,7 @@ fn show_document_with_root_paste(
                     let items = status_metadata(document, proofing_reason, predictions_reason, accessibility_reason);
                     let plan = status_layout_plan(ui, tokens, &items);
                     let (mut responsive, status_fenced) = StatusResponsiveState::begin(ui.ctx(), &status_input, &plan);
-                    let status_fenced = status_fenced || search_owns_background || document.zoom_dialog.is_some();
+                    let status_fenced = status_fenced || foreground_owns_background || document.zoom_dialog.is_some();
                     let dismiss_status_popup = dismiss_status_popup || status_fenced;
                     let compact_scope = status_responsive_id(status_input.id).with(responsive.epoch);
                     if plan.compact {
@@ -5764,7 +5809,7 @@ fn show_document_with_root_paste(
     let selection_status_popup = status_surface.as_ref().is_some_and(|surface| egui::Popup::is_id_open(ui.ctx(), surface.popup_id));
     let mut status_canvas = status_input.finish(ui.ctx(), status_surface);
 
-    if autosave_toggle {
+    if autosave_toggle && !qat_quick.foreground {
         let prefs = Arc::clone(&document.prefs);
         let root = document.file_root.clone();
         let mut status = document.status.clone();
@@ -5773,7 +5818,7 @@ fn show_document_with_root_paste(
         ui.ctx().request_repaint();
     }
     let language_competing = language_change.is_some();
-    if let Some(language) = language_change {
+    if let Some(language) = language_change.filter(|_| !qat_quick.foreground) {
         let prefs = Arc::clone(&document.prefs);
         let root = document.file_root.clone();
         let mut status = document.status.clone();
@@ -5784,7 +5829,7 @@ fn show_document_with_root_paste(
     let mut pane_strips = Vec::new();
     let mut pane_leaves = Vec::new();
     let (left_width, style_width) = workspace_pane_widths(ui.available_width(), document.find_open || document.nav_open, document.styles_open);
-    let pane_enabled = !canvas_input_blocked(document) && !search_owns_background;
+    let pane_enabled = !canvas_input_blocked(document) && !foreground_owns_background;
     if !compact_chrome && document.find_open {
         let pane = egui::Panel::left(("pho-docs-find-pane", &document.session_id))
             .exact_size(left_width)
@@ -5797,6 +5842,9 @@ fn show_document_with_root_paste(
                 scope
             });
         pane_strips.push((pane.response.rect, pane.inner));
+    }
+    if qat_quick.foreground {
+        find_action = None;
     }
     let mut find_competing = find_action.is_some();
     let mut pending_view_page = None;
@@ -5820,6 +5868,9 @@ fn show_document_with_root_paste(
                 scope
             });
         pane_strips.push((pane.response.rect, pane.inner));
+        if qat_quick.foreground {
+            find_action = None;
+        }
         if let Some(action) = find_action.take() {
             find_competing = true;
             if matches!(action, FindAction::ViewPage(..)) {
@@ -5834,7 +5885,7 @@ fn show_document_with_root_paste(
         // A preceding Find or Refresh action can open a real Notice in this
         // same pass. Do not accept a style mutation behind the newer modal or
         // concurrently with a search which is changing the selection.
-        let styles_enabled = !canvas_input_blocked(document) && !search_owns_background && !find_competing;
+        let styles_enabled = !canvas_input_blocked(document) && !foreground_owns_background && !find_competing;
         let pane = egui::Panel::right(("pho-docs-styles-pane", &document.session_id))
             .exact_size(style_width)
             .resizable(false)
@@ -5848,7 +5899,7 @@ fn show_document_with_root_paste(
         pane_strips.push((pane.response.rect, pane.inner));
     }
     WorkspacePaneRoute::include(document, ui.ctx(), pane_focused_before, pane_strips, pane_leaves, &mut status_canvas);
-    if search_owns_background || selection_overlay.popup_before || document.zoom_dialog.is_some() {
+    if foreground_owns_background || selection_overlay.popup_before || document.zoom_dialog.is_some() {
         toolbar = None;
     }
     // Only the actual root Workspace caller opts into the deferred route.
@@ -5917,6 +5968,7 @@ fn show_document_with_root_paste(
     // Presentation only: the actual competing popup suppresses/retire selection
     // chrome, never bypasses the raw generation-matched Canvas release.
     let selection_competing_popup = selection_competing_popup_before
+        || qat_quick.foreground
         || selection_status_popup
         || paragraph_ownership.popup_shortcuts
         || font_ownership.popup_shortcuts
@@ -5941,13 +5993,14 @@ fn show_document_with_root_paste(
     if toolbar == Some(ToolbarAction::OpenZoomDialog) && !ZoomLaunchReceipt::allows(document, ui.ctx(), &status_canvas) {
         toolbar = None;
     }
+    qat_quick.join(&mut status_canvas);
     status_canvas.include_command_search(document, search_owns_background);
     // A real strip receipt competes with a page scroll before filtering
     // either winner; a denied competing action must not fall through.
     let focus_strip_competing = focus_strip_action.is_some();
     let focus_strip_action = focus_strip_action.filter(|_| {
         toolbar.is_none()
-            && !search_owns_background
+            && !foreground_owns_background
             && !canvas_input_blocked(document)
             && document.focus_mode
             && !find_competing
@@ -5988,7 +6041,7 @@ fn show_document_with_root_paste(
     if let Some(FindAction::ViewPage(revision, index, page, pointer_focus)) = pending_view_page
         && toolbar.is_none()
         && !focus_strip_competing
-        && !search_owns_background
+        && !foreground_owns_background
         && !selection_competing_popup
         && !selection_view_competing
         && !canvas_input_blocked(document)
@@ -6075,6 +6128,18 @@ fn show_document_with_root_paste(
     }
     if let Some(target) = window_focus {
         return Some(DocAction::Focus(target));
+    }
+    // The real membership choice is local UI state, never a ToolbarAction.
+    // Apply after native input routing so no accepted release is lost.
+    if !search_owns_background
+        && !find_competing
+        && !focus_strip_competing
+        && !top_autosave_toggle
+        && !autosave_toggle
+        && !language_competing
+        && let Some(choice) = qat_quick.choice
+    {
+        apply_qat_quick_choice(document, choice, ui.ctx());
     }
     if let Some(receipt) = search_receipt
         && (receipt.dismiss || receipt.actions.len() + usize::from(receipt.find_text) == 1)
@@ -23528,6 +23593,7 @@ mod tests {
     include!("page_geometry_tests.rs");
     include!("page_sheet_tests.rs");
     include!("selection_overlay_input_tests.rs");
+    include!("qat_quick_input_tests.rs");
     include!("page_navigation_tests.rs");
     include!("layout_gallery_tests.rs");
     include!("orientation_dirty_tests.rs");

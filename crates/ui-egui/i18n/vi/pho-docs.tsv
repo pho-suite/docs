@@ -265,6 +265,8 @@
 	Interface language	Ngôn ngữ giao diện
 	Quick Access Toolbar	Thanh công cụ truy cập nhanh
 	Customize the Quick Access Toolbar.	Tùy chỉnh thanh công cụ truy cập nhanh.
+	Customize Quick Access Toolbar	Tùy chỉnh thanh truy cập nhanh
+	More Commands...	Thêm lệnh...
 	Local sample gallery (bundled sample/p0 files only)	Thư viện mẫu cục bộ (chỉ tệp sample/p0 đi kèm)
 	Local state directory: {path}	Thư mục trạng thái cục bộ: {path}
 	Local-first prototype: document processing runs through the bundled LibreOfficeKit core; no network access, accounts or automatic macros.	Bản thử nghiệm ưu tiên cục bộ: xử lý tài liệu chạy qua lõi LibreOfficeKit đi kèm; không truy cập mạng, tài khoản hay macro tự động.
