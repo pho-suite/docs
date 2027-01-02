@@ -156,7 +156,7 @@ while True:
                 selected_text = ""
             else:
                 selected_text = "" if "missing" in query.lower() else query
-            send({"type": "accepted", "operation": "command"})
+            send({"type": "accepted", "operation": command})
             continue
         if command == ".uno:TestGeometryFailSecondInput":
             geometry_fail_second_input = 2
@@ -265,7 +265,10 @@ while True:
         elif command == ".uno:SelectAll":
             send({"type": "callback", "kind": "LOK_CALLBACK_STATE_CHANGED", "payload": ".uno:StateWordCount=17 words, 114 characters"}, kind=2)
             send({"type": "callback", "kind": "LOK_CALLBACK_STATE_CHANGED", "payload": ".uno:StatePageNumber=1"}, kind=2)
-        send({"type": "accepted", "operation": "command"})
+        ordered = (".uno:ExecuteSearch", ".uno:SelectAll", ".uno:Undo", ".uno:Redo", ".uno:CharBackColor",
+                   ".uno:AttributePageSize", ".uno:Orientation", ".uno:DefaultBullet", ".uno:InsertPagebreak",
+                   ".uno:InsertTable", ".uno:SpacePara1", ".uno:SpacePara115", ".uno:SpacePara15", ".uno:SpacePara2")
+        send({"type": "accepted", "operation": command if command in ordered else "command"})
     elif mtype == "state":
         send({"type": "callback", "kind": "LOK_CALLBACK_STATE_CHANGED", "payload": ".uno:Bold=true"}, kind=2)
         send({"type": "state", "selection": selected_text, "truncated": truncated_state})

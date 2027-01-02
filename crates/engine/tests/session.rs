@@ -1593,3 +1593,187 @@ fn rtf_malformed_export_never_publishes() {
     println!("P01D_SUMMARY controls={controls} violations={}", violations.len());
     assert!(violations.is_empty(), "malformed exports must refuse publication: {violations:?}");
 }
+
+#[test]
+fn ordered_response_identity_wrong_complete_replies_quarantine_before_publication() {
+    const PRIOR: &[u8] = include_bytes!("../../../fixtures/doc-fidelity/basic-text.odt");
+    const LIVE: &str = "ordered-response-live-marker";
+    let mut violations = Vec::new();
+    let mut controls = 0;
+    for command in [
+        ".uno:ExecuteSearch",
+        ".uno:SelectAll",
+        ".uno:Undo",
+        ".uno:Redo",
+        ".uno:CharBackColor",
+        ".uno:AttributePageSize",
+        ".uno:Orientation",
+        ".uno:DefaultBullet",
+        ".uno:InsertPagebreak",
+        ".uno:InsertTable",
+        ".uno:SpacePara1",
+        ".uno:SpacePara115",
+        ".uno:SpacePara15",
+        ".uno:SpacePara2",
+    ] {
+        for dirty in [false, true] {
+            for fault in [
+                "generic",
+                "sibling",
+                "case",
+                "state",
+                "opened",
+                "geometry",
+                "saved",
+                "bye",
+                "hello",
+                "tile",
+                "exact",
+                "predispatch-invalid",
+                "predispatch-unsupported",
+            ] {
+                let dir = TestDir::new("ordered-response-identity");
+                let config = dir.config();
+                let script = fs::read_to_string(&config.bridge).unwrap_or_else(|e| panic!("fixture: {e}"));
+                let marker = "        command = message.get(\"command\")\n";
+                assert_eq!(script.matches(marker).count(), 1);
+                let field = format!(
+                    r#"        if command == ".uno:TestOrderedIdentityLive":
+            selected_text = "{LIVE}"
+            send({{"type":"accepted","operation":"command"}})
+            continue
+        if command == "{command}":
+            fault = "{fault}"
+            if fault == "exact":
+                reply = {{"type":"accepted","operation":command}}
+            elif fault == "predispatch-invalid":
+                reply = {{"type":"error","code":"invalid_args","message":"synthetic predispatch refusal"}}
+            elif fault == "predispatch-unsupported":
+                reply = {{"type":"error","code":"unsupported","message":"synthetic predispatch refusal"}}
+            elif fault == "generic":
+                reply = {{"type":"accepted","operation":"command"}}
+            elif fault == "sibling":
+                reply = {{"type":"accepted","operation":".uno:Undo" if command != ".uno:Undo" else ".uno:SelectAll"}}
+            elif fault == "case":
+                reply = {{"type":"accepted","operation":command.upper()}}
+            elif fault == "state":
+                reply = {{"type":"state","selection":"foreign state","truncated":False}}
+            elif fault == "opened":
+                reply = {{"type":"document_opened","width_twips":12808,"height_twips":16408,"tile_mode":1}}
+            elif fault == "geometry":
+                reply = {{"type":"page_geometry","geometry":None}}
+            elif fault == "saved":
+                reply = {{"type":"saved","name":"foreign.odt","format":"odt","bytes":0}}
+            elif fault == "bye":
+                reply = {{"type":"bye"}}
+            elif fault == "hello":
+                reply = {{"type":"hello","protocol":1,"product":"fake","version":"1","build_id":"synthetic","lok_ready":True}}
+            elif fault == "tile":
+                reply = {{"type":"tile","width":1,"height":1,"tile_mode":1,"byte_len":4}}
+            else:
+                raise RuntimeError("unknown synthetic fault")
+            if not fault.startswith("predispatch"):
+                send({{"type":"callback","kind":"LOK_CALLBACK_STATE_CHANGED","payload":".uno:Bold=true"}},kind=2)
+            send(reply)
+            if fault == "tile":
+                sys.stdout.buffer.write(struct.pack(">I",5)+b"\x03"+bytes([7])*4)
+                sys.stdout.buffer.flush()
+            continue
+"#
+                );
+                write_executable(&config.bridge, script.replace(marker, &format!("{marker}{field}"))).unwrap_or_else(|e| panic!("inject: {e}"));
+                let source = dir.user_doc("source.odt", recovery_source_bytes());
+                let destination = dir.path().join("new.odt");
+                let pdf = dir.path().join("new.pdf");
+                let mut session = Session::open(config.clone(), "ordered-response", &source).unwrap_or_else(|e| panic!("open: {e}"));
+                let initial = session.forward(BridgeRequest::State).unwrap_or_else(|e| panic!("initial state: {e}"));
+                assert!(matches!(initial.response, BridgeResponse::State { selection, .. } if selection == "fake"));
+                let armed = session
+                    .forward(BridgeRequest::Command { command: ".uno:TestOrderedIdentityLive".to_owned(), args: None })
+                    .unwrap_or_else(|e| panic!("arm live marker: {e}"));
+                assert!(matches!(armed.response, BridgeResponse::Accepted { operation } if operation == "command"));
+                if dirty {
+                    session.mark_dirty();
+                }
+                let key = session.recovery_key().to_owned();
+                let draft = session.recovery().write_draft(&key, PRIOR, true).unwrap_or_else(|e| panic!("prior draft: {e}"));
+                let private = session.session_dir().join(session.source_name());
+                let args = match command {
+                    ".uno:ExecuteSearch" => Some(
+                        r#"{"SearchItem.SearchString":{"type":"string","value":"Hello"},"SearchItem.Command":{"type":"long","value":"0"}}"#
+                            .to_owned(),
+                    ),
+                    ".uno:CharBackColor" => Some(r#"{"CharBackColor":{"type":"long","value":"-1"}}"#.to_owned()),
+                    ".uno:AttributePageSize" => Some(r#"{"PaperFormat":{"type":"long","value":"5"}}"#.to_owned()),
+                    ".uno:Orientation" => Some(r#"{"isLandscape":{"type":"boolean","value":"true"}}"#.to_owned()),
+                    ".uno:InsertTable" => Some(r#"{"Columns":{"type":"long","value":"3"},"Rows":{"type":"long","value":"2"}}"#.to_owned()),
+                    _ => None,
+                };
+                let result = session.forward(BridgeRequest::Command { command: command.to_owned(), args });
+                let source_ok = fs::read(&source).ok().as_deref() == Some(recovery_source_bytes());
+                let private_ok = fs::read(&private).ok().as_deref() == Some(recovery_source_bytes());
+                let draft_ok = fs::read(&draft).ok().as_deref() == Some(PRIOR);
+                let authority_ok = session.destination() == source.as_path()
+                    && session.recovery_key() == key
+                    && session.destination_baseline_verified()
+                    && session.source_cache_current()
+                    && session.recovery_ownership_verified()
+                    && !session.publication_durability_unconfirmed();
+                assert!(source_ok && private_ok && draft_ok && authority_ok && !destination.exists() && !pdf.exists());
+                if fault == "exact" || fault.starts_with("predispatch") {
+                    if fault == "exact" {
+                        let reply = result.unwrap_or_else(|e| panic!("exact response: {e}"));
+                        assert!(matches!(reply.response, BridgeResponse::Accepted { operation } if operation == command));
+                    } else {
+                        let expected = if fault == "predispatch-invalid" { "invalid_args" } else { "unsupported" };
+                        assert!(matches!(result, Err(EngineError::Bridge { code, .. }) if code == expected));
+                    }
+                    assert!(!session.ordered_command_completion_uncertain() && session.is_dirty() == dirty);
+                    let reply = session.forward(BridgeRequest::State).unwrap_or_else(|e| panic!("same process: {e}"));
+                    assert!(matches!(reply.response, BridgeResponse::State { selection, .. } if selection == LIVE));
+                    // Nonordered generic Accepted is still the existing contract.
+                    let ordinary = session
+                        .forward(BridgeRequest::Command { command: ".uno:Bold".to_owned(), args: None })
+                        .unwrap_or_else(|e| panic!("ordinary response: {e}"));
+                    assert!(matches!(ordinary.response, BridgeResponse::Accepted { operation } if operation == "command"));
+                    let after_ordinary = session.forward(BridgeRequest::State).unwrap_or_else(|e| panic!("same process after ordinary command: {e}"));
+                    assert!(matches!(after_ordinary.response, BridgeResponse::State { selection, .. } if selection == LIVE));
+                    controls += 1;
+                    println!("P03B_CONTROL command={command} dirty={dirty} reply={fault} live=true");
+                    continue;
+                }
+                let quarantined = session.ordered_command_completion_uncertain() && session.is_dirty();
+                println!(
+                    "P03B_FAULT command={command} dirty={dirty} reply={fault} result={result:?} quarantine={quarantined} source={source_ok} cache={private_ok} draft={draft_ok} authority={authority_ok}"
+                );
+                if !matches!(result, Err(EngineError::OrderedCommandCompletionUncertain)) || !quarantined {
+                    violations.push(format!("{command}/{dirty}/{fault}"));
+                    continue;
+                }
+                assert!(matches!(session.save(), Err(EngineError::OrderedCommandCompletionUncertain)));
+                assert!(matches!(session.save_as(&destination), Err(EngineError::OrderedCommandCompletionUncertain)));
+                assert!(matches!(session.export_pdf(&pdf), Err(EngineError::OrderedCommandCompletionUncertain)));
+                assert!(matches!(session.generate_print_preview(), Err(EngineError::OrderedCommandCompletionUncertain)));
+                assert!(matches!(session.autosave(), Err(EngineError::OrderedCommandCompletionUncertain)));
+                assert!(matches!(session.restart_core(), Err(EngineError::OrderedCommandCompletionUncertain)));
+                assert!(matches!(session.restore_draft(), Err(EngineError::OrderedCommandCompletionUncertain)));
+                assert!(matches!(session.discard_draft(), Err(EngineError::OrderedCommandCompletionUncertain)));
+                assert!(matches!(session.forward(BridgeRequest::State), Err(EngineError::OrderedCommandCompletionUncertain)));
+                assert!(matches!(session.forward(BridgeRequest::PageGeometry), Err(EngineError::OrderedCommandCompletionUncertain)));
+                assert!(!destination.exists() && !pdf.exists());
+                assert_eq!(fs::read(&source).unwrap_or_default(), recovery_source_bytes());
+                assert_eq!(fs::read(&private).unwrap_or_default(), recovery_source_bytes());
+                assert_eq!(fs::read(&draft).unwrap_or_default(), PRIOR);
+                session.close().unwrap_or_else(|e| panic!("close: {e}"));
+                assert_eq!(fs::read(&draft).unwrap_or_default(), PRIOR);
+                let mut reopened = Session::open(config, "ordered-response-reopened", &source).unwrap_or_else(|e| panic!("reopen: {e}"));
+                assert!(!reopened.ordered_command_completion_uncertain() && reopened.recovery_draft_exists());
+                let restarted = reopened.forward(BridgeRequest::State).unwrap_or_else(|e| panic!("fresh core: {e}"));
+                assert!(matches!(restarted.response, BridgeResponse::State { selection, .. } if selection == "fake"));
+            }
+        }
+    }
+    assert_eq!(controls, 84);
+    println!("P03B_SUMMARY controls={controls} violations={}", violations.len());
+    assert!(violations.is_empty(), "ordered responses must be exact: {violations:?}");
+}
