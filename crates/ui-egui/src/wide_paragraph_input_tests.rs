@@ -712,10 +712,18 @@ fn wide_paragraph_input_accesskit_off_actual_pointer_focus() {
     assert_eq!(status_input_trace(&trace), before, "no leaked input from actual pointer opener/dismissal with AT disabled");
     // Independent real keyboard navigation. Measure only the scoped combo's
     // action after it has genuine focus, not unrelated preceding wide groups.
+    let quick = qat_quick_actual_surface(&ctx, doc).trigger;
+    let quick_rect = ctx.widget_rect_last_pass(quick.id).unwrap_or_else(|| panic!("actual QAT trigger geometry")).interact_rect;
+    assert_eq!(quick_rect.size(), egui::vec2(28., 30.));
+    assert!(quick_rect.bottom() <= 40. && quick_rect.left() >= 0.);
+    let mut quick_stops = 0;
     let mut reached = None;
     for n in 0..120 {
         wide_para_key_action(&ctx, doc, &menu, &mut time, egui::Key::Tab);
         let _ = dux1b_frame(&ctx, doc, &menu, 1920., &mut time, vec![]);
+        if ctx.memory(|m| m.has_focus(quick.id)) {
+            quick_stops += 1;
+        }
         if ctx.memory(|m| m.has_focus(surface.combo)) {
             reached = Some(n + 1);
             break;
@@ -734,7 +742,8 @@ fn wide_paragraph_input_accesskit_off_actual_pointer_focus() {
     // In Word row order, five enabled top-row tools and the four alignment
     // tools now precede Line Spacing. Disabled Sort and Multilevel do not add
     // tab stops. The removed redundant dialog icon followed the combo.
-    let expected = (if office::has_integrated_frame(&ctx) { 64 } else { 38 }) - 3 - 2 + 9;
+    assert_eq!(quick_stops, 1, "one actual QAT trigger Tab stop before Ribbon");
+    let expected = (if office::has_integrated_frame(&ctx) { 64 } else { 38 }) - 3 - 2 + 9 + 1;
     println!("WIDE_PARAGRAPH_NO_AT real_Tab_steps={reached:?}, reference_word_row_order={expected}");
     assert_eq!(reached, Some(expected), "actual bounded traversal matches the nine preceding Word-row controls minus relocated presets and disabled clipboard controls");
     assert_eq!(actual.combo, surface.combo);
