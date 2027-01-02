@@ -120,6 +120,12 @@ while True:
             geometry_mode = "valid"
             send({"type": "callback", "kind": "LOK_CALLBACK_INVALIDATE_TILES", "payload": f"0, 0, {width}, {height}"}, kind=2)
         send({"type": "page_geometry", "geometry": geometry})
+    elif mtype == "set_view_read_only":
+        enabled = message.get("enabled")
+        if type(enabled) is not bool or set(message) != {"type", "enabled"}:
+            send({"type": "error", "code": "view_mode_bad_request", "message": "invalid view mode"})
+        else:
+            send({"type": "view_read_only_set", "enabled": enabled, "view_id": 0})
     elif mtype == "paint_tile":
         width = int(message.get("width", 0))
         height = int(message.get("height", 0))

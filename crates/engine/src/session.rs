@@ -295,6 +295,8 @@ pub enum EngineError {
     Recovery(RecoveryError),
     OrderedCommandCompletionUncertain,
     TextInputCompletionUncertain,
+    ViewModeUnavailable,
+    ViewModeUnconfirmed,
     DestinationBaselineUnverified,
     PublicationDurabilityUnconfirmed { path: PathBuf, cause: Option<io::Error> },
     DestinationRecoveryExists,
@@ -339,6 +341,8 @@ impl std::fmt::Display for EngineError {
             Self::TextInputCompletionUncertain => {
                 write!(f, "text input completion is uncertain; close and reopen before further editing, saving or recovery")
             }
+            Self::ViewModeUnavailable => write!(f, "native view read-only capability is unavailable"),
+            Self::ViewModeUnconfirmed => write!(f, "native view mode could not be confirmed; reassert the mode before editing"),
             Self::DestinationRecoveryExists => write!(f, "save as destination has a recovery draft; choose another file"),
             Self::RecoveryOwnershipUnverified => {
                 write!(f, "destination recovery ownership could not be verified; reopen and resolve the recovery draft")
@@ -397,6 +401,14 @@ struct DestinationPublication {
     dir_sync: DirectorySync,
 }
 
+/// Native view state belongs to one successfully opened core generation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeViewMode {
+    Editable,
+    ReadOnly,
+    Unconfirmed,
+}
+
 pub struct Session {
     config: EngineConfig,
     session_id: String,
@@ -408,6 +420,9 @@ pub struct Session {
     publication_durability_unconfirmed: bool,
     ordered_command_completion_uncertain: bool,
     text_input_completion_uncertain: bool,
+    native_view_mode: NativeViewMode,
+    native_view_id: Option<i32>,
+    native_view_generation_ready: bool,
     source_cache_current: bool,
     recovery_ownership_verified: bool,
     dirty: bool,
@@ -515,6 +530,9 @@ impl Session {
             publication_durability_unconfirmed: false,
             ordered_command_completion_uncertain: false,
             text_input_completion_uncertain: false,
+            native_view_mode: NativeViewMode::Unconfirmed,
+            native_view_id: None,
+            native_view_generation_ready: false,
             source_cache_current: true,
             recovery_ownership_verified: true,
             dirty: false,
@@ -532,6 +550,7 @@ impl Session {
         match reply.response {
             BridgeResponse::DocumentOpened { width_twips, height_twips, tile_mode } => {
                 session.document = DocumentInfo { width_twips, height_twips, tile_mode };
+                session.confirm_opened_view_generation();
             }
             other => return Err(EngineError::InvalidReply(format!("unexpected open reply: {other:?}"))),
         }
@@ -658,6 +677,7 @@ impl Session {
         self.crash_breaker
     }
     pub fn record_core_crash(&mut self) -> bool {
+        self.retire_native_view_generation();
         self.crash_breaker.record_crash()
     }
     pub fn reset_crash_streak(&mut self) {
@@ -682,6 +702,17 @@ impl Session {
 
     fn bridge_request(&mut self, request: BridgeRequest) -> Result<BridgeReply, EngineError> {
         self.require_known_command_completion()?;
+        if !self.native_view_generation_ready && !matches!(&request, BridgeRequest::Open { .. }) {
+            return Err(EngineError::ViewModeUnconfirmed);
+        }
+        if self.native_view_mode == NativeViewMode::Unconfirmed
+            && matches!(
+                &request,
+                BridgeRequest::Key { .. } | BridgeRequest::Mouse { .. } | BridgeRequest::ExtTextInput { .. } | BridgeRequest::Command { .. }
+            )
+        {
+            return Err(EngineError::ViewModeUnconfirmed);
+        }
         let ordered = match &request {
             BridgeRequest::Command { command, .. }
                 if matches!(
@@ -724,6 +755,7 @@ impl Session {
             // restart or publish from an older private cache/draft automatically.
             self.ordered_command_completion_uncertain = true;
             self.dirty = true;
+            self.retire_native_view_generation();
             let _ = self.supervisor.kill();
             return Err(EngineError::OrderedCommandCompletionUncertain);
         }
@@ -736,10 +768,12 @@ impl Session {
         {
             self.text_input_completion_uncertain = true;
             self.dirty = true;
+            self.retire_native_view_generation();
             let _ = self.supervisor.kill();
             return Err(EngineError::TextInputCompletionUncertain);
         }
         if transport_failure {
+            self.retire_native_view_generation();
             let _ = self.supervisor.kill();
         }
         result
@@ -801,6 +835,59 @@ impl Session {
                 }
                 FrameKind::Bytes => return Err(EngineError::InvalidReply("unexpected bytes frame".into())),
             }
+        }
+    }
+
+    pub fn native_view_mode(&self) -> NativeViewMode {
+        self.native_view_mode
+    }
+
+    pub fn native_view_generation_ready(&self) -> bool {
+        self.native_view_generation_ready
+    }
+
+    fn retire_native_view_generation(&mut self) {
+        self.native_view_mode = NativeViewMode::Unconfirmed;
+        self.native_view_id = None;
+        self.native_view_generation_ready = false;
+    }
+
+    fn confirm_opened_view_generation(&mut self) {
+        self.native_view_mode = NativeViewMode::Editable;
+        self.native_view_id = None;
+        self.native_view_generation_ready = true;
+    }
+
+    /// Change only the native view, not document contents or save authority.
+    /// A complete but foreign receipt cannot certify the native mode; keep
+    /// the live core and fence input until an explicit checked reassertion.
+    pub fn set_view_read_only(&mut self, enabled: bool) -> Result<BridgeReply, EngineError> {
+        let result = self.bridge_request(BridgeRequest::SetViewReadOnly { enabled });
+        match result {
+            Ok(reply) => {
+                if let BridgeResponse::ViewReadOnlySet { enabled: actual, view_id } = &reply.response
+                    && *actual == enabled
+                    && *view_id >= 0
+                    && self.native_view_id.is_none_or(|previous| previous == *view_id)
+                {
+                    self.native_view_id = Some(*view_id);
+                    self.native_view_mode = if enabled { NativeViewMode::ReadOnly } else { NativeViewMode::Editable };
+                    Ok(reply)
+                } else {
+                    self.native_view_mode = NativeViewMode::Unconfirmed;
+                    Err(EngineError::ViewModeUnconfirmed)
+                }
+            }
+            Err(EngineError::Bridge { code, .. })
+                if matches!(code.as_str(), "view_mode_bad_request" | "view_mode_unavailable" | "unknown_request") =>
+            {
+                Err(EngineError::ViewModeUnavailable)
+            }
+            Err(EngineError::Bridge { .. }) => {
+                self.native_view_mode = NativeViewMode::Unconfirmed;
+                Err(EngineError::ViewModeUnconfirmed)
+            }
+            Err(error) => Err(error),
         }
     }
 
@@ -948,6 +1035,7 @@ impl Session {
     }
 
     fn restart_core_process(&mut self) -> Result<(), EngineError> {
+        self.retire_native_view_generation();
         let _ = self.supervisor.stop();
         let mut core_config = CoreConfig::new(&self.config.bridge, &self.config.lo_program, &self.config.state_root, &self.session_id);
         if let Some(fontconfig) = &self.config.fontconfig {
@@ -964,6 +1052,7 @@ impl Session {
         match reply.response {
             BridgeResponse::DocumentOpened { width_twips, height_twips, tile_mode } => {
                 self.document = DocumentInfo { width_twips, height_twips, tile_mode };
+                self.confirm_opened_view_generation();
                 Ok(())
             }
             other => Err(EngineError::InvalidReply(format!("unexpected open reply after restart: {other:?}"))),

@@ -6,7 +6,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use egui::{Color32, ColorImage, TextureHandle, TextureId, TextureOptions};
 use pho_docs_engine::{
-    Baseline, BridgeReply, Command, CommandResult, EngineConfig, EngineError, Overwrite, OwnedPrintPreview, OwnedUntitledSeed, Session, TileData,
+    Baseline, BridgeReply, Command, CommandResult, EngineConfig, EngineError, NativeViewMode, Overwrite, OwnedPrintPreview, OwnedUntitledSeed,
+    Session, TileData,
 };
 use pho_docs_protocol::{
     BridgeEvent, BridgeRequest, BridgeResponse, ExtTextInputKind, KeyEventKind, MAX_EXT_TEXT_BYTES, MAX_SELECTION_BYTES, MouseEventKind,
@@ -1826,8 +1827,11 @@ impl DocumentWindow {
         if event == KeyEventKind::KeyInput {
             self.finish_moved_graphic_drag()?;
         }
-        let graphic_arrow =
-            event == KeyEventKind::KeyInput && modifiers == 0 && (0x0400..=0x0403).contains(&key_code) && self.writer_graphic.is_some();
+        let graphic_arrow = event == KeyEventKind::KeyInput
+            && !self.read_only_view
+            && modifiers == 0
+            && (0x0400..=0x0403).contains(&key_code)
+            && self.writer_graphic.is_some();
         if event == KeyEventKind::KeyInput {
             if !graphic_arrow {
                 self.retire_writer_graphic();
@@ -1908,11 +1912,18 @@ impl DocumentWindow {
         match event {
             MouseEventKind::ButtonDown => {
                 self.cancel_canvas_primary()?;
-                self.graphic_primary = self
-                    .writer_graphic
-                    .filter(|receipt| modifiers == 0 && receipt.contains(x, y))
-                    .map(|receipt| GraphicPrimaryDrag { object: receipt.id, start: (x, y), eligible: true, moved: false });
-                if self.graphic_primary.is_none() {
+                let selected_here = self.writer_graphic.filter(|receipt| modifiers == 0 && receipt.contains(x, y));
+                self.graphic_primary = selected_here.filter(|_| !self.read_only_view).map(|receipt| GraphicPrimaryDrag {
+                    object: receipt.id,
+                    start: (x, y),
+                    eligible: true,
+                    moved: false,
+                });
+                // A confirmed native Read Mode refuses manipulation. A same-hit
+                // click/drag can retain the existing selected-object receipt;
+                // LOK need not emit another selection callback before Edit.
+                // Outside/competing input still retires it normally.
+                if selected_here.is_none() {
                     self.retire_writer_graphic();
                 }
                 self.retire_selection_geometry();
@@ -2110,9 +2121,26 @@ impl DocumentWindow {
         self.require_publication_durability()?;
         self.invalidate_print_preview();
         self.mini_selection.fence();
-        if !self.session.restore_draft()? {
+        let ended_read_mode = self.read_only_view || self.view_mode_unconfirmed();
+        let restored = match self.session.restore_draft() {
+            Ok(restored) => restored,
+            Err(error) => {
+                if !self.session.native_view_generation_ready() {
+                    self.read_only_view = false;
+                    self.canvas_primary = None;
+                    self.graphic_primary = None;
+                    self.set_clipboard_selection(ClipboardSelectionVisual::Unknown);
+                    self.command_search_canvas_keys.clear();
+                    self.core_crashed = true;
+                }
+                return Err(error);
+            }
+        };
+        if !restored {
             return Err(EngineError::InvalidDocument("no recovery draft is available".into()));
         }
+        // The successfully reopened core starts in native editable mode.
+        self.read_only_view = false;
         // The old core generation no longer exists after restoration.
         self.clear_tracked_page_format();
         self.canvas_primary = None;
@@ -2124,7 +2152,7 @@ impl DocumentWindow {
         self.core_crashed = false;
         self.command_search_canvas_keys.clear(); // restored draft replaced the native generation
         self.refresh_geometry()?;
-        self.status = Some(i18n::t("Recovery draft restored").to_owned());
+        self.status = Some(i18n::t(if ended_read_mode { "Recovery draft restored; Read Mode ended." } else { "Recovery draft restored" }).to_owned());
         Ok(())
     }
 
@@ -2581,7 +2609,13 @@ impl DocumentWindow {
             self.fallback_scroll_to = None;
             return Ok(());
         }
+        if self.view_mode_unconfirmed() {
+            self.set_read_only_view(false)?;
+        }
         let (text, truncated) = self.read_bounded_document_text()?;
+        if self.read_only_view {
+            self.set_read_only_view(false)?;
+        }
         self.fallback_lines = fallback_lines_from_text(&text);
         self.fallback_index = 0;
         self.fallback_scroll_to = Some(0);
@@ -2657,9 +2691,57 @@ impl DocumentWindow {
         }
     }
 
+    pub(crate) fn view_mode_unconfirmed(&self) -> bool {
+        self.session.native_view_mode() == NativeViewMode::Unconfirmed && self.session.native_view_generation_ready()
+    }
+
+    fn retire_unconfirmed_view_chrome(&mut self) {
+        self.read_only_view = false;
+        if self.view_mode_unconfirmed() {
+            self.focus_mode = false;
+            self.outline_view = false;
+            if self.draft_view {
+                self.draft_view = false;
+                self.draft_truncated = false;
+                self.fallback_lines.clear();
+                self.fallback_index = 0;
+                self.fallback_scroll_to = None;
+            }
+        }
+    }
+
+    /// A view transition must release any accepted primary at its last exact
+    /// native coordinate before changing native view permissions.
+    pub(crate) fn set_read_only_view(&mut self, enabled: bool) -> Result<(), EngineError> {
+        if self.read_only_view == enabled && self.session.native_view_mode() != NativeViewMode::Unconfirmed {
+            return Ok(());
+        }
+        self.cancel_canvas_primary()?;
+        match self.session.set_view_read_only(enabled) {
+            Ok(reply) => {
+                self.apply_events(reply.events);
+                self.read_only_view = enabled;
+                self.needs_paint = true;
+                self.repaint_requested = true;
+                Ok(())
+            }
+            Err(error) => {
+                // Complete wrong receipt leaves a live but unconfirmed view;
+                // never label it a confirmed Read or Edit mode.
+                if matches!(error, EngineError::ViewModeUnconfirmed) {
+                    self.retire_unconfirmed_view_chrome();
+                }
+                Err(error)
+            }
+        }
+    }
+
     /// Exits any auxiliary view (Read/Focus/Outline/Draft); returns whether one was active.
-    pub(crate) fn exit_auxiliary_views(&mut self) -> bool {
-        let active = self.read_only_view || self.focus_mode || self.outline_view || self.draft_view;
+    pub(crate) fn exit_auxiliary_views(&mut self) -> Result<bool, EngineError> {
+        let active = self.read_only_view || self.focus_mode || self.outline_view || self.draft_view || self.view_mode_unconfirmed();
+        if self.read_only_view || self.view_mode_unconfirmed() {
+            self.set_read_only_view(false)?;
+        }
         if self.draft_view {
             self.draft_view = false;
             self.draft_truncated = false;
@@ -2667,10 +2749,9 @@ impl DocumentWindow {
             self.fallback_index = 0;
             self.fallback_scroll_to = None;
         }
-        self.read_only_view = false;
         self.focus_mode = false;
         self.outline_view = false;
-        active
+        Ok(active)
     }
 
     /// Toggles the bounded read-only Outline view (truthful text outline, no fake heading jump).
@@ -2679,7 +2760,13 @@ impl DocumentWindow {
             self.outline_view = false;
             return Ok(());
         }
+        if self.view_mode_unconfirmed() {
+            self.set_read_only_view(false)?;
+        }
         self.refresh_navigation_outline()?;
+        if self.read_only_view {
+            self.set_read_only_view(false)?;
+        }
         self.outline_view = true;
         self.draft_view = false;
         self.text_fallback = false;
@@ -3022,7 +3109,8 @@ impl DocumentWindow {
     /// Maps engine errors to clear UI notices and records core crashes in the breaker.
     pub(crate) fn handle_error(&mut self, error: EngineError) -> Notice {
         self.mini_selection.fence();
-        let notice = match &error {
+        let was_read_mode = self.read_only_view;
+        let mut notice = match &error {
             EngineError::SourceChanged => {
                 let autosave = self.autosave_enabled();
                 self.session.set_autosave(autosave);
@@ -3034,6 +3122,7 @@ impl DocumentWindow {
                         Ok(true) => self.recovery_draft_present = true,
                         Err(EngineError::Core(_) | EngineError::Protocol(_) | EngineError::InvalidReply(_)) => {
                             self.core_crashed = true;
+                            self.read_only_view = false;
                             self.command_search_canvas_keys.clear(); // stopped native generation
                             let _ = self.session.record_core_crash();
                         }
@@ -3062,6 +3151,7 @@ impl DocumentWindow {
                 Notice { title: i18n::t("Source file changed").to_owned(), body: body.to_owned() }
             }
             EngineError::Core(_) | EngineError::Protocol(_) | EngineError::InvalidReply(_) => {
+                self.read_only_view = false;
                 self.clear_tracked_page_format();
                 self.canvas_primary = None;
                 self.graphic_primary = None;
@@ -3126,6 +3216,7 @@ impl DocumentWindow {
                 }
             }
             EngineError::OrderedCommandCompletionUncertain => {
+                self.read_only_view = false;
                 self.clear_tracked_page_format();
                 self.canvas_primary = None;
                 self.graphic_primary = None;
@@ -3147,6 +3238,7 @@ impl DocumentWindow {
                 }
             }
             EngineError::TextInputCompletionUncertain => {
+                self.read_only_view = false;
                 self.clear_tracked_page_format();
                 self.canvas_primary = None;
                 self.graphic_primary = None;
@@ -3207,6 +3299,25 @@ impl DocumentWindow {
                 title: i18n::t("Text insertion paused").to_owned(),
                 body: i18n::t("The document did not confirm the cursor movement. No text was inserted by this request. Click where you want to type and retry.").to_owned(),
             },
+            EngineError::ViewModeUnavailable => Notice {
+                title: i18n::t("Read Mode unavailable").to_owned(),
+                body: if self.view_mode_unconfirmed() {
+                    i18n::t("The native view rejected the request. Editing remains paused until the view mode can be confirmed.").to_owned()
+                } else {
+                    i18n::t("The native document view does not support this mode request. The previous confirmed view is unchanged.").to_owned()
+                },
+            },
+            EngineError::ViewModeUnconfirmed => {
+                self.retire_unconfirmed_view_chrome();
+                Notice {
+                    title: i18n::t("View mode unconfirmed").to_owned(),
+                    body: if self.session.native_view_generation_ready() {
+                        i18n::t("The native view mode could not be confirmed. Editing and pointer input are paused; live changes and recovery were kept. Retry Read Mode or Return to Print Layout before editing.").to_owned()
+                    } else {
+                        i18n::t("The native document view is unavailable. Editing is paused. Close and reopen the document after checking recovery.").to_owned()
+                    },
+                }
+            }
             EngineError::Recovery(_) => Notice {
                 title: i18n::t("Recovery draft warning").to_owned(),
                 body: i18n::tf("The recovery draft could not be written: {detail}", &[("detail", &error.to_string())]),
@@ -3216,6 +3327,14 @@ impl DocumentWindow {
                 body: i18n::tf("The operation failed: {detail}", &[("detail", &error.to_string())]),
             },
         };
+        if was_read_mode
+            && matches!(error, EngineError::Core(_) | EngineError::Protocol(_) | EngineError::InvalidReply(_))
+            && self.session.native_view_generation_ready()
+            && !self.core_crashed
+        {
+            notice.body.push(' ');
+            notice.body.push_str(i18n::t("The reopened document starts in Print Layout; Read Mode ended."));
+        }
         self.status = Some(notice.title.clone());
         self.dialog = Some(notice.clone());
         notice

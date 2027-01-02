@@ -20,7 +20,7 @@ class JsonParser {
   public:
     explicit JsonParser(const std::string &text) : text_(text) {}
 
-    bool parse_flat_object(std::map<std::string, JsonScalar> &out) {
+    bool parse_flat_object(std::map<std::string, JsonScalar> &out, bool *duplicates = nullptr) {
         skip_ws();
         if (!consume('{'))
             return false;
@@ -39,6 +39,8 @@ class JsonParser {
             JsonScalar value;
             if (!parse_scalar(value))
                 return false;
+            if (duplicates != nullptr && out.contains(key))
+                *duplicates = true;
             out[key] = std::move(value);
             skip_ws();
             if (consume('}'))

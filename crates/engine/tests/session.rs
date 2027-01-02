@@ -2338,3 +2338,200 @@ fn incomplete_pdf_export_is_refused_without_publishing_or_losing_prior_preview()
     println!("PDF_COMPLETION_SUMMARY controls={controls} violations={}", violations.len());
     assert!(violations.is_empty(), "ordinary incomplete PDF must not publish: {violations:?}");
 }
+
+#[test]
+fn native_view_mode_exact_receipt_uncertainty_preserves_live_authority_and_allows_retry() {
+    use pho_docs_engine::{NativeViewMode, RecoveryStore};
+    use pho_docs_protocol::{ExtTextInputKind, KeyEventKind, MouseEventKind};
+    const PRIOR: &[u8] = include_bytes!("../../../fixtures/doc-fidelity/basic-text.odt");
+    for dirty in [false, true] {
+        for fault in ["wrong-bool", "wrong-id", "negative-id", "accepted", "state", "foreign-error", "unsupported", "legacy-unsupported"] {
+            let dir = TestDir::new("view-mode-receipt");
+            let config = dir.config();
+            let script = fs::read_to_string(&config.bridge).expect("fixture");
+            let marker = "    elif mtype == \"set_view_read_only\":\n";
+            let setup = "session_dir = None\n";
+            assert_eq!(script.matches(marker).count(), 1);
+            assert_eq!(script.matches(setup).count(), 1);
+            let response = match fault {
+                "wrong-bool" => r#"{"type":"view_read_only_set","enabled":True,"view_id":0}"#,
+                "wrong-id" => r#"{"type":"view_read_only_set","enabled":False,"view_id":1}"#,
+                "negative-id" => r#"{"type":"view_read_only_set","enabled":False,"view_id":-1}"#,
+                "accepted" => r#"{"type":"accepted","operation":"set_view_read_only"}"#,
+                "state" => r#"{"type":"state","selection":"not a mode receipt","truncated":False}"#,
+                "foreign-error" => r#"{"type":"error","code":"view_mode_unconfirmed","message":"after setter"}"#,
+                "unsupported" => r#"{"type":"error","code":"view_mode_unavailable","message":"predispatch"}"#,
+                "legacy-unsupported" => r#"{"type":"error","code":"unknown_request","message":"predispatch"}"#,
+                _ => unreachable!(),
+            };
+            let inject = format!(
+                "{marker}        view_requests += 1\n        if view_requests == 2:\n            selected_text = \"same-live-view-marker\"\n            send({response})\n            continue\n"
+            );
+            write_executable(&config.bridge, script.replace(setup, &format!("{setup}view_requests = 0\n")).replace(marker, &inject))
+                .expect("fixture injection");
+            let source = dir.user_doc("source.odt", source_bytes());
+            let recovery = RecoveryStore::new(&config.state_root, config.recovery_limits);
+            let prior = recovery.write_draft(&RecoveryStore::key_for_path(&source), PRIOR, true).expect("prior valid draft");
+            let mut session = Session::open(config, format!("view-{fault}-{dirty}"), &source).expect("open");
+            let cache = session.session_dir().join(session.source_name());
+            let original_cache = fs::read(&cache).expect("cache");
+            assert_eq!(session.native_view_mode(), NativeViewMode::Editable);
+            if dirty {
+                session.mark_dirty();
+            }
+            session.set_view_read_only(true).expect("exact enter");
+            assert_eq!(session.native_view_mode(), NativeViewMode::ReadOnly);
+            let error = session.set_view_read_only(false).expect_err("invalid exit receipt");
+            let unsupported = matches!(fault, "unsupported" | "legacy-unsupported");
+            if unsupported {
+                assert!(matches!(error, EngineError::ViewModeUnavailable));
+                assert_eq!(session.native_view_mode(), NativeViewMode::ReadOnly);
+            } else {
+                assert!(matches!(error, EngineError::ViewModeUnconfirmed));
+                assert_eq!(session.native_view_mode(), NativeViewMode::Unconfirmed);
+                for request in [
+                    BridgeRequest::Key { event: KeyEventKind::KeyInput, char_code: 0, key_code: 0x0403, modifiers: 0 },
+                    BridgeRequest::Mouse { event: MouseEventKind::ButtonDown, x: 200, y: 200, count: 1, button: 0, modifiers: 0 },
+                    BridgeRequest::ExtTextInput { event: ExtTextInputKind::Input, text: "must not dispatch".into() },
+                    BridgeRequest::Command { command: ".uno:Bold".into(), args: None },
+                ] {
+                    assert!(matches!(session.forward(request), Err(EngineError::ViewModeUnconfirmed)));
+                }
+                assert!(!session.session_dir().join("last_mouse.txt").exists());
+            }
+            assert!(session.native_view_generation_ready());
+            assert_eq!(
+                session.forward(BridgeRequest::State).expect("same live process").response,
+                BridgeResponse::State { selection: "same-live-view-marker".into(), truncated: false }
+            );
+            assert_eq!(session.is_dirty(), dirty);
+            assert_eq!(fs::read(&source).expect("source"), source_bytes());
+            assert_eq!(fs::read(&cache).expect("cache"), original_cache);
+            assert_eq!(fs::read(&prior).expect("draft"), PRIOR);
+            assert!(session.destination_baseline_verified() && session.source_cache_current() && session.recovery_ownership_verified());
+            let export = dir.path().join("read-mode.pdf");
+            assert_eq!(session.export_pdf(&export).expect("read-only export while unconfirmed"), export);
+            assert_eq!(session.is_dirty(), dirty);
+            session.set_view_read_only(false).expect("explicit exact retry");
+            assert_eq!(session.native_view_mode(), NativeViewMode::Editable);
+            assert!(session.forward(BridgeRequest::Command { command: ".uno:Bold".into(), args: None }).is_ok());
+            assert!(session.forward(BridgeRequest::SetViewReadOnly { enabled: true }).is_err(), "dedicated receipt path required");
+            println!("NATIVE_VIEW_RECEIPT fault={fault} dirty={dirty} same_live=true source/cache/draft/authority=true retry=true");
+        }
+    }
+}
+
+#[test]
+fn native_view_mode_resets_only_after_actual_generation_replacement() {
+    use pho_docs_engine::{NativeViewMode, RecoveryStore};
+    const PRIOR: &[u8] = include_bytes!("../../../fixtures/doc-fidelity/basic-text.odt");
+    for fail_open in [false, true] {
+        let dir = TestDir::new("view-mode-restore");
+        let config = dir.config();
+        let source = dir.user_doc("source.odt", source_bytes());
+        if fail_open {
+            let script = fs::read_to_string(&config.bridge).expect("fixture");
+            let open = "    elif mtype == \"open\":\n";
+            assert_eq!(script.matches(open).count(), 1);
+            let injection = format!(
+                r#"{open}        stamp=Path(__file__).with_name("opened-once")
+        if stamp.exists():
+            send({{"type":"error","code":"load_failed","message":"new generation refused"}})
+            continue
+        stamp.write_text("first")
+"#
+            );
+            write_executable(&config.bridge, script.replace(open, &injection)).expect("fixture");
+        }
+        let recovery = RecoveryStore::new(&config.state_root, config.recovery_limits);
+        let key = RecoveryStore::key_for_path(&source);
+        let prior = recovery.write_draft(&key, b"not a valid ODT", true).expect("legacy malformed draft");
+        let mut session = Session::open(config, "view-restore", &source).expect("open");
+        session.set_view_read_only(true).expect("read mode");
+        assert!(matches!(session.restore_draft(), Err(EngineError::InvalidRecoveryRestorePackage(_))));
+        assert_eq!(session.native_view_mode(), NativeViewMode::ReadOnly);
+        assert!(session.native_view_generation_ready());
+        assert!(session.forward(BridgeRequest::State).is_ok());
+        fs::write(&prior, PRIOR).expect("valid recovery");
+        let restored = session.restore_draft();
+        if fail_open {
+            assert!(matches!(restored,Err(EngineError::Bridge{code,..}) if code=="load_failed"));
+            assert_eq!(session.native_view_mode(), NativeViewMode::Unconfirmed);
+            assert!(!session.native_view_generation_ready());
+            assert!(matches!(session.forward(BridgeRequest::State), Err(EngineError::ViewModeUnconfirmed)));
+            assert!(matches!(session.save(), Err(EngineError::ViewModeUnconfirmed)));
+            assert!(matches!(session.set_view_read_only(false), Err(EngineError::ViewModeUnconfirmed)));
+        } else {
+            assert!(restored.expect("actual new generation"));
+            assert_eq!(session.native_view_mode(), NativeViewMode::Editable);
+            assert!(session.native_view_generation_ready());
+            assert!(session.forward(BridgeRequest::State).is_ok());
+        }
+        assert_eq!(fs::read(&source).expect("source"), source_bytes());
+        assert_eq!(fs::read(&prior).expect("draft"), PRIOR);
+    }
+}
+
+#[test]
+fn native_view_mode_transport_failure_retires_wire_until_explicit_new_open() {
+    use pho_docs_engine::{NativeViewMode, RecoveryStore};
+    use std::time::Duration;
+    const PRIOR: &[u8] = include_bytes!("../../../fixtures/doc-fidelity/basic-text.odt");
+    for fault in ["disconnect", "timeout"] {
+        for dirty in [false, true] {
+            let dir = TestDir::new("view-mode-transport");
+            let mut config = dir.config();
+            config.bridge_timeout = Duration::from_secs(1);
+            let script = fs::read_to_string(&config.bridge).expect("fixture");
+            let marker = "    elif mtype == \"set_view_read_only\":\n";
+            assert_eq!(script.matches(marker).count(), 1);
+            let failure = if fault == "disconnect" {
+                "            sys.exit(0)\n"
+            } else {
+                "            import time\n            time.sleep(3)\n            send({\"type\":\"view_read_only_set\",\"enabled\":False,\"view_id\":0})\n            continue\n"
+            };
+            let injection = format!(
+                r#"{marker}        stamp = Path(__file__).with_name("mode-transport-once")
+        if message.get("enabled") is False and not stamp.exists():
+            stamp.write_text("failed")
+{failure}"#
+            );
+            write_executable(&config.bridge, script.replace(marker, &injection)).expect("fixture injection");
+            let source = dir.user_doc("source.odt", source_bytes());
+            let store = RecoveryStore::new(&config.state_root, config.recovery_limits);
+            let prior = store.write_draft(&RecoveryStore::key_for_path(&source), PRIOR, true).expect("prior draft");
+            let mut session = Session::open(config, format!("view-transport-{fault}-{dirty}"), &source).expect("open");
+            if dirty {
+                session.mark_dirty();
+            }
+            let cache = session.session_dir().join(session.source_name());
+            let before_cache = fs::read(&cache).expect("cache");
+            session.set_view_read_only(true).expect("read mode");
+            let failed = session.set_view_read_only(false).expect_err("actual setter transport failure");
+            assert!(matches!(failed, EngineError::Core(_) | EngineError::Protocol(_) | EngineError::InvalidReply(_)));
+            assert!(dir.path().join("mode-transport-once").exists());
+            assert_eq!(session.native_view_mode(), NativeViewMode::Unconfirmed);
+            assert!(!session.native_view_generation_ready());
+            assert!(matches!(session.forward(BridgeRequest::State), Err(EngineError::ViewModeUnconfirmed)));
+            assert!(matches!(session.save(), Err(EngineError::ViewModeUnconfirmed)));
+            assert!(matches!(session.set_view_read_only(false), Err(EngineError::ViewModeUnconfirmed)));
+            assert_eq!(session.is_dirty(), dirty);
+            assert_eq!(fs::read(&source).expect("source"), source_bytes());
+            assert_eq!(fs::read(&cache).expect("private cache"), before_cache);
+            assert_eq!(fs::read(&prior).expect("draft"), PRIOR);
+            // A stopped process cannot preserve live unsaved memory; this is
+            // an explicit new generation using the usual verified recovery.
+            assert_eq!(session.restart_core().expect("explicit valid reopen"), dirty);
+            assert_eq!(session.native_view_mode(), NativeViewMode::Editable);
+            assert!(session.native_view_generation_ready());
+            assert!(session.forward(BridgeRequest::State).is_ok());
+            assert_eq!(fs::read(session.session_dir().join(session.source_name())).expect("new cache"), if dirty { PRIOR } else { source_bytes() });
+            assert_eq!(fs::read(&source).expect("source"), source_bytes());
+            assert_eq!(fs::read(&prior).expect("prior draft"), PRIOR);
+            session.set_view_read_only(true).expect("checked new view");
+            session.set_view_read_only(false).expect("checked Edit restore");
+            assert_eq!(session.native_view_mode(), NativeViewMode::Editable);
+            println!("VIEW_MODE_TRANSPORT fault={fault} dirty={dirty} old_wire_retired=true explicit_new_open=true");
+        }
+    }
+}
