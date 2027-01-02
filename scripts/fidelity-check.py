@@ -260,6 +260,10 @@ def validate_entry(entry, root, seen):
         error = validate_semantics(expected["semantics"], fmt)
         if error:
             return f"{fid}.{fmt}: {error}"
+    if "pdf_glyph_fonts" in expected:
+        error = validate_pdf_glyph_fonts(expected["pdf_glyph_fonts"], expected.get("semantics"))
+        if error:
+            return f"{fid}.{fmt}: {error}"
     golden = expected.get("golden", {})
     if not isinstance(golden, dict) or not isinstance(golden.get("files", {}), dict):
         return f"invalid expected.golden for {fid}.{fmt}"
@@ -329,6 +333,170 @@ def validate_semantics(value, fmt):
     if total > 16384:
         return "semantic text byte cap exceeded"
     return None
+
+
+# Canonical PostScript names of the five already audited bundled fonts.
+# Poppler's XML may omit the Regular suffix; never accept an unlisted family.
+PDF_GLYPH_FAMILIES = {
+    "NotoSans-Regular", "NotoSansSymbols-Regular", "NotoSansSymbols2-Regular",
+    "NotoSansMath-Regular", "STIXGeneral-Regular",
+}
+PDF_GLYPH_OUTPUT_CAP = 1024 * 1024
+
+
+def validate_pdf_glyph_fonts(mapping, semantics):
+    if not isinstance(mapping, dict) or not 1 <= len(mapping) <= 16 or semantics is None:
+        return "PDF glyph evidence requires bounded semantic paragraphs"
+    source = "".join(row["text"] for row in semantics["paragraphs"])
+    for glyph, family in mapping.items():
+        if not isinstance(glyph, str) or len(glyph) != 1 or not glyph.isprintable() or glyph.isspace() or source.count(glyph) != 1:
+            return "PDF glyph must be a unique printable source character"
+        if not isinstance(family, str) or family not in PDF_GLYPH_FAMILIES:
+            return "PDF glyph font must be an audited bundled family"
+    return None
+
+
+def canonical_pdf_family(name):
+    name = re.sub(r"^[A-Z]{6}\+", "", name)
+    if name in PDF_GLYPH_FAMILIES:
+        return name
+    regular = name + "-Regular"
+    if regular in PDF_GLYPH_FAMILIES:
+        return regular
+    raise ValueError(f"unlisted PDF font family {name!r}")
+
+
+def bounded_pdf_tool(command, pdf):
+    if not shutil.which(command[0]):
+        raise RuntimeError(f"required PDF evidence tool unavailable: {command[0]}")
+    if not 0 < pdf.stat().st_size <= 16 * 1024 * 1024:
+        raise ValueError("PDF glyph evidence input exceeds cap")
+    deadline = time.monotonic() + DEADLINE_SECONDS
+    data = bytearray()
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(process.stdout, selectors.EVENT_READ)
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or not selector.select(remaining):
+                        raise RuntimeError(f"{command[0]} PDF evidence timed out")
+                    chunk = process.stdout.read1(min(65536, PDF_GLYPH_OUTPUT_CAP + 1 - len(data)))
+                    if not chunk:
+                        break
+                    data.extend(chunk)
+                    if len(data) > PDF_GLYPH_OUTPUT_CAP:
+                        raise ValueError("PDF glyph tool output exceeds cap")
+            if process.wait(timeout=max(0.001, deadline - time.monotonic())) != 0:
+                raise RuntimeError(f"{command[0]} PDF evidence failed")
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+    return bytes(data)
+
+
+def pdf_glyph_evidence(fonts, spans, expected):
+    """Check actual embedded PDF font families and per-span Unicode glyphs."""
+    if len(fonts) > PDF_GLYPH_OUTPUT_CAP or len(spans) > PDF_GLYPH_OUTPUT_CAP:
+        raise ValueError("PDF glyph evidence exceeds cap")
+    lines = fonts.decode("utf-8", errors="strict").splitlines()
+    if not 3 <= len(lines) <= 66 or not lines[0].startswith("name ") or not lines[1].startswith("---"):
+        raise ValueError("malformed pdffonts table")
+    embedded = set()
+    for line in lines[2:]:
+        parts = line.rsplit(None, 5)
+        if len(parts) != 6 or parts[1] != "yes" or parts[3] != "yes" or not parts[4].isdigit() or not parts[5].isdigit():
+            raise ValueError("PDF font is not embedded with a Unicode map")
+        embedded.add(canonical_pdf_family(parts[0].split()[0]))
+    # Decode only the UTF-8 output of the selected tool before examining
+    # declarations. Byte-only scans can miss alternate-encoding XML/DTD.
+    spans = spans.decode("utf-8", errors="strict")
+    if "\x00" in spans:
+        raise ValueError("unexpected alternate-encoding PDF span XML")
+    declaration = re.match(r"^\ufeff?<\?xml\b.*?\?>", spans, flags=re.DOTALL)
+    if declaration:
+        encoding = re.search(r"""\bencoding\s*=\s*(['"])([^'"]+)\1""", declaration.group())
+        if encoding and encoding.group(2).lower() != "utf-8":
+            raise ValueError("unexpected alternate-encoding PDF span XML")
+    # Poppler emits this fixed external doctype. Do not load it or accept
+    # any other DTD/entity content from the generated XML.
+    spans = spans.replace('<!DOCTYPE pdf2xml SYSTEM "pdf2xml.dtd">', "", 1)
+    if "<!DOCTYPE" in spans or "<!ENTITY" in spans:
+        raise ValueError("unexpected PDF span XML declaration")
+    root = ET.fromstring(spans)
+    pages = root.findall("page")
+    if root.tag != "pdf2xml" or len(pages) != 1:
+        raise ValueError("PDF glyph fixture must render one page")
+    page = pages[0]
+    specifications = page.findall("fontspec")
+    text_spans = page.findall("text")
+    if not 1 <= len(specifications) <= 64 or not 1 <= len(text_spans) <= 256:
+        raise ValueError("PDF font/span count exceeds bounds")
+    by_id = {}
+    for node in specifications:
+        id_ = node.get("id", "")
+        family = canonical_pdf_family(node.get("family", ""))
+        if not id_.isdigit() or id_ in by_id or family not in embedded:
+            raise ValueError("PDF span font is not uniquely embedded")
+        by_id[id_] = family
+    observations = {glyph: [] for glyph in expected}
+    for node in text_spans:
+        family = by_id.get(node.get("font"))
+        if family is None:
+            raise ValueError("unknown PDF span font id")
+        try:
+            width, height = int(node.get("width", "")), int(node.get("height", ""))
+        except ValueError as error:
+            raise ValueError("malformed PDF span bounds") from error
+        for glyph in "".join(node.itertext()):
+            if glyph in observations:
+                if width <= 0 or height <= 0:
+                    raise ValueError("expected PDF glyph has no positive span bounds")
+                observations[glyph].append(family)
+    mismatches = [glyph for glyph, family in expected.items() if observations[glyph] != [family]]
+    return {"embedded_families": sorted(embedded), "glyph_families": observations, "mismatches": mismatches}
+
+
+def check_pdf_glyph_fonts(pdf, expected, artifacts, stage):
+    fonts = bounded_pdf_tool(["pdffonts", str(pdf)], pdf)
+    spans = bounded_pdf_tool(["pdftohtml", "-xml", "-nomerge", "-stdout", "-i", "-q", str(pdf)], pdf)
+    (artifacts / f"{stage}-pdffonts.txt").write_bytes(fonts)
+    (artifacts / f"{stage}-pdf-spans.xml").write_bytes(spans)
+    return pdf_glyph_evidence(fonts, spans, expected)
+
+
+def pdf_glyph_self_tests():
+    fonts = b"name type encoding emb sub uni object ID\n------- ---- -------- --- --- --- ---------\nBAAAAA+NotoSans-Regular TrueType WinAnsi yes yes yes 9 0\nCAAAAA+NotoSansSymbols-Regular TrueType WinAnsi yes yes yes 14 0\n"
+    spans = """<pdf2xml><page><fontspec id="0" family="BAAAAA+NotoSans"/><fontspec id="1" family="CAAAAA+NotoSansSymbols"/><text font="0" width="12" height="10">Ω</text><text font="1" width="12" height="10">⚙</text></page></pdf2xml>""".encode()
+    expected = {"Ω": "NotoSans-Regular", "⚙": "NotoSansSymbols-Regular"}
+    if pdf_glyph_evidence(fonts, spans, expected)["mismatches"]:
+        raise RuntimeError("valid PDF glyph-font evidence rejected")
+    for changed in (spans.replace(b'font="1"', b'font="0"'), spans.replace("⚙".encode(), b"x"),
+                    spans.replace("⚙".encode(), "⚙⚙".encode())):
+        if not pdf_glyph_evidence(fonts, changed, expected)["mismatches"]:
+            raise RuntimeError("bad PDF glyph-font evidence accepted")
+    for bad_fonts, bad_spans in (
+        (fonts.replace(b"yes yes yes", b"no yes yes", 1), spans),
+        (fonts.replace(b"yes yes yes", b"yes yes no", 1), spans),
+        (fonts.replace(b"NotoSans-Regular", b"Unlisted-Regular"), spans),
+        (fonts, spans.replace(b'width="12"', b'width="0"', 1)),
+        (fonts, spans.replace(b'font="1"', b'font="9"')),
+        (fonts, b"<!DOCTYPE pdf2xml [<!ENTITY x 'x'>]>" + spans),
+        (fonts, spans.decode("utf-8").encode("utf-16")),
+        (fonts, spans.decode("utf-8").encode("utf-16-le")),
+        (fonts, b'<?xml version="1.0" encoding="UTF-16"?>' + spans),
+    ):
+        try:
+            pdf_glyph_evidence(bad_fonts, bad_spans, expected)
+        except ValueError:
+            pass
+        else:
+            raise RuntimeError("invalid PDF glyph-font evidence accepted")
+    rows = {"paragraphs": [{"text": "Ω ⚙", "normalization": "exact"}]}
+    if validate_pdf_glyph_fonts(expected, rows) or validate_pdf_glyph_fonts({"Ω": "Unlisted"}, rows) is None or validate_pdf_glyph_fonts({"Ж": "NotoSans-Regular"}, rows) is None:
+        raise RuntimeError("invalid PDF glyph-font manifest accepted")
+    return "PDF GLYPH SELF-TEST PASS: exact glyph families, missing/duplicate glyph, embedded Unicode font, known family, visible span bounds"
 
 
 def semantic_xml_parts(path, fmt):
@@ -947,6 +1115,9 @@ def run_fixture(entry, data, fixtures_dir, bridge_bin, lo_program, out_dir, tmp,
         base_pdf = session / "base.pdf"
         base_info = pdf_info(base_pdf)
         check("baseline_pdf_header", base_info["header"], base_info)
+        if "pdf_glyph_fonts" in expected:
+            evidence = check_pdf_glyph_fonts(base_pdf, expected["pdf_glyph_fonts"], artifacts, "baseline")
+            check("baseline_pdf_glyph_fonts", not evidence["mismatches"], evidence)
         base_pages = pdf_render(base_pdf, "base", artifacts)
         if base_pages is None:
             check("pdf_page_render", False, "pdftoppm unavailable")
@@ -1114,6 +1285,9 @@ def run_fixture(entry, data, fixtures_dir, bridge_bin, lo_program, out_dir, tmp,
         verify.save("reopened.pdf", "pdf")
         reopen_info = pdf_info(session / "reopened.pdf")
         check("reopen_pdf_header", reopen_info["header"], reopen_info)
+        if "pdf_glyph_fonts" in expected:
+            evidence = check_pdf_glyph_fonts(session / "reopened.pdf", expected["pdf_glyph_fonts"], artifacts, "reopen")
+            check("reopen_pdf_glyph_fonts", not evidence["mismatches"], evidence)
         if "baseline_pdf_info" in result and "pages" in reopen_info and "pages" in result["baseline_pdf_info"]:
             check("reopen_pdf_page_count", reopen_info["pages"] == result["baseline_pdf_info"]["pages"], {"baseline": result["baseline_pdf_info"]["pages"], "reopened": reopen_info["pages"]})
         reopen_pages = pdf_render(session / "reopened.pdf", "reopened", artifacts)
@@ -1176,6 +1350,12 @@ def main():
             sys.stderr.write(f"FIDELITY NEGATIVE FAIL: {error}\n")
             return 1
         print(negative)
+        if any("pdf_glyph_fonts" in entry["expected"] for entry in entries):
+            try:
+                print(pdf_glyph_self_tests())
+            except Exception as error:
+                sys.stderr.write(f"FIDELITY PDF GLYPH SELF-TEST FAIL: {error}\n")
+                return 1
         if data.get("unsupported_constructs"):
             print("FIDELITY UNSUPPORTED CONSTRUCTS (not tested/claimed): " + ", ".join(data["unsupported_constructs"]))
         for entry in entries:
