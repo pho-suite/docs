@@ -25,6 +25,10 @@ struct ActivationBatch {
     mini_primary: bool,
     mini_competing: bool,
     mini_focus_gained: bool,
+    // Exact, unmodified primary pair only. Craft can delay the Up of a
+    // burst to the next frame; retain no other pointer or text payload.
+    zoom_primary_pair: Option<[egui::Pos2; 2]>,
+    zoom_primary_up: Option<egui::Pos2>,
 }
 
 impl ActivationBatch {
@@ -36,7 +40,19 @@ impl ActivationBatch {
 
     fn capture(frame: u64, pass: u64, events: impl IntoIterator<Item = impl std::borrow::Borrow<egui::Event>>) -> Self {
         let mut batch = Self { frame, pass, ..Self::default() };
+        let mut zoom_down = None;
+        let mut zoom_up = None;
+        let mut zoom_pair_conflict = false;
         for event in events {
+            match event.borrow() {
+                egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers }
+                    if modifiers.is_none() && zoom_down.is_none() && zoom_up.is_none() => zoom_down = Some(*pos),
+                egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers }
+                    if modifiers.is_none() && zoom_up.is_none() => zoom_up = Some(*pos),
+                egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_) => {},
+                egui::Event::ModifiersChanged(modifiers) if modifiers.is_none() => {},
+                _ => zoom_pair_conflict = true,
+            }
             match event.borrow() {
                 egui::Event::PointerButton { button: egui::PointerButton::Primary, .. } => batch.mini_primary = true,
                 egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_) => {}
@@ -78,6 +94,10 @@ impl ActivationBatch {
                 break;
             }
             batch.edges.push(edge);
+        }
+        if !batch.overflow && !zoom_pair_conflict {
+            batch.zoom_primary_pair = zoom_down.zip(zoom_up).map(|(down, up)| [down, up]);
+            batch.zoom_primary_up = zoom_down.is_none().then_some(zoom_up).flatten();
         }
         batch
     }

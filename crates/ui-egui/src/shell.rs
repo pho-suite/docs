@@ -1522,7 +1522,27 @@ fn zoom_actual_leaf(response: &egui::Response) -> bool {
 struct ZoomLaunchReceipt {
     leaf: egui::Id,
     rect: egui::Rect,
+    interact_rect: egui::Rect,
+    layer: egui::LayerId,
     pointer: bool,
+    pointer_live: bool,
+}
+
+#[derive(Clone, Copy)]
+struct ZoomDeferredRelease {
+    frame: u64,
+    pass: u64,
+    leaf: egui::Id,
+    rect: egui::Rect,
+    interact_rect: egui::Rect,
+    layer: egui::LayerId,
+    up: egui::Pos2,
+}
+
+impl ZoomDeferredRelease {
+    fn same_leaf(self, response: &egui::Response) -> bool {
+        self.leaf == response.id && self.rect == response.rect && self.interact_rect == response.interact_rect && self.layer == response.layer_id
+    }
 }
 
 impl ZoomLaunchReceipt {
@@ -1530,14 +1550,96 @@ impl ZoomLaunchReceipt {
         egui::Id::unique(("pho-docs-zoom-launch", document.viewport_id, &document.session_id))
     }
 
-    fn observe(document: &DocumentWindow, response: &egui::Response, clicked: bool) {
+    fn deferred_id(document: &DocumentWindow) -> egui::Id {
+        egui::Id::unique(("pho-docs-zoom-deferred-release", document.viewport_id, &document.session_id))
+    }
+
+    fn begin(document: &DocumentWindow, ctx: &egui::Context) {
+        let frame = ctx.cumulative_frame_nr();
+        ctx.data_mut(|data| {
+            data.remove::<Vec<Self>>(Self::id(document));
+            let id = Self::deferred_id(document);
+            if data.get_temp::<ZoomDeferredRelease>(id).is_some_and(|r| r.frame.checked_add(1).is_none_or(|end| end < frame)) {
+                data.remove::<ZoomDeferredRelease>(id);
+            }
+        });
+    }
+
+    fn observe(document: &DocumentWindow, response: &egui::Response, clicked: bool, held: bool, visible: bool) {
         let ctx = &response.ctx;
-        if clicked && ctx.viewport_id() == document.viewport_id && zoom_actual_leaf(response) && !pho_ui::runtime::measure::active(ctx) {
+        if ctx.viewport_id() != document.viewport_id || !zoom_actual_leaf(response) || pho_ui::runtime::measure::active(ctx) {
+            return;
+        }
+        let pointer_live = visible
+            && response.interact_rect.is_positive()
+            && ctx.widget_rect_last_pass(response.id).is_some_and(|prior| prior.visible && prior.interact_rect == response.interact_rect);
+        // The pinned Craft runtime can split a burst after its first Down.
+        // Only remember a release when this exact real launcher owns the
+        // actual Down, and that same pre-Craft batch was just one plain pair.
+        // No pointer event is synthesized, consumed or replayed here.
+        if held
+            && !clicked
+            && pointer_live
+            && response.is_pointer_button_down_on()
+            && document.command_search_canvas_keys.is_empty()
+            && !document.canvas_primary_active()
+            && !canvas_input_blocked(document)
+            && let Some(batch) = ActivationBatch::actual(document, ctx)
+        {
+            let id = Self::deferred_id(document);
+            if let Some([down, up]) = batch.zoom_primary_pair
+                && response.interact_rect.contains(down)
+                && response.interact_rect.contains(up)
+                && ctx.input(|input| {
+                    input.focused
+                        && input.pointer.button_down(egui::PointerButton::Primary)
+                        && input.events.iter().filter(|event| matches!(event, egui::Event::PointerButton { .. })).count() == 1
+                        && input.events.iter().all(|event| match event {
+                            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers } => {
+                                *pos == down && modifiers.is_none()
+                            }
+                            egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_) => true,
+                            egui::Event::ModifiersChanged(modifiers) => modifiers.is_none(),
+                            _ => false,
+                        })
+                })
+            {
+                let deferred = ZoomDeferredRelease {
+                    frame: batch.frame,
+                    pass: batch.pass,
+                    leaf: response.id,
+                    rect: response.rect,
+                    interact_rect: response.interact_rect,
+                    layer: response.layer_id,
+                    up,
+                };
+                ctx.data_mut(|data| data.insert_temp(id, deferred));
+            } else if batch.edges.is_empty()
+                && ctx.input(|input| input.focused && input.pointer.button_down(egui::PointerButton::Primary) && input.events.is_empty())
+                && let Some(mut deferred) = ctx.data(|data| data.get_temp::<ZoomDeferredRelease>(id))
+                && deferred.frame == batch.frame
+                && deferred.pass.checked_add(1) == Some(batch.pass)
+                && deferred.same_leaf(response)
+            {
+                // The original held Down must survive each discarded pass on
+                // the same visible clipped leaf. No new owner can be minted.
+                deferred.pass = batch.pass;
+                ctx.data_mut(|data| data.insert_temp(id, deferred));
+            }
+        }
+        if clicked {
             let pointer = response.clicked_by(egui::PointerButton::Primary);
             ctx.data_mut(|data| {
                 let id = Self::id(document);
                 let mut accepted = data.get_temp::<Vec<Self>>(id).unwrap_or_default();
-                accepted.push(Self { leaf: response.id, rect: response.rect, pointer });
+                accepted.push(Self {
+                    leaf: response.id,
+                    rect: response.rect,
+                    interact_rect: response.interact_rect,
+                    layer: response.layer_id,
+                    pointer,
+                    pointer_live,
+                });
                 data.insert_temp(id, accepted);
             });
         }
@@ -1608,6 +1710,17 @@ impl ZoomLaunchReceipt {
     }
 
     fn allows(document: &DocumentWindow, ctx: &egui::Context, canvas: &StatusCanvasInput) -> bool {
+        let frame = ctx.cumulative_frame_nr();
+        let deferred = ctx.data_mut(|data| {
+            let id = Self::deferred_id(document);
+            let retained = data.get_temp::<ZoomDeferredRelease>(id);
+            // Any attempted launch terminates this one retained generation;
+            // never make it available to a later pass or a second click.
+            if retained.is_some_and(|r| r.frame < frame) {
+                data.remove::<ZoomDeferredRelease>(id);
+            }
+            retained
+        });
         let accepted = ctx.data(|data| data.get_temp::<Vec<Self>>(Self::id(document))).unwrap_or_default();
         let [receipt] = accepted.as_slice() else { return false };
         if !document.command_search_canvas_keys.is_empty() || document.canvas_primary_active() || ctx.input(|input| input.pointer.any_down()) {
@@ -1617,7 +1730,7 @@ impl ZoomLaunchReceipt {
         // The accepted launcher itself is the only pointer exception.
         if canvas.events.iter().any(|(event, owned)| match event {
             egui::Event::PointerButton { pos, button, .. } => {
-                !receipt.pointer || *button != egui::PointerButton::Primary || !receipt.rect.contains(*pos)
+                !receipt.pointer || *button != egui::PointerButton::Primary || !receipt.interact_rect.contains(*pos)
             }
             egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::Ime(_) | egui::Event::Paste(_) | egui::Event::Copy | egui::Event::Cut => {
                 !*owned
@@ -1637,6 +1750,36 @@ impl ZoomLaunchReceipt {
         let boundary_count = batch.edges.iter().filter(|edge| matches!(edge, ActivationEdge::FocusBoundary)).count();
         let raw_boundaries =
             canvas.events.iter().filter(|(event, _)| matches!(event, egui::Event::PointerButton { .. } | egui::Event::WindowFocused(true))).count();
+        if receipt.pointer {
+            if !receipt.pointer_live || batch.overflow || !ctx.input(|input| input.focused) {
+                return false;
+            }
+            let post = ActivationBatch::capture(batch.frame, batch.pass, canvas.events.iter().map(|(event, _)| event));
+            let exact = !post.overflow
+                && (batch.zoom_primary_up.is_some() && batch.zoom_primary_up == post.zoom_primary_up
+                    || batch.zoom_primary_pair.is_some() && batch.zoom_primary_pair == post.zoom_primary_pair);
+            // A pre-Craft focus boundary may be something other than the
+            // physical Up (AT, touch, or PointerGone). Count equality alone
+            // cannot substitute for the exact ordinary primary event(s).
+            if exact {
+                return true;
+            }
+            // Craft delivers the held Up before the next frame's new input.
+            // A missing pre-edge is not generally safe: accept only the
+            // adjacent frame/pass recorded Up, unchanged actual leaf, and no
+            // new pre-Craft or other non-motion post-Craft event.
+            return batch.edges.is_empty()
+                && !post.overflow
+                && deferred.is_some_and(|deferred| {
+                    deferred.frame.checked_add(1) == Some(batch.frame)
+                        && deferred.pass.checked_add(1) == Some(batch.pass)
+                        && deferred.leaf == receipt.leaf
+                        && deferred.rect == receipt.rect
+                        && deferred.interact_rect == receipt.interact_rect
+                        && deferred.layer == receipt.layer
+                        && post.zoom_primary_up == Some(deferred.up)
+                });
+        }
         !batch.overflow
             && boundary_count == raw_boundaries
             && batch.edges.iter().all(|edge| match edge {
@@ -4480,7 +4623,7 @@ fn show_document_with_root_paste(
     let pane_focused_before = WorkspacePaneRoute::focused_before(document, ui.ctx()) || document.find_open && document.find_text_focused;
     let mut status_input = StatusInputFrame::begin(document, ui);
     CommandActivationInput::begin(document, ui.ctx(), &status_input.events);
-    ui.ctx().data_mut(|data| data.remove::<Vec<ZoomLaunchReceipt>>(ZoomLaunchReceipt::id(document)));
+    ZoomLaunchReceipt::begin(document, ui.ctx());
     let mut selection_overlay = SelectionOverlayInput::begin(document, ui.ctx(), &status_input.events);
     // Retire stale receipts (e.g. platform focus was lost) without inventing a
     // release. Keep a matching physical release in this pass until canvas
@@ -4872,7 +5015,13 @@ fn show_document_with_root_paste(
                             let clicked = shown.inner.clicked();
                             CommandActivationInput::observe(document, &shown.inner.response, action, clicked, shown.inner.held);
                             if action == ToolbarAction::OpenZoomDialog {
-                                ZoomLaunchReceipt::observe(document, &shown.inner.response, clicked);
+                                ZoomLaunchReceipt::observe(
+                                    document,
+                                    &shown.inner.response,
+                                    clicked,
+                                    shown.inner.held,
+                                    left_ui.is_visible() && !left_ui.is_sizing_pass(),
+                                );
                             }
                             if clicked {
                                 toolbar = Some(action);
@@ -11506,7 +11655,7 @@ fn render_view_tool(document: &DocumentWindow, ui: &mut Ui, id: CommandId, arran
     });
     if enabled && id == CommandId::ZoomDialog {
         CommandActivationInput::observe(document, &shown.response, ToolbarAction::OpenZoomDialog, shown.clicked(), shown.held);
-        ZoomLaunchReceipt::observe(document, &shown.response, shown.clicked());
+        ZoomLaunchReceipt::observe(document, &shown.response, shown.clicked(), shown.held, ui.is_visible() && !ui.is_sizing_pass());
     }
     if shown.clicked() && enabled {
         *action = toolbar_action_for_command(id);
@@ -20313,6 +20462,259 @@ mod tests {
         assert_eq!(doc.zoom, 1.0);
         assert_eq!(status_input_trace(&trace), before);
         assert!(!doc.is_dirty() && fs::read(source).unwrap_or_default() == source_bytes());
+    }
+
+    #[test]
+    fn zoom_launcher_actual_split_and_held_burst_pointer_pairs() {
+        use egui::accesskit::{Action, Role};
+        let dir = TestDir::new("zoom-launch-pointer");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("zoom-launch.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        doc.active_tab = RibbonTab::View;
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        let launch_leaf = |doc: &mut DocumentWindow, width, time: &mut f64| {
+            for _ in 0..=ribbon_entries(RibbonTab::View).len() {
+                let tree = dux1b_settled_tree(&ctx, doc, &menu, width, time);
+                if let Some(leaf) = dux1b_leaf_nodes(&tree).into_iter().find(|(_, label, _)| label == "Zoom") {
+                    return leaf;
+                }
+                let (next, _) = dux1b_named_node(&tree, "More ribbon groups").unwrap_or_else(|| panic!("Zoom route at {width}"));
+                let _ = dux1b_frame(&ctx, doc, &menu, width, time, vec![dux1a_at(next, Action::Click)]);
+            }
+            panic!("actual Zoom leaf missing at {width}")
+        };
+        for width in [1920., 640.] {
+            for (split, prehover, conflict) in
+                [(false, false, 0), (false, true, 0), (true, true, 0), (false, true, 1), (false, true, 2), (false, true, 3), (false, true, 4)]
+            {
+                let (leaf, _, rect) = launch_leaf(doc, width, &mut time);
+                let before = status_input_trace(&trace);
+                let dirty_before = doc.is_dirty();
+                eprintln!("Zoom actual launcher test: split={split}, prehover={prehover}, conflict={conflict}, width={width}");
+                let point = rect.center();
+                if prehover {
+                    let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(point)]);
+                }
+                if split {
+                    status_input_click(&ctx, doc, &menu, width, &mut time, point);
+                } else {
+                    let mut events = vec![egui::Event::PointerMoved(point), status_input_button(point, true), status_input_button(point, false)];
+                    if conflict == 1 || conflict == 4 {
+                        events.push(egui::Event::Copy);
+                    } else if conflict == 3 {
+                        events.insert(1, egui::Event::Text("x".into()));
+                    }
+                    let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, events);
+                    assert!(doc.zoom_dialog.is_none(), "Craft held the actual Up");
+                    let deferred = ctx.data(|data| data.get_temp::<ZoomDeferredRelease>(ZoomLaunchReceipt::deferred_id(doc)));
+                    if conflict == 0 || conflict == 2 {
+                        assert!(deferred.is_some_and(|d| d.up == point && d.rect == rect), "same actual held leaf receipt");
+                    }
+                    let next = if conflict == 2 {
+                        vec![egui::Event::Copy]
+                    } else if conflict == 4 {
+                        vec![dux1a_at(leaf, Action::ScrollIntoView)]
+                    } else {
+                        vec![]
+                    };
+                    let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, next);
+                }
+                let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                if conflict == 0 {
+                    assert_eq!(
+                        doc.zoom_dialog.as_ref().map(|draft| draft.percent.as_str()),
+                        Some("100"),
+                        "split={split} hover={prehover} width={width}"
+                    );
+                    let (_, radio, _) = zoom_modal_node(&tree, Role::RadioButton, "200%");
+                    status_input_click(&ctx, doc, &menu, width, &mut time, radio.center());
+                    let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+                    assert_eq!(doc.zoom_dialog.as_ref().map(|draft| draft.percent.as_str()), Some("200"));
+                    let (_, cancel, _) = zoom_modal_node(&tree, Role::Button, i18n::t("Cancel"));
+                    status_input_click(&ctx, doc, &menu, width, &mut time, cancel.center());
+                    assert!(doc.zoom_dialog.is_none() && doc.zoom == 1., "actual staged Cancel");
+                } else {
+                    assert!(doc.zoom_dialog.is_none(), "competing input cannot authorize a deferred release");
+                }
+                let after = status_input_trace(&trace);
+                let delta = &after[before.len()..];
+                if conflict == 3 {
+                    // Deliberately co-delivered editor Text preceding the
+                    // launcher Down remains native; never reinterpret it
+                    // as modal input or assert that real editing disappears.
+                    assert_eq!(delta, ["ext_text_input|input||||x||", "ext_text_input|end||||||"], "genuine Text before Down");
+                    assert!(doc.is_dirty());
+                } else {
+                    assert_eq!(after, before, "no bridge input from Zoom or clipboard competitors: {delta:?}");
+                    assert_eq!(doc.is_dirty(), dirty_before);
+                }
+                assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+            }
+            // Fresh keyboard activation on the actual launcher remains available.
+            let (launch, _, _) = launch_leaf(doc, width, &mut time);
+            let before = status_input_trace(&trace);
+            let dirty_before = doc.is_dirty();
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(launch, Action::Focus)]);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![status_input_key(egui::Key::Enter, false, egui::Modifiers::NONE)]);
+            assert!(doc.zoom_dialog.is_some(), "actual focused Enter launcher");
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let (_, cancel, _) = zoom_modal_node(&tree, Role::Button, i18n::t("Cancel"));
+            status_input_click(&ctx, doc, &menu, width, &mut time, cancel.center());
+            assert!(doc.zoom_dialog.is_none());
+            assert_eq!(doc.is_dirty(), dirty_before);
+            assert_eq!(status_input_trace(&trace), before, "no native editing input from genuine focused Enter Zoom");
+        }
+        assert_eq!(fs::read(source).unwrap_or_default(), source_bytes());
+    }
+
+    #[test]
+    fn zoom_launcher_discard_requires_same_visible_clipped_leaf() {
+        use egui::accesskit::Role;
+        let dir = TestDir::new("zoom-launch-discard");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("zoom-launch.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        doc.active_tab = RibbonTab::View;
+        let ctx = dux1a_context();
+        ctx.options_mut(|options| options.max_passes = std::num::NonZeroUsize::new(2).unwrap());
+        let mut time = 0.;
+        let width = 1920.;
+        let before = status_input_trace(&trace);
+        for retire in [false, true] {
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let (_, _, rect) = dux1b_leaf_nodes(&tree).into_iter().find(|(_, label, _)| label == "Zoom").unwrap_or_else(|| panic!("Zoom"));
+            let point = rect.center();
+            let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![egui::Event::PointerMoved(point)]);
+            let mut passes = 0;
+            let mut first = None;
+            time += 0.045;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1032.))),
+                    time: Some(time),
+                    events: vec![status_input_button(point, true), status_input_button(point, false)],
+                    ..Default::default()
+                },
+                |ui| {
+                    passes += 1;
+                    if passes == 2 && retire {
+                        doc.active_tab = RibbonTab::Home;
+                    }
+                    let _ = show_document(doc, ui, &menu);
+                    let retained = ui.ctx().data(|data| data.get_temp::<ZoomDeferredRelease>(ZoomLaunchReceipt::deferred_id(doc)));
+                    if passes == 1 {
+                        first = retained;
+                        ui.ctx().request_discard("actual Zoom held pointer discard");
+                    } else if retire {
+                        assert!(retained.is_some_and(|r| first.is_some_and(|prior| r.pass == prior.pass)), "retired leaf cannot confirm held pass");
+                    } else {
+                        assert!(
+                            retained.is_some_and(|r| first.is_some_and(|prior| r.pass == prior.pass + 1 && r.interact_rect == prior.interact_rect)),
+                            "same visible clipped held leaf confirmed across discarded pass"
+                        );
+                    }
+                },
+            );
+            assert_eq!(passes, 2);
+            assert_eq!(out.platform_output.num_completed_passes, 2);
+            assert!(first.is_some(), "real first pass held exact pair");
+            out.textures_delta.clear();
+            assert!(doc.zoom_dialog.is_none());
+            // Even if View returns immediately, the previous actual hidden
+            // launcher cannot grant the release on a new visible leaf.
+            doc.active_tab = RibbonTab::View;
+            time += 0.045;
+            let mut release_passes = 0;
+            let mut release = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1032.))),
+                    time: Some(time),
+                    ..Default::default()
+                },
+                |ui| {
+                    release_passes += 1;
+                    let _ = show_document(doc, ui, &menu);
+                    assert_eq!(doc.zoom_dialog.is_some(), !retire, "release pass {release_passes}");
+                    if release_passes == 1 {
+                        ui.ctx().request_discard("actual Zoom deferred release discard");
+                    }
+                },
+            );
+            assert_eq!(release_passes, 2);
+            assert_eq!(release.platform_output.num_completed_passes, 2);
+            release.textures_delta.clear();
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            if retire {
+                assert!(doc.zoom_dialog.is_none(), "retired actual held leaf cannot authorize delayed Up");
+                let (_, _, fresh) = dux1b_leaf_nodes(&tree).into_iter().find(|(_, label, _)| label == "Zoom").unwrap_or_else(|| panic!("fresh Zoom"));
+                status_input_click(&ctx, doc, &menu, width, &mut time, fresh.center());
+                assert!(doc.zoom_dialog.is_some(), "fresh actual click after retirement");
+            } else {
+                assert!(doc.zoom_dialog.is_some(), "unchanged actual held leaf accepts delayed Up");
+            }
+            let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+            let (_, cancel, _) = zoom_modal_node(&tree, Role::Button, i18n::t("Cancel"));
+            status_input_click(&ctx, doc, &menu, width, &mut time, cancel.center());
+            assert!(doc.zoom_dialog.is_none());
+            assert!(
+                ctx.data(|data| data.get_temp::<ZoomDeferredRelease>(ZoomLaunchReceipt::deferred_id(doc))).is_none(),
+                "terminal generation retired"
+            );
+        }
+        assert_eq!(status_input_trace(&trace), before);
+        assert!(!doc.is_dirty() && fs::read(source).unwrap_or_default() == source_bytes());
+    }
+
+    #[test]
+    fn zoom_qat_launcher_real_deferred_pointer_pair() {
+        use egui::accesskit::Role;
+        let dir = TestDir::new("zoom-qat-pointer");
+        let prefs = UiPreferences { qat: vec![CommandId::ZoomDialog], ..UiPreferences::default() };
+        state::save_preferences(&dir.path().join("state"), &prefs).unwrap_or_else(|e| panic!("{e}"));
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("zoom-qat.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert_eq!(doc.qat_commands(), vec![CommandId::ZoomDialog]);
+        assert!(i18n::set_language("en"));
+        let ctx = dux1a_context();
+        let mut time = 0.;
+        let width = 1920.;
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let (_, launch) = dux1b_named_node(&tree, "Zoom").unwrap_or_else(|| panic!("actual title QAT Zoom"));
+        assert!(launch.bottom() <= theme::size::TOP_BAR);
+        let point = launch.center();
+        let before = status_input_trace(&trace);
+        let _ = dux1b_frame(
+            &ctx,
+            doc,
+            &menu,
+            width,
+            &mut time,
+            vec![egui::Event::PointerMoved(point), status_input_button(point, true), status_input_button(point, false)],
+        );
+        assert!(doc.zoom_dialog.is_none() && ctx.data(|data| data.get_temp::<ZoomDeferredRelease>(ZoomLaunchReceipt::deferred_id(doc))).is_some());
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![]);
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        assert!(doc.zoom_dialog.is_some());
+        let (_, cancel, _) = zoom_modal_node(&tree, Role::Button, i18n::t("Cancel"));
+        status_input_click(&ctx, doc, &menu, width, &mut time, cancel.center());
+        assert!(doc.zoom_dialog.is_none() && !doc.is_dirty());
+        assert_eq!(status_input_trace(&trace), before);
+        assert_eq!(fs::read(source).unwrap_or_default(), source_bytes());
     }
 
     #[test]
