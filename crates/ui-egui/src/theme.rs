@@ -144,6 +144,8 @@ pub(crate) struct Tokens {
     pub border: Color32,
     /// Interactive table matrix cells need a stronger edge than decorative dividers.
     pub table_grid_border: Color32,
+    /// Dimension preview edge, distinct from the keyboard focus ring.
+    pub table_grid_preview: Color32,
     /// Settings-local inset, neutral outline/focus and disabled ink.
     pub options_inset: Color32,
     pub options_edge: Color32,
@@ -226,7 +228,8 @@ const WHITE: Tokens = Tokens {
     canvas_scroll_hover: rgb(0x545454),
     divider: rgb(0xE0E0E0),
     border: rgb(0xD1D1D1),
-    table_grid_border: rgb(0x949494),
+    table_grid_border: rgb(0x707070),
+    table_grid_preview: rgb(0xC95A00),
     options_inset: rgb(0xEFEFEF),
     options_edge: rgb(0x838383),
     options_focus: rgb(0x1B1B1B),
@@ -271,6 +274,7 @@ const DARK_GRAY: Tokens = Tokens {
     divider: rgb(0x404040),
     border: rgb(0x4C4C4C),
     table_grid_border: rgb(0x979797),
+    table_grid_preview: rgb(0xFF9147),
     options_inset: rgb(0x2C2C2C),
     options_edge: rgb(0x858585),
     options_focus: rgb(0xF5F5F5),
@@ -315,6 +319,7 @@ const BLACK: Tokens = Tokens {
     divider: rgb(0x303030),
     border: rgb(0x3A3A3A),
     table_grid_border: rgb(0x8C8C8C),
+    table_grid_preview: rgb(0xFF9147),
     options_inset: rgb(0x202020),
     options_edge: rgb(0x777777),
     options_focus: rgb(0xF2F2F2),
@@ -780,6 +785,8 @@ mod tests {
                     ("settings edge/raised", t.options_edge, t.raised),
                     ("settings focus/raised", t.options_focus, t.raised),
                     ("table grid selected edge/fill", t.focus_ring, t.selected),
+                    ("table grid preview edge/raised", t.table_grid_preview, t.raised),
+                    ("table grid focus/raised", t.focus_ring, t.raised),
                     ("dashboard edge/selected", t.dashboard_edge, t.dashboard_selected),
                     ("ribbon inline edge/selected", t.ribbon_inline_edge, t.ribbon_inline_selected),
                     ("ribbon check mark/well", t.ribbon, t.ribbon_inline_edge),
