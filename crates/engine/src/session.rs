@@ -700,6 +700,10 @@ impl Session {
                         | ".uno:SpacePara115"
                         | ".uno:SpacePara15"
                         | ".uno:SpacePara2"
+                        | ".uno:LeftPara"
+                        | ".uno:CenterPara"
+                        | ".uno:RightPara"
+                        | ".uno:JustifyPara"
                 ) =>
             {
                 Some(command.as_str())

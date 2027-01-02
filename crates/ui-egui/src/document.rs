@@ -3027,7 +3027,7 @@ impl DocumentWindow {
                 self.command_search_canvas_keys.clear(); // engine already stopped
                 self.last_edit = None;
                 self.recovery_draft_present |= self.session.recovery_draft_exists();
-                let command_body = i18n::t("The last Find/Replace, Select All, Undo or Redo command may not have completed. The document core has been stopped. Unsaved edits may not be recoverable. Saving and automatic recovery are paused; previous recovery drafts were kept. Close and reopen the document after checking recovery.");
+                let command_body = i18n::t("The last document command may not have completed. The document core has been stopped. Unsaved edits may not be recoverable. Saving and automatic recovery are paused; previous recovery drafts were kept. Close and reopen the document after checking recovery.");
                 if self.publication_durability_unconfirmed() {
                     let path = self.path.clone();
                     let mut notice = self.publication_uncertainty_notice(&path);

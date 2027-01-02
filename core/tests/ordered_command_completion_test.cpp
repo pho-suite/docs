@@ -201,6 +201,39 @@ int main() {
         require(!spacing_completion.observe(receipt(now_micros(), name)));
         require(!spacing_completion.begin(command));
     }
+    // All four verified alignment operations share the exact-name fence.
+    const std::pair<std::string_view, OrderedCommand> alignment[] = {
+        {".uno:LeftPara", OrderedCommand::LeftPara},
+        {".uno:CenterPara", OrderedCommand::CenterPara},
+        {".uno:RightPara", OrderedCommand::RightPara},
+        {".uno:JustifyPara", OrderedCommand::JustifyPara},
+    };
+    require(!pho::ordered_command(".uno:LeftParaExtra"));
+    require(!pho::ordered_command(".uno:Centerpara"));
+    require(!pho::ordered_command(".uno:Justify"));
+    for (const auto &[name, command] : alignment) {
+        const auto parsed_alignment = ordered_receipt(receipt(12, name));
+        require(parsed_alignment && parsed_alignment->command == command && parsed_alignment->stamp == 12);
+        pho::OrderedCommandCompletion alignment_completion;
+        const auto stale_alignment = receipt(now_micros() - 1, name);
+        require(alignment_completion.begin(command));
+        require(!alignment_completion.begin(command));
+        require(!alignment_completion.observe(stale_alignment));
+        for (const auto &[wrong_name, wrong_command] : alignment) {
+            if (wrong_command != command)
+                require(!alignment_completion.observe(receipt(now_micros(), wrong_name)));
+        }
+        require(!alignment_completion.observe(receipt(now_micros() + 1000000, name)));
+        const auto alignment_done = receipt(now_micros(), name);
+        require(alignment_completion.observe(alignment_done));
+        require(!alignment_completion.observe(alignment_done));
+        require(alignment_completion.wait_for(1ms));
+        require(alignment_completion.begin(command));
+        require(!alignment_completion.observe(alignment_done));
+        require(!alignment_completion.wait_for(1ms));
+        require(!alignment_completion.observe(receipt(now_micros(), name)));
+        require(!alignment_completion.begin(command));
+    }
     using Guard = pho::SelectionCollapseGuard;
     using Text = Guard::TextEvent;
     Guard guard;

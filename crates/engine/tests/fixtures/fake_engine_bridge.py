@@ -270,7 +270,8 @@ while True:
             send({"type": "callback", "kind": "LOK_CALLBACK_STATE_CHANGED", "payload": ".uno:StatePageNumber=1"}, kind=2)
         ordered = (".uno:ExecuteSearch", ".uno:SelectAll", ".uno:Undo", ".uno:Redo", ".uno:CharBackColor",
                    ".uno:AttributePageSize", ".uno:Orientation", ".uno:DefaultBullet", ".uno:InsertPagebreak",
-                   ".uno:InsertTable", ".uno:SpacePara1", ".uno:SpacePara115", ".uno:SpacePara15", ".uno:SpacePara2")
+                   ".uno:InsertTable", ".uno:SpacePara1", ".uno:SpacePara115", ".uno:SpacePara15", ".uno:SpacePara2",
+                   ".uno:LeftPara", ".uno:CenterPara", ".uno:RightPara", ".uno:JustifyPara")
         send({"type": "accepted", "operation": command if command in ordered else "command"})
     elif mtype == "state":
         send({"type": "callback", "kind": "LOK_CALLBACK_STATE_CHANGED", "payload": ".uno:Bold=true"}, kind=2)
