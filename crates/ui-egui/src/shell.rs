@@ -19890,7 +19890,7 @@ mod tests {
         if mode == "ordinary" {
             return config;
         }
-        let script = fs::read_to_string(&config.bridge).expect("private fixture");
+        let script = fs::read_to_string(&config.bridge).unwrap_or_else(|error| panic!("private fixture: {error}"));
         let script = if mode == "ordered" {
             let marker = "        command = message.get(\"command\")\n";
             assert_eq!(script.matches(marker).count(), 1);
@@ -19912,11 +19912,19 @@ mod tests {
         };
         let input = dir.path().join("seed-identity.input");
         let bridge = dir.path().join("seed-identity.py");
-        fs::write(&input, script).expect("nonexecutable input");
-        fs::set_permissions(&input, fs::Permissions::from_mode(0o600)).expect("private input");
-        assert!(std::process::Command::new("/bin/cp").args(["-T", "--"]).arg(&input).arg(&bridge).status().expect("fixture copy").success());
-        fs::set_permissions(&bridge, fs::Permissions::from_mode(0o700)).expect("executable");
-        fs::remove_file(input).expect("remove staging");
+        fs::write(&input, script).unwrap_or_else(|error| panic!("nonexecutable input: {error}"));
+        fs::set_permissions(&input, fs::Permissions::from_mode(0o600)).unwrap_or_else(|error| panic!("private input: {error}"));
+        assert!(
+            std::process::Command::new("/bin/cp")
+                .args(["-T", "--"])
+                .arg(&input)
+                .arg(&bridge)
+                .status()
+                .unwrap_or_else(|error| panic!("fixture copy: {error}"))
+                .success()
+        );
+        fs::set_permissions(&bridge, fs::Permissions::from_mode(0o700)).unwrap_or_else(|error| panic!("executable: {error}"));
+        fs::remove_file(input).unwrap_or_else(|error| panic!("remove staging: {error}"));
         config.bridge = bridge;
         config
     }
