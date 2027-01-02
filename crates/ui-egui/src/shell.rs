@@ -1802,6 +1802,9 @@ struct StatusInputRoute {
     modal_from_status: Option<StatusModalRoute>,
     zoom_space_frame: Option<u64>,
     zoom_escape_owned: bool,
+    // A local pre-Craft Up may be stripped. Preserve one owed matching
+    // raw release until its surviving ordinal or a new physical Down.
+    zoom_escape_stripped_release: bool,
     zoom_cancel_frame: Option<u64>,
 }
 
@@ -1845,6 +1848,7 @@ struct StatusInputFrame {
     zoom_modal: bool,
     zoom_batch: Option<ActivationBatch>,
     zoom_escape: Option<FocusEscapeBatch>,
+    zoom_native_escape_held: bool,
     zoom_live_before: bool,
 }
 
@@ -2327,7 +2331,7 @@ impl StatusInputFrame {
                     })
                 }));
         let zoom_live_before = zoom_modal_live_before(document, ctx).is_some();
-        let zoom_escape = if zoom_live_before || route.zoom_escape_owned {
+        let zoom_escape = if zoom_live_before || route.zoom_escape_owned || route.zoom_escape_stripped_release {
             FocusEscapeBatch::actual(document, ctx).or_else(|| {
                 ctx.plugin_opt::<CommandActivationPreInput>()
                     .is_none()
@@ -2362,6 +2366,7 @@ impl StatusInputFrame {
             zoom_modal: document.zoom_dialog.is_some(),
             zoom_batch,
             zoom_escape,
+            zoom_native_escape_held: document.command_search_canvas_keys.contains(&egui::Key::Escape),
             zoom_live_before,
         }
     }
@@ -2450,18 +2455,30 @@ impl StatusInputFrame {
         // withdrew it alongside a competing OK AT receipt. Keep the matching
         // raw release only; do not invent a press or capture a future key.
         let mut escape_owners = [Vec::new(), Vec::new()];
+        let mut pending_release = None;
         if let Some(batch) = &self.zoom_escape
             && !batch.overflow
         {
             for edge in &batch.edges {
                 if edge.fresh {
-                    self.route.zoom_escape_owned = self.zoom_live_before && edge.plain && ctx.input(|input| input.focused);
+                    self.route.zoom_escape_stripped_release = false;
+                    pending_release = None;
+                    self.route.zoom_escape_owned =
+                        self.zoom_live_before && edge.plain && ctx.input(|input| input.focused) && !self.zoom_native_escape_held;
                     if self.route.zoom_escape_owned {
                         self.route.zoom_cancel_frame = Some(frame);
                     }
                 }
-                escape_owners[usize::from(!edge.pressed)].push(self.route.zoom_escape_owned);
+                let owns = if edge.pressed {
+                    self.route.zoom_escape_owned && !self.zoom_native_escape_held
+                } else {
+                    !self.zoom_native_escape_held && (self.route.zoom_escape_owned || self.route.zoom_escape_stripped_release)
+                };
+                let kind = usize::from(!edge.pressed);
+                escape_owners[kind].push(owns);
                 if !edge.pressed {
+                    self.route.zoom_escape_stripped_release = owns;
+                    pending_release = owns.then_some(escape_owners[kind].len() - 1);
                     self.route.zoom_escape_owned = false;
                 }
             }
@@ -2530,6 +2547,9 @@ impl StatusInputFrame {
             let zoom_escape_owned = if let egui::Event::Key { key: egui::Key::Escape, pressed, .. } = &event {
                 let i = usize::from(!*pressed);
                 let actual = CommandActivationInput::mapped(&escape_owners[i], escape_indices[i], escape_counts[i]);
+                if !*pressed && actual && pending_release == Some(escape_indices[i]) && escape_owners[i].len() == escape_counts[i] {
+                    self.route.zoom_escape_stripped_release = false;
+                }
                 escape_indices[i] += 1;
                 actual
             } else {
@@ -20419,6 +20439,109 @@ mod tests {
             assert!(doc.zoom_dialog.is_none());
         }
         assert_eq!(status_input_trace(&trace), before);
+        assert!(!doc.is_dirty() && fs::read(source).unwrap_or_default() == source_bytes());
+    }
+
+    #[test]
+    fn zoom_dialog_installed_stripped_escape_delayed_release_stays_local() {
+        use egui::accesskit::Action;
+        let dir = TestDir::new("zoom-physical-owner");
+        let (config, trace) = status_input_trace_config(&dir);
+        let mut ws = Workspace::new(None, Some(config));
+        let source = dir.user_doc("zoom-physical.odt", source_bytes());
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
+        let menu = ws.window_menu();
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        assert!(i18n::set_language("en"));
+        doc.active_tab = RibbonTab::View;
+        let ctx = dux1a_context();
+        ctx.options_mut(|options| options.max_passes = std::num::NonZeroUsize::new(2).unwrap());
+        ctx.data_mut(|data| data.insert_temp(egui::Id::unique("pho-docs-test-root-paste-observe"), true));
+        let mut time = 0.0;
+        let width = 1920.0;
+        let tree = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        let (launch, _, _) = dux1b_leaf_nodes(&tree).into_iter().find(|(_, label, _)| label == "Zoom").unwrap();
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![dux1a_at(launch, Action::Click)]);
+        let _ = dux1b_settled_tree(&ctx, doc, &menu, width, &mut time);
+        assert!(doc.zoom_dialog.is_some());
+        let before = status_input_trace(&trace);
+        time += 0.045;
+        let down = status_input_key(egui::Key::Escape, true, egui::Modifiers::NONE);
+        let up = status_input_key(egui::Key::Escape, false, egui::Modifiers::NONE);
+        let mut pre_fresh = false;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1032.))),
+                time: Some(time),
+                events: vec![down.clone()],
+                ..Default::default()
+            },
+            |ui| {
+                if ctx.current_pass_index() == 0 {
+                    pre_fresh |= FocusEscapeBatch::actual(doc, &ctx).is_some_and(|b| b.edges.iter().any(|e| e.fresh && e.plain));
+                    ui.input_mut(|i| i.events.retain(|e| e != &down));
+                    ctx.request_discard("Zoom stripped Escape dismissal across discard");
+                }
+                let _ = show_document(doc, ui, &menu);
+            },
+        );
+        out.textures_delta.clear();
+        assert!(pre_fresh && out.platform_output.num_completed_passes >= 2);
+        assert!(doc.zoom_dialog.is_none());
+        let route_id = status_input_id(doc);
+        assert!(ctx.data(|d| d.get_temp::<StatusInputRoute>(route_id)).is_some_and(|r| r.zoom_escape_owned));
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![]);
+        time += 0.045;
+        let mut pre_up = false;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1032.))),
+                time: Some(time),
+                events: vec![up.clone()],
+                ..Default::default()
+            },
+            |ui| {
+                pre_up |= FocusEscapeBatch::actual(doc, &ctx).is_some_and(|b| b.edges.iter().any(|e| !e.pressed));
+                ui.input_mut(|i| i.events.retain(|e| e != &up));
+                let _ = show_document(doc, ui, &menu);
+            },
+        );
+        out.textures_delta.clear();
+        assert!(pre_up);
+        let route = ctx.data(|d| d.get_temp::<StatusInputRoute>(route_id)).unwrap_or_default();
+        assert!(!route.zoom_escape_owned && route.zoom_escape_stripped_release, "exact pre-Up stripped; matching surviving raw Up remains owed");
+        assert_eq!(status_input_trace(&trace), before);
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![]);
+        let canvas = ctx.data(|d| d.get_temp::<RootPasteTestCanvas>(root_paste_test_canvas_key(egui::ViewportId::ROOT))).unwrap();
+        status_input_click(&ctx, doc, &menu, width, &mut time, canvas.visible.center());
+        let before_delayed = status_input_trace(&trace);
+        let mut delayed_raw = false;
+        time += 0.045;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 1032.))),
+                time: Some(time),
+                events: vec![up.clone()],
+                ..Default::default()
+            },
+            |ui| {
+                delayed_raw |=
+                    FocusEscapeBatch::actual(doc, &ctx).is_some_and(|b| b.edges.iter().any(|e| !e.pressed)) && ui.input(|i| i.events.contains(&up));
+                let _ = show_document(doc, ui, &menu);
+            },
+        );
+        out.textures_delta.clear();
+        assert!(delayed_raw);
+        let after_delayed = status_input_trace(&trace);
+        assert_eq!(after_delayed, before_delayed, "delayed matching Up must remain local");
+        let route = ctx.data(|d| d.get_temp::<StatusInputRoute>(route_id)).unwrap_or_default();
+        assert!(!route.zoom_escape_owned && !route.zoom_escape_stripped_release, "matching raw Up retires exact tombstone");
+        let _ = dux1b_frame(&ctx, doc, &menu, width, &mut time, vec![down, up]);
+        assert_eq!(
+            &status_input_trace(&trace)[after_delayed.len()..],
+            ["key|key_input||||||1281", "key|key_up||||||1281"],
+            "fresh genuine canvas Escape remains native"
+        );
         assert!(!doc.is_dirty() && fs::read(source).unwrap_or_default() == source_bytes());
     }
 
