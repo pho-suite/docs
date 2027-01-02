@@ -93,7 +93,8 @@ fn page_geometry_cache_is_independent_of_viewport_and_rejects_stale_optional_sna
 fn page_geometry_unsupported_is_cached_for_core_lifetime_and_layout_attempts_withdraw() {
     let dir = TestDir::new("geometry-capability");
     let (config, trace) = status_input_trace_config(&dir);
-    let source = dir.user_doc("geometry.odt", source_bytes());
+    let original = include_bytes!("../../../sample/p0/hello.odt");
+    let source = dir.user_doc("geometry.odt", original);
     let mut ws = Workspace::new(None, Some(config));
     let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("{e}"));
     let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
@@ -117,14 +118,17 @@ fn page_geometry_unsupported_is_cached_for_core_lifetime_and_layout_attempts_wit
     // copies its source on Save; this tests dirty authority, not native bytes.
     doc.save().unwrap_or_else(|e| panic!("save orientation test baseline: {e}"));
     assert!(!doc.is_dirty());
-    assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
+    assert_eq!(fs::read(&source).unwrap_or_default(), original);
 
     doc.send_command(".uno:TestGeometryFailSecondInput", None).unwrap_or_else(|e| panic!("{e}"));
     assert!(doc.insert_text(&"x".repeat(4001)).is_err());
     assert!(doc.page_geometry.is_none() && doc.needs_paint, "partial IME failure cannot retain old geometry");
-    assert!(!doc.is_dirty(), "preserve existing partial-input dirty policy");
+    assert!(doc.is_dirty(), "accepted first input must remain dirty despite later rejection");
+    assert!(doc.last_edit.is_some(), "accepted first input schedules recovery");
     doc.refresh_tiles().unwrap_or_else(|e| panic!("{e}"));
     assert!(doc.page_geometry.is_some());
+    doc.save().unwrap_or_else(|e| panic!("save partial-input test baseline: {e}"));
+    assert!(!doc.is_dirty() && doc.last_edit.is_none());
 
     doc.send_command(".uno:TestGeometryFailReplace", None).unwrap_or_else(|e| panic!("{e}"));
     doc.find_query = "fake".to_owned();
@@ -155,7 +159,7 @@ fn page_geometry_unsupported_is_cached_for_core_lifetime_and_layout_attempts_wit
     assert!(!doc.core_crashed && !doc.is_dirty());
     assert_eq!(geometry_query_count(&trace), before_restart + 1);
     assert_eq!(doc.page_geometry.as_ref().unwrap_or_else(|| panic!("fresh core geometry")).page_count, 1);
-    assert_eq!(fs::read(source).unwrap_or_default(), source_bytes());
+    assert_eq!(fs::read(source).unwrap_or_default(), original);
 }
 
 #[test]
@@ -317,5 +321,153 @@ fn native_mixed_page_fit_uses_real_geometry_without_mutating_source() {
         assert_eq!(doc.page_geometry.as_ref(), Some(&geometry));
         assert_eq!(fs::read(&path).unwrap_or_default(), original);
         drop(ws);
+    }
+}
+
+// Isolated fake Writer model: write only text whose Input received Accepted
+// into a real ODT package. This tests recovery authority through real engine
+// export/validation, not whether LibreOffice itself has completed composition.
+fn partial_input_trace_config(dir: &TestDir, fail_event: &str, fail_number: usize) -> (EngineConfig, PathBuf) {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine/tests/fixtures/fake_engine_bridge.py");
+    let bridge = dir.path().join("fake_bridge.py");
+    let trace = dir.path().join("status-input.log");
+    let script = fs::read_to_string(fixture).unwrap_or_else(|e| panic!("fixture: {e}"));
+    let trace_marker = "    message = json.loads(payload)\n";
+    let trace_replacement = format!(
+        "{trace_marker}    with open({:?}, 'a', encoding='utf-8') as trace:\n        print(message.get('type',''), message.get('event',''), message.get('command',''), message.get('x',''), message.get('y',''), message.get('text',''), message.get('button',''), message.get('key_code',''), sep='|', file=trace)\n",
+        trace.to_string_lossy()
+    );
+    let setup = "session_dir = None\n";
+    let setup_replacement = format!("{setup}import xml.etree.ElementTree as ET\naccepted_text = []\nseen = 0\n");
+    let marker = "    elif mtype == \"ext_text_input\":\n";
+    let replacement = format!(
+        r#"{marker}        if message.get("event") == {fail_event:?}:
+            seen += 1
+            if seen == {fail_number}:
+                send({{"type":"error","code":"input_failed","message":"synthetic predispatch refusal"}})
+                continue
+        if message.get("event") == "input":
+            accepted_text.append(message["text"])
+"#
+    );
+    let save = "        else:\n            shutil.copyfile(source, session_dir / name)\n";
+    let save_replacement = r#"        elif fmt == "odt" and accepted_text:
+            with zipfile.ZipFile(source) as original, zipfile.ZipFile(session_dir / name, "w") as out:
+                for part in original.infolist():
+                    content = original.read(part.filename)
+                    if part.filename == "content.xml":
+                        root = ET.fromstring(content)
+                        body = root.find(".//{urn:oasis:names:tc:opendocument:xmlns:office:1.0}text")
+                        paragraph = ET.SubElement(body, "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}p")
+                        paragraph.text = "".join(accepted_text)
+                        content = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+                        part.compress_type = zipfile.ZIP_STORED
+                    out.writestr(part, content)
+        else:
+            shutil.copyfile(source, session_dir / name)
+"#;
+    for needle in [setup, marker, save, trace_marker] {
+        assert_eq!(script.matches(needle).count(), 1, "exact fixture seam");
+    }
+    let script = script
+        .replace(setup, &setup_replacement)
+        .replace(marker, &replacement)
+        .replace(save, save_replacement)
+        .replace(trace_marker, &trace_replacement);
+    // Only the awaited child writes the executable; a sibling test fork
+    // cannot retain a writable descriptor to the inode we later execute.
+    let input = dir.path().join("partial-input-fixture.input");
+    fs::write(&input, script).unwrap_or_else(|e| panic!("fixture: {e}"));
+    fs::set_permissions(&input, fs::Permissions::from_mode(0o600)).unwrap_or_else(|e| panic!("chmod: {e}"));
+    let status =
+        std::process::Command::new("/bin/cp").args(["-T", "--"]).arg(&input).arg(&bridge).status().unwrap_or_else(|e| panic!("fixture copy: {e}"));
+    assert!(status.success());
+    fs::set_permissions(&bridge, fs::Permissions::from_mode(0o700)).unwrap_or_else(|e| panic!("chmod: {e}"));
+    fs::remove_file(input).unwrap_or_else(|e| panic!("fixture input cleanup: {e}"));
+    let lo = dir.path().join("lo");
+    fs::create_dir_all(lo.join("program")).unwrap_or_else(|e| panic!("lo program: {e}"));
+    fs::create_dir_all(lo.join("share/fonts")).unwrap_or_else(|e| panic!("lo fonts: {e}"));
+    fs::write(lo.join("share/fonts/pho-fonts.conf"), b"<fontconfig/>\n").unwrap_or_else(|e| panic!("fontconfig: {e}"));
+    let state = dir.path().join("state");
+    fs::create_dir_all(&state).unwrap_or_else(|e| panic!("state: {e}"));
+    (EngineConfig::new(state, bridge, lo.join("program")), trace)
+}
+
+#[test]
+fn partial_input_acceptance_marks_dirty_and_arms_recovery() {
+    use pho_docs_engine::RecoveryStore;
+
+    for (failure, number, text, accepted, expected_events) in [
+        ("input", 1, "rejected", "", vec!["input"]),
+        ("end", 1, "accepted-first", "accepted-first", vec!["input", "end"]),
+        ("input", 2, "", "", vec!["input", "end", "input"]),
+        ("none", 0, "normal-success", "normal-success", vec!["input", "end"]),
+    ] {
+        let first_chunk = "a".repeat(4000);
+        let multi = format!("{first_chunk}rejected-last");
+        let (text, accepted) = if number == 2 { (multi.as_str(), first_chunk.as_str()) } else { (text, accepted) };
+        let dir = TestDir::new("partial-input-authority");
+        let (config, trace) = partial_input_trace_config(&dir, failure, number);
+        let original = include_bytes!("../../../sample/p0/hello.odt");
+        let source = dir.user_doc("partial.odt", original);
+        let recovery = RecoveryStore::new(&config.state_root, config.recovery_limits);
+        let key = RecoveryStore::key_for_path(&source);
+        let prior = recovery.write_draft(&key, original, true).unwrap_or_else(|e| panic!("prior draft: {e}"));
+        let before = fs::read(&prior).unwrap_or_else(|e| panic!("prior: {e}"));
+        let mut ws = Workspace::new(None, Some(config));
+        let id = ws.open_path_from_root(&source).unwrap_or_else(|e| panic!("open: {e}"));
+        let doc = ws.windows.get_mut(id).unwrap_or_else(|| panic!("document"));
+        doc.recovery_dialog = false;
+        assert!(!doc.is_dirty() && doc.last_edit.is_none() && doc.autosave_enabled());
+        assert!(doc.page_geometry.is_some());
+        doc.generate_print_preview().unwrap_or_else(|e| panic!("preview: {e}"));
+        assert!(doc.print_preview.as_ref().is_some_and(|preview| preview.is_current()));
+
+        // Empty input stays clean and does not touch the actual bridge.
+        let trace_before = status_input_trace(&trace);
+        doc.insert_text("").unwrap_or_else(|e| panic!("empty: {e}"));
+        assert_eq!(status_input_trace(&trace), trace_before);
+        assert!(!doc.is_dirty() && doc.last_edit.is_none());
+
+        let started = Instant::now();
+        let result = doc.insert_text(text);
+        let completed = Instant::now();
+        if failure == "none" {
+            assert!(result.is_ok());
+        } else {
+            assert!(matches!(result, Err(EngineError::Bridge { code, .. }) if code == "input_failed"));
+        }
+        // Check exact requests (including no orphan End after refused Input).
+        let actual = status_input_trace(&trace).into_iter().skip(trace_before.len()).collect::<Vec<_>>();
+        let events = actual.iter().map(|row| row.split('|').nth(1).unwrap_or_default()).collect::<Vec<_>>();
+        assert_eq!(events, expected_events);
+        assert_eq!(actual[0], format!("ext_text_input|input||||{}||", if number == 2 { first_chunk.as_str() } else { text }));
+        if number == 2 {
+            assert_eq!(actual[2], "ext_text_input|input||||rejected-last||");
+        }
+        assert!(doc.page_geometry.is_none() && doc.needs_paint);
+        assert!(doc.print_preview.as_ref().is_some_and(|preview| preview.stale));
+        assert!(!doc.core_crashed);
+        assert_eq!(fs::read(&source).unwrap_or_default(), original);
+        assert_eq!(fs::read(&prior).unwrap_or_default(), before, "no immediate replacement of prior recovery");
+
+        if accepted.is_empty() {
+            assert!(!doc.is_dirty() && doc.last_edit.is_none(), "predispatch rejection must remain clean");
+            assert!(!doc.autosave_if_due(completed + AUTOSAVE_DELAY).unwrap_or_else(|e| panic!("clean timer: {e}")));
+            assert_eq!(fs::read(&prior).unwrap_or_default(), before);
+        } else {
+            assert!(doc.is_dirty(), "an accepted Input is persistent even if End or a subsequent Input fails");
+            assert_eq!(doc.window_title(), "partial.odt * — PHO Docs");
+            let edit = doc.last_edit.unwrap_or_else(|| panic!("accepted input must arm recovery"));
+            assert!(edit >= started && edit <= completed);
+            assert!(!doc.autosave_if_due(edit).unwrap_or_else(|e| panic!("early timer: {e}")));
+            assert_eq!(fs::read(&prior).unwrap_or_default(), before);
+            assert!(doc.autosave_if_due(edit + AUTOSAVE_DELAY).unwrap_or_else(|e| panic!("due timer: {e}")));
+            assert!(doc.is_dirty() && doc.last_edit.is_none() && doc.recovery_draft_exists());
+            let saved = fs::read(recovery.draft_path(&key).unwrap_or_else(|| panic!("recovery draft"))).unwrap_or_default();
+            assert!(saved.windows(accepted.len()).any(|window| window == accepted.as_bytes()), "accepted fake text exported in valid ODT");
+            assert!(!saved.windows(b"rejected-last".len()).any(|window| window == b"rejected-last"));
+            assert_eq!(fs::read(&source).unwrap_or_default(), original, "autosave never replaces source");
+        }
     }
 }
