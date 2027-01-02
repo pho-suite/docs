@@ -1078,6 +1078,8 @@ pub(crate) struct DocumentWindow {
     pub(crate) ruler_metrics: Option<RulerMetrics>,
     pub(crate) page_size: Option<PageSize>,
     pub(crate) page_orientation: PageOrientation,
+    /// A successful explicit orientation command, not the initial extent estimate.
+    pub(crate) page_orientation_known: bool,
     pub(crate) repaint_requested: bool,
     pub(crate) recovery_draft_present: bool,
     pub(crate) selection_context: SelectionContext,
@@ -1241,6 +1243,7 @@ impl DocumentWindow {
             ruler_metrics: None,
             page_size: None,
             page_orientation: if width_px > height_px { PageOrientation::Landscape } else { PageOrientation::Portrait },
+            page_orientation_known: false,
             repaint_requested: false,
             recovery_draft_present: false,
             selection_context: SelectionContext::default(),
@@ -1862,13 +1865,18 @@ impl DocumentWindow {
             self.mini_selection.fence();
             self.retire_selection_geometry();
         }
-        if is_mutating_command(command) || command == ".uno:Orientation" {
+        if is_mutating_command(command) {
             self.invalidate_print_preview();
             self.prepare_layout_edit();
         }
         let reply = self.session.forward(BridgeRequest::Command { command: command.to_owned(), args })?;
         let events = expect_accepted(reply)?;
         self.apply_events(events);
+        if matches!(command, ".uno:Undo" | ".uno:Redo") {
+            // The ordered action can restore a different page style. It does
+            // not report which style was affected, so no tracked proof remains.
+            self.clear_tracked_page_format();
+        }
         if is_mutating_command(command) {
             self.mark_edited();
         } else {
@@ -1965,6 +1973,7 @@ impl DocumentWindow {
             return Err(EngineError::InvalidDocument("no recovery draft is available".into()));
         }
         // The old core generation no longer exists after restoration.
+        self.clear_tracked_page_format();
         self.canvas_primary = None;
         self.set_clipboard_selection(ClipboardSelectionVisual::Unknown);
         self.recovery_dialog = false;
@@ -2135,13 +2144,34 @@ impl DocumentWindow {
         Ok(())
     }
 
+    fn clear_tracked_page_format(&mut self) {
+        self.page_size = None;
+        self.page_orientation_known = false;
+        // Keep the historical fallback orientation used by the size command;
+        // only the gallery's claim of knowledge is withdrawn.
+    }
+
+    fn send_page_format_command(&mut self, command: &str, args: String) -> Result<(), EngineError> {
+        let result = self.send_command(command, Some(args));
+        // These pinned bridge errors occur before postUnoCommand. Any other
+        // failure lacks that proof and cannot retain a known gallery choice.
+        if let Err(error) = &result
+            && !matches!(error, EngineError::Bridge { code, .. }
+                if matches!(code.as_str(), "invalid_args" | "invalid_command" | "command_not_allowed" | "unsupported"))
+        {
+            self.clear_tracked_page_format();
+        }
+        result
+    }
+
     /// Changes page orientation on the current page style via strict `.uno:Orientation`
     /// `isLandscape` boolean, preserving the current paper size.
     pub(crate) fn set_page_orientation(&mut self, orientation: PageOrientation) -> Result<(), EngineError> {
         self.collapse_page_style_selection()?;
         let landscape = orientation == PageOrientation::Landscape;
-        self.send_command(".uno:Orientation", Some(bool_args("isLandscape", landscape)))?;
+        self.send_page_format_command(".uno:Orientation", bool_args("isLandscape", landscape))?;
         self.page_orientation = orientation;
+        self.page_orientation_known = true;
         self.status = Some(match orientation {
             PageOrientation::Portrait => i18n::t("Portrait orientation applied").to_owned(),
             PageOrientation::Landscape => i18n::t("Landscape orientation applied").to_owned(),
@@ -2153,9 +2183,12 @@ impl DocumentWindow {
     /// landscape-labelled style with portrait dimensions (or vice versa).
     pub(crate) fn set_page_size(&mut self, size: PageSize) -> Result<(), EngineError> {
         self.collapse_page_style_selection()?;
-        self.send_command(".uno:AttributePageSize", Some(paper_format_args(size.code())))?;
+        self.send_page_format_command(".uno:AttributePageSize", paper_format_args(size.code()))?;
         self.page_size = Some(size);
-        self.send_command(".uno:Orientation", Some(bool_args("isLandscape", self.page_orientation == PageOrientation::Landscape)))?;
+        // Size can change orientation before the acknowledged second command.
+        self.page_orientation_known = false;
+        self.send_page_format_command(".uno:Orientation", bool_args("isLandscape", self.page_orientation == PageOrientation::Landscape))?;
+        self.page_orientation_known = true;
         self.status = Some(i18n::tf("Page size set to {size}", &[("size", i18n::t(size.label()))]));
         Ok(())
     }
@@ -2875,6 +2908,7 @@ impl DocumentWindow {
                 Notice { title: i18n::t("Source file changed").to_owned(), body: body.to_owned() }
             }
             EngineError::Core(_) | EngineError::Protocol(_) | EngineError::InvalidReply(_) => {
+                self.clear_tracked_page_format();
                 self.canvas_primary = None;
                 self.set_clipboard_selection(ClipboardSelectionVisual::Unknown);
                 // A stopped/restarted bridge cannot own old key releases.
@@ -2937,6 +2971,7 @@ impl DocumentWindow {
                 }
             }
             EngineError::OrderedCommandCompletionUncertain => {
+                self.clear_tracked_page_format();
                 self.invalidate_print_preview();
                 self.core_crashed = true;
                 self.command_search_canvas_keys.clear(); // engine already stopped
@@ -3162,6 +3197,7 @@ fn is_mutating_command(command: &str) -> bool {
             | ".uno:InsertTable"
             | ".uno:InsertGraphic"
             | ".uno:AttributePageSize"
+            | ".uno:Orientation"
     )
 }
 
@@ -3647,6 +3683,7 @@ mod tests {
             ".uno:InsertTable",
             ".uno:InsertGraphic",
             ".uno:AttributePageSize",
+            ".uno:Orientation",
         ] {
             assert!(is_mutating_command(command), "{command}");
         }

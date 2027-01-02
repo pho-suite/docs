@@ -104,13 +104,20 @@ fn page_geometry_unsupported_is_cached_for_core_lifetime_and_layout_attempts_wit
     let before = geometry_query_count(&trace);
     doc.send_command(".uno:Orientation", None).unwrap_or_else(|e| panic!("{e}"));
     assert!(doc.page_geometry.is_none() && doc.needs_paint);
-    assert!(!doc.is_dirty(), "preserve the existing orientation dirty policy");
+    assert!(doc.is_dirty(), "accepted orientation is a persistent page mutation");
     doc.refresh_tiles().unwrap_or_else(|e| panic!("{e}"));
     let fresh = doc.page_geometry.as_ref().unwrap_or_else(|| panic!("geometry"));
     assert_eq!(fresh.width_twips, 17406);
     assert_eq!(fresh.height_twips, 36854);
     assert_eq!(fresh.pages[0].width, 8391, "same extent, no callback, true shape change");
     assert_eq!(geometry_query_count(&trace), before + 1);
+
+    // Continue the original partial-input/failure assertions from a clean
+    // baseline after the newly recognized document mutation. The fake bridge
+    // copies its source on Save; this tests dirty authority, not native bytes.
+    doc.save().unwrap_or_else(|e| panic!("save orientation test baseline: {e}"));
+    assert!(!doc.is_dirty());
+    assert_eq!(fs::read(&source).unwrap_or_default(), source_bytes());
 
     doc.send_command(".uno:TestGeometryFailSecondInput", None).unwrap_or_else(|e| panic!("{e}"));
     assert!(doc.insert_text(&"x".repeat(4001)).is_err());
